@@ -1417,6 +1417,142 @@ describe('XHRAdapter', () => {
     });
   }
 
+  for (const isStoppedEarly of [true, false]) {
+    test(`a cancel from a 205's final download callback is ignored, as on load (${isStoppedEarly ? 'bytes past the limit' : 'bytes within it'})`, async () => {
+      const controller = new AbortController();
+      const promise = new XHRAdapter().send({
+        requestURL: 'https://api.test/reset',
+        method: 'GET',
+        headers: {},
+        maxResponseBytes: 10,
+        signal: controller.signal,
+        onDownloadProgress: (event) => {
+          if (event.progress === 1) {
+            controller.abort();
+          }
+        },
+      });
+
+      lastXHR.simulateHeadersReceived(205, 'content-encoding: identity\r\n');
+
+      if (isStoppedEarly) {
+        lastXHR.simulateDownloadProgress(50, 50);
+      } else {
+        lastXHR.simulateDownloadProgress(5, 5);
+        lastXHR.response = textBody('x'.repeat(5));
+        lastXHR.simulateLoad();
+      }
+
+      const response = await promise;
+
+      expect(response.status).toBe(205);
+      expect(response.body).toBeNull();
+    });
+  }
+
+  test('an answer stopped by the size limit before the XHR shows its URL reports no Set-Cookie', async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/start',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: 10,
+    });
+
+    // A shim that shows the URL it ended at only by `load`: none yet.
+    lastXHR.simulateHeadersReceived(
+      200,
+      'content-encoding: identity\r\nset-cookie: sid=other-site\r\nx-kept: 1\r\n',
+    );
+    lastXHR.simulateDownloadProgress(50, 50);
+    const response = await promise;
+
+    expect(response.streamErrorCode).toBe('response_too_large');
+    expect(response.headers['set-cookie']).toBeUndefined();
+    expect(response.headers['x-kept']).toBe('1');
+  });
+
+  test('a cancel before the XHR shows its URL carries out no Set-Cookie on the abort', async () => {
+    const controller = new AbortController();
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/start',
+      method: 'GET',
+      headers: {},
+      signal: controller.signal,
+    });
+
+    lastXHR.simulateHeadersReceived(200, 'set-cookie: sid=other-site\r\n');
+    controller.abort();
+
+    let failure: unknown;
+    try {
+      await promise;
+    } catch (error) {
+      failure = error;
+    }
+
+    const headers = (failure as Record<PropertyKey, unknown>)[
+      STREAM_ABORT_HEADERS_KEY
+    ] as Record<string, unknown> | undefined;
+    expect(headers).toBeDefined();
+    expect(headers?.['set-cookie']).toBeUndefined();
+  });
+
+  test('a network error after the headers, before the XHR shows its URL, reports no Set-Cookie', async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/start',
+      method: 'GET',
+      headers: {},
+    });
+
+    lastXHR.simulateHeadersReceived(200, 'set-cookie: sid=other-site\r\n');
+    lastXHR.simulateError();
+    const response = await promise;
+
+    expect(response.streamErrorCode).toBe('stream_response_error');
+    expect(response.headers['set-cookie']).toBeUndefined();
+  });
+
+  test('a cancel once the XHR shows a URL it was redirected to carries out no Set-Cookie', async () => {
+    const controller = new AbortController();
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/start',
+      method: 'GET',
+      headers: {},
+      signal: controller.signal,
+    });
+
+    lastXHR.simulateHeadersReceived(200, 'set-cookie: sid=other-site\r\n');
+    lastXHR.responseURL = 'https://other.test/landing';
+    controller.abort();
+
+    let failure: unknown;
+    try {
+      await promise;
+    } catch (error) {
+      failure = error;
+    }
+
+    const headers = (failure as Record<PropertyKey, unknown>)[
+      STREAM_ABORT_HEADERS_KEY
+    ] as Record<string, unknown> | undefined;
+    expect(headers?.['set-cookie']).toBeUndefined();
+  });
+
+  test('an answer at load from an XHR that shows no URL keeps its Set-Cookie', async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/start',
+      method: 'GET',
+      headers: {},
+    });
+
+    lastXHR.simulateHeadersReceived(200, 'set-cookie: sid=1\r\n');
+    lastXHR.response = textBody('ok');
+    lastXHR.simulateLoad();
+    const response = await promise;
+
+    expect(response.headers['set-cookie']).toEqual(['sid=1']);
+  });
+
   test("a shim's progress event whose counts are no byte counts reports none of them", async () => {
     const downloads: Array<{
       loaded: number;

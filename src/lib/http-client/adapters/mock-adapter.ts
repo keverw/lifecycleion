@@ -969,7 +969,8 @@ export class MockAdapter implements HTTPAdapter {
     // format-specific (image/png, application/pdf, etc.) so the handler is
     // responsible for setting it via `headers` when it matters.
     // A HEAD response carries the content-type its GET would, body or no body: none for
-    // a status a GET answers with no body (a `204`, a `304`).
+    // a status a GET answers with no body (a `204`, a `304`). Told from the body's type,
+    // without serializing it (see `inferContentType`).
     const routeContentType: unknown = mockResponse.contentType;
     if (
       routeContentType !== undefined &&
@@ -986,7 +987,10 @@ export class MockAdapter implements HTTPAdapter {
     }
 
     // A body never serialized - a HEAD route's, or one under a simulated stream error - is
-    // labelled as the GET, or the answer without the error, would have sent it.
+    // labelled as the GET, or the answer without the error, would have sent it, by its
+    // type: the one body that serializes to nothing, an object whose `toJSON` answers
+    // `undefined`, is labelled `json` here where its GET carries no `content-type`. Not
+    // serialized to tell, which would call the route's `toJSON` for a body never sent.
     const isRouteBodyUnserialized =
       routeMethod === 'HEAD' || simulatedStreamErrorCode !== undefined;
     const hasRouteBody =
@@ -1809,7 +1813,8 @@ function isRouteBinaryBody(body: unknown): body is Uint8Array | ArrayBuffer {
  * `content-type` for `binary`, so those are labelled nothing - a HEAD route or a
  * simulated stream error never serializes the body, and those must not call it JSON
  * either. `toJSON` is not called here, so an object whose top-level `toJSON` answers
- * `undefined` is still labelled `json`, though nothing is then sent.
+ * `undefined` is still labelled `json`: on a HEAD or a simulated stream error, where its
+ * GET, which sends nothing, is labelled nothing.
  */
 function inferContentType(body: unknown): ContentType {
   if (typeof body === 'string') {

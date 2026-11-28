@@ -774,7 +774,9 @@ class MapFrame implements Frame {
     private readonly target: Map<unknown, unknown>,
     /**
      * The entries still to clone: the size read when the map was met, as an array is
-     * bounded by its length then, so entries a getter adds during the walk are not.
+     * bounded by its length then, so entries a getter adds during the walk are not -
+     * past that size. The entries are read live, as an array's indices are: one added
+     * after an unvisited entry was deleted is cloned in its place, within the count.
      */
     private remaining: number,
   ) {

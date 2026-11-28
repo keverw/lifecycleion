@@ -320,7 +320,8 @@ export class XHRAdapter implements HTTPAdapter {
       // Both read by the abort listener, so declared before it is added: a signal of the
       // caller's may call it as it is added.
       //
-      // Set as `load` starts, which answers whatever a progress callback then cancels.
+      // Set as `load` starts, which answers whatever a progress callback then cancels, and
+      // as a bodiless answer is ended before it (see `answerBodilessEarly`).
       let didLoad = false;
       // Set as the request is handed to `send()`. Until then `xhr.abort()` does nothing and
       // fires no event, so the abort listener answers a cancel itself.
@@ -624,9 +625,9 @@ export class XHRAdapter implements HTTPAdapter {
 
       // --- Abort signal ---
       //
-      // Check for pre-aborted signal before calling xhr.send — if we called
-      // send first and then aborted, the abort event fires asynchronously and
-      // we'd resolve the promise rather than reject it with an AbortError.
+      // Check for pre-aborted signal before calling xhr.send: before `send()`,
+      // `xhr.abort()` fires no event (see `didSend`), so a signal aborted already is
+      // answered here, with an AbortError, and the request is never sent.
       //
       // The signal is the caller's: one whose `aborted` or `addEventListener` throws is
       // refused as non-retryable, as every other field they hand over is, rather than
@@ -924,6 +925,43 @@ export class XHRAdapter implements HTTPAdapter {
       };
 
       /**
+       * The headers of an answer the send ends at before `load`, without its `Set-Cookie`
+       * where the XHR, which showed no `responseURL` when the answer was read, shows none
+       * now either, or shows one it was redirected to: one outside a browser may show the
+       * URL it ended at only by `load` (see `withRedirectSeenLater`), so a redirect it
+       * followed - to another site - may be unknown here, and the destination's cookies
+       * would be stored as the URL requested. The rest are reported as they are. A browser
+       * shows `responseURL` with the headers (and hides `Set-Cookie`). At `load` the URL is
+       * as known as it will be, and an XHR that shows none then keeps its `Set-Cookie`.
+       */
+      const headersBeforeLoad = (
+        answer: AnsweredHeaders,
+      ): Record<string, string | string[]> => {
+        if (didLoad || answer.responseURL !== '') {
+          return answer.headers;
+        }
+
+        let shownURL: unknown;
+        try {
+          shownURL = xhr.responseURL;
+        } catch {
+          // Unreadable: shown no URL.
+        }
+
+        if (
+          !('set-cookie' in answer.headers) ||
+          (typeof shownURL === 'string' &&
+            shownURL !== '' &&
+            compareResponseURL(shownURL, dispatchedURL).kind !== 'redirected')
+        ) {
+          return answer.headers;
+        }
+
+        const { 'set-cookie': _unattributed, ...attributed } = answer.headers;
+        return attributed;
+      };
+
+      /**
        * Fail a body past `maxResponseBytes` as a stream error with the real status and
        * headers of `answer`, and stop the download.
        */
@@ -933,7 +971,7 @@ export class XHRAdapter implements HTTPAdapter {
             tooLargeAnswer(
               answeringURL,
               answer.status,
-              answer.headers,
+              headersBeforeLoad(answer),
               maxResponseBytes,
             ),
           );
@@ -947,15 +985,15 @@ export class XHRAdapter implements HTTPAdapter {
        */
       const answerBodilessEarly = (answer: AnsweredHeaders): void => {
         endDownloadAt(answer, () => {
+          const headers = headersBeforeLoad(answer);
+          // The answer is in, as at `load`: a cancel from the final download callback is
+          // left to it (see `onAbort`), so it is ignored here as there.
+          didLoad = true;
           reportDownloadComplete(0);
           resolve({
             status: answer.status,
-            ...derivedRedirectFields(
-              answeringURL,
-              answer.status,
-              answer.headers,
-            ),
-            headers: answer.headers,
+            ...derivedRedirectFields(answeringURL, answer.status, headers),
+            headers,
             body: null,
           });
         });
@@ -1318,7 +1356,7 @@ export class XHRAdapter implements HTTPAdapter {
               streamErrorAnswer(
                 answeringURL,
                 answeredAtHeaders.status,
-                answeredAtHeaders.headers,
+                headersBeforeLoad(answeredAtHeaders),
                 'stream_response_error',
                 new Error('XHR network error'),
               ),
@@ -1404,7 +1442,7 @@ export class XHRAdapter implements HTTPAdapter {
             : markResponseStreamAbort(
                 abortError,
                 answer.status,
-                answer.headers,
+                headersBeforeLoad(answer),
               );
 
         // Hidden, as the adapters' other tags are: kept out of a serialized error.

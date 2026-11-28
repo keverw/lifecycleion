@@ -286,7 +286,7 @@ function claimWritableError(writable: WritableLike, error: unknown): void {
       }, PENDING_WRITABLE_ERROR_WINDOW_MS).unref?.();
     }
   } catch {
-    // Not a usable `WeakSet` key. At worst this error is reported twice, which is the safe
+    // Not a usable `WeakMap` key. At worst this error is reported twice, which is the safe
     // direction of the two.
   }
 }
@@ -4620,7 +4620,15 @@ const PEM_CRL_FOOTER = '-----END X509 CRL-----';
 // whitespace. That is refused with an error saying so, which is a better
 // outcome than a rule that accepts it and, in the same breath, accepts a CRL
 // that was cut in half.
-const RESIDUE_OUTSIDE_PEM_BLOCKS = /\S/;
+//
+// Whitespace is ASCII's, and a byte-order mark - a file saved with one and
+// concatenated into a bundle leaves it between blocks - in either spelling:
+// `\uFEFF` in a string, or `ï»¿` once a Buffer is read as latin1. Not `\s`,
+// which takes `\uFEFF` and other Unicode spaces in a string but not the latin1
+// bytes of the same ones, so the same bundle would be accepted as a string and
+// refused as a Buffer.
+const RESIDUE_OUTSIDE_PEM_BLOCKS = /[^\t\n\v\f\r ]/;
+const RESIDUE_BYTE_ORDER_MARKS = /\uFEFF|\u00EF\u00BB\u00BF/g;
 
 /**
  * Normalizes whatever the caller supplied as `crl` into the shape Node needs.
@@ -5137,7 +5145,11 @@ function splitCRLString(withBOM: string): string | string[] {
   // intact still swallows the damage without an error.
   //
   // So refuse anything that is not a complete block or whitespace.
-  if (RESIDUE_OUTSIDE_PEM_BLOCKS.test(residue)) {
+  if (
+    RESIDUE_OUTSIDE_PEM_BLOCKS.test(
+      residue.replace(RESIDUE_BYTE_ORDER_MARKS, ''),
+    )
+  ) {
     throw crlValidationError(
       new Error(
         'NodeAdapter: the `crl` value contains content outside any complete ' +
@@ -5158,7 +5170,13 @@ function splitCRLString(withBOM: string): string | string[] {
     throw noCRLBlockRefusal();
   }
 
-  return blocks.length > 1 ? blocks : crl;
+  // The blocks alone where a byte-order mark lies outside them: Node's `tls` reads past
+  // one at the very start, which `crl` has had taken off, but fails to parse one anywhere
+  // else, so a single block with one before or after it is handed over without it.
+  const hasResidueBOM =
+    residue.includes('\uFEFF') || residue.includes('\u00EF\u00BB\u00BF');
+
+  return blocks.length > 1 || hasResidueBOM ? blocks : crl;
 }
 
 /**

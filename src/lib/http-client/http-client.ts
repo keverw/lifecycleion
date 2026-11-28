@@ -15,6 +15,7 @@ import {
 } from '../internal/describe-value';
 import {
   assertOptionalHeaderRecord,
+  isInheritedFromRealmRoot,
   isPlainRecord,
 } from './internal/plain-record';
 import { clampTimerDelayMS } from '../internal/timer-limits';
@@ -428,6 +429,21 @@ function adapterRedirectFields(
         ...(detectedRedirectURL !== undefined ? { detectedRedirectURL } : {}),
       }
     : { wasRedirectDetected: false };
+}
+
+/**
+ * `value`, read from an adapter's answer under `key`, or `undefined` where it came from
+ * the realm root prototype (see `isInheritedFromRealmRoot`): a field added to
+ * `Object.prototype` is no field of the answer's, while one from the adapter's own class
+ * is. `answer` is anything an adapter resolved, a primitive included.
+ */
+function answerFieldOf(answer: unknown, key: string, value: unknown): unknown {
+  return value !== undefined &&
+    typeof answer === 'object' &&
+    answer !== null &&
+    isInheritedFromRealmRoot(answer, key, value)
+    ? undefined
+    : value;
 }
 
 /**
@@ -1653,9 +1669,8 @@ export class BaseHTTPClient {
           isRetriesExhausted = attemptResult.isRetriesExhausted;
           completedAttemptCount = attemptResult.attemptCount;
 
-          // This hop's error code and cause, replacing the last hop's: otherwise a
-          // followed hop that carried a cause (a custom adapter's `errorCause` on its
-          // `302`) would hand it to the next hop's failure, which has none of its own.
+          // This hop's error code, cause and message, replacing the last hop's: each hop
+          // reports its own, so what the request ends with is never an earlier hop's.
           errorCode = attemptResult.errorCode;
           adapterCause = attemptResult.adapterCause;
           errorMessage = attemptResult.errorMessage;
@@ -3882,9 +3897,10 @@ export class BaseHTTPClient {
         // throw. Keep it outside this try so failures still expose the upload outcome.
         // Advisory metadata: an accessor that throws is treated as absent, as an
         // unreadable return is, rather than failing (and retrying) an answered request.
-        const rawUploadOutcome = readUnknownMember(
+        const rawUploadOutcome = answerFieldOf(
           rawAdapterResponse,
           'requestBodySettled',
+          readUnknownMember(rawAdapterResponse, 'requestBodySettled'),
         );
         if (rawUploadOutcome !== undefined) {
           responseUploadOutcome = adoptRequestBodySettled(rawUploadOutcome);
@@ -3904,16 +3920,25 @@ export class BaseHTTPClient {
             `HTTPClient adapter answered with no response object (got ${describeValue(rawAdapterResponse)})`,
           );
         }
-        const headers = rawAdapterResponse.headers;
+        const headers = answerFieldOf(
+          rawAdapterResponse,
+          'headers',
+          rawAdapterResponse.headers,
+        ) as AdapterResponse['headers'];
         // Advisory as well, and read under the same rule: it only feeds observers (see
         // `snapshotHeaderRecord` below), so a throwing accessor means absent.
-        const effectiveRequestHeaders = readUnknownMember(
+        const effectiveRequestHeaders = answerFieldOf(
           rawAdapterResponse,
           'effectiveRequestHeaders',
+          readUnknownMember(rawAdapterResponse, 'effectiveRequestHeaders'),
         );
         // Copy enumerable fields with their original receiver, excluding the three
-        // fields already read. A spread would invoke the upload getter twice.
+        // fields already read. A spread would invoke the upload getter twice. Without a
+        // prototype, so a field the answer lacks reads as unset here rather than as one
+        // added to `Object.prototype` (see the loop below).
         const adapterResponse = {
+          // eslint-disable-next-line @typescript-eslint/naming-convention
+          __proto__: null,
           headers,
           ...(effectiveRequestHeaders !== undefined
             ? { effectiveRequestHeaders }
@@ -3921,7 +3946,7 @@ export class BaseHTTPClient {
           ...(responseUploadOutcome
             ? { requestBodySettled: responseUploadOutcome }
             : {}),
-        } as AdapterResponse;
+        } as unknown as AdapterResponse;
         for (const key of Reflect.ownKeys(rawAdapterResponse)) {
           if (
             key === 'requestBodySettled' ||
@@ -3943,11 +3968,14 @@ export class BaseHTTPClient {
         // The other answer fields are read through the receiver when they are not own
         // fields, as `headers` is: a class-instance answer whose fields are prototype
         // getters is read whole - its status, and its error flags with it - rather than
-        // as a status-less or error-free success.
+        // as a status-less or error-free success. Not one that resolves from the realm
+        // root prototype: a field added to `Object.prototype` would otherwise be a field
+        // of every plain-object answer - `isTransportError` failing each success, or
+        // `wasDefinitelyNotSent` replaying a POST - as a retry policy's is not read.
         for (const key of ADAPTER_RESPONSE_FIELDS) {
           if (!Object.hasOwn(adapterResponse, key)) {
             const value: unknown = Reflect.get(rawAdapterResponse, key);
-            if (value !== undefined) {
+            if (answerFieldOf(rawAdapterResponse, key, value) !== undefined) {
               defineEntry(
                 adapterResponse as unknown as Record<string, unknown>,
                 key,
@@ -4322,8 +4350,9 @@ export class BaseHTTPClient {
           const retryDelayStartedAt = performance.now();
 
           // Built before the retry is committed or announced: building decodes the body,
-          // and a body that cannot be decoded ends this attempt in the catch below as an
-          // adapter_error, reported to `onAttemptEnd` once with `willRetry: false`.
+          // and a decoding that throws - a runtime with no `TextDecoder` - ends this
+          // attempt in the catch below as an adapter_error, reported to `onAttemptEnd`
+          // once with `willRetry: false`.
           const retryHTTPResponse = shouldRetry
             ? this._buildResponse({
                 adapterResponse,
@@ -4471,7 +4500,14 @@ export class BaseHTTPClient {
           redirectRequestHeaders,
           attemptCount: attemptNumber,
           wasCancelled: false,
-          wasTimeout: false,
+          // A stream error answered once the timer had fired is the body the timer cut,
+          // as one rejected then is (`endAsStreamError`): its stream code stands, with
+          // `isTimeout`. Not a body past `maxResponseBytes`, which is that limit's whether
+          // or not a timer fired - the client's own reading of a whole late body among them.
+          wasTimeout:
+            isTimedOut &&
+            adapterResponse.isStreamError === true &&
+            streamErrorCode !== 'response_too_large',
           isRetriesExhausted,
           errorCode: streamErrorCode,
           adapterCause: responseCause,
@@ -5113,11 +5149,12 @@ export class BaseHTTPClient {
   /**
    * {@link _buildResponse} for a response whose body the client reads.
    *
-   * Decoding a JSON or text body throws when the adapter resolved one that is not bytes.
-   * That is the adapter's malformed answer, reported the way the attempt runner reports
-   * an answer it could not read: an `adapter_error` that keeps the status, headers and
-   * redirect target, with the decoding failure as `unreadableBody` for the caller to
-   * record as the error's cause. Decoded only where the body is used, so a response
+   * A body that is neither bytes nor a string is refused before this, where the answer
+   * is read. What can still throw is decoding a JSON or text body of bytes on a runtime
+   * with no `TextDecoder`, which the docs say needs a polyfill. That is reported the way
+   * the attempt runner reports an answer it could not read: an `adapter_error` that
+   * keeps the status, headers and redirect target, with the decoding failure as
+   * `unreadableBody` for the caller to record as the error's cause. Decoded only where the body is used, so a response
    * whose body is discarded - a refused redirect, one past `maxRedirects` - never is. A
    * followed redirect's body is used, by the `redirect`-phase observers, and is decoded
    * whether or not any are registered, so the same answer fails the same way either way.
@@ -5418,6 +5455,13 @@ export class BaseHTTPClient {
             ? answered.slice(1)
             : answered
           : new TextDecoder().decode(rawBody);
+
+      // A body that is a BOM alone is empty once the BOM is dropped, and an empty body
+      // is no body, as above: otherwise a JSON one would fail to parse.
+      if (decodedTextBody === '') {
+        decodedTextBody = null;
+        body = null;
+      }
     }
 
     if (contentType === 'json' && decodedTextBody !== null) {

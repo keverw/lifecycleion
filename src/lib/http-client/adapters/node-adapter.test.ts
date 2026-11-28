@@ -11181,6 +11181,39 @@ describe('NodeAdapter — crl option (normalization)', () => {
     );
   });
 
+  test('the same bundle bytes get the same verdict as a string and as a Buffer', async () => {
+    const verdict = async (crl: string | Buffer): Promise<string> => {
+      try {
+        await captureCRL({ crl });
+        return 'accepted';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    // A second file saved with a byte-order mark, concatenated after the first.
+    const withBOM = `${fixtures.crlEmpty}\n\uFEFF${fixtures.crlRevoked}`;
+    // A non-breaking space between blocks, which is no ASCII whitespace.
+    const withNBSP = `${fixtures.crlEmpty}\n\u00A0\n${fixtures.crlRevoked}`;
+
+    expect(await verdict(withBOM)).toBe('accepted');
+    expect(await verdict(Buffer.from(withBOM, 'utf8'))).toBe('accepted');
+    expect(await verdict(withNBSP)).toMatch(/outside any complete/);
+    expect(await verdict(Buffer.from(withNBSP, 'utf8'))).toMatch(
+      /outside any complete/,
+    );
+  });
+
+  test('a single CRL with a byte-order mark outside it is handed over without the mark', async () => {
+    for (const crl of [
+      `\n\uFEFF${fixtures.crlEmpty}`,
+      Buffer.from(`\n\uFEFF${fixtures.crlEmpty}`, 'utf8'),
+    ]) {
+      const captured = await captureCRL({ crl });
+
+      expect(captured).toEqual([fixtures.crlEmpty.trim()]);
+    }
+  });
+
   test('an array of single CRLs keeps its entries', async () => {
     const captured = await captureCRL({
       crl: [fixtures.crlRevoked, fixtures.unrelatedCRL],

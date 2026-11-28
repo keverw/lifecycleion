@@ -14451,7 +14451,62 @@ test("an abandoned adapter's upload progress does not hold the next attempt's se
   }
 });
 
-test('a status-0 stream error answered after the timer fired is not turned into a timeout', async () => {
+test('a 200 stream error a custom adapter resolves on the timer abort reports isTimeout, as the same failure rejected does', async () => {
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) =>
+      new Promise((resolve) => {
+        request.signal?.addEventListener('abort', () => {
+          resolve({
+            status: 200,
+            headers: {},
+            body: null,
+            isStreamError: true,
+            streamErrorCode: 'stream_response_error',
+          });
+        });
+      }),
+  };
+  const builder = new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    timeout: 30,
+  }).get('/a');
+  const response = await builder.send();
+
+  expect(response.status).toBe(200);
+  expect(response.isTimeout).toBe(true);
+  expect(builder.error?.code).toBe('stream_response_error');
+  expect(builder.error?.isTimeout).toBe(true);
+});
+
+test('a whole body past maxResponseBytes answered after the timer fired is response_too_large without isTimeout', async () => {
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) =>
+      new Promise((resolve) => {
+        request.signal?.addEventListener('abort', () => {
+          resolve({
+            status: 200,
+            headers: {},
+            body: new Uint8Array(100),
+          });
+        });
+      }),
+  };
+  const builder = new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    timeout: 30,
+    maxResponseBytes: 10,
+  }).get('/a');
+  const response = await builder.send();
+
+  expect(builder.error?.code).toBe('response_too_large');
+  expect(response.isTimeout).toBe(false);
+});
+
+test('a status-0 stream error answered after the timer fired keeps its stream code, with isTimeout, and is not retried', async () => {
   let sends = 0;
   const adapter: HTTPAdapter = {
     getType: () => 'node',
@@ -14479,9 +14534,10 @@ test('a status-0 stream error answered after the timer fired is not turned into 
   const response = await builder.send();
 
   expect(sends).toBe(1);
-  expect(response.isTimeout).toBe(false);
+  expect(response.isTimeout).toBe(true);
   expect(response.isStreamError).toBe(true);
   expect(builder.error?.code).toBe('stream_response_error');
+  expect(builder.error?.isTimeout).toBe(true);
 });
 
 test('a status-0 detected redirect answered after the timer fired is that answer, not a timeout, whether or not redirects are followed', async () => {
@@ -19873,4 +19929,118 @@ test('a status-0 detected redirect on a later hop, after a followed 302, ends on
   expect(builder.error?.code).toBe('redirect_unsupported');
   expect(response.isNetworkError).toBe(false);
   expect(response.redirectHistory).toEqual(['https://api.test/next']);
+});
+
+test.each([
+  ['bytes', 'application/json'],
+  ['bytes', 'text/plain'],
+  ['a string', 'application/json'],
+  ['a string', 'text/plain'],
+] as const)(
+  'a body of %s that is a BOM alone, as %s, is no body, as an empty one is',
+  async (form, contentType) => {
+    const client = new HTTPClient({
+      adapter: {
+        getType: () => 'node',
+        send: () =>
+          Promise.resolve({
+            status: 200,
+            headers: { 'content-type': contentType },
+            body: (form === 'bytes'
+              ? new Uint8Array([0xef, 0xbb, 0xbf])
+              : '\uFEFF') as unknown as Uint8Array,
+          }),
+      },
+      baseURL: 'http://x.test',
+    });
+
+    const response = await client.get('/a').send();
+
+    expect(response.isFailed).toBe(false);
+    expect(response.isParseError).toBe(false);
+    expect(response.body).toBeNull();
+  },
+);
+
+test('an answer field polluted onto Object.prototype is not read as the answer’s', async () => {
+  const proto = Object.prototype as Record<string, unknown>;
+  let sends = 0;
+  const client = new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: () => {
+        sends++;
+        return Promise.resolve(
+          sends === 1
+            ? { status: 200, headers: {}, body: null }
+            : { status: 0, isTransportError: true, headers: {}, body: null },
+        );
+      },
+    },
+    baseURL: 'http://x.test',
+    retryPolicy: { strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 },
+  });
+
+  proto.isTransportError = true;
+  proto.wasDefinitelyNotSent = true;
+
+  try {
+    const success = await client.get('/a').send();
+    const post = client.post('/b', { body: 'x' });
+    await post.send();
+
+    expect(success.isFailed).toBe(false);
+    expect(success.status).toBe(200);
+    // Sent once: the polluted proof of no delivery does not replay the POST.
+    expect(sends).toBe(2);
+    expect(post.error?.code).toBe('network_error');
+  } finally {
+    delete proto.isTransportError;
+    delete proto.wasDefinitelyNotSent;
+  }
+});
+
+test('an answer field from the adapter’s own class prototype is still read', async () => {
+  class Answer {
+    public readonly status = 0;
+    public readonly headers = {};
+    public readonly body = null;
+    public get isTransportError(): boolean {
+      return true;
+    }
+  }
+
+  const response = await new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: () => Promise.resolve(new Answer() as never),
+    },
+    baseURL: 'http://x.test',
+  })
+    .get('/a')
+    .send();
+
+  expect(response.isNetworkError).toBe(true);
+});
+
+test('headers polluted onto Object.prototype are not read as an answer’s that has none', async () => {
+  const proto = Object.prototype as Record<string, unknown>;
+  const client = new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: () =>
+        Promise.resolve({ status: 200, body: null } as unknown as never),
+    },
+    baseURL: 'http://x.test',
+  });
+
+  proto.headers = { 'x-polluted': '1' };
+
+  try {
+    const response = await client.get('/a').send();
+
+    expect(Object.hasOwn(response.headers, 'x-polluted')).toBe(false);
+  } finally {
+    delete proto.headers;
+  }
 });
