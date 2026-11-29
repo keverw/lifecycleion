@@ -1526,6 +1526,73 @@ describe('XHRAdapter', () => {
     });
   }
 
+  for (const loaded of [Number.POSITIVE_INFINITY, Number.NaN, 1.5e300]) {
+    test(`a progress count of ${loaded}, no count of bytes, does not refuse a body within the limit`, async () => {
+      const promise = new XHRAdapter().send({
+        requestURL: 'https://api.test/data',
+        method: 'GET',
+        headers: {},
+        maxResponseBytes: 4,
+      });
+
+      lastXHR.responseURL = 'https://api.test/data';
+      lastXHR.simulateHeadersReceived(200, 'content-encoding: identity\r\n');
+      lastXHR.simulateDownloadProgress(loaded, 1);
+      expect(lastXHR.abortCalled).toBe(false);
+
+      lastXHR.readyState = 4;
+      lastXHR.response = new Uint8Array([1]).buffer;
+      lastXHR.simulateLoad();
+      const response = await promise;
+
+      expect(response.status).toBe(200);
+      expect(response.streamErrorCode).toBeUndefined();
+    });
+  }
+
+  test('a 205 whose progress count is no count of bytes is not answered early', async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/data',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: 4,
+    });
+
+    lastXHR.responseURL = 'https://api.test/data';
+    lastXHR.simulateHeadersReceived(205);
+    lastXHR.simulateDownloadProgress(Number.POSITIVE_INFINITY, 1);
+    expect(lastXHR.abortCalled).toBe(false);
+
+    lastXHR.readyState = 4;
+    lastXHR.simulateLoad();
+    expect((await promise).status).toBe(205);
+  });
+
+  test('a 205 past the limit is answered early without reading the progress total', async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/data',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: 4,
+    });
+
+    lastXHR.responseURL = 'https://api.test/data';
+    lastXHR.simulateHeadersReceived(205);
+    lastXHR.dispatchDownloadProgress({
+      loaded: 10,
+      get total(): number {
+        throw new Error('total unreadable');
+      },
+      get lengthComputable(): boolean {
+        throw new Error('lengthComputable unreadable');
+      },
+    });
+    const response = await promise;
+
+    expect(response.status).toBe(205);
+    expect(response.body).toBeNull();
+  });
+
   test('a declared too-large answer first read from a progress event reports no progress past the limit', async () => {
     const downloads: number[] = [];
     const promise = new XHRAdapter().send({

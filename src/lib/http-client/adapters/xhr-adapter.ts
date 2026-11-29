@@ -1147,6 +1147,13 @@ export class XHRAdapter implements HTTPAdapter {
             return;
           }
 
+          // Read once, and measured against the limit only where it is a count of bytes:
+          // a shim's `NaN` or `Infinity` says nothing of the body's size, so it neither
+          // refuses the body nor is reported (see `readProgressEvent`). The event's other
+          // fields are read only where it is reported.
+          const loaded: unknown = event.loaded;
+          const isPastLimit = isByteCount(loaded) && loaded > maxResponseBytes;
+
           // Answered by now, for an XHR that reports no change of state too: read once, so
           // a failure later keeps it. One that cannot be read yet is read again where it
           // is needed: past the limit, and on `load`.
@@ -1165,7 +1172,7 @@ export class XHRAdapter implements HTTPAdapter {
             answeredSoFar !== undefined &&
             isBodilessAnswer(answeredSoFar.status)
           ) {
-            if (event.loaded > maxResponseBytes) {
+            if (isPastLimit) {
               answerBodilessEarly(answeredSoFar);
             }
             return;
@@ -1173,10 +1180,7 @@ export class XHRAdapter implements HTTPAdapter {
 
           // Decided once: a body known uncoded is refused at once, and one that is not is
           // left to `load`.
-          if (
-            event.loaded > maxResponseBytes &&
-            isBodyKnownUncoded === undefined
-          ) {
+          if (isPastLimit && isBodyKnownUncoded === undefined) {
             // Read and acted on again, not taken from `answeredSoFar`: an answer whose read
             // threw above may read now, and is then kept, so an `error` after it is the
             // stream error over it. Read uncached only where it still cannot be - an XHR
@@ -1215,7 +1219,7 @@ export class XHRAdapter implements HTTPAdapter {
             }
           }
 
-          const reported = readProgressEvent(event);
+          const reported = readProgressEvent(event, loaded);
 
           // The one `progress: 1` is `load`'s, with the body's own size: the runtime's 100%
           // may be of an encoded `Content-Length` (Firefox, React Native count a compressed
@@ -1635,18 +1639,22 @@ function isKnownUncodedBody(
  * a shim's `lengthComputable` with a total of `0`, or one that is no count of bytes, would
  * make the progress `NaN` or `Infinity`, and a compressed response can count `loaded` in
  * decoded bytes against an encoded `Content-Length` (Chrome does), so a count past the
- * total says the total is not the body's length.
+ * total says the total is not the body's length. `loaded` is the event's, or the count a
+ * caller read from it already; the other fields are read only for a count of bytes.
  */
-function readProgressEvent(event: {
-  loaded: number;
-  total: number;
-  lengthComputable: boolean;
-}): { loaded: number; total: number; progress: number } | undefined {
-  const { loaded, total } = event;
-
+function readProgressEvent(
+  event: {
+    loaded: number;
+    total: number;
+    lengthComputable: boolean;
+  },
+  loaded: unknown = event.loaded,
+): { loaded: number; total: number; progress: number } | undefined {
   if (!isByteCount(loaded)) {
     return undefined;
   }
+
+  const { total } = event;
 
   return byteProgressEvent(
     loaded,
