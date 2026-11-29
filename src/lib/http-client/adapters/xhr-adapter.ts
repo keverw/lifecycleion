@@ -1152,8 +1152,9 @@ export class XHRAdapter implements HTTPAdapter {
           // is needed: past the limit, and on `load`.
           const answeredSoFar = readAndActOnAnswer();
 
-          // Ended by that answer, or by a cancel from its upload callback.
-          if (didSettle) {
+          // Ended by that answer, or by a cancel from its upload callback - or, read first
+          // here, to be refused a microtask from now (see `onAnswered`).
+          if (didSettle || isRefusalDeferred) {
             return;
           }
 
@@ -1183,8 +1184,9 @@ export class XHRAdapter implements HTTPAdapter {
             // rule, as `load` holds it.
             const answer = answerToActOn(readAndActOnAnswer());
 
-            // Ended by the answer, read for the first time here.
-            if (answer === undefined) {
+            // Ended by the answer, read for the first time here, or to be refused a
+            // microtask from now.
+            if (answer === undefined || isRefusalDeferred) {
               return;
             }
 

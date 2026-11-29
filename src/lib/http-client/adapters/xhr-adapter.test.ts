@@ -1526,6 +1526,28 @@ describe('XHRAdapter', () => {
     });
   }
 
+  test('a declared too-large answer first read from a progress event reports no progress past the limit', async () => {
+    const downloads: number[] = [];
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/start',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: 10,
+      onDownloadProgress: (event) => downloads.push(event.loaded),
+    });
+
+    // A shim that reports no change of state: the headers are read first by progress.
+    lastXHR.readyState = 2;
+    lastXHR.status = 200;
+    lastXHR.getAllResponseHeadersResult =
+      'content-length: 50\r\ncontent-encoding: identity\r\n';
+    lastXHR.simulateDownloadProgress(20, 50);
+    const response = await promise;
+
+    expect(response.streamErrorCode).toBe('response_too_large');
+    expect(downloads).not.toContain(20);
+  });
+
   test('a cancel before the XHR shows its URL carries out no Set-Cookie on the abort', async () => {
     const controller = new AbortController();
     const promise = new XHRAdapter().send({
