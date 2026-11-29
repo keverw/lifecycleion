@@ -800,7 +800,7 @@ export class XHRAdapter implements HTTPAdapter {
                 return;
               }
 
-              const reported = readProgressEvent(event);
+              const reported = readProgressEvent(event, event.loaded);
 
               if (reported === undefined) {
                 return;
@@ -828,7 +828,7 @@ export class XHRAdapter implements HTTPAdapter {
                 return;
               }
 
-              const reported = readProgressEvent(event);
+              const reported = readProgressEvent(event, event.loaded);
               if (reported !== undefined) {
                 uploadedBytes = Math.max(uploadedBytes, reported.loaded);
                 uploadTotalBytes = Math.max(uploadTotalBytes, reported.total);
@@ -1641,8 +1641,8 @@ function isKnownUncodedBody(
  * a shim's `lengthComputable` with a total of `0`, or one that is no count of bytes, would
  * make the progress `NaN` or `Infinity`, and a compressed response can count `loaded` in
  * decoded bytes against an encoded `Content-Length` (Chrome does), so a count past the
- * total says the total is not the body's length. `loaded` is the event's, or the count a
- * caller read from it already; the other fields are read only for a count of bytes.
+ * total says the total is not the body's length. `loaded` is the event's, read once by the
+ * caller; the other fields are read only for a count of bytes.
  */
 function readProgressEvent(
   event: {
@@ -1650,7 +1650,7 @@ function readProgressEvent(
     total: number;
     lengthComputable: boolean;
   },
-  loaded: unknown = event.loaded,
+  loaded: unknown,
 ): { loaded: number; total: number; progress: number } | undefined {
   if (!isByteCount(loaded)) {
     return undefined;

@@ -1601,6 +1601,41 @@ describe('XHRAdapter', () => {
     lengthComputable: false,
   };
 
+  test('a download progress count read once: one that reads undefined, then throws, is skipped', async () => {
+    const downloads: number[] = [];
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/data',
+      method: 'GET',
+      headers: {},
+      onDownloadProgress: (event) => downloads.push(event.loaded),
+    });
+
+    lastXHR.responseURL = 'https://api.test/data';
+    lastXHR.simulateHeadersReceived(200);
+    let reads = 0;
+    lastXHR.dispatchDownloadProgress({
+      get loaded(): number {
+        reads++;
+        if (reads > 1) {
+          throw new Error('loaded read twice');
+        }
+        return undefined as unknown as number;
+      },
+      total: 0,
+      lengthComputable: false,
+    });
+
+    lastXHR.readyState = 4;
+    lastXHR.response = new Uint8Array([1]).buffer;
+    lastXHR.simulateLoad();
+    const response = await promise;
+
+    expect(reads).toBe(1);
+    expect(response.status).toBe(200);
+    expect(response.isTransportError).toBeUndefined();
+    expect(downloads).toEqual([1]);
+  });
+
   test('a redirect first shown by a progress event whose loaded throws is the redirect', async () => {
     const promise = new XHRAdapter().send({
       requestURL: 'https://api.test/start',
