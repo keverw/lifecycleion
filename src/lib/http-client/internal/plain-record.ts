@@ -84,6 +84,12 @@ const MAX_PROTOTYPE_DEPTH = 100;
  * called again. A field from the caller's own class or prototype is theirs. A chain whose
  * walk throws (a `Proxy`'s trap) or runs past {@link MAX_PROTOTYPE_DEPTH} is read as it
  * answered.
+ *
+ * The field is read before this runs, so a root accessor has already been called: this
+ * guards against values, which is what prototype pollution leaves (a merge or path-set
+ * bug assigns `Object.prototype.x = value`). An accessor on the root is code someone
+ * defined in the realm, and one that throws fails reads throughout the client, not only
+ * here, so it is not guarded against.
  */
 export function isInheritedFromRealmRoot(
   options: object,
