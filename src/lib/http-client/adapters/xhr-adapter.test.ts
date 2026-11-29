@@ -1593,6 +1593,51 @@ describe('XHRAdapter', () => {
     expect(response.body).toBeNull();
   });
 
+  const throwingLoaded = {
+    get loaded(): number {
+      throw new Error('loaded unreadable');
+    },
+    total: 0,
+    lengthComputable: false,
+  };
+
+  test('a redirect first shown by a progress event whose loaded throws is the redirect', async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/start',
+      method: 'GET',
+      headers: {},
+    });
+
+    // A shim that reports no change of state: the answer is read first by progress.
+    lastXHR.readyState = 2;
+    lastXHR.status = 200;
+    lastXHR.responseURL = 'https://other.test/end';
+    lastXHR.dispatchDownloadProgress(throwingLoaded);
+    const response = await promise;
+
+    expect(response.status).toBe(0);
+    expect(response.wasRedirectDetected).toBe(true);
+  });
+
+  test('a declared too-large answer first read by a progress event whose loaded throws is refused as too large', async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/data',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: 10,
+    });
+
+    lastXHR.readyState = 2;
+    lastXHR.status = 200;
+    lastXHR.responseURL = 'https://api.test/data';
+    lastXHR.getAllResponseHeadersResult =
+      'content-length: 50\r\ncontent-encoding: identity\r\n';
+    lastXHR.dispatchDownloadProgress(throwingLoaded);
+    const response = await promise;
+
+    expect(response.streamErrorCode).toBe('response_too_large');
+  });
+
   test('a declared too-large answer first read from a progress event reports no progress past the limit', async () => {
     const downloads: number[] = [];
     const promise = new XHRAdapter().send({

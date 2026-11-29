@@ -1147,13 +1147,6 @@ export class XHRAdapter implements HTTPAdapter {
             return;
           }
 
-          // Read once, and measured against the limit only where it is a count of bytes:
-          // a shim's `NaN` or `Infinity` says nothing of the body's size, so it neither
-          // refuses the body nor is reported (see `readProgressEvent`). The event's other
-          // fields are read only where it is reported.
-          const loaded: unknown = event.loaded;
-          const isPastLimit = isByteCount(loaded) && loaded > maxResponseBytes;
-
           // Answered by now, for an XHR that reports no change of state too: read once, so
           // a failure later keeps it. One that cannot be read yet is read again where it
           // is needed: past the limit, and on `load`.
@@ -1164,6 +1157,15 @@ export class XHRAdapter implements HTTPAdapter {
           if (didSettle || isRefusalDeferred) {
             return;
           }
+
+          // Read once, after the answer is acted on, so a getter that throws does not
+          // replace a redirect or a body declared past the limit. Measured against the
+          // limit only where it is a count of bytes: a shim's `NaN` or `Infinity` says
+          // nothing of the body's size, so it neither refuses the body nor is reported
+          // (see `readProgressEvent`). The event's other fields are read only where it is
+          // reported.
+          const loaded: unknown = event.loaded;
+          const isPastLimit = isByteCount(loaded) && loaded > maxResponseBytes;
 
           // A bodiless answer's bytes - a `205` that carries some - are neither measured
           // nor reported: no body is handed over, as `load` hands over none. Past the
