@@ -7827,9 +7827,22 @@ function withoutAddedCrossOriginCredentials(
   inputHeaderNames: ReadonlySet<string>,
   hopRequest: ResolvedRequest,
 ): ResolvedRequest {
-  const droppedBody = sendsRequestBody(hopRequest.body)
-    ? emptyRequestBody(request.body)
-    : undefined;
+  // A hop's body that sends nothing - an empty string, no bytes, a form with no entries -
+  // is still a body to the transport (`fetch` refuses one on a `GET`, and a form goes out
+  // as its closing boundary), which the interceptors can remove. Left in place of another
+  // that sends nothing, theirs drops nothing: the hop's own goes, with its headers.
+  const hopBody = hopRequest.body;
+  const emptied =
+    hopBody === undefined || hopBody === null
+      ? undefined
+      : emptyRequestBody(request.body);
+  const droppedBody =
+    emptied !== undefined &&
+    (emptied.body === undefined ||
+      emptied.body === null ||
+      sendsRequestBody(hopBody))
+      ? emptied
+      : undefined;
   const isBodyDropped = droppedBody !== undefined;
   // Names are already lowercase: the result is a snapshot (see `snapshotInterceptedRequest`).
   const headers: Record<string, string | string[]> = {};

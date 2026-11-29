@@ -16208,6 +16208,70 @@ test('a retry interceptor that empties a cross-origin 307 replay into an empty f
   expect(sentToTarget[1]?.headers).not.toHaveProperty('content-type');
 });
 
+test.each<[string, () => FormData | string | Uint8Array]>([
+  ['an empty form', () => new FormData()],
+  ['an empty string', () => ''],
+  ['no bytes', () => new Uint8Array(0)],
+])(
+  'a retry interceptor that removes a cross-origin 307 replay body that sends nothing - %s - sends no body',
+  async (_label, makeBody) => {
+    const { adapter, sentToTarget } = crossOriginReplayAdapter(
+      'https://evil.example/next',
+    );
+    const client = new HTTPClient({
+      adapter,
+      followRedirects: true,
+      retryPolicy: crossOriginRetryPolicy,
+    });
+    client.addRequestInterceptor(
+      (request) => ({ ...request, method: 'GET', body: null }),
+      { phases: ['retry'] },
+    );
+
+    const response = await client
+      .put('https://api.example/start')
+      .headers({ 'content-language': 'en' })
+      .body(makeBody())
+      .send();
+
+    expect(response.status).toBe(200);
+    expect(sentToTarget).toHaveLength(2);
+    // Still a body on the replay: `fetch` refuses one on a `GET`.
+    expect(sentToTarget[0]?.body ?? null).not.toBeNull();
+    expect(sentToTarget[1]?.method).toBe('GET');
+    expect(sentToTarget[1]?.body ?? null).toBeNull();
+    expect(sentToTarget[1]?.headers).not.toHaveProperty('content-language');
+  },
+);
+
+test("a retry interceptor that leaves a cross-origin 307 replay's empty form sends the hop's own, with its headers", async () => {
+  const { adapter, sentToTarget } = crossOriginReplayAdapter(
+    'https://evil.example/next',
+  );
+  const client = new HTTPClient({
+    adapter,
+    followRedirects: true,
+    retryPolicy: crossOriginRetryPolicy,
+  });
+  client.addRequestInterceptor(
+    (request) => ({ ...request, body: new FormData() }),
+    { phases: ['retry'] },
+  );
+
+  const response = await client
+    .put('https://api.example/start')
+    .headers({ 'content-language': 'en' })
+    .formData(new FormData())
+    .send();
+
+  expect(response.status).toBe(200);
+  expect(sentToTarget).toHaveLength(2);
+  const sentBody = sentToTarget[1]?.body;
+  expect(sentBody).toBeInstanceOf(FormData);
+  expect([...(sentBody as FormData).entries()]).toEqual([]);
+  expect(sentToTarget[1]?.headers['content-language']).toBe('en');
+});
+
 test('retry bytes that claim to be empty do not reach a cross-origin redirect target', async () => {
   // A `byteLength` of `0` over bytes that are there.
   class LyingBytes extends Uint8Array {
