@@ -7830,12 +7830,13 @@ function withoutAddedCrossOriginCredentials(
   // A hop's body that sends nothing - an empty string, no bytes, a form with no entries -
   // is still a body to the transport (`fetch` refuses one on a `GET`, and a form goes out
   // as its closing boundary), which the interceptors can remove. Left in place of another
-  // that sends nothing, theirs drops nothing: the hop's own goes, with its headers.
+  // that sends nothing, theirs drops nothing: the hop's own goes, with its headers. A hop
+  // with no body at all - none, or a JSON body that serializes to nothing, which goes out
+  // as none (see `hasRequestBody`) - has none to remove.
   const hopBody = hopRequest.body;
-  const emptied =
-    hopBody === undefined || hopBody === null
-      ? undefined
-      : emptyRequestBody(request.body);
+  const emptied = hasRequestBody(hopBody)
+    ? emptyRequestBody(request.body)
+    : undefined;
   const droppedBody =
     emptied !== undefined &&
     (emptied.body === undefined ||

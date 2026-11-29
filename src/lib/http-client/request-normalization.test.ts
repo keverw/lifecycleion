@@ -16244,6 +16244,33 @@ test.each<[string, () => FormData | string | Uint8Array]>([
   },
 );
 
+test("a retry interceptor that removes a cross-origin 307 replay's JSON body that serializes to nothing keeps the hop's headers", async () => {
+  const { adapter, sentToTarget } = crossOriginReplayAdapter(
+    'https://evil.example/next',
+  );
+  const client = new HTTPClient({
+    adapter,
+    followRedirects: true,
+    retryPolicy: crossOriginRetryPolicy,
+  });
+  client.addRequestInterceptor((request) => ({ ...request, body: null }), {
+    phases: ['retry'],
+  });
+
+  const response = await client
+    .put('https://api.example/start')
+    .headers({ 'content-language': 'en' })
+    .json({ toJSON: () => undefined })
+    .send();
+
+  expect(response.status).toBe(200);
+  expect(sentToTarget).toHaveLength(2);
+  // No body on the replay: there is none to remove, so the hop goes as it was.
+  expect(sentToTarget[0]?.body ?? null).toBeNull();
+  expect(sentToTarget[1]?.body ?? null).toBeNull();
+  expect(sentToTarget[1]?.headers['content-language']).toBe('en');
+});
+
 test("a retry interceptor that leaves a cross-origin 307 replay's empty form sends the hop's own, with its headers", async () => {
   const { adapter, sentToTarget } = crossOriginReplayAdapter(
     'https://evil.example/next',
