@@ -5192,6 +5192,35 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
     },
   );
 
+  test.each(['headers', 'status'])(
+    'is reported as the redirect though its %s cannot be read',
+    async (field) => {
+      (globalThis as any).fetch = () => {
+        const response = new Response('landing page', { status: 200 });
+        Object.defineProperties(response, {
+          url: { value: 'https://evil.test/landing' },
+          redirected: { value: true },
+          [field]: {
+            get: () => {
+              throw new Error(`${field} unreadable`);
+            },
+          },
+        });
+        return Promise.resolve(response);
+      };
+
+      const response = await new FetchAdapter().send({
+        requestURL: 'https://api.test/a',
+        method: 'GET',
+        headers: {},
+      });
+
+      expect(response.status).toBe(0);
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.detectedRedirectURL).toBe('https://evil.test/landing');
+    },
+  );
+
   test.each([
     ['a service worker answering from another URL', 'https://cdn.test/cached'],
     ["a browser's upgrade to https:", 'https://api.test/a'],

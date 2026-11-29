@@ -387,20 +387,7 @@ export class FetchAdapter implements HTTPAdapter {
     // Each read once and guarded, as a polyfill's or test double's response may carry any
     // getter. One that throws fails the same way on every attempt, so it is refused as
     // non-retryable rather than repeating a request the server answered, and its body let go.
-    let responseType: unknown;
-    let isOpaqueRedirect: boolean;
-    let status = 0;
-    let responseHeadersForBody: Record<string, string | string[]> = {};
-
-    try {
-      responseType = response.type;
-      isOpaqueRedirect = responseType === 'opaqueredirect';
-
-      if (!isOpaqueRedirect) {
-        status = response.status;
-        responseHeadersForBody = extractFetchHeaders(response.headers);
-      }
-    } catch (error) {
+    const refuseUnreadable = (error: unknown): never => {
       letGoOfBody();
       reportUploadEnded();
 
@@ -410,7 +397,17 @@ export class FetchAdapter implements HTTPAdapter {
       }
 
       throw nonRetryableAdapterErrorFrom(error);
+    };
+
+    let responseType: unknown;
+
+    try {
+      responseType = response.type;
+    } catch (error) {
+      refuseUnreadable(error);
     }
+
+    const isOpaqueRedirect = responseType === 'opaqueredirect';
 
     // Browser-only: `redirect: 'manual'` in a browser context yields an opaque
     // redirect response (status 0, no accessible Location header) due to CORS
@@ -444,7 +441,9 @@ export class FetchAdapter implements HTTPAdapter {
     // `url` (see `followedRedirectURL`). Reported as XHRAdapter reports a
     // browser-followed redirect, `status: 0` with the final URL, which the client
     // refuses: answered as the requested URL, the other page's `Set-Cookie` would be
-    // stored for it, and `followRedirects: false` bypassed.
+    // stored for it, and `followRedirects: false` bypassed. Told before the status and
+    // headers are read, which are the other page's: one that cannot be read does not
+    // lose the redirect.
     const followedURL = followedRedirectURL(response, dispatchedURL);
     if (followedURL !== undefined) {
       letGoOfBody();
@@ -466,6 +465,16 @@ export class FetchAdapter implements HTTPAdapter {
         headers: {},
         body: null,
       };
+    }
+
+    let status = 0;
+    let responseHeadersForBody: Record<string, string | string[]> = {};
+
+    try {
+      status = response.status;
+      responseHeadersForBody = extractFetchHeaders(response.headers);
+    } catch (error) {
+      refuseUnreadable(error);
     }
 
     // A status no server may send, which a runtime's `fetch` may hand on (Bun's passes
