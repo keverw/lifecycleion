@@ -901,6 +901,11 @@ export class XHRAdapter implements HTTPAdapter {
       // read once, when they first pass the limit.
       let isBodyKnownUncoded: boolean | undefined;
 
+      // Whether a body declared past the limit is to be refused a microtask after its
+      // headers (see `onAnswered`): no download progress is reported meanwhile, as none
+      // past the limit is for a body refused at once.
+      let isRefusalDeferred = false;
+
       /**
        * Stop the download at `answer`, settled by `settle`. A browser-followed redirect is
        * reported as the redirect instead, as on `load`: the client refuses those whatever
@@ -1036,9 +1041,36 @@ export class XHRAdapter implements HTTPAdapter {
         // The same decision the download's bytes would come to (see `isBodyKnownUncoded`).
         isBodyKnownUncoded = isKnownUncodedBody(answer, answeringURL);
 
-        if (isBodyKnownUncoded) {
-          refuseTooLargeBody(answer);
+        if (!isBodyKnownUncoded) {
+          return;
         }
+
+        if (answer.responseURL !== '') {
+          refuseTooLargeBody(answer);
+          return;
+        }
+
+        // An XHR outside a browser may show its URL just after the headers' state change:
+        // React Native sets `responseURL` once that event's listeners have run. So the
+        // refusal waits a microtask for it, by when a redirect it followed is told by it
+        // (see `withRedirectShownSinceRead`) and a same-URL answer keeps its `Set-Cookie`
+        // (see `headersBeforeLoad`).
+        isRefusalDeferred = true;
+        queueMicrotask(
+          refusingOnThrow(() => {
+            if (didSettle) {
+              return;
+            }
+
+            const seen = withRedirectShownSinceRead(
+              answeredAtHeaders ?? answer,
+            );
+
+            if (!didSettle) {
+              refuseTooLargeBody(seen);
+            }
+          }, true),
+        );
       };
 
       /**
@@ -1047,7 +1079,8 @@ export class XHRAdapter implements HTTPAdapter {
        * kept as the answer and the send ended as that redirect (see `endUploadWithAnswer`),
        * before anything else is made of the download. An answer read with its URL is
        * judged by it; a read that throws leaves the answer as it was read. Asked by the
-       * state and progress listeners (see `readAndActOnAnswer`) and at `load`, not where a
+       * state and progress listeners (see `readAndActOnAnswer`), by the refusal of a body
+       * declared past the limit (see `onAnswered`) and at `load`, not where a
        * cancel, a timeout or a failure ends the send: a browser shows the URL with the
        * headers, and clears it on those.
        */
@@ -1110,7 +1143,7 @@ export class XHRAdapter implements HTTPAdapter {
           // proves a decoded body past it. So only a body known to carry no coding is
           // stopped here; one that is or may be compressed is left to `load`, which checks
           // the decoded size exactly.
-          if (didSettle) {
+          if (didSettle || isRefusalDeferred) {
             return;
           }
 

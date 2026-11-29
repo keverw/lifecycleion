@@ -1471,6 +1471,61 @@ describe('XHRAdapter', () => {
     expect(response.headers['x-kept']).toBe('1');
   });
 
+  for (const { name, shownURL, isRedirect } of [
+    {
+      name: 'its own URL keeps its Set-Cookie',
+      shownURL: 'https://api.test/start',
+      isRedirect: false,
+    },
+    {
+      name: 'a URL it was redirected to is that redirect',
+      shownURL: 'https://other.test/end',
+      isRedirect: true,
+    },
+    {
+      name: 'no URL still reports no Set-Cookie',
+      shownURL: '',
+      isRedirect: false,
+    },
+  ]) {
+    test(`a declared too-large answer whose XHR shows ${name} once the headers event has run`, async () => {
+      const downloads: number[] = [];
+      const promise = new XHRAdapter().send({
+        requestURL: 'https://api.test/start',
+        method: 'GET',
+        headers: {},
+        maxResponseBytes: 10,
+        onDownloadProgress: (event) => downloads.push(event.loaded),
+      });
+
+      // React Native's order: the headers' state change is dispatched, then `responseURL`
+      // is set, in the same task.
+      lastXHR.simulateHeadersReceived(
+        200,
+        'content-length: 50\r\ncontent-encoding: identity\r\nset-cookie: sid=1\r\n',
+      );
+      lastXHR.responseURL = shownURL;
+      // In the same task, before the refusal: not reported, as no progress past the
+      // limit is for a body refused at once.
+      lastXHR.simulateDownloadProgress(20, 50);
+      const response = await promise;
+
+      expect(downloads).not.toContain(20);
+      if (isRedirect) {
+        expect(response.status).toBe(0);
+        expect(response.wasRedirectDetected).toBe(true);
+        expect(response.detectedRedirectURL).toBe(shownURL);
+      } else {
+        expect(response.streamErrorCode).toBe('response_too_large');
+        if (shownURL === '') {
+          expect(response.headers['set-cookie']).toBeUndefined();
+        } else {
+          expect(response.headers['set-cookie']).toEqual(['sid=1']);
+        }
+      }
+    });
+  }
+
   test('a cancel before the XHR shows its URL carries out no Set-Cookie on the abort', async () => {
     const controller = new AbortController();
     const promise = new XHRAdapter().send({
@@ -6642,6 +6697,8 @@ describe('XHRAdapter - a cancel at a followed redirect, and a body declared past
         maxResponseBytes: 4,
       });
 
+      // A browser shows the URL with the headers.
+      lastXHR.responseURL = 'https://api.test/data';
       lastXHR.simulateHeadersReceived(200, 'content-length: 10\r\n');
       expect(lastXHR.abortCalled).toBe(true);
       return await promise;
@@ -6686,6 +6743,8 @@ describe('XHRAdapter - a cancel at a followed redirect, and a body declared past
           maxResponseBytes: 4,
         });
 
+        // A browser shows the URL with the headers, so a refusal would come at once.
+        lastXHR.responseURL = 'https://api.test/data';
         lastXHR.simulateHeadersReceived(status, headers);
         expect(lastXHR.abortCalled).toBe(false);
 
@@ -6706,6 +6765,8 @@ describe('XHRAdapter - a cancel at a followed redirect, and a body declared past
         maxResponseBytes: 4,
       });
 
+      // A browser shows the URL with the headers, so a refusal would come at once.
+      lastXHR.responseURL = 'https://api.test/data';
       lastXHR.simulateHeadersReceived(200, 'content-length: 10\r\n');
       expect(lastXHR.abortCalled).toBe(false);
 
