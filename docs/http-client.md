@@ -790,7 +790,7 @@ If copying fails, the best-effort snapshot for error observers may read those va
 
 - Node's `http`, which `NodeAdapter` uses on Node and Bun alike, uppercases it.
 - Node's `fetch` sends it as given.
-- Bun's `fetch` uppercases a method it knows (`purge` goes out as `PURGE`) and would send one it does not know as `GET`. `FetchAdapter` refuses a request whose method the runtime's `fetch` would change, its case included, as a non-retryable `adapter_error` rather than sending it, so use `NodeAdapter` for a custom method on Bun.
+- Bun's `fetch` uppercases a method it knows (`purge` goes out as `PURGE`) and would send one it does not know as `GET`. `FetchAdapter` refuses a request whose method the runtime's `fetch` would change, its case included, as a non-retryable `adapter_error` rather than sending it, so use `NodeAdapter` for an uppercase custom method on Bun. One in another case goes out uppercased through `NodeAdapter` too; only Node's `fetch` sends it as given.
 
 **Methods and bodies refused before dispatch:**
 

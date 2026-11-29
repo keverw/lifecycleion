@@ -84,7 +84,7 @@ import { RESPONSE_DECODE_ERROR_KEY } from '../consts';
 import { isHighSurrogate } from '../../internal/surrogates';
 import { isBunRuntime } from '../../internal/is-bun-runtime';
 import { parseURL } from '../../domain-utils/helpers';
-import { compareResponseURL, parsedOrNull } from '../internal/response-url';
+import { compareResponseURL } from '../internal/response-url';
 
 export class FetchAdapter implements HTTPAdapter {
   constructor() {
@@ -256,10 +256,15 @@ export class FetchAdapter implements HTTPAdapter {
       // Compared exactly: a standard method is already uppercase (see
       // `readAdapterMethod`), and any other is case-sensitive - a `fetch` that
       // uppercases `purge` sends a different method, which a server may route apart.
+      // NodeAdapter is named only for a method it sends as given: Node's `http`
+      // uppercases every method, so a `purge` would go out as `PURGE` there too.
       if (builtMethod !== method) {
+        const uppercased = asciiUppercase(method);
         throw nonRetryableRefusal(
           Error,
-          `[FetchAdapter] This runtime's fetch would send the ${method} request as ${builtMethod}. Use NodeAdapter for it.`,
+          uppercased === method
+            ? `[FetchAdapter] This runtime's fetch would send the ${method} request as ${builtMethod}. Use NodeAdapter for it.`
+            : `[FetchAdapter] This runtime's fetch would send the ${method} request as ${builtMethod}. NodeAdapter would send it as ${uppercased}: only Node's fetch sends a method in the case given.`,
         );
       }
     }
@@ -1161,8 +1166,11 @@ function materializeFetchHeaders(
  * redirect followed - a browser's upgrade to `https:`, a service worker's answer from
  * another URL. A polyfill's response, which carries no `redirected`, is told by its `url`
  * as XHRAdapter tells a browser-followed redirect (see `compareResponseURL`): another URL,
- * the fragment aside, except a browser's own upgrade to `https:`. Each read guarded, as a
- * polyfill's response may carry any getter.
+ * the fragment aside, except a browser's own upgrade to `https:`. A relative `url` is read
+ * against the URL dispatched, and one that does not resolve names no URL the answer can be
+ * held to, so it is a redirect to a URL it does not name, as XHRAdapter reads a
+ * `responseURL` that does not parse. Each read guarded, as a polyfill's response may carry
+ * any getter.
  */
 function followedRedirectURL(
   response: Response,
@@ -1170,17 +1178,35 @@ function followedRedirectURL(
 ): string | undefined {
   const url = readUnknownMember(response, 'url');
   const parsed =
-    typeof url === 'string' && url !== '' ? parsedOrNull(url) : null;
+    typeof url === 'string' && url !== ''
+      ? resolvedOrNull(url, dispatchedURL)
+      : null;
   const redirected = readUnknownMember(response, 'redirected');
 
   if (typeof redirected === 'boolean') {
     return redirected ? (parsed?.href ?? '') : undefined;
   }
 
-  return parsed !== null &&
-    compareResponseURL(parsed.href, dispatchedURL).kind === 'redirected'
+  if (typeof url !== 'string' || url === '') {
+    return undefined;
+  }
+
+  if (parsed === null) {
+    return '';
+  }
+
+  return compareResponseURL(parsed.href, dispatchedURL).kind === 'redirected'
     ? parsed.href
     : undefined;
+}
+
+/** `url` resolved against `base`, or `null` where it does not resolve. */
+function resolvedOrNull(url: string, base: string): URL | null {
+  try {
+    return parseURL(url, base);
+  } catch {
+    return null;
+  }
 }
 
 /**

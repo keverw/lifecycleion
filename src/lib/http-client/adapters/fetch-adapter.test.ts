@@ -2912,6 +2912,10 @@ test('FetchAdapter refuses a method the runtime fetch would rewrite, rather than
 
   expect(calls).toBe(0);
   expect(builder.error?.code).toBe('adapter_error');
+  // NodeAdapter sends an uppercase method as given, so it is named.
+  expect((builder.error?.cause as Error).message).toContain(
+    'Use NodeAdapter for it.',
+  );
 });
 
 test('FetchAdapter refuses a fetch that uppercases a custom method, which is case-sensitive', async () => {
@@ -2944,7 +2948,7 @@ test('FetchAdapter refuses a fetch that uppercases a custom method, which is cas
 
     expect(calls).toBe(0);
     expect((thrown as Error).message).toBe(
-      "[FetchAdapter] This runtime's fetch would send the purge request as PURGE. Use NodeAdapter for it.",
+      "[FetchAdapter] This runtime's fetch would send the purge request as PURGE. NodeAdapter would send it as PURGE: only Node's fetch sends a method in the case given.",
     );
   } finally {
     globalThis.Request = originalRequest;
@@ -5189,6 +5193,44 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
         'url' in fields ? 'https://evil.test/landing' : undefined,
       );
       expect(isBodyCancelled).toBe(true);
+    },
+  );
+
+  test.each([
+    [
+      'a relative url to another path',
+      '/finished',
+      true,
+      'https://api.test/finished',
+    ],
+    ['a relative url naming the URL dispatched', '/a', false, undefined],
+    ['a url that does not resolve', 'http://[::1:]/x', true, undefined],
+  ] as const)(
+    "a polyfill's response with no redirected: %s",
+    async (_label, url, isRedirect, detectedRedirectURL) => {
+      (globalThis as any).fetch = () => {
+        const response = new Response('page', { status: 200 });
+        Object.defineProperties(response, {
+          url: { value: url },
+          redirected: { value: undefined },
+        });
+        return Promise.resolve(response);
+      };
+
+      const response = await new FetchAdapter().send({
+        requestURL: 'https://api.test/a',
+        method: 'GET',
+        headers: {},
+      });
+
+      if (isRedirect) {
+        expect(response.status).toBe(0);
+        expect(response.wasRedirectDetected).toBe(true);
+        expect(response.detectedRedirectURL).toBe(detectedRedirectURL);
+      } else {
+        expect(response.status).toBe(200);
+        expect(response.wasRedirectDetected).not.toBe(true);
+      }
     },
   );
 
