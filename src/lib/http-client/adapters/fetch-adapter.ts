@@ -458,6 +458,10 @@ export class FetchAdapter implements HTTPAdapter {
         throw makeAbortError();
       }
 
+      // No body is handed over for it, so its download ends at `0` bytes, as the opaque
+      // redirect's and XHRAdapter's followed redirect's do.
+      guardedDownloadProgress?.(completeProgressEvent(0));
+
       const detectedRedirectURL =
         followedURL === ''
           ? undefined

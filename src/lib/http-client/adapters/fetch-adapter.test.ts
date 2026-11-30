@@ -5179,11 +5179,17 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
           return response;
         });
 
+      const downloads: Array<{
+        loaded: number;
+        total: number;
+        progress: number;
+      }> = [];
       const response = await new FetchAdapter().send({
         requestURL: 'https://api.test/a',
         method: 'POST',
         headers: {},
         body: 'x',
+        onDownloadProgress: (event) => downloads.push(event),
       });
 
       expect(response.status).toBe(0);
@@ -5193,6 +5199,8 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
         'url' in fields ? 'https://evil.test/landing' : undefined,
       );
       expect(isBodyCancelled).toBe(true);
+      // No body handed over: the download ends at 0 bytes, as an opaque redirect's does.
+      expect(downloads).toEqual([{ loaded: 0, total: 0, progress: 1 }]);
     },
   );
 
