@@ -1041,7 +1041,12 @@ async function readBodyWithin(
         }
 
         value = encodeText(text);
-      } else if (heldUnit !== '') {
+      } else if (
+        heldUnit !== '' &&
+        // An empty chunk of bytes leaves the half held, as an empty text chunk does: it
+        // ends no pair. It still counts toward a yield, below.
+        !(isUint8ArrayValue(value) && readBinaryByteLength(value) === 0)
+      ) {
         // Never empty, as U+FFFD, so it never asks for the yield.
         const held = encodeText(heldUnit);
         heldUnit = '';

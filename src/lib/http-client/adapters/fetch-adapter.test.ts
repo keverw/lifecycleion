@@ -4233,42 +4233,48 @@ describe('FetchAdapter - body chunk types and sizes', () => {
     }
   });
 
-  test('empty text chunks after a held high surrogate still count toward a yield', async () => {
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        type: 'basic',
-        headers: new Headers(),
-        body: {
-          *[Symbol.asyncIterator]() {
-            yield '\uD83D';
-            for (let index = 0; index < 256; index++) {
-              yield '';
-            }
+  test.each([
+    ['text', (): unknown => ''],
+    ['bytes', (): unknown => new Uint8Array(0)],
+  ])(
+    'empty %s chunks after a held high surrogate still count toward a yield',
+    async (_label, emptyChunk) => {
+      (globalThis as any).fetch = () =>
+        Promise.resolve({
+          status: 200,
+          type: 'basic',
+          headers: new Headers(),
+          body: {
+            *[Symbol.asyncIterator]() {
+              yield '\uD83D';
+              for (let index = 0; index < 256; index++) {
+                yield emptyChunk();
+              }
+            },
           },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-    const timers = spyOn(globalThis, 'setTimeout');
+          arrayBuffer: () => Promise.reject(new Error('not read whole')),
+        });
+      const timers = spyOn(globalThis, 'setTimeout');
 
-    try {
-      timers.mockClear();
-      const response = await new FetchAdapter().send({
-        requestURL: 'https://local.test/data',
-        method: 'GET',
-        headers: {},
-        maxResponseBytes: 1000,
-      });
+      try {
+        timers.mockClear();
+        const response = await new FetchAdapter().send({
+          requestURL: 'https://local.test/data',
+          method: 'GET',
+          headers: {},
+          maxResponseBytes: 1000,
+        });
 
-      // The held half, unpaired, is U+FFFD.
-      expect([...(response.body as Uint8Array)]).toEqual([0xef, 0xbf, 0xbd]);
-      expect(
-        timers.mock.calls.filter(([, delay]) => delay === 0).length,
-      ).toBeGreaterThan(0);
-    } finally {
-      timers.mockRestore();
-    }
-  });
+        // The held half, unpaired, is U+FFFD.
+        expect([...(response.body as Uint8Array)]).toEqual([0xef, 0xbf, 0xbd]);
+        expect(
+          timers.mock.calls.filter(([, delay]) => delay === 0).length,
+        ).toBeGreaterThan(0);
+      } finally {
+        timers.mockRestore();
+      }
+    },
+  );
 
   test('a surrogate pair split across two text chunks is read as the one character it is', async () => {
     /** The body of an iterable yielding `chunks`, read under `maxResponseBytes`. */
@@ -4310,6 +4316,17 @@ describe('FetchAdapter - body chunk types and sizes', () => {
       0xef, 0xbf, 0xbd, 1,
     ]);
     expect(await read(['\uD83D', 'x'], 100)).toEqual([0xef, 0xbf, 0xbd, 0x78]);
+    // An empty chunk of bytes between the halves, as an empty text chunk, leaves the pair
+    // whole; one after a half with nothing to pair with leaves it U+FFFD.
+    expect(await read(['\uD83D', new Uint8Array(0), '\uDE00'], 4)).toEqual([
+      0xf0, 0x9f, 0x98, 0x80,
+    ]);
+    expect(await read(['\uD83D', '', '\uDE00'], 4)).toEqual([
+      0xf0, 0x9f, 0x98, 0x80,
+    ]);
+    expect(await read(['\uD83D', new Uint8Array(0)], 100)).toEqual([
+      0xef, 0xbf, 0xbd,
+    ]);
   });
 
   test('a body whose iterator fails is let go of', async () => {

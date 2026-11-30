@@ -763,6 +763,18 @@ const compiledWildcardPatterns = new Map<
  */
 const MAX_SHARED_CACHE_ENTRIES = 512;
 
+/**
+ * The longest pattern or entry the shared caches keep, as the cookie jar caps the names it
+ * keeps the normal form of: a domain is at most 253 characters in ASCII, and its Unicode
+ * form seldom twice that. A longer one is answered and not kept, so the caches cannot be
+ * filled with large strings that normalize to nothing.
+ */
+const MAX_CACHED_KEY_LENGTH = 512;
+
+function isCacheableKey(key: string): boolean {
+  return key.length <= MAX_CACHED_KEY_LENGTH;
+}
+
 /** A scheme and `://`: an origin, which a domain list refuses. */
 const ORIGIN_LIKE = /^[a-z][a-z0-9+\-.]*:\/\//i;
 
@@ -796,6 +808,7 @@ function compiledWildcardPattern(
         pattern,
         MAX_SHARED_CACHE_ENTRIES,
         compileWildcardPattern,
+        isCacheableKey,
       )
     : compileWildcardPattern(pattern);
 }
@@ -807,6 +820,7 @@ function normalizedExactEntry(entry: string, isCached: boolean): string {
         entry,
         MAX_SHARED_CACHE_ENTRIES,
         normalizeDomain,
+        isCacheableKey,
       )
     : normalizeDomain(entry);
 }

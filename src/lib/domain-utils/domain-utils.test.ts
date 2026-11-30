@@ -1,4 +1,4 @@
-import { describe, it, expect, test } from 'bun:test';
+import { describe, it, expect, spyOn, test } from 'bun:test';
 import {
   safeParseURL,
   normalizeDomain,
@@ -4742,5 +4742,22 @@ test('isIPv4 refuses an octet with a leading zero, which a URL reads as octal', 
     '100.200.250.255',
   ]) {
     expect(isIPv4(text)).toBe(true);
+  }
+});
+
+test('a pattern or entry too long to be a domain is not kept in the shared caches', () => {
+  const longPattern = `*.${'a'.repeat(2000)}.com`;
+  const longEntry = `${'b'.repeat(2000)}.com`;
+  const setSpy = spyOn(Map.prototype, 'set');
+
+  try {
+    expect(matchesWildcardDomain('x.example.com', longPattern)).toBe(false);
+    expect(matchesDomainList('example.com', [longEntry])).toBe(false);
+
+    const keys = setSpy.mock.calls.map(([key]) => key as unknown);
+    expect(keys).not.toContain(longPattern);
+    expect(keys).not.toContain(longEntry);
+  } finally {
+    setSpy.mockRestore();
   }
 });
