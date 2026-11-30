@@ -34,9 +34,12 @@ condition on each `exports` entry, which Unirend's lack: its entries hold only `
      `default` goes last, as Node reads conditions in order.
 3. Check that no published module uses top-level `await`, so `require(esm)` keeps
    working for CommonJS callers. Add a test, run against the packed package, that
-   `require()`s every public subpath by its package name (`lifecycleion`,
-   `lifecycleion/arrays`, ...) from a CommonJS file, so it goes through the `exports`
-   map rather than file paths, and does the same with `import`.
+   `require()`s every public subpath by its package name (`lifecycleion/arrays`, ...)
+   from a CommonJS file, so it goes through the `exports` map rather than file paths,
+   and does the same with `import`. Each subpath loads. The root, `lifecycleion`,
+   resolves and then throws its own error pointing callers at the subpaths
+   (`src/index.ts`): the test expects that error through both loaders, so a root that
+   fails to resolve (`ERR_PACKAGE_PATH_NOT_EXPORTED`) or stops throwing fails it.
 4. Docs: README install section and `docs/*` import notes say ESM only, and that
    `require()` works through Node's `require(esm)`.
 5. Comments that name "CommonJS and ESM" copies (`shared-global.ts`, `domain-utils.ts`,
