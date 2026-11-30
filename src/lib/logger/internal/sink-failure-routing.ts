@@ -1,4 +1,4 @@
-import type { LogEntry, LoggerDiagnostic, LogSink } from '../types';
+import type { DiagnosticSink, LogEntry, LoggerDiagnostic } from '../types';
 import { reportThroughHandler } from '../../internal/failure-reporter';
 
 export type SinkFailureReport = Omit<LoggerDiagnostic, 'timestamp' | 'sink'> & {
@@ -51,7 +51,7 @@ function getSharedState(): WeakMap<object, RoutingRecord> {
  * once it is collected.
  */
 export function registerSinkFailureReporter(
-  sink: LogSink,
+  sink: DiagnosticSink,
   reporter: SinkFailureReporter,
 ): () => void {
   let record = state.get(sink);
@@ -73,7 +73,7 @@ export function registerSinkFailureReporter(
 
 /** Return true when the sink has a live owner, even if an owner's reporter fails. */
 export function reportSinkFailure(
-  sink: LogSink,
+  sink: DiagnosticSink,
   report: SinkFailureReport,
 ): boolean {
   const reporters = state.get(sink)?.reporters;

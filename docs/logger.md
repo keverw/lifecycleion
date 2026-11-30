@@ -1864,9 +1864,9 @@ service.entity(entityName: string): LoggerService  // Create entity logger
 logger.addSink(sink: LogSink): void
 logger.removeSink(sink: LogSink): boolean
 logger.getSinks(): readonly LogSink[]
-logger.addDiagnosticSink(sink: LogSink): void
-logger.removeDiagnosticSink(sink: LogSink): boolean
-logger.getDiagnosticSinks(): readonly LogSink[]
+logger.addDiagnosticSink(sink: DiagnosticSink): void
+logger.removeDiagnosticSink(sink: DiagnosticSink): boolean
+logger.getDiagnosticSinks(): readonly DiagnosticSink[]
 
 // Lifecycle
 logger.exit(code: number)
@@ -1908,7 +1908,7 @@ interface LogOptions {
 ```typescript
 interface LoggerOptions {
   sinks?: LogSink[]; // Output destinations
-  diagnosticSinks?: LogSink[]; // Optional destinations for logger-internal failures
+  diagnosticSinks?: DiagnosticSink[]; // Optional destinations for logger-internal failures: a LogSink, or one with only writeDiagnostic()
   redactFunction?: (keyName, value: string) => RedactFunctionResult; // Custom redaction (default: masks with asterisks using datamask)
   closeTimeoutMS?: number | null; // Overall sink cleanup budget (default: 60000ms; null uses default; 0 is immediate; negative throws RangeError, NaN/non-number throws TypeError)
   callProcessExit?: boolean; // Actually call process.exit() (default: true, disable for tests/browser)
@@ -2235,9 +2235,7 @@ To get causes, take them from a channel you control - a `'diagnostic'` listener,
 custom sink whose `writeDiagnostic()` reads `diagnostic.error` itself:
 
 ```ts
-class DiagnosticSink implements LogSink {
-  write(): void {}
-
+class TelemetryDiagnosticSink implements DiagnosticSink {
   writeDiagnostic(diagnostic: LoggerDiagnostic): void {
     // `diagnostic.error` is the cause the built-in sinks drop. Treat it as exception
     // telemetry: it may carry whatever the thrown value held.

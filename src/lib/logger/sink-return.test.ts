@@ -1,7 +1,7 @@
 import { raceSentinel } from '../internal/race-sentinel-test-utils';
 import { expect, spyOn, test } from 'bun:test';
 import { Logger } from './index';
-import type { LoggerDiagnostic, LogSink } from './types';
+import type { LogEntry, LoggerDiagnostic, LogSink } from './types';
 import { sleep } from '../sleep';
 
 function unreadableReturn(cause: Error): Promise<void> {
@@ -560,14 +560,21 @@ test('a function with a write method is a sink, and a diagnostic sink may have o
   const logger = new Logger({
     callProcessExit: false,
     sinks: [functionSink],
-    diagnosticSinks: [diagnosticOnly as never],
+    diagnosticSinks: [diagnosticOnly],
   });
   logger.addSink(functionSink);
-  logger.addDiagnosticSink(diagnosticOnly as never);
+  logger.addDiagnosticSink(diagnosticOnly);
   logger.info('hello');
 
   expect(written).toHaveLength(2);
-  expect(() => logger.addSink(diagnosticOnly as never)).toThrow(
+  expect(logger.getDiagnosticSinks()).toEqual([diagnosticOnly, diagnosticOnly]);
+  // Typed only: a diagnostic sink's write() may be absent, so it is not called unchecked.
+  const callsWriteUnchecked = (entry: LogEntry): unknown =>
+    // @ts-expect-error A diagnostic sink may have no write().
+    logger.getDiagnosticSinks()[0].write(entry);
+  expect(callsWriteUnchecked).toBeFunction();
+  // @ts-expect-error A regular sink needs write().
+  expect(() => logger.addSink(diagnosticOnly)).toThrow(
     new TypeError(
       'Logger.addSink() sink must be a sink with a write() method (got write: undefined)',
     ),
