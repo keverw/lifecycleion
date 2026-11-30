@@ -72,12 +72,13 @@ export interface HTTPAdapter {
 
 /**
  * What an adapter's `send()` may resolve: an {@link AdapterResponse} whose body may also
- * be a string, an `ArrayBuffer` or any view over one (a `Buffer`, a `DataView`), or left
- * out. The client delivers a view's or buffer's bytes as a plain `Uint8Array`, and a
- * string as the text it is.
+ * be a string, an `ArrayBuffer` or `SharedArrayBuffer`, or any view over one (a `Buffer`,
+ * a `DataView`), or left out. The client delivers a view's bytes as a plain `Uint8Array`,
+ * a buffer as a plain `ArrayBuffer` - a shared one, or one that is not plain, as a copy -
+ * and a string as the text it is.
  */
 export interface HTTPAdapterResponse extends Omit<AdapterResponse, 'body'> {
-  body?: string | ArrayBuffer | ArrayBufferView | null;
+  body?: string | ArrayBufferLike | ArrayBufferView | null;
 }
 
 export interface AdapterRequest {

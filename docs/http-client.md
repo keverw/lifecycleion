@@ -2681,7 +2681,7 @@ HTTPRequestBuilder; // A type only, for annotations: let builder: HTTPRequestBui
 (HTTPAdapter,
   AdapterRequest,
   AdapterResponse, // What the built-in adapters resolve: a body of bytes or null
-  HTTPAdapterResponse, // What any adapter may resolve: a string, buffer or view body too
+  HTTPAdapterResponse, // What any adapter may resolve: a string, buffer, shared buffer or view body too
   AdapterType,
   AdapterProgressEvent);
 FetchAdapter;

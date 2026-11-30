@@ -10423,10 +10423,11 @@ test("a refused adapter body's own getters and traps cannot replace the refusal"
   }
 });
 
-test('a custom adapter types a string, buffer or view body, or none, without a cast', async () => {
+test('a custom adapter types a string, buffer, shared buffer or view body, or none, without a cast', async () => {
   const bodies: HTTPAdapterResponse['body'][] = [
     'hi',
     new ArrayBuffer(2),
+    new SharedArrayBuffer(2),
     new DataView(new ArrayBuffer(2)),
     new Int16Array(1),
     new Uint8Array([1]),
@@ -19174,7 +19175,7 @@ test.each([
           Promise.resolve({
             status: 200,
             headers: { 'content-type': 'application/octet-stream' },
-            body: makeBody(buffer) as Uint8Array,
+            body: makeBody(buffer),
           }),
       },
       baseURL: 'http://example.test',
