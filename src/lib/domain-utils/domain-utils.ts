@@ -1,5 +1,6 @@
 import { getDomain, getSubdomain, getPublicSuffix } from 'tldts';
 import { getOrCompute } from '../internal/bounded-cache';
+import { sharedGlobal } from '../internal/shared-global';
 import {
   isAllWildcards,
   isHostTooLongToNormalize,
@@ -743,16 +744,22 @@ function hasSameTrailingDot(originURL: URL, pattern: string): boolean {
   );
 }
 
+function isStringKeyedMap<V>(value: unknown): value is Map<string, V> {
+  return value instanceof Map;
+}
+
 /**
  * Wildcard patterns compiled for {@link matchesDomainList}, which is called on every
  * request with the same list: compiling runs IDNA on each label and looks the tail up in
  * the Public Suffix List. Bounded, least recently used out first, so a list of ever-new
- * patterns does not grow it without bound.
+ * patterns does not grow it without bound. Shared by every bundled copy of the library
+ * (see `sharedGlobal`), so one pattern is compiled once however many entry points match it.
  */
-const compiledWildcardPatterns = new Map<
-  string,
-  ReturnType<typeof compileWildcardPattern>
->();
+const compiledWildcardPatterns = sharedGlobal(
+  Symbol.for('lifecycleion.domainUtils.compiledWildcardPatterns.v1'),
+  isStringKeyedMap<ReturnType<typeof compileWildcardPattern>>,
+  () => new Map<string, ReturnType<typeof compileWildcardPattern>>(),
+);
 
 /**
  * How many entries each shared cache - {@link compiledWildcardPatterns} and
@@ -778,8 +785,12 @@ function isCacheableKey(key: string): boolean {
 /** A scheme and `://`: an origin, which a domain list refuses. */
 const ORIGIN_LIKE = /^[a-z][a-z0-9+\-.]*:\/\//i;
 
-/** Exact entries normalized for {@link matchesDomainList}, cached as patterns are. */
-const normalizedExactEntries = new Map<string, string>();
+/** Exact entries normalized for {@link matchesDomainList}, cached and shared as patterns are. */
+const normalizedExactEntries = sharedGlobal(
+  Symbol.for('lifecycleion.domainUtils.normalizedExactEntries.v1'),
+  isStringKeyedMap<string>,
+  () => new Map<string, string>(),
+);
 
 /**
  * Where a wildcard pattern's compiled form is kept: the shared cache (`true`), nowhere

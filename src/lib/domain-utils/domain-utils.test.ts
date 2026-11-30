@@ -1,4 +1,5 @@
 import { describe, it, expect, spyOn, test } from 'bun:test';
+import type * as DomainUtilsModule from './domain-utils';
 import {
   safeParseURL,
   normalizeDomain,
@@ -4760,4 +4761,36 @@ test('a pattern or entry too long to be a domain is not kept in the shared cache
   } finally {
     setSpy.mockRestore();
   }
+});
+
+test('bundled copies share the compiled-pattern and exact-entry caches', async () => {
+  /** A separately evaluated copy, as an entry point built with its own copy has. */
+  const importCopy = (name: string): Promise<typeof DomainUtilsModule> =>
+    import(`./domain-utils.ts?test-copy=${name}`) as Promise<
+      typeof DomainUtilsModule
+    >;
+  const [first, second] = await Promise.all([
+    importCopy('first'),
+    importCopy('second'),
+  ]);
+  const slot = (name: string): unknown =>
+    Object.getOwnPropertyDescriptor(
+      globalThis,
+      Symbol.for(`lifecycleion.domainUtils.${name}.v1`),
+    )?.value;
+
+  expect(
+    first.matchesWildcardDomain('a.shared-one.test', '*.shared-one.test'),
+  ).toBe(true);
+  expect(second.matchesDomainList('shared-two.test', ['shared-two.test'])).toBe(
+    true,
+  );
+
+  const patterns = slot('compiledWildcardPatterns');
+  const entries = slot('normalizedExactEntries');
+  expect(patterns).toBeInstanceOf(Map);
+  expect((patterns as Map<string, unknown>).has('*.shared-one.test')).toBe(
+    true,
+  );
+  expect((entries as Map<string, unknown>).has('shared-two.test')).toBe(true);
 });
