@@ -1,7 +1,9 @@
 # Plan: ship ESM only
 
-Ship Lifecycleion as ESM only, as Unirend does (`format: ['esm']`, `exports` with
-`import` and `types` only).
+Ship Lifecycleion as ESM only, as Unirend does (`format: ['esm']`), but with a `default`
+condition on each `exports` entry, which Unirend's lack: its entries hold only `types` and
+`import`, which Node's CommonJS resolver skips, so `require('unirend/...')` fails with
+`ERR_PACKAGE_PATH_NOT_EXPORTED` before the module loads.
 
 ## Why
 
@@ -25,9 +27,16 @@ Ship Lifecycleion as ESM only, as Unirend does (`format: ['esm']`, `exports` wit
 2. `package.json`:
    - Drop `main: ./dist/index.cjs`; point `main` at `./dist/index.js` (or drop it, as
      Unirend does) and keep `module` / `types`.
-   - Drop every `require` condition from the 40 `exports` entries.
+   - In each of the 40 `exports` entries, replace the `require` condition with a
+     `default` one pointing at the same ESM file as `import`, so CommonJS callers resolve
+     the entry and load it through `require(esm)`:
+     `{ "types": "./dist/x.d.ts", "import": "./dist/x.js", "default": "./dist/x.js" }`.
+     `default` goes last, as Node reads conditions in order.
 3. Check that no published module uses top-level `await`, so `require(esm)` keeps
-   working for CommonJS callers. Add a test that `require()`s each built entry point.
+   working for CommonJS callers. Add a test, run against the packed package, that
+   `require()`s every public subpath by its package name (`lifecycleion`,
+   `lifecycleion/arrays`, ...) from a CommonJS file, so it goes through the `exports`
+   map rather than file paths, and does the same with `import`.
 4. Docs: README install section and `docs/*` import notes say ESM only, and that
    `require()` works through Node's `require(esm)`.
 5. Comments that name "CommonJS and ESM" copies (`shared-global.ts`, `domain-utils.ts`,
