@@ -1,7 +1,8 @@
 import { getDomain, getSubdomain, getPublicSuffix } from 'tldts';
+import { toASCII } from 'tr46';
 import { getOrCompute } from '../internal/bounded-cache';
 import { LIBRARY_VERSION } from '../internal/library-version';
-import { sharedGlobal } from '../internal/shared-global';
+import { sharedGlobalPerDependencies } from '../internal/shared-global';
 import {
   isAllWildcards,
   isHostTooLongToNormalize,
@@ -750,17 +751,29 @@ function isStringKeyedMap<V>(value: unknown): value is Map<string, V> {
 }
 
 /**
+ * The external packages the shared caches' values are computed with: the Public Suffix
+ * List's lookup and IDNA's conversion, which `helpers` calls through the same packages.
+ */
+const DOMAIN_DEPENDENCIES: readonly [object, object] = [
+  getPublicSuffix,
+  toASCII,
+];
+
+/**
  * Wildcard patterns compiled for {@link matchesDomainList}, which is called on every
  * request with the same list: compiling runs IDNA on each label and looks the tail up in
  * the Public Suffix List. Bounded, least recently used out first, so a list of ever-new
  * patterns does not grow it without bound. Shared by every bundled copy of this release
- * (see `sharedGlobal`), so one pattern is compiled once however many entry points match it;
- * keyed by the release, as another one's code may compile a pattern differently.
+ * that resolved the same `tldts` and `tr46` (see `sharedGlobalPerDependencies`), so one
+ * pattern is compiled once however many entry points match it: keyed by the release, as
+ * another one's code may compile a pattern differently, and by those packages, as another
+ * Public Suffix List or IDNA table may too.
  */
-const compiledWildcardPatterns = sharedGlobal(
+const compiledWildcardPatterns = sharedGlobalPerDependencies(
   Symbol.for(
     `lifecycleion.domainUtils.compiledWildcardPatterns.v1@${LIBRARY_VERSION}`,
   ),
+  DOMAIN_DEPENDENCIES,
   isStringKeyedMap<ReturnType<typeof compileWildcardPattern>>,
   () => new Map<string, ReturnType<typeof compileWildcardPattern>>(),
 );
@@ -790,10 +803,11 @@ function isCacheableKey(key: string): boolean {
 const ORIGIN_LIKE = /^[a-z][a-z0-9+\-.]*:\/\//i;
 
 /** Exact entries normalized for {@link matchesDomainList}, cached and shared as patterns are. */
-const normalizedExactEntries = sharedGlobal(
+const normalizedExactEntries = sharedGlobalPerDependencies(
   Symbol.for(
     `lifecycleion.domainUtils.normalizedExactEntries.v1@${LIBRARY_VERSION}`,
   ),
+  DOMAIN_DEPENDENCIES,
   isStringKeyedMap<string>,
   () => new Map<string, string>(),
 );

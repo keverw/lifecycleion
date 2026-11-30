@@ -92,6 +92,7 @@ import type {
   AdapterResponse,
   AdapterType,
   HTTPAdapter,
+  HTTPAdapterResponse,
   HTTPMethod,
   HTTPResponse,
   InterceptedRequest,
@@ -10422,6 +10423,46 @@ test("a refused adapter body's own getters and traps cannot replace the refusal"
   }
 });
 
+test('a custom adapter types a string, buffer or view body, or none, without a cast', async () => {
+  const bodies: HTTPAdapterResponse['body'][] = [
+    'hi',
+    new ArrayBuffer(2),
+    new DataView(new ArrayBuffer(2)),
+    new Int16Array(1),
+    new Uint8Array([1]),
+    null,
+    undefined,
+  ];
+
+  for (const body of bodies) {
+    const adapter: HTTPAdapter = {
+      getType: () => 'mock',
+      send: () => Promise.resolve({ status: 200, headers: {}, body }),
+    };
+    const response = await new HTTPClient({
+      adapter,
+      baseURL: 'http://api.test',
+    })
+      .get('/x')
+      .send();
+
+    expect(response.isFailed).toBe(false);
+  }
+
+  // Left out entirely, too.
+  const bodiless: HTTPAdapter = {
+    getType: () => 'mock',
+    send: () => Promise.resolve({ status: 204, headers: {} }),
+  };
+  const response = await new HTTPClient({
+    adapter: bodiless,
+    baseURL: 'http://api.test',
+  })
+    .get('/x')
+    .send();
+  expect(response.body).toBeNull();
+});
+
 test("a custom adapter's body that is neither bytes nor a string is refused, whatever its type", async () => {
   let sends = 0;
   const custom = (body: unknown) =>
@@ -17471,7 +17512,9 @@ test("a built-in adapter is handed the request's bytes uncopied, and a retry and
 });
 
 test('an adapter that is not a built-in one, or a built-in one whose send a subclass overrides or the instance replaces, cannot change what a retry or a replay sends', async () => {
-  const makeSend = (seen: unknown[]): HTTPAdapter['send'] => {
+  const makeSend = (
+    seen: unknown[],
+  ): ((request: AdapterRequest) => Promise<AdapterResponse>) => {
     const answers = [503, 307, 200];
     return (request) => {
       const { body } = request;

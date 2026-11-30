@@ -2235,13 +2235,17 @@ To get causes, take them from a channel you control - a `'diagnostic'` listener,
 custom sink whose `writeDiagnostic()` reads `diagnostic.error` itself:
 
 ```ts
-class TelemetryDiagnosticSink implements DiagnosticSink {
+// `DiagnosticSink` is a union, which a class cannot `implements`: the sink is checked
+// where it is handed to the logger.
+class TelemetryDiagnosticSink {
   writeDiagnostic(diagnostic: LoggerDiagnostic): void {
     // `diagnostic.error` is the cause the built-in sinks drop. Treat it as exception
     // telemetry: it may carry whatever the thrown value held.
     telemetry.captureException(diagnostic.error, { kind: diagnostic.kind });
   }
 }
+
+logger.addDiagnosticSink(new TelemetryDiagnosticSink());
 ```
 
 The diagnostic `kind` identifies the source: `'sink'`, `'event-handler'`, `'redaction'`,

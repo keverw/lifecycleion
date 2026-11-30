@@ -1,4 +1,6 @@
 import { describe, it, expect, spyOn, test } from 'bun:test';
+import { getPublicSuffix } from 'tldts';
+import { toASCII } from 'tr46';
 import type * as DomainUtilsModule from './domain-utils';
 import {
   safeParseURL,
@@ -4763,7 +4765,7 @@ test('a pattern or entry too long to be a domain is not kept in the shared cache
   }
 });
 
-test('bundled copies share the compiled-pattern and exact-entry caches', async () => {
+test('bundled copies that resolved the same tldts and tr46 share the compiled-pattern and exact-entry caches', async () => {
   /** A separately evaluated copy, as an entry point built with its own copy has. */
   const importCopy = (name: string): Promise<typeof DomainUtilsModule> =>
     import(`./domain-utils.ts?test-copy=${name}`) as Promise<
@@ -4787,8 +4789,16 @@ test('bundled copies share the compiled-pattern and exact-entry caches', async (
     true,
   );
 
-  const patterns = slot('compiledWildcardPatterns');
-  const entries = slot('normalizedExactEntries');
+  // Kept under the packages' own functions: a copy that resolved another tldts or tr46
+  // (a nested install) keeps caches of its own.
+  const cacheOf = (name: string): unknown =>
+    (
+      (slot(name) as WeakMap<object, WeakMap<object, unknown>>).get(
+        getPublicSuffix,
+      ) as WeakMap<object, unknown>
+    ).get(toASCII);
+  const patterns = cacheOf('compiledWildcardPatterns');
+  const entries = cacheOf('normalizedExactEntries');
   expect(patterns).toBeInstanceOf(Map);
   expect((patterns as Map<string, unknown>).has('*.shared-one.test')).toBe(
     true,

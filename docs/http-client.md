@@ -614,7 +614,7 @@ if (builder.error?.code === 'response_too_large') {
   - `MockAdapter` applies the limit to the serialized route body.
 - **Buffered responses only.** A body piped to `streamResponse` goes to your writable and is never held by the client, so it is not limited. A body too large to buffer is what `streamResponse` is for - but a factory is only called for a 2xx with a body: a `streamResponse` request answered with another status (an error's body) is buffered, and limited.
 - **Every adapter.** The client checks a body handed over by any adapter, a custom one included, against the limit too.
-  - A custom adapter's body is bytes, a string or nothing. A view (a `Buffer`, a `DataView`, an `Int16Array`) is delivered as a plain `Uint8Array` over its bytes, and a buffer that is not a plain `ArrayBuffer` (a subclass, one from another realm, one with properties of its own) as a plain copy, so what is delivered reports the length the limit measured. A view is copied when it covers only part of its buffer, as a pooled `Buffer` does, or when its buffer is not a plain `ArrayBuffer`, so the body's `buffer` holds the body alone. Bytes that cannot be read - a detached buffer, a view over one, or a view past the end of a shrunk resizable buffer - are a `stream_response_error` with the real status, not an empty body; on a redirect they are dropped, and the redirect is followed or refused as a bodiless one.
+  - A custom adapter's body is bytes, a string or nothing (its `send()` resolves an `HTTPAdapterResponse`; the built-in adapters' own `send()` an `AdapterResponse`, whose body is bytes or `null`). A view (a `Buffer`, a `DataView`, an `Int16Array`) is delivered as a plain `Uint8Array` over its bytes, and a buffer that is not a plain `ArrayBuffer` (a subclass, one from another realm, one with properties of its own) as a plain copy, so what is delivered reports the length the limit measured. A view is copied when it covers only part of its buffer, as a pooled `Buffer` does, or when its buffer is not a plain `ArrayBuffer`, so the body's `buffer` holds the body alone. Bytes that cannot be read - a detached buffer, a view over one, or a view past the end of a shrunk resizable buffer - are a `stream_response_error` with the real status, not an empty body; on a redirect they are dropped, and the redirect is followed or refused as a bodiless one.
   - Anything else - a `Blob`, a plain object, a `Proxy` over bytes - has no size the client can measure, and fails the request as a non-retryable `adapter_error`, whatever its `Content-Type`.
   - An answer that is already a failure (`isTransportError`, `isStreamError`) keeps its own failure, since its body is never delivered. A redirect, whose body reaches no caller but its redirect-phase observers, is followed or ends as `redirect_disabled` as a bodiless `3xx`, as one with an oversized body does.
   - An adapter driven directly reads `maxResponseBytes` off its request by the same rule - a positive integer or `Infinity`, absent for none - and refuses anything else, a getter that throws included, with a non-retryable `TypeError`.
@@ -2680,7 +2680,8 @@ HTTPRequestBuilder; // A type only, for annotations: let builder: HTTPRequestBui
 // Adapter
 (HTTPAdapter,
   AdapterRequest,
-  AdapterResponse,
+  AdapterResponse, // What the built-in adapters resolve: a body of bytes or null
+  HTTPAdapterResponse, // What any adapter may resolve: a string, buffer or view body too
   AdapterType,
   AdapterProgressEvent);
 FetchAdapter;

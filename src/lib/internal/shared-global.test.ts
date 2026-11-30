@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { sharedGlobal } from './shared-global';
+import { sharedGlobal, sharedGlobalPerDependencies } from './shared-global';
 
 let keyCount = 0;
 const keys: symbol[] = [];
@@ -73,4 +73,64 @@ test('a slot the global refuses leaves the copy a value of its own', () => {
 
   expect(first).toEqual({ box: true });
   expect(second).not.toBe(first);
+});
+
+test('per dependencies, copies share a value only when every dependency is the same', () => {
+  const key = testKey();
+  const parse = (): void => undefined;
+  const convert = (): void => undefined;
+  const otherConvert = (): void => undefined;
+  const create = (): { box: true } => ({ box: true });
+
+  const first = sharedGlobalPerDependencies(
+    key,
+    [parse, convert],
+    isBox,
+    create,
+  );
+  const same = sharedGlobalPerDependencies(
+    key,
+    [parse, convert],
+    isBox,
+    create,
+  );
+  const other = sharedGlobalPerDependencies(
+    key,
+    [parse, otherConvert],
+    isBox,
+    create,
+  );
+
+  expect(same).toBe(first);
+  expect(other).not.toBe(first);
+  expect(
+    sharedGlobalPerDependencies(key, [parse, otherConvert], isBox, create),
+  ).toBe(other);
+});
+
+test('per dependencies, a value it refuses at any level is replaced', () => {
+  const key = testKey();
+  const parse = (): void => undefined;
+  const convert = (): void => undefined;
+  const create = (): { box: true } => ({ box: true });
+
+  const outer = new WeakMap<object, unknown>([[parse, 'not a map']]);
+  Object.defineProperty(globalThis, key, { value: outer, configurable: true });
+  const first = sharedGlobalPerDependencies(
+    key,
+    [parse, convert],
+    isBox,
+    create,
+  );
+  expect(isBox(first)).toBe(true);
+
+  (outer.get(parse) as WeakMap<object, unknown>).set(convert, 'not a box');
+  const second = sharedGlobalPerDependencies(
+    key,
+    [parse, convert],
+    isBox,
+    create,
+  );
+  expect(second).not.toBe(first);
+  expect(isBox(second)).toBe(true);
 });

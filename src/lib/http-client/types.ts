@@ -62,8 +62,22 @@ export interface QueryObject {
 }
 
 export interface HTTPAdapter {
-  send(request: AdapterRequest): Promise<AdapterResponse>;
+  /**
+   * The built-in adapters resolve an {@link AdapterResponse}, whose body is bytes or
+   * `null`; a custom adapter may resolve any {@link HTTPAdapterResponse}.
+   */
+  send(request: AdapterRequest): Promise<HTTPAdapterResponse>;
   getType(): AdapterType;
+}
+
+/**
+ * What an adapter's `send()` may resolve: an {@link AdapterResponse} whose body may also
+ * be a string, an `ArrayBuffer` or any view over one (a `Buffer`, a `DataView`), or left
+ * out. The client delivers a view's or buffer's bytes as a plain `Uint8Array`, and a
+ * string as the text it is.
+ */
+export interface HTTPAdapterResponse extends Omit<AdapterResponse, 'body'> {
+  body?: string | ArrayBuffer | ArrayBufferView | null;
 }
 
 export interface AdapterRequest {

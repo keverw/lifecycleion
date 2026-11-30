@@ -44,3 +44,52 @@ export function sharedGlobal<T>(
 
   return created;
 }
+
+/**
+ * {@link sharedGlobal}'s value for copies that resolved the very same `dependencies` -
+ * functions external packages export - so a copy shares only with copies whose code calls
+ * the same package instances. Each copy resolves its own dependencies when installed, so
+ * two copies of one release can call different releases of a package, and compute
+ * different values from the same input.
+ */
+export function sharedGlobalPerDependencies<T>(
+  key: symbol,
+  dependencies: readonly [object, ...object[]],
+  isValid: (value: unknown) => value is T,
+  create: () => T,
+): T {
+  let level = sharedGlobal(
+    key,
+    isWeakMap,
+    () => new WeakMap<object, unknown>(),
+  );
+
+  for (const [index, dependency] of dependencies.entries()) {
+    const existing = level.get(dependency);
+
+    if (index === dependencies.length - 1) {
+      if (isValid(existing)) {
+        return existing;
+      }
+
+      const created = create();
+      level.set(dependency, created);
+      return created;
+    }
+
+    if (isWeakMap(existing)) {
+      level = existing;
+    } else {
+      const next = new WeakMap<object, unknown>();
+      level.set(dependency, next);
+      level = next;
+    }
+  }
+
+  // Unreachable: `dependencies` holds at least one.
+  return create();
+}
+
+function isWeakMap(value: unknown): value is WeakMap<object, unknown> {
+  return value instanceof WeakMap;
+}

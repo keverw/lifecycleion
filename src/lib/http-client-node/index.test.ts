@@ -4,6 +4,7 @@ import type {
   HTTPAdapter,
   AdapterRequest,
   AdapterResponse,
+  HTTPAdapterResponse,
   AdapterType,
   AdapterProgressEvent,
   HTTPMethod,
@@ -47,9 +48,14 @@ describe('adapter barrels re-export the adapter contract types', () => {
     expect(type).toBe('node');
     expect(request.method).toBe('GET');
 
-    // Nothing is listening on port 1 — this exists to prove the AdapterResponse
-    // type is usable at the call site, not to exercise the network.
-    let response: AdapterResponse | undefined;
+    // Nothing is listening on port 1 — this exists to prove the response types are
+    // usable at the call site, not to exercise the network. Any adapter resolves an
+    // HTTPAdapterResponse; a built-in one's own send() the narrower AdapterResponse.
+    let response: HTTPAdapterResponse | undefined;
+    const builtInSend: (request: AdapterRequest) => Promise<AdapterResponse> = (
+      builtInRequest,
+    ) => new NodeAdapter(config).send(builtInRequest);
+    expect(typeof builtInSend).toBe('function');
 
     try {
       response = await adapter.send(request);
