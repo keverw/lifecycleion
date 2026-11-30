@@ -4776,7 +4776,8 @@ test('bundled copies share the compiled-pattern and exact-entry caches', async (
   const slot = (name: string): unknown =>
     Object.getOwnPropertyDescriptor(
       globalThis,
-      Symbol.for(`lifecycleion.domainUtils.${name}.v1`),
+      // Run from source, the release is `source`.
+      Symbol.for(`lifecycleion.domainUtils.${name}.v1@source`),
     )?.value;
 
   expect(

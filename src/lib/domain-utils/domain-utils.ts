@@ -1,5 +1,6 @@
 import { getDomain, getSubdomain, getPublicSuffix } from 'tldts';
 import { getOrCompute } from '../internal/bounded-cache';
+import { LIBRARY_VERSION } from '../internal/library-version';
 import { sharedGlobal } from '../internal/shared-global';
 import {
   isAllWildcards,
@@ -752,11 +753,14 @@ function isStringKeyedMap<V>(value: unknown): value is Map<string, V> {
  * Wildcard patterns compiled for {@link matchesDomainList}, which is called on every
  * request with the same list: compiling runs IDNA on each label and looks the tail up in
  * the Public Suffix List. Bounded, least recently used out first, so a list of ever-new
- * patterns does not grow it without bound. Shared by every bundled copy of the library
- * (see `sharedGlobal`), so one pattern is compiled once however many entry points match it.
+ * patterns does not grow it without bound. Shared by every bundled copy of this release
+ * (see `sharedGlobal`), so one pattern is compiled once however many entry points match it;
+ * keyed by the release, as another one's code may compile a pattern differently.
  */
 const compiledWildcardPatterns = sharedGlobal(
-  Symbol.for('lifecycleion.domainUtils.compiledWildcardPatterns.v1'),
+  Symbol.for(
+    `lifecycleion.domainUtils.compiledWildcardPatterns.v1@${LIBRARY_VERSION}`,
+  ),
   isStringKeyedMap<ReturnType<typeof compileWildcardPattern>>,
   () => new Map<string, ReturnType<typeof compileWildcardPattern>>(),
 );
@@ -787,7 +791,9 @@ const ORIGIN_LIKE = /^[a-z][a-z0-9+\-.]*:\/\//i;
 
 /** Exact entries normalized for {@link matchesDomainList}, cached and shared as patterns are. */
 const normalizedExactEntries = sharedGlobal(
-  Symbol.for('lifecycleion.domainUtils.normalizedExactEntries.v1'),
+  Symbol.for(
+    `lifecycleion.domainUtils.normalizedExactEntries.v1@${LIBRARY_VERSION}`,
+  ),
   isStringKeyedMap<string>,
   () => new Map<string, string>(),
 );

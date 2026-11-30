@@ -12,7 +12,10 @@
  *
  * Read once, when a module loads: a copy keeps the value it found. Version `key`
  * (`lifecycleion.<name>.v1`), and change the version whenever the value's shape or meaning
- * changes, so copies of different releases never share a value one of them misreads.
+ * changes, so copies of different releases never share a value one of them misreads. A
+ * value whose meaning is what this release's code computes - a cache - is keyed by the
+ * release too (`@${LIBRARY_VERSION}`, see `library-version.ts`), so it is shared only by
+ * copies of one release; state every copy must agree on, whatever its release, is not.
  */
 export function sharedGlobal<T>(
   key: symbol,
