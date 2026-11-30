@@ -98,7 +98,7 @@ const RECURSION_LIMIT = 250;
  * @param options - See {@link DeepCloneOptions}
  * @returns A deep clone of the input value
  */
-export function deepClone<T>(obj: T, options?: DeepCloneOptions): T {
+export function deepClone<T>(obj: T, options?: DeepCloneOptions | null): T {
   // An object, a function, `null` or absent, as `structuredClone` takes its options:
   // anything else - the index `map` passes as a second argument - is refused in this
   // module's words rather than read as no options.

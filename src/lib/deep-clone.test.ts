@@ -202,7 +202,7 @@ describe('deepClone', () => {
 
     test('refuses options that are not an object, null or a function, as structuredClone does', () => {
       expect(() => [{ a: 1 }].map(deepClone as never)).toThrow(TypeError);
-      expect(deepClone({ a: 1 }, null as never)).toEqual({ a: 1 });
+      expect(deepClone({ a: 1 }, null)).toEqual({ a: 1 });
       expect(deepClone({ a: 1 }, (() => undefined) as never)).toEqual({
         a: 1,
       });
