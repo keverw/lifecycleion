@@ -2905,6 +2905,62 @@ test("a 303 that drops a GET's form with no entries drops its multipart type too
   expect(sent[1]?.headers['content-type']).toBeUndefined();
 });
 
+test('a 307 keeps the body headers of a form with no entries it replays, not those of a body an interceptor replaced with one', async () => {
+  const sent: AdapterRequest[] = [];
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) => {
+      sent.push(request);
+      return Promise.resolve<AdapterResponse>(
+        new URL(request.requestURL).pathname === '/a'
+          ? { status: 307, headers: { location: '/b' }, body: null }
+          : { status: 200, headers: {}, body: null },
+      );
+    },
+  };
+
+  // Replayed as it was: still sent as its closing boundary, which its headers describe.
+  // `content-language`, as the client sets a form's own type.
+  const replaying = new HTTPClient({
+    adapter,
+    baseURL: 'http://a.test',
+    followRedirects: true,
+  });
+  await replaying
+    .post('/a', { headers: { 'content-language': 'en' } })
+    .formData(new FormData())
+    .send();
+
+  expect(sent[1]?.body).toBeInstanceOf(FormData);
+  expect(sent[1]?.headers['content-language']).toBe('en');
+
+  // A gzip JSON body an interceptor replaced with an empty form: its encoding describes
+  // what is no longer sent.
+  sent.length = 0;
+  const replacing = new HTTPClient({
+    adapter,
+    baseURL: 'http://a.test',
+    followRedirects: true,
+  });
+  replacing.addRequestInterceptor(
+    (request) => ({ ...request, body: new FormData() }),
+    { phases: ['redirect'] },
+  );
+  await replacing
+    .post('/a', {
+      body: new Uint8Array([31, 139, 8]),
+      headers: {
+        'content-encoding': 'gzip',
+        'content-language': 'en',
+      },
+    })
+    .send();
+
+  expect(sent[1]?.body).toBeInstanceOf(FormData);
+  expect(sent[1]?.headers['content-encoding']).toBeUndefined();
+  expect(sent[1]?.headers['content-language']).toBeUndefined();
+});
+
 test('a same-origin redirect keeps an attempt header the caller set when the client sets none', async () => {
   const seen: unknown[] = [];
   const adapter: HTTPAdapter = {

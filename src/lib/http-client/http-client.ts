@@ -7769,19 +7769,32 @@ function uploadsRequestBody(body: unknown): boolean {
 /**
  * Whether a redirect hop going out as `after`, from the request it was built from
  * (`before`), drops the headers that describe a body (`BODY_DESCRIBING_HEADERS`): when it
- * uploads no body (see `uploadsRequestBody`) and either `before` uploaded one - a `303`
- * that left it behind, or interceptors that removed or emptied it - or its method was
- * changed to `GET` or `HEAD`, as fetch drops them when a redirect rewrites the method. A
- * form with no entries counts as a body here, as it goes out as its closing boundary,
- * which its `multipart/form-data` type describes. A hop that uploads a body keeps them, a
- * `GET` an interceptor kept one on included, and so does one that uploads none, as the
- * request before it did, with its method unchanged.
+ * sends no body (see `sendsRequestBody`) and either `before` sent one - a `303` that left
+ * it behind, or interceptors that removed or emptied it, a form with no entries put in its
+ * place included - or `before` was a form with no entries that `after` does not carry, or
+ * its method was changed to `GET` or `HEAD`, as fetch drops them when a redirect rewrites
+ * the method. A form with no entries goes out as its closing boundary, which its
+ * `multipart/form-data` type describes, so one carried on from `before` keeps them. A hop
+ * that sends a body keeps them, a `GET` an interceptor kept one on included, and so does
+ * one that sends none, as the request before it did, with its method unchanged.
  */
 function dropsBodyHeaders(
   before: Pick<ResolvedRequest, 'method' | 'body'>,
   after: Pick<ResolvedRequest, 'method' | 'body'>,
 ): boolean {
-  if (uploadsRequestBody(after.body)) {
+  if (sendsRequestBody(after.body)) {
+    return false;
+  }
+
+  // A body that sent something, now removed or emptied: its headers describe what is no
+  // longer sent, a form with no entries put in its place included.
+  if (sendsRequestBody(before.body)) {
+    return true;
+  }
+
+  // A form with no entries kept from the request before, as a `307` replays it: still sent,
+  // as its closing boundary, which its headers describe.
+  if (isFormData(after.body)) {
     return false;
   }
 
