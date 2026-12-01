@@ -458,8 +458,14 @@ export function buildURL(
           .map((key) => topLevelKeyOf(wellFormedParamKey(key)))
           .filter((key) => key !== undefined),
       );
-      const pairs = existingQuery.split('&').filter((pair) => pair !== '');
+      // Every field the path wrote, empty ones (`?a=1&&b=2`) included, so those kept stay
+      // as written; an empty query (`/x?`) has none.
+      const pairs = existingQuery === '' ? [] : existingQuery.split('&');
       const kept = pairs.filter((pair) => {
+        if (pair === '') {
+          return true;
+        }
+
         const key = topLevelQueryKey(pair);
         return key === undefined || !overridden.has(key);
       });

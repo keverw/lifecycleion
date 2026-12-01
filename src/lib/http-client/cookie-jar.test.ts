@@ -6391,6 +6391,37 @@ describe('a subclass that overrides a public method', () => {
     expect(jar.getCookieFor('a', 'https://example.com/')).toBeUndefined();
   });
 
+  test('one read through a getter is read once, so the one called is the one compared', () => {
+    const jar = new CookieJar();
+    jar.setCookie({ name: 'a', value: '1', domain: 'example.com' });
+    // Each answers its override once, then takes itself away, so a second read would reach
+    // the class's own method.
+    const once = <Name extends 'getCookiesFor' | 'setCookie'>(
+      name: Name,
+      method: CookieJar[Name],
+    ): void => {
+      Object.defineProperty(jar, name, {
+        configurable: true,
+        get() {
+          Reflect.deleteProperty(jar, name);
+          return method;
+        },
+      });
+    };
+
+    once('getCookiesFor', () => []);
+    expect(jar.getCookieHeaderString('https://example.com/')).toBe('');
+    once('getCookiesFor', () => []);
+    expect(jar.getCookieFor('a', 'https://example.com/')).toBeUndefined();
+
+    once('setCookie', () => false);
+    jar.processResponseHeaders(
+      { 'set-cookie': ['tracker=t'] },
+      'https://example.com/',
+    );
+    expect(jar.getAllCookies().map((c) => c.name)).toEqual(['a']);
+  });
+
   test('one installed on CookieJar.prototype is asked too', () => {
     // Restored as they were, and called with a jar as `this`.
     // eslint-disable-next-line @typescript-eslint/unbound-method

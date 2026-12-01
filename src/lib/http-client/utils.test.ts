@@ -108,6 +108,28 @@ describe('buildURL', () => {
   );
 
   test.each([
+    [
+      'https://a.test/x?a=1&&b=2',
+      { page: 3 },
+      'https://a.test/x?a=1&&b=2&page=3',
+    ],
+    ['https://a.test/x?a=1&', { page: 3 }, 'https://a.test/x?a=1&&page=3'],
+    ['https://a.test/x?&', { page: 3 }, 'https://a.test/x?&&page=3'],
+    ['https://a.test/x?', { page: 3 }, 'https://a.test/x?page=3'],
+    [
+      'https://a.test/x?a=1&&page=2',
+      { page: 3 },
+      'https://a.test/x?a=1&&page=3',
+    ],
+    ['https://a.test/x?page=2&&b=2', { page: [] }, 'https://a.test/x?&b=2'],
+  ])(
+    'keeps the empty fields of a query params add to or override: %s',
+    (path, params, expected) => {
+      expect(buildURL(undefined, path, params)).toBe(expected);
+    },
+  );
+
+  test.each([
     [{ q: 'a\ud83dxyz' }, '?q=a%EF%BF%BDxyz'],
     [{ q: 'hi \ud83d' }, '?q=hi%20%EF%BF%BD'],
     [{ q: 'a\ude00b' }, '?q=a%EF%BF%BDb'],

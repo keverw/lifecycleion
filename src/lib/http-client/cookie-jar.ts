@@ -625,8 +625,12 @@ export class CookieJar {
     }
 
     // As `getCookieHeaderString` does: an overriding `getCookiesFor` is asked.
-    if (this.isOverridden('getCookiesFor')) {
-      return this.getCookiesFor(url).find((cookie) => cookie.name === name);
+    const getCookiesFor = this.overrideOf('getCookiesFor');
+
+    if (getCookiesFor !== undefined) {
+      return Reflect.apply(getCookiesFor, this, [url]).find(
+        (cookie) => cookie.name === name,
+      );
     }
 
     const [first] = this.collectCookies(url, name);
@@ -779,9 +783,11 @@ export class CookieJar {
     // A subclass that overrides `getCookiesFor` - to filter what is sent, say - is asked,
     // so the header holds what it answers. Otherwise read from the stored cookies, not
     // copies: only their names and values are used.
-    const cookies = this.isOverridden('getCookiesFor')
-      ? this.getCookiesFor(url)
-      : this.readCookies(url).map(({ cookie }) => cookie);
+    const getCookiesFor = this.overrideOf('getCookiesFor');
+    const cookies =
+      getCookiesFor === undefined
+        ? this.readCookies(url).map(({ cookie }) => cookie)
+        : Reflect.apply(getCookiesFor, this, [url]);
 
     // A nameless cookie goes out as its value alone, as browsers send it.
     return cookies
@@ -2296,21 +2302,28 @@ export class CookieJar {
 
     // A subclass that overrides `setCookie` - to refuse some cookies, say - is asked, so
     // a response stores what it admits.
-    if (this.isOverridden('setCookie')) {
-      this.setCookie(cookie);
-    } else {
+    const setCookie = this.overrideOf('setCookie');
+
+    if (setCookie === undefined) {
       this.storeCookie(cookie, known);
+    } else {
+      Reflect.apply(setCookie, this, [cookie]);
     }
   }
 
   /**
-   * Whether this jar's `name` is not the one the class was defined with: a subclass's
-   * override, a function set on the instance, or one installed on `CookieJar.prototype`.
-   * The jar's own paths then call it, as they would any caller's method, rather than the
-   * private one it would have reached.
+   * This jar's `name` when it is not the one the class was defined with - a subclass's
+   * override, a function set on the instance, or one installed on `CookieJar.prototype` -
+   * or `undefined` when it is. The jar's own paths then call it on the jar, as they would
+   * any caller's method, rather than the private one it would have reached. Read once, so
+   * the function called is the one compared: a getter that answers differently each time
+   * cannot pass as the class's own and then be called as another.
    */
-  private isOverridden(name: 'getCookiesFor' | 'setCookie'): boolean {
-    return this[name] !== DEFINED_METHODS[name];
+  private overrideOf<Name extends 'getCookiesFor' | 'setCookie'>(
+    name: Name,
+  ): this[Name] | undefined {
+    const method = this[name];
+    return method === DEFINED_METHODS[name] ? undefined : method;
   }
 
   /**
