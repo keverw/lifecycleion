@@ -2304,12 +2304,13 @@ export class CookieJar {
   }
 
   /**
-   * Whether this jar's `name` is not the base class's: a subclass's override, or a
-   * function set on the instance. The jar's own paths then call it, as they would any
-   * caller's method, rather than the private one it would have reached.
+   * Whether this jar's `name` is not the one the class was defined with: a subclass's
+   * override, a function set on the instance, or one installed on `CookieJar.prototype`.
+   * The jar's own paths then call it, as they would any caller's method, rather than the
+   * private one it would have reached.
    */
   private isOverridden(name: 'getCookiesFor' | 'setCookie'): boolean {
-    return this[name] !== CookieJar.prototype[name];
+    return this[name] !== DEFINED_METHODS[name];
   }
 
   /**
@@ -2703,6 +2704,19 @@ export class CookieJar {
     }
   }
 }
+
+/**
+ * The methods a subclass or an application may replace, as the class defined them, read
+ * once: compared against the live prototype, one installed on it would read as the
+ * class's own and be bypassed.
+ */
+const DEFINED_METHODS: Readonly<
+  Record<'getCookiesFor' | 'setCookie', unknown>
+> = {
+  // Kept for identity alone, never called, so read as values.
+  getCookiesFor: Reflect.get(CookieJar.prototype, 'getCookiesFor'),
+  setCookie: Reflect.get(CookieJar.prototype, 'setCookie'),
+};
 
 /**
  * The text after each dot in `name`, nearest first: the names it sits under, which

@@ -6391,6 +6391,38 @@ describe('a subclass that overrides a public method', () => {
     expect(jar.getCookieFor('a', 'https://example.com/')).toBeUndefined();
   });
 
+  test('one installed on CookieJar.prototype is asked too', () => {
+    // Restored as they were, and called with a jar as `this`.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const { getCookiesFor, setCookie } = CookieJar.prototype;
+    try {
+      CookieJar.prototype.getCookiesFor = function (url: string): Cookie[] {
+        return getCookiesFor.call(this, url).filter((c) => c.name !== 'theme');
+      };
+      CookieJar.prototype.setCookie = function (cookie): boolean {
+        return cookie.name === 'tracker' ? false : setCookie.call(this, cookie);
+      };
+
+      const jar = new CookieJar();
+      jar.processResponseHeaders(
+        { 'set-cookie': ['tracker=t', 'theme=dark', 'session=s'] },
+        'https://example.com/',
+      );
+
+      expect(jar.getCookieHeaderString('https://example.com/')).toBe(
+        'session=s',
+      );
+      expect(jar.getCookieFor('theme', 'https://example.com/')).toBeUndefined();
+      expect(jar.getAllCookies().map((c) => c.name)).toEqual([
+        'theme',
+        'session',
+      ]);
+    } finally {
+      CookieJar.prototype.getCookiesFor = getCookiesFor;
+      CookieJar.prototype.setCookie = setCookie;
+    }
+  });
+
   test('its setCookie decides what a response stores', () => {
     const offered: string[] = [];
 

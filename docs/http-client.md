@@ -1370,7 +1370,7 @@ would only discover as a cookie going somewhere it should not. A `remove` entry 
 
 **SameSite is stored, not enforced.** The `SameSite` attribute is parsed and kept on the stored cookie for callers to read, but `getCookiesFor()` does not consult it. This jar serves a client, not a browser: there is no navigation, no top-level "site" to compare against, and no notion of a cross-site request, so every cookie whose domain, path, expiry and `Secure` rules match is sent, whatever its `SameSite` value.
 
-**Subclassing.** The client calls `getCookieHeaderString()` for each request and `processResponseHeaders()` for each response, so overriding either changes what it sends or stores. A subclass may instead override `getCookiesFor()`, which `getCookieHeaderString()` and `getCookieFor()` then answer from, or `setCookie()`, which each response cookie is then offered to, stored only as that method stores it. `fromJSON()` restores a saved jar as it was saved, without offering its cookies to `setCookie()`.
+**Subclassing.** The client calls `getCookieHeaderString()` for each request and `processResponseHeaders()` for each response, so overriding either changes what it sends or stores. A subclass, or a function set on a jar or on `CookieJar.prototype`, may instead replace `getCookiesFor()`, which `getCookieHeaderString()` and `getCookieFor()` then answer from, or `setCookie()`, which each response cookie is then offered to, stored only as that method stores it. `fromJSON()` restores a saved jar as it was saved, without offering its cookies to `setCookie()`.
 
 ### CookieJar API
 
