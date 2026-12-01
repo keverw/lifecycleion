@@ -1989,11 +1989,13 @@ export class BaseHTTPClient {
 
             // Only the fields a request interceptor is handed in the other phases: the
             // attempt that answered carries its own (`rawBody`, `timeout`, the attempt
-            // header for the attempt that is over), which are rebuilt for the next one.
-            const {
-              [DEFAULT_REQUEST_ATTEMPT_HEADER]: _staleAttemptHeader,
-              ...hopHeaders
-            } = redirectRequestHeaders;
+            // header the client set for the attempt that is over), which are rebuilt for
+            // the next one. An attempt header the caller set, with the client setting
+            // none, is the caller's: kept, as any other header of theirs is.
+            const hopHeaders = { ...redirectRequestHeaders };
+            if (this._config.includeAttemptHeader) {
+              delete hopHeaders[DEFAULT_REQUEST_ATTEMPT_HEADER];
+            }
             // A cookie jar that throws while building the target's `Cookie` header fails
             // the hop as the other between-hop failures do, naming the redirect it was
             // building: left to the outer catch, it would be reported as the previous
@@ -7767,22 +7769,24 @@ function uploadsRequestBody(body: unknown): boolean {
 /**
  * Whether a redirect hop going out as `after`, from the request it was built from
  * (`before`), drops the headers that describe a body (`BODY_DESCRIBING_HEADERS`): when it
- * sends no body (see `sendsRequestBody`) and either `before` sent one - a `303` that left
- * it behind, or interceptors that removed or emptied it - or its method was changed to
- * `GET` or `HEAD`, as fetch drops them when a redirect rewrites the method. A hop that
- * sends a body keeps them, a `GET` an interceptor kept one on included, and so does one
- * that sends none, as the request before it did, with its method unchanged.
+ * uploads no body (see `uploadsRequestBody`) and either `before` uploaded one - a `303`
+ * that left it behind, or interceptors that removed or emptied it - or its method was
+ * changed to `GET` or `HEAD`, as fetch drops them when a redirect rewrites the method. A
+ * form with no entries counts as a body here, as it goes out as its closing boundary,
+ * which its `multipart/form-data` type describes. A hop that uploads a body keeps them, a
+ * `GET` an interceptor kept one on included, and so does one that uploads none, as the
+ * request before it did, with its method unchanged.
  */
 function dropsBodyHeaders(
   before: Pick<ResolvedRequest, 'method' | 'body'>,
   after: Pick<ResolvedRequest, 'method' | 'body'>,
 ): boolean {
-  if (sendsRequestBody(after.body)) {
+  if (uploadsRequestBody(after.body)) {
     return false;
   }
 
   return (
-    sendsRequestBody(before.body) ||
+    uploadsRequestBody(before.body) ||
     (after.method !== before.method &&
       (after.method === 'GET' || after.method === 'HEAD'))
   );

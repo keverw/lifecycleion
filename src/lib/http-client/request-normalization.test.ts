@@ -2874,6 +2874,71 @@ test('a 303 rewrite to GET still drops the body and its headers', async () => {
   expect(seen).toEqual([[undefined, undefined, undefined]]);
 });
 
+test("a 303 that drops a GET's form with no entries drops its multipart type too", async () => {
+  const sent: AdapterRequest[] = [];
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) => {
+      sent.push(request);
+      return Promise.resolve<AdapterResponse>(
+        sent.length === 1
+          ? { status: 303, headers: { location: '/b' }, body: null }
+          : { status: 200, headers: {}, body: null },
+      );
+    },
+  };
+  const client = new HTTPClient({
+    adapter,
+    baseURL: 'http://a.test',
+    followRedirects: true,
+  });
+
+  // No entries, yet it goes out as its closing boundary, which the type describes.
+  await client
+    .get('/a', { headers: { 'content-type': 'multipart/form-data' } })
+    .formData(new FormData())
+    .send();
+
+  expect(sent).toHaveLength(2);
+  expect(sent[1]?.method).toBe('GET');
+  expect(sent[1]?.body ?? null).toBeNull();
+  expect(sent[1]?.headers['content-type']).toBeUndefined();
+});
+
+test('a same-origin redirect keeps an attempt header the caller set when the client sets none', async () => {
+  const seen: unknown[] = [];
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) => {
+      seen.push(request.headers['x-local-client-request-attempt']);
+      return Promise.resolve<AdapterResponse>(
+        seen.length === 1
+          ? { status: 302, headers: { location: '/b' }, body: null }
+          : { status: 200, headers: {}, body: null },
+      );
+    },
+  };
+
+  for (const isAttemptHeaderIncluded of [false, true]) {
+    seen.length = 0;
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'http://a.test',
+      followRedirects: true,
+      includeAttemptHeader: isAttemptHeaderIncluded,
+    });
+
+    await client
+      .get('/a', { headers: { 'x-local-client-request-attempt': 'mine' } })
+      .send();
+
+    // The client's own, when it sets one, numbers each attempt.
+    expect(seen).toEqual(
+      isAttemptHeaderIncluded ? ['1', '2'] : ['mine', 'mine'],
+    );
+  }
+});
+
 test('a cross-origin 307 keeps the content-encoding of the body it replays', async () => {
   const adapter = new MockAdapter();
   const seen: unknown[] = [];
