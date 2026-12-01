@@ -830,7 +830,7 @@ export class NodeAdapter implements HTTPAdapter {
       socketPath && !isCrossOriginHop ? socketPath : undefined;
 
     options.hostname = urlOptions.hostname;
-    options.path = urlOptions.path;
+    options.path = requestTarget(parsedURL);
 
     if (dialedSocketPath !== undefined) {
       options.socketPath = dialedSocketPath;
@@ -3510,6 +3510,23 @@ export class NodeAdapter implements HTTPAdapter {
  * bytes uncopied, free to change what a retry or a replay sends.
  */
 const DEFINED_SEND: unknown = Reflect.get(NodeAdapter.prototype, 'send');
+
+/**
+ * The request line's target: the path and query, as `fetch` and browsers send them. An
+ * empty query (`/search?`) keeps its `?`, which `urlToHttpOptions` drops, as `search`
+ * reads `''` for it: the target sent is the one the URL - and any signature over it -
+ * names.
+ */
+function requestTarget(url: URL): string {
+  if (url.search !== '') {
+    return url.pathname + url.search;
+  }
+
+  const hashIndex = url.href.indexOf('#');
+  const withoutHash =
+    hashIndex === -1 ? url.href : url.href.slice(0, hashIndex);
+  return withoutHash.endsWith('?') ? `${url.pathname}?` : url.pathname;
+}
 
 /**
  * Whether `response` says its connection closes after it: `Connection: close`, an HTTP/1.0

@@ -3627,6 +3627,10 @@ describe('FetchAdapter - body chunk types and sizes', () => {
       new Uint16Array([1, 2]),
       'abc',
       { byteLength: 3 },
+      // A promise is the chunk, not what it resolves to, and a pending one does not stall
+      // the read.
+      Promise.resolve(new Uint8Array([65])),
+      new Promise<never>(() => {}),
     ]) {
       // A chunk after it, so the stream is still open to be let go of.
       const { response, isCancelled } = await sendStreamed(

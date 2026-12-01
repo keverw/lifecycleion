@@ -147,6 +147,46 @@ function makeErrorWritable(errorAfterBytes: number) {
   });
 }
 
+test('the request target keeps an empty query, as fetch sends it', async () => {
+  const targets: string[] = [];
+  const server = http.createServer((req, res) => {
+    targets.push(req.url ?? '');
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const paths = [
+    '/search?',
+    '/search?#frag',
+    '/search',
+    '/search?a=1',
+    '/a%3F?',
+  ];
+
+  try {
+    for (const adapter of [new NodeAdapter(), new FetchAdapter()]) {
+      targets.length = 0;
+      for (const urlPath of paths) {
+        await adapter.send({
+          requestURL: `http://127.0.0.1:${String(port)}${urlPath}`,
+          method: 'GET',
+          headers: {},
+        });
+      }
+
+      expect(targets).toEqual([
+        '/search?',
+        '/search?',
+        '/search',
+        '/search?a=1',
+        '/a%3F?',
+      ]);
+    }
+  } finally {
+    server.close();
+  }
+});
+
 test('an async sink write holds the response until it fulfils: writes run one at a time, in order, and end comes after the last', async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'application/octet-stream' });

@@ -7554,17 +7554,7 @@ function getSignalCancelReason(signal: AbortSignal): string | undefined {
  * cookies a host was given.
  */
 function comparableHost(url: string): string {
-  return comparableHostname(extractHostname(url));
-}
-
-/** {@link comparableHost} for a URL already parsed. */
-function comparableHostOf(url: URL): string {
-  return comparableHostname(url.hostname);
-}
-
-/** A parsed hostname as {@link comparableHost} compares it. */
-function comparableHostname(hostname: string): string {
-  return trimEndWhere(asciiLowercase(hostname), isDot);
+  return trimEndWhere(asciiLowercase(extractHostname(url)), isDot);
 }
 
 /** Whether `code` is `.`. */
@@ -7878,9 +7868,11 @@ function withoutAddedCrossOriginCredentials(
  * more of its origin: the hop is `http:`, the interceptor's URL is `https:` on the same
  * host, and the port is unchanged - both each scheme's default, or the same port number on
  * both, however the URL writes it (`https://h:443` is read as `https://h`, `http://h:80`
- * as `http://h`). The host is read as the retry hold reads it (see `comparableHost`): a
- * trailing dot is the same host. `undefined` for anything else, and for a URL that cannot
- * be read.
+ * as `http://h`). The host is the same parsed hostname, exactly: this grants an exception
+ * - the redirect phase keeps a credential for it - so `api.example.`, which DNS search
+ * suffixes or a virtual host can route elsewhere, is not `api.example` here, as it is to
+ * the looser rule that withholds one (see `comparableHost`). `undefined` for anything
+ * else, and for a URL that cannot be read.
  */
 function exactHTTPSUpgradeOf(
   hopURL: string,
@@ -7893,7 +7885,7 @@ function exactHTTPSUpgradeOf(
     if (
       hop.protocol !== 'http:' ||
       intercepted.protocol !== 'https:' ||
-      comparableHostOf(hop) !== comparableHostOf(intercepted)
+      hop.hostname !== intercepted.hostname
     ) {
       return undefined;
     }

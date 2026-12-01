@@ -785,19 +785,21 @@ async function readWholeBody(
   }
 }
 
-/** A web stream reader's chunks, as an async iterable. */
-async function* readerChunks(
+/**
+ * A web stream reader's chunks, as an async iterable: each step the reader's own `read()`
+ * result. Not an async generator, whose `yield` awaits its value, so a chunk that is a
+ * promise would be taken as what it resolves to - or a pending one stall the read -
+ * rather than refused as the chunk it is, as `arrayBuffer()` refuses it. No `return()`:
+ * the body is let go through the reader's `cancel`.
+ */
+function readerChunks(
   reader: ReadableStreamDefaultReader<unknown>,
-): AsyncGenerator<unknown> {
-  while (true) {
-    const { done: isDone, value } = await reader.read();
-
-    if (isDone) {
-      return;
-    }
-
-    yield value;
-  }
+): AsyncIterable<unknown> {
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: () => reader.read() as Promise<IteratorResult<unknown>>,
+    }),
+  };
 }
 
 /**

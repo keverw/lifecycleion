@@ -4149,10 +4149,11 @@ describe('HTTPClient — adapter marker flags', () => {
     for (const [rewrite, expected] of [
       [(url: string) => url, 'Bearer for-target'],
       [(url: string) => url.replace(/^http:/, 'https:'), 'Bearer for-target'],
-      // The same host with a trailing dot, as the retry phase reads it.
+      // The host with a trailing dot is another name, which DNS search suffixes or a
+      // virtual host can route elsewhere: no exception.
       [
         (url: string) => url.replace('http://a.test/', 'https://a.test./'),
-        'Bearer for-target',
+        undefined,
       ],
       [(url: string) => url.replace('a.test', 'b.test'), undefined],
     ] as const) {
@@ -4186,8 +4187,9 @@ describe('HTTPClient — adapter marker flags', () => {
       'https://a.test:8080/next',
       'Bearer for-target',
     ],
-    // A trailing dot on the hop's host is the same host.
-    ['http://a.test./next', 'https://a.test/next', 'Bearer for-target'],
+    // A trailing dot on either host makes it another name: no exception.
+    ['http://a.test./next', 'https://a.test/next', undefined],
+    ['http://a.test/next', 'https://a.test./next', undefined],
     // Another port is another origin.
     ['http://a.test:8080/next', 'https://a.test:8443/next', undefined],
     ['http://a.test/next', 'https://a.test:8443/next', undefined],
