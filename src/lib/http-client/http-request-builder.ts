@@ -292,7 +292,7 @@ export class HTTPRequestBuilder<T = unknown> {
    * A `FormData` body, or `null` / `undefined` for none; anything else - a plain object of
    * fields among them - is refused.
    */
-  public formData(data: FormData): this {
+  public formData(data: FormData | null | undefined): this {
     this._assertNotSent('formData');
     // Refused by type rather than sent as what it is: a plain object of fields given here
     // would go out as JSON, to a server reading multipart. A React Native form is refused
@@ -315,7 +315,7 @@ export class HTTPRequestBuilder<T = unknown> {
    * A string body, sent as `text/plain`, or `null` / `undefined` for none; anything else
    * is refused.
    */
-  public text(data: string): this {
+  public text(data: string | null | undefined): this {
     this._assertNotSent('text');
     const candidate: unknown = data;
     // As `formData()` is: an object given here would go out as JSON.

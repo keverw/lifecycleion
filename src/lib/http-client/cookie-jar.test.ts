@@ -6364,3 +6364,57 @@ test('a name longer than any domain is normalized but not kept', () => {
   );
   expect(kept()).toBe(1);
 });
+
+describe('a subclass that overrides a public method', () => {
+  test("its getCookiesFor decides the Cookie header and getCookieFor's answer", () => {
+    class FilteringJar extends CookieJar {
+      public override getCookiesFor(url: string): Cookie[] {
+        return super.getCookiesFor(url).filter((c) => c.name !== 'secret');
+      }
+    }
+
+    const jar = new FilteringJar();
+    jar.setCookie({ name: 'secret', value: 's', domain: 'example.com' });
+    jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com' });
+
+    expect(jar.getCookieHeaderString('https://example.com/')).toBe('kept=k');
+    expect(jar.getCookieFor('secret', 'https://example.com/')).toBeUndefined();
+    expect(jar.getCookieFor('kept', 'https://example.com/')?.value).toBe('k');
+  });
+
+  test('one set on the instance is asked too', () => {
+    const jar = new CookieJar();
+    jar.setCookie({ name: 'a', value: '1', domain: 'example.com' });
+    jar.getCookiesFor = () => [];
+
+    expect(jar.getCookieHeaderString('https://example.com/')).toBe('');
+    expect(jar.getCookieFor('a', 'https://example.com/')).toBeUndefined();
+  });
+
+  test('its setCookie decides what a response stores', () => {
+    const offered: string[] = [];
+
+    class RefusingJar extends CookieJar {
+      public override setCookie(
+        cookie: Parameters<CookieJar['setCookie']>[0],
+      ): boolean {
+        offered.push(cookie.name);
+        return cookie.name === 'tracker' ? false : super.setCookie(cookie);
+      }
+    }
+
+    const jar = new RefusingJar();
+    jar.processResponseHeaders(
+      {
+        'set-cookie': [
+          'tracker=t; Domain=example.com',
+          'session=s; Domain=example.com',
+        ],
+      },
+      'https://example.com/',
+    );
+
+    expect(offered).toEqual(['tracker', 'session']);
+    expect(jar.getCookieHeaderString('https://example.com/')).toBe('session=s');
+  });
+});

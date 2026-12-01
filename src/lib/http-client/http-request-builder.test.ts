@@ -1085,8 +1085,8 @@ test('formData() and text() refuse a body of another type rather than sending it
   );
 
   // Nullish is no body, as for every body setter.
-  expect(() => builder.text(null as never)).not.toThrow();
-  expect(() => builder.formData(undefined as never)).not.toThrow();
+  expect(() => builder.text(null)).not.toThrow();
+  expect(() => builder.formData(undefined)).not.toThrow();
 });
 
 test('a params array keeps a named key set on it, as qs serializes the array', async () => {

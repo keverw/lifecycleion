@@ -624,6 +624,11 @@ export class CookieJar {
       return undefined;
     }
 
+    // As `getCookieHeaderString` does: an overriding `getCookiesFor` is asked.
+    if (this.isOverridden('getCookiesFor')) {
+      return this.getCookiesFor(url).find((cookie) => cookie.name === name);
+    }
+
     const [first] = this.collectCookies(url, name);
 
     if (first === undefined) {
@@ -771,10 +776,16 @@ export class CookieJar {
    * as RFC behavior on the wire).
    */
   public getCookieHeaderString(url: string): string {
-    // Read from the stored cookies, not copies: only their names and values are used.
+    // A subclass that overrides `getCookiesFor` - to filter what is sent, say - is asked,
+    // so the header holds what it answers. Otherwise read from the stored cookies, not
+    // copies: only their names and values are used.
+    const cookies = this.isOverridden('getCookiesFor')
+      ? this.getCookiesFor(url)
+      : this.readCookies(url).map(({ cookie }) => cookie);
+
     // A nameless cookie goes out as its value alone, as browsers send it.
-    return this.readCookies(url)
-      .map(({ cookie }) =>
+    return cookies
+      .map((cookie) =>
         cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`,
       )
       .join('; ');
@@ -1023,6 +1034,9 @@ export class CookieJar {
    * limits then apply as the cookies are stored least recently used first, so a payload
    * past them comes back short of its stalest cookies, wherever they sit in it (see
    * {@link CookieJar}).
+   *
+   * Entries are stored as they were saved, not offered to `setCookie`: a subclass that
+   * overrides it to refuse some cookies overrides this as well to refuse them here.
    *
    * @returns How many cookies the jar holds once restored. Compare against
    *          `data.cookies.length` to learn whether any were refused; entries of the same
@@ -2280,7 +2294,22 @@ export class CookieJar {
       cookie.sameSite = parsed.sameSite;
     }
 
-    this.storeCookie(cookie, known);
+    // A subclass that overrides `setCookie` - to refuse some cookies, say - is asked, so
+    // a response stores what it admits.
+    if (this.isOverridden('setCookie')) {
+      this.setCookie(cookie);
+    } else {
+      this.storeCookie(cookie, known);
+    }
+  }
+
+  /**
+   * Whether this jar's `name` is not the base class's: a subclass's override, or a
+   * function set on the instance. The jar's own paths then call it, as they would any
+   * caller's method, rather than the private one it would have reached.
+   */
+  private isOverridden(name: 'getCookiesFor' | 'setCookie'): boolean {
+    return this[name] !== CookieJar.prototype[name];
   }
 
   /**
