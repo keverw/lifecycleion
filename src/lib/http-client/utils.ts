@@ -476,8 +476,10 @@ export function buildURL(
       // included: an empty one (`/x?`) or empty pairs (`?a=1&&b=2`), which a signed URL's
       // signature covers.
       if (added !== '' || kept.length < pairs.length) {
-        const query = [...kept, ...(added ? [added] : [])].join('&');
-        url = `${basePath}${query ? `?${query}` : ''}${fragment}`;
+        const fields = [...kept, ...(added ? [added] : [])];
+        // By its fields, not its text: a lone empty field left (`?a=1&` with `a` cleared)
+        // keeps its `?`.
+        url = `${basePath}${fields.length > 0 ? `?${fields.join('&')}` : ''}${fragment}`;
       }
     }
   }

@@ -46,6 +46,11 @@ export function markBuiltInNetworkAdapter(
  * `Proxy` around one - counts as that adapter: what it sends is the built-in's `send`, on
  * the caller's own request. Read through a guarded accessor: a mark whose getter throws
  * is no mark.
+ *
+ * The runtime's `fetch`, `XMLHttpRequest` and `http` module are trusted as the runtime's
+ * own, as every built-in is: a wrapper the application installs in place of one, and that
+ * changes the bytes it is handed, changes what a retry or replay sends. Copying for every
+ * attempt against that would cost every upload a copy of its body.
  */
 export function isBuiltInNetworkSend(adapter: object, send: unknown): boolean {
   return (

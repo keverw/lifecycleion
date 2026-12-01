@@ -122,6 +122,8 @@ describe('buildURL', () => {
       'https://a.test/x?a=1&&page=3',
     ],
     ['https://a.test/x?page=2&&b=2', { page: [] }, 'https://a.test/x?&b=2'],
+    ['https://a.test/x?a=1&#frag', { a: [] }, 'https://a.test/x?#frag'],
+    ['https://a.test/x?a=1#frag', { a: [] }, 'https://a.test/x#frag'],
   ])(
     'keeps the empty fields of a query params add to or override: %s',
     (path, params, expected) => {
