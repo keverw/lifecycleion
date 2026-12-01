@@ -147,6 +147,61 @@ function makeErrorWritable(errorAfterBytes: number) {
   });
 }
 
+test('a Location is followed whole: one field by both adapters, separate fields by NodeAdapter as the first that is not empty', async () => {
+  // Raw, so a `Location` can be sent as separate fields.
+  const locations: Record<string, string[]> = {
+    '/one-comma': ['/files/Project, /summary.pdf'],
+    '/one-repeat': ['/a, /a'],
+    '/one-empty-first': [', /b'],
+    '/fields-empty-first': ['', '/b'],
+    '/fields-two': ['/a', '/b'],
+  };
+  const targets: string[] = [];
+  const server = net.createServer((socket) => {
+    socket.once('data', (data) => {
+      const target = data.toString('latin1').split(' ')[1] ?? '';
+      const fields = locations[target];
+      targets.push(target);
+      socket.end(
+        `${fields === undefined ? 'HTTP/1.1 200 OK' : 'HTTP/1.1 302 Found'}\r\n${(fields ?? []).map((field) => `Location: ${field}\r\n`).join('')}Content-Length: 0\r\nConnection: close\r\n\r\n`,
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const followed = async (
+    adapter: NodeAdapter | FetchAdapter,
+    start: string,
+  ): Promise<string | undefined> => {
+    targets.length = 0;
+    const client = new HTTPClient({
+      adapter,
+      baseURL: `http://127.0.0.1:${String(port)}`,
+      followRedirects: true,
+    });
+    await client.get(start).send();
+    return targets[1];
+  };
+
+  try {
+    for (const adapter of [new NodeAdapter(), new FetchAdapter()]) {
+      expect(await followed(adapter, '/one-comma')).toBe(
+        '/files/Project,%20/summary.pdf',
+      );
+      expect(await followed(adapter, '/one-repeat')).toBe('/a,%20/a');
+      expect(await followed(adapter, '/one-empty-first')).toBe('/,%20/b');
+    }
+
+    // Separate fields NodeAdapter reads as such: the first that is not empty, whole.
+    // `fetch` joins them (`, /b`, `/a, /b`), which FetchAdapter follows as one.
+    expect(await followed(new NodeAdapter(), '/fields-empty-first')).toBe('/b');
+    expect(await followed(new NodeAdapter(), '/fields-two')).toBe('/a');
+    expect(await followed(new FetchAdapter(), '/fields-two')).toBe('/a,%20/b');
+  } finally {
+    server.close();
+  }
+});
+
 test('the request target keeps an empty query, as fetch sends it', async () => {
   const targets: string[] = [];
   const server = http.createServer((req, res) => {

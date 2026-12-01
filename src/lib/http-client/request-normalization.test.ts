@@ -6075,7 +6075,7 @@ test('an empty params array or object clears the path pairs for its key', () => 
   ).toBe('http://x/s?filter[a]=1');
 });
 
-test('undefined-only params arrays, repeated fetch Location, mock non-Latin-1 cookie, edge-hyphen public suffix', async () => {
+test('undefined-only params arrays, a repeated fetch Location kept as joined, mock non-Latin-1 cookie, edge-hyphen public suffix', async () => {
   expect(buildURL('https://x.test', '/p?ids=7&x=1', { ids: [undefined] })).toBe(
     'https://x.test/p?ids=7&x=1',
   );
@@ -6083,7 +6083,7 @@ test('undefined-only params arrays, repeated fetch Location, mock non-Latin-1 co
   const headers = new Headers();
   headers.append('location', '/a');
   headers.append('location', '/b');
-  expect(extractFetchHeaders(headers).location).toBe('/a');
+  expect(extractFetchHeaders(headers).location).toBe('/a, /b');
 
   const adapter = new MockAdapter();
   adapter.routes.get('/c', () => ({ status: 200, cookies: { sid: 'v€' } }));
@@ -6376,7 +6376,8 @@ test('a cancel from the final download event of a chunked body keeps its cookie;
     const repeated = new Headers();
     repeated.append('location', first);
     repeated.append('location', second);
-    expect(extractFetchHeaders(repeated).location).toBe(first);
+    // Joined by `Headers`, so no longer told from one field: kept whole.
+    expect(extractFetchHeaders(repeated).location).toBe(`${first}, ${second}`);
   }
 });
 

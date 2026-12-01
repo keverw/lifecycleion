@@ -17,7 +17,6 @@ import {
   isBrowserEnvironment,
   isAmbiguousSetCookieLine,
   isCrossOrigin,
-  firstJoinedLocation,
   locationText,
   firstNonEmptyValue,
   resolveBrowserDispatchURL,
@@ -1912,16 +1911,16 @@ function parseXHRResponseHeaders(
     result['set-cookie'] = setCookies;
   }
 
-  // A `Location` on one line may be one the XHR joined from repeats (a browser joins
-  // them): its first value is kept, rather than standing as the one mangled URL
-  // `a,%20b` that an XHR outside a browser would follow and `detectedRedirectURL` would
-  // report. Of lines of their own, the first that is not empty is kept whole, as
-  // browsers follow it, or the first when all are.
+  // A `Location` on one line is kept whole: it may be repeats the XHR joined with `, `
+  // (a browser joins them), which cannot be told from one field holding `, `, so none is
+  // split, as `fetch` follows a joined one. Of lines of their own, which are separate
+  // fields, the first that is not empty is kept whole, as NodeAdapter keeps it, or the
+  // first when all are.
   if (firstLocationLine !== undefined) {
     // Its bytes read as UTF-8, as the browser follows it (see `locationText`).
     result['location'] = locationText(
       locations.length === 1
-        ? trimHTTPWhitespace(firstJoinedLocation(firstLocationLine))
+        ? trimHTTPWhitespace(firstLocationLine)
         : (firstNonEmptyValue(locations) ?? locations[0]),
     );
   }

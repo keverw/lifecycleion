@@ -14,7 +14,6 @@ import {
   locationHeader,
   resolveRedirectLocation,
   extractHostname,
-  firstJoinedLocation,
   isAbsoluteWebURL,
   isBrowserEnvironment,
   matchesFilter,
@@ -1091,6 +1090,24 @@ describe('assertSupportedAdapterRuntimeAndConfig', () => {
 });
 
 describe('extractFetchHeaders', () => {
+  test.each(['/files/Project, /summary.pdf', '/a, /a', ', /b'])(
+    'keeps a Location fetch joined whole, as fetch follows it: %s',
+    (location) => {
+      const headers = new Headers();
+      headers.set('location', location);
+
+      expect(extractFetchHeaders(headers)['location']).toBe(location);
+    },
+  );
+
+  test('keeps a Location fetch joined from separate fields whole too', () => {
+    const headers = new Headers();
+    headers.append('location', '/a');
+    headers.append('location', '/b');
+
+    expect(extractFetchHeaders(headers)['location']).toBe('/a, /b');
+  });
+
   test('extracts regular headers as strings', () => {
     const headers = new Headers({ 'content-type': 'application/json' });
     expect(extractFetchHeaders(headers)).toMatchObject({
@@ -1997,132 +2014,6 @@ test('serializeBody refuses a body whose prototype answers differently once it h
     'Unsupported request body type. Supported types: string, Uint8Array, FormData, plain object, array, null, and undefined.',
   );
   expect(looks).toBe(4);
-});
-
-describe('firstJoinedLocation', () => {
-  test('an empty Location among repeats is dropped, as browsers follow the first that is not empty', () => {
-    expect(firstJoinedLocation('/a, ')).toBe('/a');
-    expect(firstJoinedLocation('/a, , ')).toBe('/a');
-    expect(firstJoinedLocation('/files/Smith, John.pdf, ')).toBe(
-      '/files/Smith, John.pdf',
-    );
-    expect(firstJoinedLocation('/a, , /b')).toBe('/a');
-    expect(firstJoinedLocation(', /b')).toBe('/b');
-    expect(firstJoinedLocation(', , /b')).toBe('/b');
-    expect(firstJoinedLocation('next, , next')).toBe('next');
-    // Nothing but empty ones: empty, as no Location at all.
-    expect(firstJoinedLocation(', ')).toBe('');
-    expect(firstJoinedLocation(', , ')).toBe('');
-  });
-
-  test('a query or fragment holding `, , ` is kept whole, unless one target is repeated around it, and only a leading or trailing empty repeat is dropped past it', () => {
-    expect(firstJoinedLocation('/search?q=a, , b')).toBe('/search?q=a, , b');
-    expect(firstJoinedLocation('https://h.test/p?csv=1, , 3#f')).toBe(
-      'https://h.test/p?csv=1, , 3#f',
-    );
-    expect(firstJoinedLocation('/p#a, , b')).toBe('/p#a, , b');
-    expect(firstJoinedLocation('/search?q=a, , b, ')).toBe('/search?q=a, , b');
-    expect(firstJoinedLocation(', /search?q=a, , b')).toBe('/search?q=a, , b');
-    expect(firstJoinedLocation('/a, , /b')).toBe('/a');
-    // One target with a query, repeated around an empty one, is that target.
-    expect(firstJoinedLocation('/a?x, , /a?x')).toBe('/a?x');
-    expect(firstJoinedLocation('/a#f, , /a#f')).toBe('/a#f');
-    expect(firstJoinedLocation('/a?x, /a?x, , /a?x')).toBe('/a?x');
-    // A query holding `, , `, sent twice, keeps it.
-    expect(firstJoinedLocation('/search?q=a, , b, /search?q=a, , b')).toBe(
-      '/search?q=a, , b',
-    );
-  });
-
-  test('a repeat of HTTP whitespace alone is empty, as every adapter reads one', () => {
-    expect(firstJoinedLocation('/a,  , /b')).toBe('/a');
-    expect(firstJoinedLocation('/a, \t')).toBe('/a');
-    expect(firstJoinedLocation('/a,  ')).toBe('/a');
-    expect(firstJoinedLocation(',  , /b')).toBe('/b');
-    expect(firstJoinedLocation(',  ')).toBe('');
-  });
-
-  test('a long run of empty repeats is dropped, wherever it ends', () => {
-    // Scanned once: a server-sent run of `, ` must not cost its square (Node's regex
-    // engine takes about 3 s on a 40,000-repeat run that a backtracking trim reads).
-    const run = ', '.repeat(2_000_000);
-    expect(firstJoinedLocation(`/a${run}x`)).toBe('/a, x');
-    expect(firstJoinedLocation(`/a${run}`)).toBe('/a');
-  });
-
-  test('a header repeated whole, or a relative target that starts as one does, is split', () => {
-    expect(firstJoinedLocation('next, next')).toBe('next');
-    expect(firstJoinedLocation('?page=2, ?page=2')).toBe('?page=2');
-    expect(firstJoinedLocation('../x, ../x')).toBe('../x');
-    expect(firstJoinedLocation('next, next, next')).toBe('next');
-    expect(firstJoinedLocation('a, ./b')).toBe('a');
-    expect(firstJoinedLocation('a, ?b=1')).toBe('a');
-    expect(firstJoinedLocation('page2, #b')).toBe('page2');
-    // Not one part repeated, and not starting as a target: kept whole.
-    expect(firstJoinedLocation('/files/Smith, John.pdf')).toBe(
-      '/files/Smith, John.pdf',
-    );
-    expect(firstJoinedLocation('Smith, Smith, John')).toBe(
-      'Smith, Smith, John',
-    );
-    // A target holding `, ` itself, sent twice.
-    expect(firstJoinedLocation('Smith, John.pdf, Smith, John.pdf')).toBe(
-      'Smith, John.pdf',
-    );
-    // Read as an empty repeat then `a` twice: the two cannot be told apart.
-    expect(firstJoinedLocation(', a, , a')).toBe('a');
-    expect(firstJoinedLocation('a, a, b')).toBe('a, a, b');
-  });
-
-  test('splits at a `, ` followed by a path or scheme, and nowhere else', () => {
-    expect(firstJoinedLocation('/a, /b')).toBe('/a');
-    // Two different targets sent twice each split as one pair does.
-    expect(firstJoinedLocation('/a, /b, /a, /b')).toBe('/a');
-    expect(firstJoinedLocation('https://x.test/a, https://y.test/b')).toBe(
-      'https://x.test/a',
-    );
-    expect(firstJoinedLocation('/files/Smith, John.pdf')).toBe(
-      '/files/Smith, John.pdf',
-    );
-    expect(firstJoinedLocation('/r?to=a,/b')).toBe('/r?to=a,/b');
-  });
-
-  test('cuts a path with an unencoded `, /` in it, which reads as two joined', () => {
-    expect(firstJoinedLocation('/a, /b?x=1')).toBe('/a');
-    expect(firstJoinedLocation('/a, ?b=1')).toBe('/a');
-    expect(firstJoinedLocation('/a, https://y.example/?q')).toBe('/a');
-  });
-
-  test('keeps a `, ` followed by a path or scheme whole in a query or fragment', () => {
-    expect(firstJoinedLocation('/login?next=/a, /b')).toBe(
-      '/login?next=/a, /b',
-    );
-    expect(firstJoinedLocation('/search?q=red, /blue')).toBe(
-      '/search?q=red, /blue',
-    );
-    expect(
-      firstJoinedLocation('/login?return=https://app/x, https://app/y'),
-    ).toBe('/login?return=https://app/x, https://app/y');
-    expect(firstJoinedLocation('/r?to=x, https://y.example/')).toBe(
-      '/r?to=x, https://y.example/',
-    );
-    expect(firstJoinedLocation('page2#a, #b')).toBe('page2#a, #b');
-    expect(firstJoinedLocation('/login?next=/a,%20/b')).toBe(
-      '/login?next=/a,%20/b',
-    );
-    // Sent twice, it is still the one target.
-    expect(firstJoinedLocation('/r?to=/a, /b, /r?to=/a, /b')).toBe(
-      '/r?to=/a, /b',
-    );
-    // Two different targets the first with a query read as one value.
-    expect(firstJoinedLocation('/a?x=1, /b')).toBe('/a?x=1, /b');
-  });
-
-  test('keeps a value whole where what follows `, ` is no path or scheme, joined or not', () => {
-    // Repeats of a bare relative reference read the same as one value with a raw space
-    // (`/files/Smith, John.pdf`), which is kept whole.
-    expect(firstJoinedLocation('next, other')).toBe('next, other');
-  });
 });
 
 describe('locationText', () => {

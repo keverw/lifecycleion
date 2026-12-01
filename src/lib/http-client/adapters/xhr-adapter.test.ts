@@ -2306,10 +2306,10 @@ describe('XHRAdapter', () => {
     }
   });
 
-  test('a repeated Location keeps its first value, joined or on lines of its own', async () => {
-    for (const rawHeaders of [
-      'location: /a, /b\r\n',
-      'location: /a\r\nLocation: /b\r\n',
+  test('a Location on one line is kept whole, as it may be one field; on lines of their own, the first is kept', async () => {
+    for (const [rawHeaders, location, detected] of [
+      ['location: /a, /b\r\n', '/a, /b', 'https://api.test/a,%20/b'],
+      ['location: /a\r\nLocation: /b\r\n', '/a', 'https://api.test/a'],
     ]) {
       const promise = new XHRAdapter().send({
         requestURL: 'https://api.test/start',
@@ -2324,8 +2324,8 @@ describe('XHRAdapter', () => {
       lastXHR.simulateLoad();
       const response = await promise;
 
-      expect(response.headers.location).toBe('/a');
-      expect(response.detectedRedirectURL).toBe('https://api.test/a');
+      expect(response.headers.location).toBe(location);
+      expect(response.detectedRedirectURL).toBe(detected);
     }
   });
 
@@ -2394,13 +2394,14 @@ describe('XHRAdapter', () => {
     expect(located).toEqual(['/b', '']);
   });
 
-  test('a Location line joined with empty repeats keeps its first value that is not empty', async () => {
+  test('a Location on one line is kept whole, a raw `, ` or empty repeat in it included; only the whitespace around it is trimmed', async () => {
     const located: unknown[] = [];
 
     for (const lines of [
-      'location: /a, \r\n',
-      'location: /a, , \r\n',
+      'location: /files/Project, /summary.pdf\r\n',
+      'location: /a, /a\r\n',
       'Location: , /b\r\n',
+      'location: /a, \r\n',
       'location: , \r\n',
       'location: /a  \r\n',
     ]) {
@@ -2418,7 +2419,14 @@ describe('XHRAdapter', () => {
       located.push((await promise).headers.location);
     }
 
-    expect(located).toEqual(['/a', '/a', '/b', '', '/a']);
+    expect(located).toEqual([
+      '/files/Project, /summary.pdf',
+      '/a, /a',
+      ', /b',
+      '/a,',
+      ',',
+      '/a',
+    ]);
   });
 
   test('a header on lines of its own is joined, as a browser joins it', async () => {

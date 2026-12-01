@@ -1334,123 +1334,6 @@ function hasXMLHttpRequestGlobal(): boolean {
 }
 
 /**
- * The first of a `Location` that fetch or XHR joined from repeated headers, or the value
- * whole. A value that is one non-empty target repeated (`next, next` - a header a server
- * or proxy sent twice - or `Smith, John.pdf, Smith, John.pdf`) is that target. That
- * target, or the value, is then split only where what follows the `, ` starts as a URL
- * target does - a path (`/`, `./`, `../`), a query (`?`), a fragment (`#`) or
- * `scheme://` - and only before its first `?` or `#`, so `/a, /b` sent twice is `/a`. A
- * single value with a raw space (`/files/Smith, John.pdf`) is kept whole, as is one whose
- * query or fragment holds such a `, ` (`/r?to=/a, /b`), which is followed as fetch
- * follows it. A path with an unencoded `, /`, `, ./`, `, ../`, `, ?`, `, #` or
- * `, scheme://` in it (`/a, /b`) is cut there, as is one that is a target written twice
- * (`a, a`): fetch and XHR join repeats into the same text, so the two cannot be told
- * apart. Two different targets the first of which has a query or fragment (`/a?x, /b`)
- * are followed as one. A server percent-encodes the space in such a value. An empty
- * `Location` among them (`/a, `, `, /b`, `/a, , /b`) is dropped first, as browsers follow
- * the first that is not empty; one made of nothing else (`, `) is empty, as no
- * `Location` at all; one of HTTP whitespace alone is empty too, as every adapter reads a
- * repeat. One at the start or end is dropped even past a `?` or `#`, as a
- * single value neither starts nor ends with a space; one between two others only before
- * the first `?` or `#`, so a query or fragment holding `, , `
- * (`/search?q=a, , b`) is kept whole, unless the value is one target repeated around it
- * (`/a?x, , /a?x`). A path holding `, , ` (`/files/a, , b.pdf`) cannot be told from one
- * joined with an empty repeat, and is read as one.
- */
-export function firstJoinedLocation(value: string): string {
-  // Split and joined once each, so a long run of `, ` costs its length, not its square.
-  const parts = value.split(', ');
-  let start = 0;
-  let end = parts.length;
-
-  while (start < end && isEmptyHeaderValue(parts[start])) {
-    start++;
-  }
-
-  while (end > start && isEmptyHeaderValue(parts[end - 1])) {
-    end--;
-  }
-
-  const kept: string[] = [];
-  let isInQuery = false;
-  let hasKeptEmpty = false;
-
-  for (let index = start; index < end; index++) {
-    const part = parts[index];
-
-    if (isEmptyHeaderValue(part)) {
-      if (!isInQuery) {
-        continue;
-      }
-
-      hasKeptEmpty = true;
-    }
-
-    kept.push(part);
-    isInQuery ||= /[?#]/.test(part);
-  }
-
-  const joined = kept.join(', ');
-  // The repeated unit is split as any value is: `/a, /b` sent twice is `/a`. Looked for
-  // in the value as kept, so a query holding `, , ` sent twice keeps it, and then with
-  // every empty repeat dropped, so a target with a query sent twice around an empty one
-  // (`/a?x, , /a?x`) is still that target.
-  const candidate =
-    repeatedTarget(joined) ??
-    (hasKeptEmpty
-      ? repeatedTarget(
-          parts
-            .slice(start, end)
-            .filter((part) => !isEmptyHeaderValue(part))
-            .join(', '),
-        )
-      : undefined) ??
-    joined;
-  const separator = candidate.search(
-    /, (?:\/|\.\.?\/|\?|#|[a-z][a-z\d+.-]*:\/\/)/i,
-  );
-  // A query or fragment can hold `, /` itself, so a `, ` past its start is kept.
-  const queryStart = candidate.search(/[?#]/);
-
-  return separator === -1 || (queryStart !== -1 && separator > queryStart)
-    ? candidate
-    : candidate.slice(0, separator);
-}
-
-/**
- * The non-empty target `value` is two or more copies of, joined by `, `, or `undefined`.
- * Only a length that divides the value evenly is tried, each compared in place, copy by
- * copy, so a long header costs one pass over it per such length, not one per `, ` in it.
- */
-function repeatedTarget(value: string): string | undefined {
-  const joined = `${value}, `;
-
-  for (
-    let comma = value.indexOf(', ');
-    comma !== -1;
-    comma = value.indexOf(', ', comma + 1)
-  ) {
-    const span = comma + 2;
-    // A `, ` at the start is an empty target, which the value is no copies of.
-    if (comma === 0 || joined.length % span !== 0) {
-      continue;
-    }
-
-    const unit = joined.slice(0, span);
-    let offset = span;
-    while (offset < joined.length && joined.startsWith(unit, offset)) {
-      offset += span;
-    }
-
-    if (offset === joined.length) {
-      return value.slice(0, comma);
-    }
-  }
-
-  return undefined;
-}
-
-/**
  * The first of a repeated header's values that is not empty or HTTP whitespace alone,
  * as browsers follow the first `Location` that is not empty, or `undefined` when none is.
  */
@@ -1498,22 +1381,20 @@ export function extractFetchHeaders(
       // Kept as fetch joined it, single-value headers included, as `fetch` itself exposes
       // it: a `Content-Type` cannot be split at a comma safely - a quoted parameter may
       // hold one - and the client's readers take the joined form (the first media type of
-      // a `Content-Type`, a `Content-Length` only when its values agree). Only a repeated
-      // `Location` is narrowed to its first value, below.
+      // a `Content-Type`, a `Content-Length` only when its values agree). `Location` is
+      // kept whole too (see below).
       defineEntry(result, lower, value);
     }
   }
 
-  // A `Location` fetch joined from repeats keeps its first value that is not empty, as
-  // browsers follow it, rather than being followed and reported as the one mangled URL
-  // `a,%20b`. See `firstJoinedLocation` for where it splits: a single value with a raw
-  // space (`/files/Smith, John.pdf`) is kept whole and percent-encoded when followed, as
-  // NodeAdapter and browsers follow it.
+  // A `Location` is kept whole, as `fetch` follows it: `Headers` joins repeated fields
+  // with `, `, so one field holding `, ` (`/files/Project, /summary.pdf`) cannot be told
+  // from repeats, and none is split. A raw space is percent-encoded when followed.
   const location = result['location'];
 
   if (typeof location === 'string') {
     // Its bytes read as UTF-8, as the browser follows it (see `locationText`).
-    result['location'] = locationText(firstJoinedLocation(location));
+    result['location'] = locationText(location);
   }
 
   // Use getSetCookie() when available (Bun, Node 18.14+, modern browsers)
