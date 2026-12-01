@@ -88,12 +88,9 @@ import { compareResponseURL } from '../internal/response-url';
 
 export class FetchAdapter implements HTTPAdapter {
   constructor() {
-    // Its class's `send`, so the client hands it the request body uncopied while that is
-    // the `send` called (see `isBuiltInNetworkSend`).
-    markBuiltInNetworkAdapter(
-      this,
-      Reflect.get(FetchAdapter.prototype, 'send'),
-    );
+    // Its class's `send`, as defined, so the client hands it the request body uncopied
+    // while that is the `send` called (see `isBuiltInNetworkSend`).
+    markBuiltInNetworkAdapter(this, DEFINED_SEND);
   }
 
   public getType(): AdapterType {
@@ -585,6 +582,14 @@ export class FetchAdapter implements HTTPAdapter {
     };
   }
 }
+
+/**
+ * `send` as the class defined it, read once when the module loads: read from the
+ * prototype as each adapter is constructed, a wrapper installed there first - by
+ * instrumentation, say - would be taken for the class's own and handed the request's
+ * bytes uncopied, free to change what a retry or a replay sends.
+ */
+const DEFINED_SEND: unknown = Reflect.get(FetchAdapter.prototype, 'send');
 
 /** How many empty chunks a body read takes between the waits that let timers run. */
 const EMPTY_CHUNKS_PER_YIELD = 64;

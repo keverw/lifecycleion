@@ -1029,6 +1029,9 @@ export class Logger extends EventEmitter {
   public addSink(sink: LogSink): void {
     this.assertCanAddSink();
     assertLogSink(sink, 'Logger.addSink() sink');
+    // Reading the sink's members can close the logger; refuse it then too, so the caller
+    // knows it still owns it.
+    this.assertCanAddSink();
     this.sinks = [...this.sinks, sink];
     this.ownSinkFailures(sink);
   }
@@ -1061,6 +1064,9 @@ export class Logger extends EventEmitter {
   public addDiagnosticSink(sink: DiagnosticSink): void {
     this.assertCanAddSink();
     assertLogSink(sink, 'Logger.addDiagnosticSink() sink', true);
+    // Reading the sink's members can close the logger; refuse it then too, so the caller
+    // knows it still owns it.
+    this.assertCanAddSink();
     this.diagnosticSinks = [...this.diagnosticSinks, sink];
     this.ownSinkFailures(sink);
   }

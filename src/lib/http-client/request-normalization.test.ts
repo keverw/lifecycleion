@@ -86,6 +86,7 @@ import { NodeAdapter } from './adapters/node-adapter';
 import { getRevocationFixtures } from './test-helpers/https-test-server';
 import { FetchAdapter } from './adapters/fetch-adapter';
 import { XHRAdapter } from './adapters/xhr-adapter';
+import { isBuiltInNetworkSend } from './internal/built-in-adapter';
 import type {
   AdapterRequest,
   RequestCancelResult,
@@ -17512,7 +17513,7 @@ test("a built-in adapter is handed the request's bytes uncopied, and a retry and
   }
 });
 
-test('an adapter that is not a built-in one, or a built-in one whose send a subclass overrides or the instance replaces, cannot change what a retry or a replay sends', async () => {
+test('an adapter that is not a built-in one, or a built-in one whose send a subclass overrides, the instance replaces or a wrapper on its prototype replaces, cannot change what a retry or a replay sends', async () => {
   const makeSend = (
     seen: unknown[],
   ): ((request: AdapterRequest) => Promise<AdapterResponse>) => {
@@ -17557,30 +17558,75 @@ test('an adapter that is not a built-in one, or a built-in one whose send a subc
     { adapter: replaced, seen: replacedSeen },
   ];
 
-  for (const { adapter, seen } of cases) {
-    const client = new HTTPClient({
-      adapter,
-      baseURL: 'http://api.test',
-      followRedirects: true,
-      retryPolicy: roundSeventyTwoBRetryPolicy,
-    });
-    const form = new FormData();
-    form.set('a', '1');
+  // A wrapper installed on each built-in class's prototype before its adapter is
+  // constructed, as instrumentation would. `XHRAdapter`, which needs a browser to send,
+  // is checked by its mark in the next test.
+  const builtIns = [NodeAdapter, FetchAdapter] as const;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- restored, never called
+  const definedSends = builtIns.map((builtIn) => builtIn.prototype.send);
+  try {
+    for (const builtIn of builtIns) {
+      const seen: unknown[] = [];
+      builtIn.prototype.send = makeSend(seen);
+      cases.push({ adapter: new builtIn(), seen });
+    }
 
-    await client
-      .put('/start')
-      .body(new Uint8Array([1, 2, 3]))
-      .send();
-    await client.put('/start').formData(form).send();
+    for (const { adapter, seen } of cases) {
+      const client = new HTTPClient({
+        adapter,
+        baseURL: 'http://api.test',
+        followRedirects: true,
+        retryPolicy: roundSeventyTwoBRetryPolicy,
+      });
+      const form = new FormData();
+      form.set('a', '1');
 
-    expect(seen).toEqual([
-      [1, 2, 3],
-      [1, 2, 3],
-      [1, 2, 3],
-      [['a', '1']],
-      [['a', '1']],
-      [['a', '1']],
-    ]);
+      await client
+        .put('/start')
+        .body(new Uint8Array([1, 2, 3]))
+        .send();
+
+      await client.put('/start').formData(form).send();
+
+      expect(seen).toEqual([
+        [1, 2, 3],
+        [1, 2, 3],
+        [1, 2, 3],
+        [['a', '1']],
+        [['a', '1']],
+        [['a', '1']],
+      ]);
+    }
+  } finally {
+    for (const [index, builtIn] of builtIns.entries()) {
+      builtIn.prototype.send = definedSends[index];
+    }
+  }
+});
+
+test('a built-in adapter constructed while a wrapper is installed on its prototype is not marked as sending through its own send', () => {
+  const builtIns = [NodeAdapter, FetchAdapter, XHRAdapter] as const;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- restored, never called
+  const definedSends = builtIns.map((builtIn) => builtIn.prototype.send);
+
+  for (const builtIn of builtIns) {
+    const plain = new builtIn();
+    expect(isBuiltInNetworkSend(plain, Reflect.get(plain, 'send'))).toBe(true);
+  }
+
+  try {
+    for (const builtIn of builtIns) {
+      builtIn.prototype.send = () =>
+        Promise.resolve({ status: 200, headers: {}, body: null });
+      const wrapped = new builtIn();
+      expect(isBuiltInNetworkSend(wrapped, Reflect.get(wrapped, 'send'))).toBe(
+        false,
+      );
+    }
+  } finally {
+    for (const [index, builtIn] of builtIns.entries()) {
+      builtIn.prototype.send = definedSends[index];
+    }
   }
 });
 

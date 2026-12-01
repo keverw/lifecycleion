@@ -92,9 +92,9 @@ import { markBuiltInNetworkAdapter } from '../internal/built-in-adapter';
  */
 export class XHRAdapter implements HTTPAdapter {
   constructor() {
-    // Its class's `send`, so the client hands it the request body uncopied while that is
-    // the `send` called (see `isBuiltInNetworkSend`).
-    markBuiltInNetworkAdapter(this, Reflect.get(XHRAdapter.prototype, 'send'));
+    // Its class's `send`, as defined, so the client hands it the request body uncopied
+    // while that is the `send` called (see `isBuiltInNetworkSend`).
+    markBuiltInNetworkAdapter(this, DEFINED_SEND);
   }
 
   public getType(): AdapterType {
@@ -1598,6 +1598,14 @@ export class XHRAdapter implements HTTPAdapter {
     });
   }
 }
+
+/**
+ * `send` as the class defined it, read once when the module loads: read from the
+ * prototype as each adapter is constructed, a wrapper installed there first - by
+ * instrumentation, say - would be taken for the class's own and handed the request's
+ * bytes uncopied, free to change what a retry or a replay sends.
+ */
+const DEFINED_SEND: unknown = Reflect.get(XHRAdapter.prototype, 'send');
 
 // ---------------------------------------------------------------------------
 // Helpers

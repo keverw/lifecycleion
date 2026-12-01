@@ -677,6 +677,33 @@ for (const addMethod of ['addSink', 'addDiagnosticSink'] as const) {
   }
 }
 
+test.each(['addSink', 'addDiagnosticSink'] as const)(
+  '%s refuses a sink whose write getter closes the logger',
+  async (addMethod) => {
+    const logger = new Logger({ callProcessExit: false });
+    let closing: Promise<unknown> | undefined;
+    let closes = 0;
+    const sink = {
+      get write() {
+        closing ??= logger.close();
+        return () => {};
+      },
+      close: () => {
+        closes++;
+      },
+    };
+
+    expect(() => logger[addMethod](sink)).toThrow(
+      'Cannot add a sink to a closing or closed logger',
+    );
+    await closing;
+    expect(logger.getSinks()).not.toContain(sink);
+    expect(logger.getDiagnosticSinks()).not.toContain(sink);
+    // Refused, so the caller still owns it: the logger's close did not close it.
+    expect(closes).toBe(0);
+  },
+);
+
 test('concurrent close calls join one sink cleanup', async () => {
   const gate = Promise.withResolvers<void>();
   let calls = 0;

@@ -5,7 +5,8 @@ import type { HTTPAdapter } from '../types';
 
 /**
  * Records `adapter` as a built-in network adapter - a `NodeAdapter`, `FetchAdapter` or
- * `XHRAdapter` - whose `send` is `send`, the `send` of its class it was constructed with.
+ * `XHRAdapter` - whose `send` is `send`, its class's `send` as the class defined it, read
+ * when the adapter's module loaded.
  *
  * On the adapter itself, under {@link BUILT_IN_NETWORK_SEND_KEY}, rather than in a
  * module-local registry: `HTTPClient` and each adapter are separate entry points, each
@@ -28,8 +29,8 @@ export function markBuiltInNetworkAdapter(
  * not copy a byte body for it. A form is still copied: `NodeAdapter` reads its entries as
  * it writes each part, while the upload runs - which a `307` can answer, and the client
  * move on from, long before it ends. An adapter that is not one is not, and neither is a
- * built-in whose `send` a subclass overrides or the instance replaces: that `send` may be
- * the caller's.
+ * built-in whose `send` a subclass overrides, the instance replaces or a wrapper installed
+ * on its class's prototype replaces: that `send` may be the caller's.
  *
  * The mark is a `Symbol.for` key any object can carry, so a custom adapter can claim it
  * for its own `send` - and be handed the request's bytes uncopied, which reaches only its

@@ -556,9 +556,9 @@ export class NodeAdapter implements HTTPAdapter {
 
     this._config = config;
 
-    // Its class's `send`, so the client hands it the request body uncopied while that is
-    // the `send` called (see `isBuiltInNetworkSend`).
-    markBuiltInNetworkAdapter(this, Reflect.get(NodeAdapter.prototype, 'send'));
+    // Its class's `send`, as defined, so the client hands it the request body uncopied
+    // while that is the `send` called (see `isBuiltInNetworkSend`).
+    markBuiltInNetworkAdapter(this, DEFINED_SEND);
   }
 
   public getType(): AdapterType {
@@ -3502,6 +3502,14 @@ export class NodeAdapter implements HTTPAdapter {
     });
   }
 }
+
+/**
+ * `send` as the class defined it, read once when the module loads: read from the
+ * prototype as each adapter is constructed, a wrapper installed there first - by
+ * instrumentation, say - would be taken for the class's own and handed the request's
+ * bytes uncopied, free to change what a retry or a replay sends.
+ */
+const DEFINED_SEND: unknown = Reflect.get(NodeAdapter.prototype, 'send');
 
 /**
  * Whether `response` says its connection closes after it: `Connection: close`, an HTTP/1.0
