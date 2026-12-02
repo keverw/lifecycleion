@@ -5345,6 +5345,44 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
     },
   );
 
+  test('a same-origin answer is not refused by a shimmed global whose getter throws', async () => {
+    (globalThis as any).fetch = () => {
+      const response = new Response('ok', { status: 200 });
+      Object.defineProperties(response, {
+        url: { value: 'https://api.test/a' },
+        redirected: { value: undefined },
+      });
+      return Promise.resolve(response);
+    };
+    const saved = Object.getOwnPropertyDescriptor(
+      globalThis,
+      'WorkerGlobalScope',
+    );
+    Object.defineProperty(globalThis, 'WorkerGlobalScope', {
+      get: () => {
+        throw new Error('not here');
+      },
+      configurable: true,
+    });
+
+    try {
+      const response = await new FetchAdapter().send({
+        requestURL: 'https://api.test/a',
+        method: 'GET',
+        headers: {},
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.wasRedirectDetected).toBe(false);
+    } finally {
+      if (saved === undefined) {
+        Reflect.deleteProperty(globalThis, 'WorkerGlobalScope');
+      } else {
+        Object.defineProperty(globalThis, 'WorkerGlobalScope', saved);
+      }
+    }
+  });
+
   test('a runtime that shims an https: location, where a cookie jar may be used, reads an https: url for an http: request as a redirect when redirected is unset', async () => {
     (globalThis as any).fetch = () => {
       const response = new Response('ok', { status: 200 });

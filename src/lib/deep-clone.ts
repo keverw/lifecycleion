@@ -33,7 +33,6 @@ import {
   isResizableBuffer,
   typedArrayNameOf,
   assertTypedArrayInBounds,
-  readTypedArrayBuffer,
 } from './internal/binary-view';
 
 /** Options for {@link deepClone}. */
@@ -1200,23 +1199,13 @@ function bufferKindOf(
 /**
  * A buffer copied whole into a new one of its kind - resizable or growable as it is.
  * A `SharedArrayBuffer`'s copy is a new one, its memory not shared with the original. A
- * subclass is copied by `slice`, through its own constructor (see {@link isSubclass}),
- * which gives a fixed-length buffer whatever the original's.
+ * subclass is built through its own constructor (see {@link isSubclass} and
+ * {@link copySubclassBuffer}), a fixed-length buffer whatever the original's.
  */
 function copyBuffer(buffer: object, kind: BufferKind): object {
   const Kind = bufferConstructor(kind);
   if (isSubclass(buffer, Kind, kind)) {
-    return ofOwnKind(
-      buffer,
-      Reflect.apply(
-        Reflect.get(Kind.prototype, 'slice') as (begin: number) => object,
-        buffer,
-        [0],
-      ),
-      kind,
-      arrayBufferKindOf,
-      Kind,
-    );
+    return copySubclassBuffer(buffer, kind, Kind);
   }
 
   const read = (key: string): unknown =>
@@ -1306,9 +1295,9 @@ function isViewOutOfBounds(view: ArrayBufferView): boolean {
  * A typed array or `DataView` over a copy of the bytes it covers, of its own type. The
  * copy is a fixed-length buffer of the view's buffer's kind, even under a view of a
  * resizable one. Read through the intrinsic getters, which answer for a view from any
- * realm. A typed array subclass - a `Buffer`, a caller's class - is copied by the shared
- * `slice`, through its own constructor (see {@link isSubclass}); a `DataView` subclass
- * comes back a `DataView`.
+ * realm. A typed array subclass - a `Buffer`, a caller's class - is built through its own
+ * constructor (see {@link isSubclass} and {@link copySubclassView}); a `DataView`
+ * subclass comes back a `DataView`.
  */
 function cloneView(view: ArrayBufferView): object {
   const name = typedArrayNameOf(view);
@@ -1329,20 +1318,7 @@ function cloneView(view: ArrayBufferView): object {
   }
 
   if (name !== undefined && isSubclass(view, View, name)) {
-    return ofOwnKind(
-      view,
-      Reflect.apply(
-        Reflect.get(typedArrayPrototype(), 'slice') as () => object,
-        view,
-        [],
-      ),
-      name,
-      typedArrayNameOf,
-      View,
-      (copy, original) =>
-        readTypedArrayBuffer(copy as ArrayBufferView) ===
-        readTypedArrayBuffer(original as ArrayBufferView),
-    );
+    return copySubclassView(view, name, View);
   }
 
   // A typed array past the end of a shrunk resizable buffer reads as empty through its
@@ -1365,74 +1341,178 @@ function cloneView(view: ArrayBufferView): object {
 }
 
 /**
- * `copy`, a subclass's `slice` made through its `Symbol.species`, when it is of the
- * original's class and holds bytes of its own, as a clone is typed and promised. Refused
- * with a `TypeError` rather than handed back as the subclass:
- * - a copy of another kind (a `Uint16Array` for a `Uint8Array` subclass, a
- *   `SharedArrayBuffer` for an `ArrayBuffer` one);
- * - one whose class is not in the original's chain, or is the kind's base type from a
- *   species that returns it, which has none of the subclass's methods. A class anywhere in
- *   the chain is the original's, so an instance given a prototype of its own (one made
- *   with `Object.create(Sub.prototype)`) is copied as its class;
- * - one over the original's own memory (`isSharedWith`), which a write to either would
- *   change in both.
- * A value moved onto some realm's `Object.prototype`, or a null prototype, has no class of
- * its own: its copy is the kind's base type, as `slice` makes it.
+ * A buffer subclass's copy: built by its `Symbol.species` (see {@link speciesConstructor}),
+ * as `slice` builds one, so the class's own constructor sets its fields up - and held to
+ * {@link assertOwnCopy} before a byte is written: of the buffer's kind and the
+ * original's class, its exact length and fixed. Then filled here, with the original's
+ * bytes, rather than by `slice`, which would write into whatever the species returned
+ * before it could be checked.
  */
-function ofOwnKind(
-  original: object,
-  copy: object,
-  kind: string,
-  kindOf: (value: object) => string | undefined,
-  Base: { readonly prototype: object },
-  isSharedWith?: (copy: object, original: object) => boolean,
+function copySubclassBuffer(
+  buffer: object,
+  kind: BufferKind,
+  Kind: BufferConstructorLike,
 ): object {
-  if (kindOf(copy) !== kind) {
+  const byteLength = Reflect.get(
+    Kind.prototype,
+    'byteLength',
+    buffer,
+  ) as number;
+  const copy = constructCopy(buffer, Kind, byteLength);
+
+  assertOwnCopy(
+    buffer,
+    copy,
+    kind,
+    Kind,
+    () =>
+      arrayBufferKindOf(copy) === kind &&
+      copy !== buffer &&
+      !isResizableBuffer(copy, kind) &&
+      Reflect.get(Kind.prototype, 'byteLength', copy) === byteLength,
+  );
+
+  new Uint8Array(copy as ArrayBuffer).set(
+    new Uint8Array(buffer as ArrayBuffer, 0, byteLength),
+  );
+  return copy;
+}
+
+/**
+ * A typed array subclass's copy - a `Buffer`, a caller's class - built by its
+ * `Symbol.species` and held to {@link assertOwnCopy} before a byte is written, as
+ * {@link copySubclassBuffer} holds a buffer's: of the view's type and the original's
+ * class, its length, and over a fixed `ArrayBuffer` of its own that it spans from the
+ * start - so not the original's memory, nor another view's over it, nor shared memory
+ * another wrapper may hold. Then filled here with the bytes the original covers.
+ */
+function copySubclassView(
+  view: ArrayBufferView,
+  name: string,
+  View: ViewConstructorLike,
+): object {
+  assertTypedArrayInBounds(view);
+  const read = (key: string, target: object): unknown =>
+    Reflect.get(typedArrayPrototype(), key, target);
+  const length = read('length', view) as number;
+  const copy = constructCopy(view, View, length);
+
+  assertOwnCopy(view, copy, name, View, () => {
+    if (typedArrayNameOf(copy) !== name) {
+      return false;
+    }
+
+    const copyBuffer = read('buffer', copy) as object;
+    return (
+      read('length', copy) === length &&
+      read('byteOffset', copy) === 0 &&
+      arrayBufferKindOf(copyBuffer) === 'ArrayBuffer' &&
+      !isResizableBuffer(copyBuffer, 'ArrayBuffer') &&
+      copyBuffer !== read('buffer', view) &&
+      Reflect.get(ArrayBuffer.prototype, 'byteLength', copyBuffer) ===
+        read('byteLength', copy)
+    );
+  });
+
+  new Uint8Array(read('buffer', copy) as ArrayBuffer).set(
+    new Uint8Array(
+      read('buffer', view) as ArrayBuffer,
+      read('byteOffset', view) as number,
+      read('byteLength', view) as number,
+    ),
+  );
+  return copy;
+}
+
+/**
+ * A new instance from the constructor `slice` would build `original`'s copy with - its
+ * `constructor`'s `Symbol.species`, or `Default` where either is unset (as for a value
+ * moved onto `Object.prototype`, whose `Object` names none) - given `size`, as `slice`
+ * gives it. A `constructor` that is not an object, or a species that is not a
+ * constructor, is refused with a `TypeError`, as `slice` refuses them.
+ */
+function constructCopy(
+  original: object,
+  Default: unknown,
+  size: number,
+): object {
+  const constructor: unknown = Reflect.get(original, 'constructor');
+  let Species: unknown = Default;
+
+  if (constructor !== undefined) {
+    if (
+      constructor === null ||
+      (typeof constructor !== 'object' && typeof constructor !== 'function')
+    ) {
+      throw new TypeError(
+        "deepClone: a binary subclass's constructor is not an object",
+      );
+    }
+
+    const species: unknown = Reflect.get(constructor, Symbol.species);
+    if (species !== undefined && species !== null) {
+      Species = species;
+    }
+  }
+
+  if (typeof Species !== 'function') {
     throw new TypeError(
-      `deepClone: a ${kind} subclass's Symbol.species made a copy of another type`,
+      "deepClone: a binary subclass's Symbol.species is not a constructor",
     );
   }
 
+  return Reflect.construct(Species, [size]) as object;
+}
+
+/**
+ * Refuses, with a `TypeError`, a copy `isSound` says is not of `kind`, its extent and
+ * memory its own - or not of the original's class: the nearest class in the original's
+ * chain (see {@link nearestClassPrototype}), so an instance given a prototype of its own
+ * over its class (`Object.create(Sub.prototype)`) is copied as that class, while a parent
+ * class or a built-in prototype, which lack the subclass's methods, are refused. A value
+ * moved onto some realm's `Object.prototype` or a null prototype has no class of its own:
+ * its copy is this realm's base type.
+ */
+function assertOwnCopy(
+  original: object,
+  copy: object,
+  kind: string,
+  Base: { readonly prototype: object },
+  isSound: () => boolean,
+): void {
   const prototype = Reflect.getPrototypeOf(original);
   const isClassless =
     prototype === null ||
     (basePrototypeName(prototype) === 'Object' &&
       Reflect.getPrototypeOf(prototype) === null);
-  const copyPrototype = Reflect.getPrototypeOf(copy);
+  const expected = isClassless
+    ? Base.prototype
+    : nearestClassPrototype(original);
 
-  if (
-    !isClassless &&
-    (copyPrototype === null ||
-      !isInChain(original, copyPrototype) ||
-      !isSubclass(copy, Base, kind))
-  ) {
+  if (Reflect.getPrototypeOf(copy) !== expected || !isSound()) {
     throw new TypeError(
-      `deepClone: a ${kind} subclass's Symbol.species made a copy of another class`,
+      `deepClone: a ${kind} subclass's Symbol.species made a copy that is not one of its own class, length and memory`,
     );
   }
-
-  if (isSharedWith?.(copy, original) === true) {
-    throw new TypeError(
-      `deepClone: a ${kind} subclass's Symbol.species made a copy over the original's memory`,
-    );
-  }
-
-  return copy;
 }
 
-/** Whether `prototype` is in `value`'s prototype chain. */
-function isInChain(value: object, prototype: object): boolean {
+/**
+ * The first prototype in `value`'s chain that is a class's own - named by its own
+ * `constructor` (see {@link basePrototypeName}) - passing over prototypes made with
+ * `Object.create`, which name none. `null` for a chain with none.
+ */
+function nearestClassPrototype(value: object): object | null {
   for (
     let link = Reflect.getPrototypeOf(value);
     link !== null;
     link = Reflect.getPrototypeOf(link)
   ) {
-    if (link === prototype) {
-      return true;
+    if (basePrototypeName(link) !== undefined) {
+      return link;
     }
   }
 
-  return false;
+  return null;
 }
 
 /**
@@ -1449,7 +1529,7 @@ function bufferConstructor(kind: BufferKind): BufferConstructorLike {
 /**
  * Whether `original` is a subclass's instance rather than a built-in type's own - this
  * realm's, or another realm's `Uint8Array.prototype`. A subclass is copied through its
- * own constructor, by the shared `slice` and its species, so its instance fields - a
+ * own constructor, its species, as `slice` would build it, so its instance fields - a
  * private field its methods read - are set up as they are for any instance of it. Told
  * by the prototype's own constructor and its name, not by `instanceof`, which a `Buffer`
  * fails where the globals are another realm's (a jsdom test environment), and by its

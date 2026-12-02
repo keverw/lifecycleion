@@ -1726,64 +1726,109 @@ test("another realm's error is cloned as an error on a runtime without Error.isE
   }
 });
 
-test('a binary subclass whose Symbol.species makes a copy of another class is refused, not cloned as it', () => {
-  // Each class's species set as the class's own, as a static getter would.
+describe("a binary subclass's Symbol.species", () => {
+  const refusal =
+    'Symbol.species made a copy that is not one of its own class, length and memory';
+  // A class's species set as its own, as a static getter would.
   const withSpecies = <T extends object>(Class: T, Species: unknown): T =>
     Object.defineProperty(Class, Symbol.species, {
       get: () => Species,
       configurable: true,
     });
-  const Widening = withSpecies(class extends Uint8Array {}, Uint16Array);
-  const SharedSpecies = withSpecies(
-    class extends ArrayBuffer {},
-    SharedArrayBuffer,
-  );
-  const Plain = withSpecies(class extends Uint8Array {}, Uint8Array);
 
-  expect(() => deepClone(new Widening([1, 2]))).toThrow(
-    "deepClone: a Uint8Array subclass's Symbol.species made a copy of another type",
-  );
-  expect(() => deepClone(new SharedSpecies(4))).toThrow(TypeError);
-  // The base type has none of the subclass's methods, which the clone is typed with.
-  expect(() => deepClone(new Plain([3]))).toThrow(TypeError);
-});
-
-test("a binary subclass's species is held to the original's class and memory, wherever its class sits in the chain", () => {
-  class Tagged extends Uint8Array {
-    public tag(): string {
-      return 'tagged';
+  test('another type, the base type, or a parent class is refused', () => {
+    class Mid extends Uint8Array {}
+    class Leaf extends Mid {
+      public leafOnly(): number {
+        return 1;
+      }
     }
-  }
+    withSpecies(Leaf, Mid);
+    class MidBuffer extends ArrayBuffer {}
+    class LeafBuffer extends MidBuffer {}
+    withSpecies(LeafBuffer, MidBuffer);
 
-  // An instance given a prototype of its own over its class: copied as that class.
-  const own = Object.setPrototypeOf(
-    new Tagged([5]),
-    Object.create(Tagged.prototype) as object,
-  ) as Tagged;
-  const ownClone = deepClone(own);
-  expect(ownClone).toBeInstanceOf(Tagged);
-  expect([...ownClone]).toEqual([5]);
-
-  // Another realm's view moved onto that realm's Object.prototype has no class: the base
-  // type, as one on this realm's.
-  const foreign = vm.runInNewContext(
-    'Object.setPrototypeOf(new Uint8Array([7]), Object.prototype)',
-  ) as Uint8Array;
-  expect([...deepClone(foreign)]).toEqual([7]);
-
-  // A species that hands back a view over the original's own memory: refused, as a write
-  // to the clone would change the original.
-  const held: { source?: Uint8Array } = {};
-  class Aliasing extends Uint8Array {}
-  Object.defineProperty(Aliasing, Symbol.species, {
-    get: () =>
-      function (this: unknown) {
-        return new Aliasing((held.source as Uint8Array).buffer as ArrayBuffer);
-      },
-    configurable: true,
+    for (const value of [
+      new (withSpecies(class extends Uint8Array {}, Uint16Array))([1, 2]),
+      new (withSpecies(class extends Uint8Array {}, Uint8Array))([3]),
+      new (withSpecies(class extends ArrayBuffer {}, SharedArrayBuffer))(4),
+      new Leaf([7]),
+      new LeafBuffer(2),
+    ]) {
+      expect(() => deepClone(value)).toThrow(refusal);
+    }
   });
-  held.source = new Aliasing([1, 2]);
-  expect(() => deepClone(held.source)).toThrow(
-    "deepClone: a Uint8Array subclass's Symbol.species made a copy over the original's memory",
-  );
+
+  test('a copy with more bytes than the original, or one that can resize, is refused', () => {
+    class Longer extends Uint8Array {}
+    withSpecies(Longer, function (length: number) {
+      return new Longer(length + 1);
+    });
+    class LongerBuffer extends ArrayBuffer {}
+    withSpecies(LongerBuffer, function (length: number) {
+      return new LongerBuffer(length + 1);
+    });
+    class Growing extends Uint8Array {}
+    withSpecies(Growing, function (length: number) {
+      return new Growing(
+        new (ArrayBuffer as any)(length, { maxByteLength: length + 1 }),
+      );
+    });
+
+    for (const value of [
+      new Longer([1, 2]),
+      new LongerBuffer(2),
+      new Growing([4, 5]),
+    ]) {
+      expect(() => deepClone(value)).toThrow(refusal);
+    }
+  });
+
+  test("a copy over the original's memory - or any memory shared - is refused, and the original is left as it was", () => {
+    const held: { source?: Uint8Array } = {};
+    class Overlapping extends Uint8Array {}
+    withSpecies(Overlapping, function (length: number) {
+      const source = held.source as Uint8Array;
+      return new Overlapping(source.buffer as ArrayBuffer, 1, length);
+    });
+    held.source = new Overlapping(new Uint8Array([1, 2, 3, 4]).buffer, 0, 3);
+    expect(() => deepClone(held.source)).toThrow(refusal);
+    // Checked before a byte was written: the original is untouched.
+    expect([...new Uint8Array(held.source.buffer)]).toEqual([1, 2, 3, 4]);
+
+    class OverShared extends Uint8Array {}
+    withSpecies(OverShared, function (length: number) {
+      const source = held.source as Uint8Array;
+      return new OverShared(
+        structuredClone(source.buffer) as unknown as ArrayBuffer,
+        0,
+        length,
+      );
+    });
+    held.source = new OverShared(
+      new SharedArrayBuffer(2) as unknown as ArrayBuffer,
+    );
+    expect(() => deepClone(held.source)).toThrow(refusal);
+  });
+
+  test('an instance given a prototype of its own over its class is copied as that class; a classless one from another realm as the base type', () => {
+    class Tagged extends Uint8Array {
+      public tag(): string {
+        return 'tagged';
+      }
+    }
+    const own = Object.setPrototypeOf(
+      new Tagged([5]),
+      Object.create(Tagged.prototype) as object,
+    ) as Tagged;
+    const ownClone = deepClone(own);
+    expect(ownClone).toBeInstanceOf(Tagged);
+    expect(ownClone.tag()).toBe('tagged');
+    expect([...ownClone]).toEqual([5]);
+
+    const foreign = vm.runInNewContext(
+      'Object.setPrototypeOf(new Uint8Array([7]), Object.prototype)',
+    ) as Uint8Array;
+    expect([...deepClone(foreign)]).toEqual([7]);
+  });
 });

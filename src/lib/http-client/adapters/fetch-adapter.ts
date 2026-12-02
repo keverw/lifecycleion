@@ -1232,10 +1232,13 @@ function followedRedirectURL(
   // origin's, its `Set-Cookie` too, not the requested URL's. Told by the same check that
   // lets a cookie jar be used (see `isBrowserEnvironment`), so a runtime that shims a
   // `location` but stores cookies in a jar is held to it too; and with no page at all.
+  // The origins compared first, so a same-origin answer never probes the globals; and a
+  // probe that throws - a shimmed global's getter - is read as no browser, the reading
+  // that refuses the other origin's answer.
   if (
     parsed !== null &&
-    (!isBrowserEnvironment() || findBrowserPage() === undefined) &&
-    parsed.origin !== resolvedOrNull(dispatchedURL, dispatchedURL)?.origin
+    parsed.origin !== resolvedOrNull(dispatchedURL, dispatchedURL)?.origin &&
+    (!isBrowserEnvironmentQuietly() || findBrowserPage() === undefined)
   ) {
     return parsed.href;
   }
@@ -1255,6 +1258,15 @@ function followedRedirectURL(
   return compareResponseURL(parsed.href, dispatchedURL).kind === 'redirected'
     ? parsed.href
     : undefined;
+}
+
+/** {@link isBrowserEnvironment}, or `false` where probing the globals throws. */
+function isBrowserEnvironmentQuietly(): boolean {
+  try {
+    return isBrowserEnvironment();
+  } catch {
+    return false;
+  }
 }
 
 /** `url` resolved against `base`, or `null` where it does not resolve. */
