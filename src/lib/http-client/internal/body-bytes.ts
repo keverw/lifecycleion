@@ -25,7 +25,8 @@ const INDEX_COPY_BYTES = 64;
  * once, by the join. Any other is copied into a block shared with the chunks around it -
  * what is left of it past the block it starts in going into one of its own size - so what
  * is held follows the bytes read, not how finely the server split them nor how much of a
- * larger buffer each piece is a view over: at most about twice the body's size. A body
+ * larger buffer each piece is a view over: at most about twice the body's size, and the
+ * join, which copies it once more, brings the peak to about three times. A body
  * sent in one-byte chunks holds about its own size, not one array per byte, and one handed
  * over as small views over a socket's read buffer does not hold the rest of each buffer.
  * Blocks are added only as bytes arrive, whatever length the body declares. The first is

@@ -1741,9 +1741,49 @@ test('a binary subclass whose Symbol.species makes a copy of another class is re
   const Plain = withSpecies(class extends Uint8Array {}, Uint8Array);
 
   expect(() => deepClone(new Widening([1, 2]))).toThrow(
-    "deepClone: a Uint8Array subclass's Symbol.species made a copy of another class",
+    "deepClone: a Uint8Array subclass's Symbol.species made a copy of another type",
   );
   expect(() => deepClone(new SharedSpecies(4))).toThrow(TypeError);
   // The base type has none of the subclass's methods, which the clone is typed with.
   expect(() => deepClone(new Plain([3]))).toThrow(TypeError);
+});
+
+test("a binary subclass's species is held to the original's class and memory, wherever its class sits in the chain", () => {
+  class Tagged extends Uint8Array {
+    public tag(): string {
+      return 'tagged';
+    }
+  }
+
+  // An instance given a prototype of its own over its class: copied as that class.
+  const own = Object.setPrototypeOf(
+    new Tagged([5]),
+    Object.create(Tagged.prototype) as object,
+  ) as Tagged;
+  const ownClone = deepClone(own);
+  expect(ownClone).toBeInstanceOf(Tagged);
+  expect([...ownClone]).toEqual([5]);
+
+  // Another realm's view moved onto that realm's Object.prototype has no class: the base
+  // type, as one on this realm's.
+  const foreign = vm.runInNewContext(
+    'Object.setPrototypeOf(new Uint8Array([7]), Object.prototype)',
+  ) as Uint8Array;
+  expect([...deepClone(foreign)]).toEqual([7]);
+
+  // A species that hands back a view over the original's own memory: refused, as a write
+  // to the clone would change the original.
+  const held: { source?: Uint8Array } = {};
+  class Aliasing extends Uint8Array {}
+  Object.defineProperty(Aliasing, Symbol.species, {
+    get: () =>
+      function (this: unknown) {
+        return new Aliasing((held.source as Uint8Array).buffer as ArrayBuffer);
+      },
+    configurable: true,
+  });
+  held.source = new Aliasing([1, 2]);
+  expect(() => deepClone(held.source)).toThrow(
+    "deepClone: a Uint8Array subclass's Symbol.species made a copy over the original's memory",
+  );
 });

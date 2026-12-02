@@ -1222,25 +1222,25 @@ function followedRedirectURL(
       : null;
   const redirected = readUnknownMember(response, 'redirected');
 
-  if (typeof redirected === 'boolean') {
-    if (redirected) {
-      return parsed?.href ?? '';
-    }
+  if (redirected === true) {
+    return parsed?.href ?? '';
+  }
 
-    // Outside a browser there is no service worker to answer from another URL, nor a
-    // browser upgrade to `https:`: a `url` on another origin is a redirect a wrapper
-    // followed while saying it followed none, and the answer is that origin's - its
-    // `Set-Cookie` too - not the requested URL's. Told by the same check that lets a
-    // cookie jar be used (see `isBrowserEnvironment`), so a runtime that shims a
-    // `location` but stores cookies in a jar is held to it too; and with no page at all.
-    if (
-      parsed !== null &&
-      (!isBrowserEnvironment() || findBrowserPage() === undefined) &&
-      parsed.origin !== resolvedOrNull(dispatchedURL, dispatchedURL)?.origin
-    ) {
-      return parsed.href;
-    }
+  // Outside a browser there is no service worker to answer from another URL, nor a
+  // browser upgrade to `https:`: a `url` on another origin is a redirect a wrapper
+  // followed - whether it said it followed none or said nothing - and the answer is that
+  // origin's, its `Set-Cookie` too, not the requested URL's. Told by the same check that
+  // lets a cookie jar be used (see `isBrowserEnvironment`), so a runtime that shims a
+  // `location` but stores cookies in a jar is held to it too; and with no page at all.
+  if (
+    parsed !== null &&
+    (!isBrowserEnvironment() || findBrowserPage() === undefined) &&
+    parsed.origin !== resolvedOrNull(dispatchedURL, dispatchedURL)?.origin
+  ) {
+    return parsed.href;
+  }
 
+  if (redirected === false) {
     return undefined;
   }
 

@@ -5345,6 +5345,42 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
     },
   );
 
+  test('a runtime that shims an https: location, where a cookie jar may be used, reads an https: url for an http: request as a redirect when redirected is unset', async () => {
+    (globalThis as any).fetch = () => {
+      const response = new Response('ok', { status: 200 });
+      // A wrapper's response: the final URL, and no `redirected` at all.
+      Object.defineProperties(response, {
+        url: { value: 'https://api.test/a' },
+        redirected: { value: undefined },
+      });
+      return Promise.resolve(response);
+    };
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', {
+      value: { href: 'https://app.test/', origin: 'https://app.test' },
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const response = await new FetchAdapter().send({
+        requestURL: 'http://api.test/a',
+        method: 'GET',
+        headers: {},
+      });
+
+      // Not read as a browser's own upgrade to https:, which only a browser makes.
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.detectedRedirectURL).toBe('https://api.test/a');
+    } finally {
+      if (saved === undefined) {
+        Reflect.deleteProperty(globalThis, 'location');
+      } else {
+        Object.defineProperty(globalThis, 'location', saved);
+      }
+    }
+  });
+
   test('a runtime that shims only a location, where a cookie jar may be used, reads a url on another origin as a redirect whatever redirected says', async () => {
     (globalThis as any).fetch = () => {
       const response = new Response('ok', {

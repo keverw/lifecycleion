@@ -33,6 +33,7 @@ import {
   isResizableBuffer,
   typedArrayNameOf,
   assertTypedArrayInBounds,
+  readTypedArrayBuffer,
 } from './internal/binary-view';
 
 /** Options for {@link deepClone}. */
@@ -1214,6 +1215,7 @@ function copyBuffer(buffer: object, kind: BufferKind): object {
       ),
       kind,
       arrayBufferKindOf,
+      Kind,
     );
   }
 
@@ -1336,6 +1338,10 @@ function cloneView(view: ArrayBufferView): object {
       ),
       name,
       typedArrayNameOf,
+      View,
+      (copy, original) =>
+        readTypedArrayBuffer(copy as ArrayBufferView) ===
+        readTypedArrayBuffer(original as ArrayBufferView),
     );
   }
 
@@ -1360,32 +1366,73 @@ function cloneView(view: ArrayBufferView): object {
 
 /**
  * `copy`, a subclass's `slice` made through its `Symbol.species`, when it is of the
- * original's own class, as the clone is typed. One of another class is refused with a
- * `TypeError` rather than handed back as the subclass: another kind (a `Uint16Array` for a
- * `Uint8Array` subclass, a `SharedArrayBuffer` for an `ArrayBuffer` one), or the base type
- * from a species that returns it, which has none of the subclass's methods. A value moved
- * onto `Object.prototype` or a null prototype has no class of its own: its copy is the
- * kind's base type, as `slice` makes it.
+ * original's class and holds bytes of its own, as a clone is typed and promised. Refused
+ * with a `TypeError` rather than handed back as the subclass:
+ * - a copy of another kind (a `Uint16Array` for a `Uint8Array` subclass, a
+ *   `SharedArrayBuffer` for an `ArrayBuffer` one);
+ * - one whose class is not in the original's chain, or is the kind's base type from a
+ *   species that returns it, which has none of the subclass's methods. A class anywhere in
+ *   the chain is the original's, so an instance given a prototype of its own (one made
+ *   with `Object.create(Sub.prototype)`) is copied as its class;
+ * - one over the original's own memory (`isSharedWith`), which a write to either would
+ *   change in both.
+ * A value moved onto some realm's `Object.prototype`, or a null prototype, has no class of
+ * its own: its copy is the kind's base type, as `slice` makes it.
  */
 function ofOwnKind(
   original: object,
   copy: object,
   kind: string,
   kindOf: (value: object) => string | undefined,
+  Base: { readonly prototype: object },
+  isSharedWith?: (copy: object, original: object) => boolean,
 ): object {
+  if (kindOf(copy) !== kind) {
+    throw new TypeError(
+      `deepClone: a ${kind} subclass's Symbol.species made a copy of another type`,
+    );
+  }
+
   const prototype = Reflect.getPrototypeOf(original);
-  const isClassless = prototype === null || prototype === Object.prototype;
+  const isClassless =
+    prototype === null ||
+    (basePrototypeName(prototype) === 'Object' &&
+      Reflect.getPrototypeOf(prototype) === null);
+  const copyPrototype = Reflect.getPrototypeOf(copy);
 
   if (
-    kindOf(copy) !== kind ||
-    (!isClassless && Reflect.getPrototypeOf(copy) !== prototype)
+    !isClassless &&
+    (copyPrototype === null ||
+      !isInChain(original, copyPrototype) ||
+      !isSubclass(copy, Base, kind))
   ) {
     throw new TypeError(
       `deepClone: a ${kind} subclass's Symbol.species made a copy of another class`,
     );
   }
 
+  if (isSharedWith?.(copy, original) === true) {
+    throw new TypeError(
+      `deepClone: a ${kind} subclass's Symbol.species made a copy over the original's memory`,
+    );
+  }
+
   return copy;
+}
+
+/** Whether `prototype` is in `value`'s prototype chain. */
+function isInChain(value: object, prototype: object): boolean {
+  for (
+    let link = Reflect.getPrototypeOf(value);
+    link !== null;
+    link = Reflect.getPrototypeOf(link)
+  ) {
+    if (link === prototype) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
