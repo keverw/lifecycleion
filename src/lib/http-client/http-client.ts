@@ -4036,7 +4036,9 @@ export class BaseHTTPClient {
         // A custom adapter that does not say it detected a redirect has its answer read as
         // the built-in adapters read theirs, from the status and `Location`, so a `3xx` is
         // reported as detected whether or not it is followed: the same reading the client
-        // follows it by, so a `false` beside one it follows is not reported.
+        // follows it by, so a `false` beside one it follows is not reported, and nor is a
+        // target of the adapter's own beside the `Location` it follows - both fields are
+        // read together.
         if (adapterResponse.wasRedirectDetected !== true) {
           const derived = derivedRedirectFields(
             sentRequest.requestURL,
@@ -4044,12 +4046,7 @@ export class BaseHTTPClient {
             adapterResponse.headers,
           );
           adapterResponse.wasRedirectDetected = derived.wasRedirectDetected;
-          if (
-            adapterResponse.detectedRedirectURL === undefined &&
-            derived.detectedRedirectURL !== undefined
-          ) {
-            adapterResponse.detectedRedirectURL = derived.detectedRedirectURL;
-          }
+          adapterResponse.detectedRedirectURL = derived.detectedRedirectURL;
         }
         // A target belongs to a detected redirect only: one named beside an answer that
         // is none - a `200`, or a flag the adapter set `false` - is dropped rather than

@@ -977,7 +977,8 @@ A `429` or `503` the policy would retry is retried no sooner than its `Retry-Aft
 - An HTTP-date is measured against the client's own clock, not the response's `Date`: a client clock behind the server's lengthens the wait by the difference, and one ahead of it shortens it.
 - A two-digit year is read by RFC 9110's 50-year rule in RFC 850's layout (day, month and year with dashes), as an HTTP-date requires, and by RFC 5322's in any other: `00` to `49` are 20xx, `50` to `99` 19xx.
 - A four-digit year is the year it writes, as RFC 9110's grammar has it: `0026` is the year 26, so its date is past.
-- A header seen twice is read by its first value, whether or not the others agree, so every adapter waits the same. Node keeps only the first; the client keeps the first of a MockAdapter route's or custom adapter's array, and of the joined value `fetch` and XHR hand over (`120, 60` waits 120 seconds).
+- A header seen twice is read by its first value, whether or not the others agree. Node keeps only the first; the client keeps the first of a MockAdapter route's or custom adapter's array, and of the joined value `fetch` and XHR hand over (`120, 60` waits 120 seconds).
+- A joined value can be ambiguous, so an adapter that joins them may not wait as one that keeps them apart does. An asctime date (`Sun Nov  6 08:49:37 2026`) followed by a comma and anything but a number or a date may be one date with a zone the client does not read, so it is not read, and the policy's delay is used. Kept apart, the same date is read on its own.
 - In a browser, a cross-origin response's `Retry-After` is visible only when the server lists it in `Access-Control-Expose-Headers`. One that is hidden reads as absent, and the policy's delay is used.
 
 **Near-misses of an HTTP-date that are read too**, so a server that writes one is not retried sooner than it asked:

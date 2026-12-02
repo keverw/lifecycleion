@@ -92,7 +92,7 @@ type LRUCacheChangeEvent<K, V> =
 - `reason: 'delete'`: An entry was removed by an explicit `delete(key)` call.
 - `reason: 'clear'`: An entry was removed by `clear()`. `clear()` emits one event per removed entry.
 - `reason: 'set'`: `set(key, value)` completed successfully. This event always includes `newValue`, and includes `oldValue` only when an existing entry for the same key was overwritten.
-- `reason: 'skip'`: `set(key, value)` was intentionally skipped without changing cache state. This currently happens when a single value is larger than `maxSize`. The event includes `newValue` and `cause`, and includes `currentValue` only when the skipped write left an existing entry in place. It includes `sizeEstimateStoppedEarly: true` when the built-in estimator stopped walking the value once its estimate passed `maxSize`, so there is no final size estimate for it.
+- `reason: 'skip'`: `set(key, value)` was intentionally skipped, leaving every live entry as it was (its write-time cleanup still removes entries that had already expired, each reported as `reason: 'expired'` first). This currently happens when a single value is larger than `maxSize`. The event includes `newValue` and `cause`, and includes `currentValue` only when the skipped write left an existing entry in place. It includes `sizeEstimateStoppedEarly: true` when the built-in estimator stopped walking the value once its estimate passed `maxSize`, so there is no final size estimate for it.
 
 `byteSize` is tracked whether or not `maxSize` is configured. Likewise, `sizeCalculator` affects byte accounting even when size-based eviction is disabled. `maxSize` only enables eviction based on total stored size. Custom `sizeCalculator` results are treated as byte counts or byte estimates and must be returned as non-negative integers.
 
@@ -108,7 +108,7 @@ With `maxSize` set, the built-in estimator stops walking an array, nested arrays
 
 If a value can fit individually but adding it would push the total cache size over `maxSize`, the cache accepts the write and then evicts least-recently-used entries until it is back within limits.
 
-Every successful `set()` emits `reason: 'set'`. When the key already existed, the event also includes `oldValue` rather than emitting a separate `delete` event for the previous value. Writes skipped because they cannot fit within `maxSize` emit `reason: 'skip'` instead and do not change cache state. When a prior entry remains stored, that event includes `currentValue`.
+Every successful `set()` emits `reason: 'set'`. When the key already existed, the event also includes `oldValue` rather than emitting a separate `delete` event for the previous value. Writes skipped because they cannot fit within `maxSize` emit `reason: 'skip'` instead and change no live entry. When a prior entry remains stored, that event includes `currentValue`.
 
 ### Methods
 

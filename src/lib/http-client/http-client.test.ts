@@ -12694,7 +12694,7 @@ describe('redirect fields agree whether the answer is read, undecodable or refus
   );
 });
 
-test('a 3xx with Location the client follows is reported to redirect-phase observers as detected, even where the adapter said it was not', async () => {
+test('a 3xx with Location the client follows is reported to redirect-phase observers as detected, with the target it follows, even where the adapter said otherwise', async () => {
   let hop = 0;
   const adapter: HTTPAdapter = {
     getType: () => 'mock',
@@ -12706,6 +12706,8 @@ test('a 3xx with Location the client follows is reported to redirect-phase obser
               headers: { location: '/next' },
               body: null,
               wasRedirectDetected: false,
+              // A stale target: the one reported is the one the client follows.
+              detectedRedirectURL: 'https://example.test/old',
             }
           : { status: 200, headers: {}, body: null },
       ),
