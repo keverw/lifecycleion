@@ -421,6 +421,14 @@ export interface CookieJarOptions {
    * ignored - see {@link PublicSuffixOverrides}.
    */
   publicSuffixes?: PublicSuffixOverrides;
+  /**
+   * Whether an `http:` or `ws:` request to a loopback host - `localhost`, a name under
+   * `.localhost`, `127.0.0.0/8`, `[::1]` - counts as secure, so `Secure` cookies are kept
+   * from and sent to it, as Chrome and Firefox treat it. Default `true`; `null` or omitted
+   * is the default. Set `false` where a `Secure` cookie must only ever travel over
+   * `https:` or `wss:` - a server whose resolver or proxy settings it cannot vouch for.
+   */
+  allowSecureOnLocal?: boolean | null;
 }
 
 /** How many names a jar's {@link CookieJar} domain normalization keeps at once. */
@@ -511,6 +519,8 @@ export class CookieJar {
    * override lists are validated once at construction instead of on every store.
    */
   private readonly publicSuffixes: PublicSuffixResolver;
+  /** See {@link CookieJarOptions.allowSecureOnLocal}. */
+  private readonly allowSecureOnLocal: boolean;
 
   /** Counts stores and reads, so recency has a strict order within one millisecond. */
   private accessClock = 0;
@@ -534,9 +544,23 @@ export class CookieJar {
     assertOptionsObject(options, 'CookieJar options', true);
     assertKnownFields(
       options,
-      fieldNames<CookieJarOptions>({ publicSuffixes: true }),
+      fieldNames<CookieJarOptions>({
+        publicSuffixes: true,
+        allowSecureOnLocal: true,
+      }),
       'CookieJar options',
     );
+    // Read once, so the value checked is the one kept.
+    const allowSecureOnLocal: unknown = options?.allowSecureOnLocal;
+    if (
+      !isNullish(allowSecureOnLocal) &&
+      typeof allowSecureOnLocal !== 'boolean'
+    ) {
+      throw new TypeError(
+        `CookieJar options allowSecureOnLocal must be a boolean (got ${describeValue(allowSecureOnLocal)})`,
+      );
+    }
+    this.allowSecureOnLocal = allowSecureOnLocal ?? true;
     this.publicSuffixes = new PublicSuffixResolver(options?.publicSuffixes);
   }
 
@@ -2330,8 +2354,9 @@ export class CookieJar {
    * Whether a request counts as secure for cookie purposes, as browsers count one: over
    * `https:` or `wss:`, or over `http:` or `ws:` to a loopback host - `localhost`, a name
    * under `.localhost`, `127.0.0.0/8` or `[::1]` - which Chrome and Firefox treat as a
-   * secure origin, so a local dev server's `Secure` cookie is kept and sent. The same
-   * answer on the store and the send path, so the two never disagree about a cookie.
+   * secure origin, so a local dev server's `Secure` cookie is kept and sent - unless the
+   * jar was built with `allowSecureOnLocal: false`. The same answer on the store and the
+   * send path, so the two never disagree about a cookie.
    * `hostname` is a parsed URL's: lowercased, an IPv4 address canonical and an IPv6 one
    * bracketed.
    */
@@ -2341,7 +2366,9 @@ export class CookieJar {
     }
 
     return (
-      (protocol === 'http:' || protocol === 'ws:') && isLoopbackHost(hostname)
+      this.allowSecureOnLocal &&
+      (protocol === 'http:' || protocol === 'ws:') &&
+      isLoopbackHost(hostname)
     );
   }
 

@@ -141,8 +141,11 @@ export function compareResponseURL(
  * ones the URL parser can leave as written though the RFC does not allow them there (`{`,
  * `}`, `^` and a backtick only in a query), which a networking layer that re-serializes
  * the URL may escape. `[` and `]` are reserved, but RFC 3986 allows them as written only
- * in a host: in a path or query a literal one can mean nothing but its escape, which a
- * networking layer writes for a query such as `filter[x]=1`, so the two name one resource.
+ * in a host, and a networking layer escapes them in a query such as `filter[x]=1`. Read
+ * as one here, a compatibility reading for a runtime that gives no other sign of a
+ * redirect, not a claim that a server cannot tell the two apart: off a page an answer
+ * from another origin is a redirect whatever its spelling (see `followedRedirectURL` in
+ * FetchAdapter), so the reading can only take a same-origin answer as the requested one.
  */
 const FOLDED_CHARACTER = /^[A-Za-z0-9\-._~|[\]{}^`]$/;
 

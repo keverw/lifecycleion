@@ -6481,3 +6481,43 @@ describe('a subclass that overrides a public method', () => {
     expect(jar.getCookieHeaderString('https://example.com/')).toBe('session=s');
   });
 });
+
+describe('allowSecureOnLocal', () => {
+  test('false keeps Secure cookies to https: and wss:, loopback hosts included', () => {
+    const strict = new CookieJar({ allowSecureOnLocal: false });
+    const local = new CookieJar();
+
+    for (const jar of [strict, local]) {
+      jar.processResponseHeaders(
+        { 'set-cookie': ['sid=1; Secure'] },
+        'http://localhost/',
+      );
+    }
+
+    expect(strict.getCookieHeaderString('http://localhost/')).toBe('');
+    expect(local.getCookieHeaderString('http://localhost/')).toBe('sid=1');
+
+    // Stored by hand, it is still sent only over https:.
+    strict.setCookie({
+      name: 'sid',
+      value: '2',
+      domain: 'localhost',
+      secure: true,
+    });
+    expect(strict.getCookieHeaderString('http://localhost/')).toBe('');
+    expect(strict.getCookieHeaderString('https://localhost/')).toBe('sid=2');
+  });
+
+  test('null or omitted is the default; anything but a boolean throws', () => {
+    const fromNull = new CookieJar({ allowSecureOnLocal: null });
+    fromNull.processResponseHeaders(
+      { 'set-cookie': ['sid=1; Secure'] },
+      'http://localhost/',
+    );
+    expect(fromNull.getCookieHeaderString('http://localhost/')).toBe('sid=1');
+
+    expect(
+      () => new CookieJar({ allowSecureOnLocal: 'no' as unknown as boolean }),
+    ).toThrow('CookieJar options allowSecureOnLocal must be a boolean');
+  });
+});
