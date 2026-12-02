@@ -5426,3 +5426,88 @@ test.each(['/x#frag', '/x#'])(
     }
   },
 );
+
+describe('FetchAdapter: a cancel over an answer keeps the redirect', () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  test('of a fetch that followed it itself, as the cancelled response', async () => {
+    (globalThis as any).fetch = () => {
+      const response = new Response('landing page', { status: 200 });
+      Object.defineProperties(response, {
+        url: { value: 'https://api.test/landing' },
+        redirected: { value: true },
+      });
+      return Promise.resolve(response);
+    };
+    const downloads: number[] = [];
+    const builder = new HTTPClient({
+      adapter: new FetchAdapter(),
+      baseURL: 'https://api.test',
+    })
+      .post('/start')
+      .text('x');
+    builder.onUploadProgress((event) => {
+      if (event.progress === 1) {
+        builder.cancel();
+      }
+    });
+    builder.onDownloadProgress((event) => {
+      downloads.push(event.progress);
+    });
+    const response = await builder.send();
+
+    expect(builder.error?.code).toBe('cancelled');
+    expect(response.wasRedirectDetected).toBe(true);
+    expect(response.detectedRedirectURL).toBe('https://api.test/landing');
+    // A cancelled request reports no completed download.
+    expect(downloads).toEqual([]);
+  });
+
+  test('of a 3xx whose body read a cancel rejects with a TypeError, as fetch may', async () => {
+    let cancelWhileReading = (): void => {};
+    (globalThis as any).fetch = (_url: string, init: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1]));
+          init.signal?.addEventListener('abort', () => {
+            controller.error(new TypeError('terminated'));
+          });
+        },
+      });
+      // Once the headers are in and the body is being read: it never ends on its own.
+      setTimeout(() => {
+        cancelWhileReading();
+      }, 20);
+      return Promise.resolve(
+        new Response(body, { status: 302, headers: { location: '/next' } }),
+      );
+    };
+    const statuses: number[] = [];
+    const builder = new HTTPClient({
+      adapter: new FetchAdapter(),
+      baseURL: 'https://api.test',
+      followRedirects: true,
+      // Read whole, through the runtime's `arrayBuffer()`, which rejects with the stream's
+      // own error.
+      maxResponseBytes: Infinity,
+    })
+      .post('/start')
+      .text('x')
+      .onAttemptEnd((event) => {
+        statuses.push(event.status);
+      });
+    cancelWhileReading = () => {
+      builder.cancel();
+    };
+    const response = await builder.send();
+
+    expect(builder.error?.code).toBe('cancelled');
+    expect(statuses).toEqual([302]);
+    expect(response.wasRedirectDetected).toBe(true);
+    expect(response.wasRedirectFollowed).toBe(false);
+    expect(response.detectedRedirectURL).toBe('https://api.test/next');
+  });
+});

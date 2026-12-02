@@ -4712,8 +4712,10 @@ export class BaseHTTPClient {
 
         // When abort(string) is called, fetch() rejects with the string itself (per Fetch spec),
         // not an AbortError. Check for a cancel first so string-reason cancels are caught.
+        // An answer the adapter carried on that rejection - a body read the cancel cut off,
+        // which `fetch` may reject with a `TypeError` - is kept, as on an `AbortError`.
         if (isCancelOutcome() && !isAbortError(error)) {
-          return endCancelled(reportedSentRequest);
+          return endCancelled(reportedSentRequest, abortedResponse);
         }
 
         // The attempt ended as a `stream_response_error` over an answer whose headers had

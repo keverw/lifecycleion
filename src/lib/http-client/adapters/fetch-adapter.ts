@@ -451,13 +451,13 @@ export class FetchAdapter implements HTTPAdapter {
       letGoOfBody();
       reportUploadEnded();
 
-      if (isSignalAbortedQuietly(signal)) {
-        throw makeAbortError();
-      }
-
       // No body is handed over for it, so its download ends at `0` bytes, as the opaque
-      // redirect's and XHRAdapter's followed redirect's do.
-      guardedDownloadProgress?.(completeProgressEvent(0));
+      // redirect's and XHRAdapter's followed redirect's do. Not for a request the upload
+      // callback cancelled, which reports no completion: answered all the same, as the
+      // opaque redirect is, so the client keeps the target the cancelled response reports.
+      if (!isSignalAbortedQuietly(signal)) {
+        guardedDownloadProgress?.(completeProgressEvent(0));
+      }
 
       const detectedRedirectURL =
         followedURL === ''
