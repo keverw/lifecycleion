@@ -1489,10 +1489,11 @@ function constructCopy(
 
 /**
  * Refuses, with a `TypeError`, a copy `isSound` says is not of `kind`, its extent and
- * memory its own - or not of the original's class: one at or below the nearest class
- * prototype in the original's chain (see {@link isAtOrBelowClass}), so an instance given a prototype of its own over its
- * class is copied as that class, while a parent class or the base type - which lack the
- * subclass's methods and the fields its constructor sets - are refused. A value
+ * memory its own - or not of the original's class: exactly the original's own prototype,
+ * so a copy can never lack a method, field or private state the original has. A parent
+ * class or the base type is refused, and so is a class copy of an instance whose
+ * prototype was swapped for one of its own (`Object.create(Sub.prototype)`), whose species
+ * cannot make such a copy. A value
  * moved onto some realm's `Object.prototype` or a null prototype has no class of its own:
  * its copy is this realm's base type.
  */
@@ -1508,75 +1509,14 @@ function assertOwnCopy(
     prototype === null ||
     (basePrototypeName(prototype) === 'Object' &&
       Reflect.getPrototypeOf(prototype) === null);
-  const copyPrototype = Reflect.getPrototypeOf(copy);
-  const isOwnClass = isClassless
-    ? copyPrototype === Base.prototype
-    : copyPrototype !== null && isAtOrBelowClass(original, copyPrototype);
+  const isOwnClass =
+    Reflect.getPrototypeOf(copy) === (isClassless ? Base.prototype : prototype);
 
   if (!isOwnClass || !isSound()) {
     throw new TypeError(
       `deepClone: a ${kind} subclass's Symbol.species made a copy that is not one of its own class, length and memory`,
     );
   }
-}
-
-/**
- * Whether `prototype` is in `value`'s chain no further up than its nearest class layer: a
- * prototype whose own `constructor` is a function whose `prototype` is that prototype, or
- * one that holds methods or accessors of its own. So layers made with
- * `Object.create(Sub.prototype)` over the class are passed over, whatever data they hold
- * (a forwarded `constructor`, a species carrier, a label), while a parent class or the
- * base type, past the class, are not - a class's own methods mark it even where its
- * `constructor` has been replaced.
- */
-function isAtOrBelowClass(value: object, prototype: object): boolean {
-  for (
-    let link = Reflect.getPrototypeOf(value);
-    link !== null;
-    link = Reflect.getPrototypeOf(link)
-  ) {
-    if (link === prototype) {
-      return true;
-    }
-
-    if (isClassLayer(link)) {
-      return false;
-    }
-  }
-
-  return false;
-}
-
-/**
- * Whether `link` is a class's own prototype: its own `constructor` is a function whose
- * `prototype` is `link`, or it holds a method or accessor of its own besides `constructor`.
- * Read by descriptor, so no getter runs.
- */
-function isClassLayer(link: object): boolean {
-  const constructor: unknown = Reflect.getOwnPropertyDescriptor(
-    link,
-    'constructor',
-  )?.value;
-  if (
-    typeof constructor === 'function' &&
-    Reflect.getOwnPropertyDescriptor(constructor, 'prototype')?.value === link
-  ) {
-    return true;
-  }
-
-  return Reflect.ownKeys(link).some((key) => {
-    if (key === 'constructor') {
-      return false;
-    }
-
-    const descriptor = Reflect.getOwnPropertyDescriptor(link, key);
-    return (
-      descriptor !== undefined &&
-      (descriptor.get !== undefined ||
-        descriptor.set !== undefined ||
-        typeof descriptor.value === 'function')
-    );
-  });
 }
 
 /**

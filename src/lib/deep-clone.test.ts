@@ -1824,21 +1824,7 @@ describe("a binary subclass's Symbol.species", () => {
     expect(() => deepClone(held.source)).toThrow(refusal);
   });
 
-  test('an instance given a prototype of its own over its class is copied as that class; a classless one from another realm as the base type', () => {
-    class Tagged extends Uint8Array {
-      public tag(): string {
-        return 'tagged';
-      }
-    }
-    const own = Object.setPrototypeOf(
-      new Tagged([5]),
-      Object.create(Tagged.prototype) as object,
-    ) as Tagged;
-    const ownClone = deepClone(own);
-    expect(ownClone).toBeInstanceOf(Tagged);
-    expect(ownClone.tag()).toBe('tagged');
-    expect([...ownClone]).toEqual([5]);
-
+  test('a classless view from another realm is cloned as the base type', () => {
     const foreign = vm.runInNewContext(
       'Object.setPrototypeOf(new Uint8Array([7]), Object.prototype)',
     ) as Uint8Array;
@@ -1872,7 +1858,7 @@ describe("a binary subclass's Symbol.species", () => {
     expect([...deepClone(tracking)]).toEqual([1, 2, 3, 4]);
   });
 
-  test("the class is the original's own prototype or the nearest class prototype past Object.create layers", () => {
+  test("the copy must have the original's own prototype exactly: a class whose constructor carries its species is copied as itself, a parent class is refused", () => {
     class Token extends Uint8Array {}
     Object.defineProperty(Token.prototype, 'constructor', {
       value: { [Symbol.species]: Token },
@@ -1884,34 +1870,18 @@ describe("a binary subclass's Symbol.species", () => {
 
     class Mid extends Uint8Array {}
     class Leaf extends Mid {
-      public leafOnly(): number {
-        return 1;
+      public ready = (): boolean => true;
+      #tag = 1;
+      public static tagOf(leaf: Leaf): number {
+        return leaf.#tag;
       }
     }
     Object.defineProperty(Leaf.prototype, 'constructor', {
       value: { [Symbol.species]: Mid },
       configurable: true,
     });
-    // Its constructor replaced, `Leaf.prototype` is still a class by the methods it holds:
-    // a copy of `Mid` would lose them, and is refused.
+    // A copy of `Mid` would lack `Leaf`'s fields and private state.
     expect(() => deepClone(new Leaf([1]))).toThrow(refusal);
-
-    class Layered extends Uint8Array {
-      public layered(): number {
-        return 2;
-      }
-    }
-    Object.defineProperty(Layered.prototype, 'constructor', {
-      value: { [Symbol.species]: Layered },
-      configurable: true,
-    });
-    const layered = Object.setPrototypeOf(
-      new Layered([3]),
-      Object.create(Layered.prototype) as object,
-    ) as Layered;
-    const layeredClone = deepClone(layered);
-    expect(layeredClone.layered()).toBe(2);
-    expect([...layeredClone]).toEqual([3]);
   });
 
   test('a species that builds its own storage rather than over the buffer it is handed is refused', () => {
@@ -1976,36 +1946,31 @@ describe("a binary subclass's Symbol.species", () => {
     expect(() => deepClone(new Detaching(0))).toThrow(refusal);
   });
 
-  test('Object.create layers over the class are passed over, whatever they hold; the base type is refused for a class without methods too', () => {
+  test('per-instance prototype layers over a class, whatever they hold, are refused rather than cloned as the class without them', () => {
     class Bytes extends Uint8Array {
       public bytes(): number {
         return 1;
       }
     }
-    const forwarding = Object.setPrototypeOf(
-      new Bytes([1]),
+    for (const layer of [
+      Object.create(Bytes.prototype) as object,
       Object.create(Bytes.prototype, {
         constructor: { value: Bytes },
       }) as object,
-    ) as Bytes;
-    expect(deepClone(forwarding).bytes()).toBe(1);
-
-    const carrying = Object.setPrototypeOf(
-      new Bytes([2]),
       Object.create(Bytes.prototype, {
         constructor: { value: { [Symbol.species]: Bytes } },
       }) as object,
-    ) as Bytes;
-    expect([...deepClone(carrying)]).toEqual([2]);
-
-    // A labelled per-instance layer is passed over too.
-    const labelled = Object.setPrototypeOf(
-      new Bytes([4]),
       Object.create(Bytes.prototype, {
         label: { value: 'instance' },
       }) as object,
-    ) as Bytes;
-    expect(deepClone(labelled).bytes()).toBe(1);
+      Object.create(Bytes.prototype, {
+        summary: { get: () => 'summary' },
+      }) as object,
+    ]) {
+      expect(() =>
+        deepClone(Object.setPrototypeOf(new Bytes([1]), layer) as Bytes),
+      ).toThrow(refusal);
+    }
 
     // A class with no methods may still set fields: the base type is refused.
     const Empty = withSpecies(class extends Uint8Array {}, Uint8Array);
