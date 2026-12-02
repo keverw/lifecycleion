@@ -1915,7 +1915,7 @@ const client = new HTTPClient({
 type TLSMaterial = string | ArrayBufferView | ArrayBuffer | SharedArrayBuffer;
 
 interface NodeAdapterConfig {
-  socketPath?: string; // Unix domain socket path; empty, or not a string, throws. Used only for the origin the request addressed, never on a cross-origin redirect hop.
+  socketPath?: string; // Unix domain socket path; empty, or not a string, throws. Used only for the origin the request addressed: a redirect to another origin is refused, not followed.
   ca?: TLSMaterial | TLSMaterial[]; // Trusted CA cert(s) for servers using a private CA. Array allows multiple CAs without bundling. No client cert required - use mtls for that. An empty value ('' or whitespace alone, [], an empty buffer) throws: it would fall back to the runtime's public roots.
   servername?: string; // TLS SNI hostname. Required when dialing by IP but the cert SAN is a DNS name - without it, TLS verification fails because the IP does not match the DNS SAN. Sent only to the origin the request addressed, never on a cross-origin redirect hop.
   mtls?: {
@@ -1956,7 +1956,7 @@ identity. For direct adapter calls, omitting `initialURL` applies the configured
 an unparseable `initialURL` is treated as cross-origin, and one that is not a string
 is refused as a non-retryable `adapter_error`.
 
-**The socket you configured stays with the origin you addressed, too.** `socketPath` is your chosen endpoint, and often a privileged one. `/var/run/docker.sock` is the usual example. A redirect to a different origin is sent over TCP to the host the `Location` actually names, not over your socket with only the request line and `Host` header changed. Otherwise a remote server's `Location` would become a request you never made against that socket. Same-origin redirects keep the socket, and the adapter driven directly (no `initialURL`) uses it as configured.
+**The socket you configured stays with the origin you addressed, too.** `socketPath` is your chosen endpoint, usually a local daemon. `/var/run/docker.sock` is the usual example. A redirect to a different origin is refused before anything is sent, as a non-retryable `adapter_error`: sent over your socket with only the request line and `Host` header changed, it would be a request you never made against that daemon, and sent over TCP it would leave the daemon for the network, a `307` or `308` replaying the body there. The refused hop is the response's `requestURL` and last `redirectHistory` entry. To follow such a redirect, set `followRedirects: false`, read `detectedRedirectURL`, and send it yourself. Same-origin redirects keep the socket, and the adapter driven directly (no `initialURL`) uses it as configured.
 
 **Driven directly, `send()` reads the request once.** Each member of the `AdapterRequest` is read when `send()` is called, and `headers` is copied, so a getter is never consulted again from the socket, response or abort handlers that run later. A getter that throws on that first read rejects that `send()`. A `streamResponse` that is set but is not a function is refused then too, as a non-retryable `adapter_error`, rather than failing once the server has answered; and a `signal` already aborted rejects with an `AbortError` before a connection is opened.
 

@@ -202,6 +202,58 @@ test('a Location is followed whole: one field by both adapters, separate fields 
   }
 });
 
+test('through HTTPClient, a socket request follows a same-origin redirect on the socket and refuses one to another origin, its target reported', async () => {
+  const socketPath = path.join(
+    os.tmpdir(),
+    `lifecycleion-redirect-${String(process.pid)}-${String(Date.now())}.sock`,
+  );
+  const seen: string[] = [];
+  const server = http.createServer((req, res) => {
+    seen.push(`${req.method ?? ''} ${req.headers.host ?? ''}${req.url ?? ''}`);
+    req.resume();
+    const location =
+      req.url === '/same'
+        ? '/landed'
+        : req.url === '/away'
+          ? 'http://other.test/next'
+          : undefined;
+    if (location === undefined) {
+      res.end('ok');
+    } else {
+      res.writeHead(307, { location });
+      res.end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+  try {
+    const client = new HTTPClient({
+      adapter: new NodeAdapter({ socketPath }),
+      baseURL: 'http://localhost',
+      followRedirects: true,
+    });
+
+    const same = await client.post('/same').text('body').send();
+    expect(same.status).toBe(200);
+    expect(same.requestURL).toBe('http://localhost/landed');
+
+    seen.length = 0;
+    const builder = client.post('/away').text('secret');
+    const away = await builder.send();
+    expect(builder.error?.code).toBe('adapter_error');
+    // The hop the adapter refused, as any refusal of a hop before it is sent reports it.
+    expect(away.requestURL).toBe('http://other.test/next');
+    expect(String(builder.error?.cause)).toContain(
+      'does not follow a redirect to another origin from a socketPath request',
+    );
+    // Nothing went anywhere after the redirect: not over the socket, nor over TCP.
+    expect(seen).toEqual(['POST localhost/away']);
+  } finally {
+    server.close();
+    fs.rmSync(socketPath, { force: true });
+  }
+});
+
 test('the request target keeps an empty query, as fetch sends it', async () => {
   const targets: string[] = [];
   const server = http.createServer((req, res) => {
@@ -2694,35 +2746,30 @@ describe('NodeAdapter.send() — unit branches without server', () => {
     }
   });
 
-  test('a cross-origin redirect hop does not stay on the unix socket', async () => {
-    // The socket is the caller's chosen endpoint, often a privileged one. A hop to another
-    // host that kept `socketPath` and changed only the request line would make the
-    // redirect a second request against that same socket - the same class of
-    // retargeting `mtls.cert` and `servername` are already withheld for.
-    const req = new MockClientRequest();
-    let capturedOptions: http.RequestOptions | undefined;
-    const requestSpy = spyOn(http, 'request').mockImplementation(
-      (options, _callback) => {
-        capturedOptions = options as http.RequestOptions;
-        queueMicrotask(() => {
-          req.emit('error', new Error('stop after options capture'));
-        });
-        return req as unknown as http.ClientRequest;
-      },
-    );
+  test('a cross-origin redirect hop from a unix socket request is refused, with nothing sent', async () => {
+    // The socket is the caller's chosen endpoint, often a local daemon. Kept, the hop would
+    // be a request the caller never made against that daemon; dropped, it would leave the
+    // daemon for the network, a `307` replaying the body there.
+    const requestSpy = spyOn(http, 'request');
 
     try {
-      await new NodeAdapter({ socketPath: '/tmp/test.sock' }).send({
-        requestURL: 'http://evil.test/privileged',
-        initialURL: 'http://localhost/v1.41/info',
-        method: 'GET',
-        headers: {},
-      });
+      const failure = await new NodeAdapter({ socketPath: '/tmp/test.sock' })
+        .send({
+          requestURL: 'http://evil.test/privileged',
+          initialURL: 'http://localhost/v1.41/info',
+          method: 'GET',
+          headers: {},
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
 
-      expect(capturedOptions?.socketPath).toBeUndefined();
-      expect(capturedOptions?.hostname).toBe('evil.test');
-      expect(capturedOptions?.port).toBe(80);
-      expect(capturedOptions?.path).toBe('/privileged');
+      expect(failure).toBeInstanceOf(TypeError);
+      expect(String(failure)).toContain(
+        'does not follow a redirect to another origin from a socketPath request',
+      );
+      expect(requestSpy).not.toHaveBeenCalled();
     } finally {
       requestSpy.mockRestore();
     }

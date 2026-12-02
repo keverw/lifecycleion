@@ -399,6 +399,9 @@ export interface NodeAdapterConfig {
    *     adapter: new NodeAdapter({ socketPath: '/var/run/docker.sock' }),
    *     baseURL: 'http://localhost', // host ignored; only path matters
    *   });
+   *
+   * A redirect to another origin is refused, not followed over the socket or over TCP;
+   * same-origin redirects keep the socket.
    */
   socketPath?: string;
 
@@ -771,8 +774,8 @@ export class NodeAdapter implements HTTPAdapter {
     // Whether this attempt is a redirect hop to an origin the caller never named.
     //
     // Three things are scoped by it: the TLS identity (`servername`, `mtls.cert` /
-    // `mtls.key`), the configured `socketPath`, and Basic credentials taken from a request
-    // URL's `user:pass@`. All three are addressed to an origin the caller chose, and a
+    // `mtls.key`), the configured `socketPath` - a hop to another origin is refused - and
+    // Basic credentials taken from a request URL's `user:pass@`. All three are addressed to an origin the caller chose, and a
     // `Location` header is the remote server's choice. Asked here rather than only inside
     // the `https:` branch below, because `socketPath` and the credentials apply to plain
     // `http:` too.
@@ -817,17 +820,21 @@ export class NodeAdapter implements HTTPAdapter {
     // and port are kept all the same, so Node writes the `Host` header a virtual-hosted
     // service behind the socket routes by.
     //
-    // Withheld on a cross-origin hop, on the same rule as `mtls.cert` and `servername`
-    // below: the socket is the caller's chosen endpoint, often a privileged one
-    // (`/var/run/docker.sock`), and a `Location` is the remote server's choice. Applied
-    // unconditionally, a redirect to another host would never leave the socket - the
-    // bytes would stay on that privileged endpoint and only the request line and `Host`
-    // header would change, turning a redirect into a request the caller never made
-    // against the very socket it configured. The hop still happens, over TCP to the
-    // host the `Location` actually names, which is where that redirect would have gone
-    // without a socket.
-    const dialedSocketPath =
-      socketPath && !isCrossOriginHop ? socketPath : undefined;
+    // A redirect hop to another origin is refused, before anything is sent, as a
+    // non-retryable `adapter_error`: the socket is the caller's chosen endpoint, often a
+    // local daemon (`/var/run/docker.sock`), and a `Location` is the remote server's
+    // choice. Sent over the socket, the redirect would become a request the caller never
+    // made against that daemon, only its request line and `Host` header changed; sent
+    // over TCP, it would leave the daemon for the network, with a `307`/`308` replaying
+    // the body there. A caller that means to follow it sets `followRedirects: false` and
+    // sends the `detectedRedirectURL` itself. Same-origin hops keep the socket.
+    if (socketPath && isCrossOriginHop) {
+      throw optionRefusal(
+        'NodeAdapter does not follow a redirect to another origin from a socketPath request: the socket is the endpoint the request addressed. To follow one, set followRedirects: false and send the detectedRedirectURL yourself',
+      );
+    }
+
+    const dialedSocketPath = socketPath || undefined;
 
     options.hostname = urlOptions.hostname;
     options.path = requestTarget(parsedURL);
