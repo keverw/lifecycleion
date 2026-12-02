@@ -864,7 +864,7 @@ class SetFrame implements Frame {
  * Whether `value` is an `Error` or a `DOMException`, told by its internal state - through
  * `Error.isError`, from any realm (a `vm` context, an iframe), and the `DOMException`
  * check, which Bun's `Error.isError` refuses. A runtime without `Error.isError` tells an
- * `Error` by `instanceof`, this realm's only.
+ * `Error` by `instanceof`, and another realm's by an `Error` prototype in its chain.
  *
  * The `DOMException` check throws and catches for anything that is not one, which costs
  * every object it is asked about, so it is asked only about a value that could be one: an
@@ -882,7 +882,7 @@ function isError(
   if (
     typeof isErrorSlot === 'function'
       ? isErrorSlot(value)
-      : value instanceof Error
+      : value instanceof Error || hasForeignErrorPrototype(value)
   ) {
     return true;
   }
@@ -891,6 +891,30 @@ function isError(
     (value instanceof Error || foreignTypes.includes('DOMException')) &&
     isDOMExceptionInstance(value)
   );
+}
+
+/**
+ * Whether `value`, from another realm, has an `Error` prototype in its chain - that realm's
+ * `Error.prototype`, named by its own `constructor`, read by descriptor as
+ * {@link foreignBuiltInTypes} reads one. For a runtime without `Error.isError`, where
+ * `instanceof Error` knows only this realm's errors.
+ */
+function hasForeignErrorPrototype(value: object): boolean {
+  if (value instanceof Object) {
+    return false;
+  }
+
+  for (
+    let prototype = Reflect.getPrototypeOf(value);
+    prototype !== null;
+    prototype = Reflect.getPrototypeOf(prototype)
+  ) {
+    if (basePrototypeName(prototype) === 'Error') {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -1181,10 +1205,14 @@ function bufferKindOf(
 function copyBuffer(buffer: object, kind: BufferKind): object {
   const Kind = bufferConstructor(kind);
   if (isSubclass(buffer, Kind, kind)) {
-    return Reflect.apply(
-      Reflect.get(Kind.prototype, 'slice') as (begin: number) => object,
-      buffer,
-      [0],
+    return ofOwnKind(
+      Reflect.apply(
+        Reflect.get(Kind.prototype, 'slice') as (begin: number) => object,
+        buffer,
+        [0],
+      ),
+      kind,
+      arrayBufferKindOf,
     );
   }
 
@@ -1298,10 +1326,14 @@ function cloneView(view: ArrayBufferView): object {
   }
 
   if (name !== undefined && isSubclass(view, View, name)) {
-    return Reflect.apply(
-      Reflect.get(typedArrayPrototype(), 'slice') as () => object,
-      view,
-      [],
+    return ofOwnKind(
+      Reflect.apply(
+        Reflect.get(typedArrayPrototype(), 'slice') as () => object,
+        view,
+        [],
+      ),
+      name,
+      typedArrayNameOf,
     );
   }
 
@@ -1322,6 +1354,28 @@ function cloneView(view: ArrayBufferView): object {
   );
 
   return new View(copy);
+}
+
+/**
+ * `copy`, a subclass's `slice` made through its `Symbol.species`, when it is of the
+ * original's kind - `kindOf` names it, as it names the original - whatever class within
+ * the kind the species chose (the subclass, or the base type, as a species that returns
+ * it says). One of another kind - a `Uint16Array` for a `Uint8Array` subclass, a
+ * `SharedArrayBuffer` for an `ArrayBuffer` one - is refused with a `TypeError`, rather
+ * than handing back a value of another type than the clone is typed as.
+ */
+function ofOwnKind(
+  copy: object,
+  kind: string,
+  kindOf: (value: object) => string | undefined,
+): object {
+  if (kindOf(copy) !== kind) {
+    throw new TypeError(
+      `deepClone: a ${kind} subclass's Symbol.species made a copy of another type`,
+    );
+  }
+
+  return copy;
 }
 
 /**

@@ -5511,3 +5511,53 @@ describe('FetchAdapter: a cancel over an answer keeps the redirect', () => {
     expect(response.detectedRedirectURL).toBe('https://api.test/next');
   });
 });
+
+describe('FetchAdapter: a body whose read cannot start or fails is let go of', () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  test.each([
+    [
+      'getReader throws',
+      (cancel: () => void) => ({
+        getReader: () => {
+          throw new TypeError('no reader');
+        },
+        cancel,
+      }),
+      undefined,
+    ],
+    [
+      'arrayBuffer rejects, no stream to read',
+      (cancel: () => void) => ({ cancel }),
+      () => Promise.reject(new TypeError('read failed')),
+    ],
+  ] as const)('%s', async (_label, makeBody, arrayBuffer) => {
+    let cancels = 0;
+    (globalThis as any).fetch = () => {
+      const response = new Response(null, { status: 200 });
+      Object.defineProperty(response, 'body', {
+        value: makeBody(() => {
+          cancels++;
+        }),
+      });
+      if (arrayBuffer !== undefined) {
+        Object.defineProperty(response, 'arrayBuffer', { value: arrayBuffer });
+      }
+      return Promise.resolve(response);
+    };
+
+    const response = await new FetchAdapter().send({
+      requestURL: 'https://api.test/data',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: 1024,
+    });
+
+    expect(response.isStreamError).toBe(true);
+    expect(response.streamErrorCode).toBe('stream_response_error');
+    expect(cancels).toBe(1);
+  });
+});

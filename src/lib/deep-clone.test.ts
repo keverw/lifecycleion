@@ -1705,3 +1705,48 @@ test("deepClone passes a typed array subclass constructor's own TypeError on as 
     new TypeError('Vec3 takes an array'),
   );
 });
+
+test("another realm's error is cloned as an error on a runtime without Error.isError", () => {
+  const foreign = vm.runInNewContext(
+    'new TypeError("bad input", { cause: "why" })',
+  ) as Error;
+  const descriptor = Object.getOwnPropertyDescriptor(Error, 'isError');
+  Reflect.deleteProperty(Error, 'isError');
+
+  try {
+    const cloned = deepClone(foreign);
+
+    expect(cloned).toBeInstanceOf(TypeError);
+    expect(cloned.message).toBe('bad input');
+    expect(cloned.cause).toBe('why');
+  } finally {
+    if (descriptor !== undefined) {
+      Object.defineProperty(Error, 'isError', descriptor);
+    }
+  }
+});
+
+test('a binary subclass whose Symbol.species makes another type is refused, not cloned as it', () => {
+  // Each class's species set as the class's own, as a static getter would.
+  const withSpecies = <T extends object>(Class: T, Species: unknown): T =>
+    Object.defineProperty(Class, Symbol.species, {
+      get: () => Species,
+      configurable: true,
+    });
+  const Widening = withSpecies(class extends Uint8Array {}, Uint16Array);
+  const SharedSpecies = withSpecies(
+    class extends ArrayBuffer {},
+    SharedArrayBuffer,
+  );
+  const Plain = withSpecies(class extends Uint8Array {}, Uint8Array);
+
+  expect(() => deepClone(new Widening([1, 2]))).toThrow(
+    "deepClone: a Uint8Array subclass's Symbol.species made a copy of another type",
+  );
+  expect(() => deepClone(new SharedSpecies(4))).toThrow(TypeError);
+
+  // A species within the kind - the base type - is the clone's class, as it says.
+  const plain = deepClone(new Plain([3]));
+  expect(Object.getPrototypeOf(plain)).toBe(Uint8Array.prototype);
+  expect([...plain]).toEqual([3]);
+});

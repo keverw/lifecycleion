@@ -8587,7 +8587,8 @@ describe('NodeAdapter via HTTPClient', () => {
 
     expect(res.isCancelled).toBe(true);
     expect(res.isFailed).toBe(true);
-    expect(attemptEnds).toEqual([{ status: 0, willRetry: false }]);
+    // The status of the answer it declined, whose headers had arrived.
+    expect(attemptEnds).toEqual([{ status: 200, willRetry: false }]);
   });
 
   test('streamResponse returning null produces no cancelReason on the error', async () => {

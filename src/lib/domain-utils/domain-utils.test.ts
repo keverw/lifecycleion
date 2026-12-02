@@ -3113,6 +3113,28 @@ describe('domain-utils', () => {
         });
       });
 
+      it('rejects a wildcard pattern whose fixed labels leave no room for a wildcard label', () => {
+        const label = 'a'.repeat(63);
+        // 253 characters: the most a name holds, so `*.` before it matches none.
+        const full = `${label}.${label}.${label}.${'b'.repeat(57)}.com`;
+        // Two fewer: room for a one-character label and its dot.
+        const roomy = full.slice(2);
+
+        expect(validateConfigEntry(`*.${full}`, 'domain').valid).toBe(false);
+        expect(validateConfigEntry(`https://*.${full}`, 'origin').valid).toBe(
+          false,
+        );
+        expect(
+          matchesCORSCredentialsList(`https://x.${full}`, [
+            `https://*.${full}`,
+          ]),
+        ).toBe(false);
+        expect(validateConfigEntry(`*.${roomy}`, 'domain').valid).toBe(true);
+        // An interior `**` may match no label, so it takes no room.
+        expect(validateConfigEntry(`a.**.${roomy}`, 'domain').valid).toBe(true);
+        expect(validateConfigEntry(`**.${full}`, 'domain').valid).toBe(false);
+      });
+
       it('rejects wildcard patterns that exceed the runtime label cap', () => {
         const oversized = `${new Array(33).fill('*').join('.')}.example.com`;
 

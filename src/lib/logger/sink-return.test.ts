@@ -704,6 +704,33 @@ test.each(['addSink', 'addDiagnosticSink'] as const)(
   },
 );
 
+test('a diagnostic sink with a writeDiagnostic method is taken whatever its write, which nothing reads', async () => {
+  const delivered: unknown[] = [];
+  const sink = {
+    get write(): never {
+      throw new Error('write is not for diagnostics');
+    },
+    writeDiagnostic: (diagnostic: unknown) => {
+      delivered.push(diagnostic);
+    },
+  };
+  const configured = new Logger({
+    callProcessExit: false,
+    diagnosticSinks: [sink],
+  });
+  const added = new Logger({ callProcessExit: false });
+  added.addDiagnosticSink(sink);
+
+  expect(configured.getDiagnosticSinks()).toEqual([sink]);
+  expect(added.getDiagnosticSinks()).toEqual([sink]);
+  // As a regular sink, its `write` is what entries go through: refused.
+  expect(() => added.addSink(sink as unknown as LogSink)).toThrow(
+    'has a method that could not be read',
+  );
+  await configured.close();
+  await added.close();
+});
+
 test('concurrent close calls join one sink cleanup', async () => {
   const gate = Promise.withResolvers<void>();
   let calls = 0;

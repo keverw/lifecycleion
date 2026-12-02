@@ -77,6 +77,63 @@ afterEach(() => {
 });
 
 describe('buildURL', () => {
+  test('a replaced key takes the place of its first path pair, every params key under it with it, as URLSearchParams.set() does', () => {
+    expect(
+      buildURL(undefined, '/x?a=1&page[size]=10&q=z&page[number]=1', {
+        'page[number]': 2,
+        extra: 1,
+        'page[size]': 20,
+      }),
+    ).toBe('/x?a=1&page%5Bnumber%5D=2&page%5Bsize%5D=20&q=z&extra=1');
+  });
+
+  test.each([
+    [
+      'https://a.test/x?[][1]=old&a=1',
+      { 1: 'new' },
+      'https://a.test/x?1=new&a=1',
+    ],
+    ['https://a.test/x?[]x[1]=old', { 1: 'new' }, 'https://a.test/x?1=new'],
+    [
+      'https://a.test/x?%5B%5D%5B0%5D=old',
+      { 0: 'new' },
+      'https://a.test/x?0=new',
+    ],
+    // Not an index as qs writes one, nor an index at all: no name, so kept.
+    [
+      'https://a.test/x?[][01]=old',
+      { '01': 'new' },
+      'https://a.test/x?[][01]=old&01=new',
+    ],
+    ['https://a.test/x?[]=old', { 0: 'new' }, 'https://a.test/x?[]=old&0=new'],
+  ])(
+    'a path key that opens with [] and then an index is that index, as qs reads it: %s',
+    (path, params, expected) => {
+      expect(buildURL(undefined, path, params)).toBe(expected);
+    },
+  );
+
+  test.each([
+    '/\\evil.test/x',
+    '\\evil.test/x',
+    '\\\\evil.test',
+    '/\t/evil.test',
+    '\n/evil.test',
+  ])(
+    'refuses a path that, joined to a base of /, would name another host: %j',
+    (path) => {
+      expect(() => buildURL('/', path)).toThrow('would name another host');
+    },
+  );
+
+  test.each([
+    ['/', '/a\\b', '/a\\b'],
+    ['/api', '/\\evil.test', '/api/\\evil.test'],
+    ['https://a.test', '/\\evil.test', 'https://a.test/\\evil.test'],
+  ])('joins a path that stays on the base: %s + %j', (base, path, expected) => {
+    expect(buildURL(base, path)).toBe(expected);
+  });
+
   test.each([
     ['https://a.test/x#', 'https://a.test/x?p=1#'],
     ['https://a.test/x?q=2#', 'https://a.test/x?q=2&p=1#'],
@@ -287,7 +344,7 @@ describe('buildURL', () => {
       buildURL('https://example.com', '/search?existing=1&keep=yes', {
         existing: '2',
       }),
-    ).toBe('https://example.com/search?keep=yes&existing=2');
+    ).toBe('https://example.com/search?existing=2&keep=yes');
   });
 
   test('preserves hash fragments while merging query params', () => {

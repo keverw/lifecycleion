@@ -341,11 +341,15 @@ function topLevelKeyOf(key: string): string | undefined {
   // A key that opens with a bracket (`[x]=1`) is read by `qs` as the name inside it, up
   // to the bracket that closes it, brackets nested inside counted: `[item[id]old]` is
   // `item[id]old`. One never closed is the whole key, as `qs` keeps it. One that opens
-  // with `[]` has no name: `qs` numbers it by the pairs around it (`[]=1&[]=2` is `0`
-  // and `1`, `[][a]=1&[]=2` both `0`), so it matches no `.params()` key, and no other key
-  // matches it - not even `[[]]`, whose name is `[]`. Approximate for one whose next
-  // bracket holds an index: `qs` reads `[][1]=a`, and `[]x[1]=a`, as key `1`, which a
-  // `.params()` key `1` then does not replace, so both reach the server.
+  // with `[]` and whose next bracket holds an index written as `qs` writes one (`0`, or
+  // no leading zero) is that index: `qs` reads `[][1]=a`, and `[]x[1]=a`, as key `1`.
+  // Any other that opens with `[]` has no name: `qs` numbers it by the pairs around it
+  // (`[]=1&[]=2` is `0` and `1`, `[][a]=1&[]=2` both `0`, `[][01]=1` `0`), so it matches
+  // no `.params()` key, and no other key matches it - not even `[[]]`, whose name is `[]`.
+  if (key.startsWith('[]')) {
+    return /^\[\][^[\]]*\[(0|[1-9]\d*)\]/.exec(key)?.[1];
+  }
+
   let level = 0;
   for (let index = 0; index < key.length; index++) {
     const char = key[index];
@@ -360,6 +364,21 @@ function topLevelKeyOf(key: string): string | undefined {
   }
 
   return key;
+}
+
+/**
+ * Whether `url`, read as the URL parser reads it - leading C0 controls and spaces
+ * trimmed, ASCII tabs and newlines dropped, a `\` read as a `/` - starts with two slashes,
+ * which name a host rather than a path.
+ */
+function readsAsAuthority(url: string): boolean {
+  const read = url.replace(/[\t\n\r]/g, '');
+  let start = 0;
+  while (start < read.length && read.charCodeAt(start) <= 0x20) {
+    start++;
+  }
+
+  return /^[/\\]{2}/.test(read.slice(start));
 }
 
 /**
@@ -412,6 +431,17 @@ export function buildURL(
       const base = baseURL.endsWith('/') ? baseURL.slice(0, -1) : baseURL;
       const p = path.startsWith('/') ? path : `/${path}`;
       url = `${base}${p}`;
+
+      // A base of `/` leaves the path to start the URL, and the URL parser reads a `\` as a
+      // `/` and drops tabs and newlines, so `/\evil.test` or `/\t/evil.test` would name
+      // another host - with the client's default headers, its `Authorization` among them.
+      // A path joined to a base stays on the base's origin, so one that would leave it is
+      // refused; another host is addressed as `//host/...`, which is not joined.
+      if (readsAsAuthority(url)) {
+        throw new TypeError(
+          'HTTPClient request path, joined to the baseURL, would name another host; address another host with a URL that starts with // instead',
+        );
+      }
     }
   } else {
     url = tryAbsoluteWebHref(path) ?? path;
@@ -452,31 +482,72 @@ export function buildURL(
       // A key whose value is `undefined` - or an object of nothing but `undefined` - is
       // not given, so it leaves the path's pairs alone: `.params({ page: options.page })`
       // with no page keeps `?page=2`. An empty array or object is given, and clears them.
+      const paramKeys = Object.keys(snapshot);
+      const topKeys = new Map(
+        paramKeys.map((key) => [key, topLevelKeyOf(wellFormedParamKey(key))]),
+      );
       const overridden = new Set(
-        Object.keys(snapshot)
+        paramKeys
           .filter((key) => isGivenParam(snapshot[key]))
-          .map((key) => topLevelKeyOf(wellFormedParamKey(key)))
+          .map((key) => topKeys.get(key))
           .filter((key) => key !== undefined),
       );
-      // Every field the path wrote, empty ones (`?a=1&&b=2`) included, so those kept stay
-      // as written; an empty query (`/x?`) has none.
-      const pairs = existingQuery === '' ? [] : existingQuery.split('&');
-      const kept = pairs.filter((pair) => {
-        if (pair === '') {
-          return true;
+      // Each group in the order the caller listed its keys, as the snapshot keeps them.
+      const stringifyParams = (keys: readonly string[]): string => {
+        const group: Record<string, unknown> = {};
+        for (const key of keys) {
+          defineEntry(group, key, snapshot[key]);
         }
 
-        const key = topLevelQueryKey(pair);
-        return key === undefined || !overridden.has(key);
-      });
-      const added = qs.stringify(snapshot, QS_STRINGIFY_DEPTH);
+        return qs.stringify(inKeyOrder(group, keys), QS_STRINGIFY_DEPTH);
+      };
+      // Every field the path wrote, empty ones (`?a=1&&b=2`) included, so those kept stay
+      // as written; an empty query (`/x?`) has none. A key `.params()` replaces takes the
+      // place of the first of the path's pairs it replaces, as `URLSearchParams.set()`
+      // does, every `.params()` key under the same top-level key with it; the rest are
+      // added after the path's.
+      const pairs = existingQuery === '' ? [] : existingQuery.split('&');
+      const fields: string[] = [];
+      const placed = new Set<string>();
+      let hasRemoved = false;
+      let hasAdded = false;
+
+      for (const pair of pairs) {
+        const key = pair === '' ? undefined : topLevelQueryKey(pair);
+        if (key === undefined || !overridden.has(key)) {
+          fields.push(pair);
+          continue;
+        }
+
+        hasRemoved = true;
+        if (!placed.has(key)) {
+          placed.add(key);
+          const replacement = stringifyParams(
+            paramKeys.filter((paramKey) => topKeys.get(paramKey) === key),
+          );
+          if (replacement !== '') {
+            fields.push(replacement);
+            hasAdded = true;
+          }
+        }
+      }
+
+      const rest = stringifyParams(
+        paramKeys.filter((paramKey) => {
+          const key = topKeys.get(paramKey);
+          return key === undefined || !placed.has(key);
+        }),
+      );
+      if (rest !== '') {
+        fields.push(rest);
+        hasAdded = true;
+      }
 
       // Params that add nothing and replace no pair of the path's - each unset, or given
       // empty for a key the path does not have - leave the URL as written, its query
       // included: an empty one (`/x?`) or empty pairs (`?a=1&&b=2`), which a signed URL's
       // signature covers.
-      if (added !== '' || kept.length < pairs.length) {
-        const fields = [...kept, ...(added ? [added] : [])];
+      if (hasAdded || hasRemoved) {
         // By its fields, not its text: a lone empty field left (`?a=1&` with `a` cleared)
         // keeps its `?`.
         url = `${basePath}${fields.length > 0 ? `?${fields.join('&')}` : ''}${fragment}`;

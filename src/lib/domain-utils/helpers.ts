@@ -860,16 +860,19 @@ export function normalizeWildcardPattern(pattern: string): string {
     normalizedLabels.push(nd);
   }
 
-  // Extract concrete (non-wildcard) labels and validate final ASCII length
-  const concreteLabels = normalizedLabels.filter(
-    (lbl) => lbl !== '*' && lbl !== '**',
+  // Held to DNS's lengths as the shortest name it can match: a one-character label for
+  // each `*`, and for a leftmost `**`, which matches one or more; none for an interior
+  // `**`, which matches zero or more. A pattern whose fixed labels already fill the name
+  // matches no host once a wildcard label is added.
+  const shortestMatch = normalizedLabels.flatMap((lbl, index) =>
+    lbl === '*' || (lbl === '**' && index === 0)
+      ? ['a']
+      : lbl === '**'
+        ? []
+        : [lbl],
   );
-  if (concreteLabels.length > 0) {
-    const concretePattern = concreteLabels.join('.');
-    // Validate the ASCII length of the concrete parts to prevent pathological long IDNs
-    if (!checkDNSLength(concretePattern)) {
-      return ''; // sentinel for invalid pattern
-    }
+  if (!checkDNSLength(shortestMatch.join('.'))) {
+    return ''; // sentinel for invalid pattern
   }
 
   return normalizedLabels.join('.');

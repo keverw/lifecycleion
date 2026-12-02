@@ -701,11 +701,19 @@ async function readResponseBody(
   // body turns out to be before it could be measured. A chunked body can carry one
   // that does not frame it, and a cross-origin (`cors`) response hides the
   // `Transfer-Encoding` that would say so.
-  const reader = Reflect.apply(
-    getReader,
-    body,
-    [],
-  ) as ReadableStreamDefaultReader<unknown>;
+  // A `getReader` that throws fails the read, and the body is let go of, as on every
+  // other failure of the read.
+  let reader: ReadableStreamDefaultReader<unknown>;
+  try {
+    reader = Reflect.apply(
+      getReader,
+      body,
+      [],
+    ) as ReadableStreamDefaultReader<unknown>;
+  } catch (error) {
+    cancelBodyQuietly(body);
+    throw error;
+  }
 
   // Cancelled, not awaited: the cancel settles once the stream has let go, and the
   // answer here does not depend on when that is.
@@ -738,7 +746,19 @@ async function readWholeBody(
   });
 
   try {
-    const buffer: unknown = await response.arrayBuffer();
+    // A body whose read fails is let go of, as the chunked read lets go of one: a
+    // polyfill's producer or connection would otherwise run on after the request settled.
+    const buffer: unknown = await (async () => {
+      try {
+        return await response.arrayBuffer();
+      } catch (error) {
+        // An abort has let go of it already (see `letGoOnAbort`).
+        if (!isSignalAbortedQuietly(signal)) {
+          cancelBodyQuietly(body);
+        }
+        throw error;
+      }
+    })();
 
     // A cancel can end the read as if finished; what it read is not the whole body.
     if (isSignalAbortedQuietly(signal)) {

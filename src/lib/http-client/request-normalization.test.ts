@@ -5579,7 +5579,7 @@ test('request builder validation, json(), the query kept as written, send() orde
     }),
   ).toBe('https://a.test/s?tag=a&tag=b&x[]=1&a=%E9&constructor=1&page=2');
   expect(buildURL('https://a.test', '/s?page=1&q=x', { page: 2 })).toBe(
-    'https://a.test/s?q=x&page=2',
+    'https://a.test/s?page=2&q=x',
   );
 
   const client = new HTTPClient({
@@ -5691,7 +5691,7 @@ test('a bracketed params key replaces its top-level key; single-value headers ar
     buildURL('https://a.test', '/x?page[size]=10&page[number]=1&q=z', {
       'page[number]': 2,
     }),
-  ).toBe('https://a.test/x?q=z&page%5Bnumber%5D=2');
+  ).toBe('https://a.test/x?page%5Bnumber%5D=2&q=z');
 
   const adapter = new MockAdapter();
   adapter.routes.get('/h', () => ({
@@ -5879,7 +5879,7 @@ test('a retry URL that names no host leaves the credential scope where it was', 
 });
 
 test('a leading-bracket key is overridden', () => {
-  expect(buildURL(undefined, '/a?[x]=1&y=2', { x: 2 })).toBe('/a?y=2&x=2');
+  expect(buildURL(undefined, '/a?[x]=1&y=2', { x: 2 })).toBe('/a?x=2&y=2');
 });
 
 test('a leading-bracket key with brackets nested inside is keyed as qs keys it', () => {
@@ -5926,11 +5926,10 @@ test('a leading-bracket key with brackets nested inside is keyed as qs keys it',
         !isNumbered(paramsKey) &&
         topLevelOf(`${pathKey}=1`) ===
           topLevelOf(qs.stringify({ [paramsKey]: 2 }));
-      expect([pathKey, paramsKey, url.startsWith('/a?y=2&')]).toEqual([
-        pathKey,
-        paramsKey,
-        isReplaced,
-      ]);
+      // Replaced in place, so a pair still written first is one kept.
+      expect([pathKey, paramsKey, !url.startsWith(`/a?${pathKey}=1&`)]).toEqual(
+        [pathKey, paramsKey, isReplaced],
+      );
     }
   }
 });
@@ -5938,13 +5937,13 @@ test('a leading-bracket key with brackets nested inside is keyed as qs keys it',
 test('a path pair is split at its first ]= as qs splits it, else at its first =', () => {
   // `qs.parse('[a=b]=1')` sets `a=b`, `a[b=c]=1` sets `a`, and `x=[1]=2` sets `x=`.
   expect(buildURL(undefined, '/a?[a=b]=1&y=2', { 'a=b': 2 })).toBe(
-    '/a?y=2&a%3Db=2',
+    '/a?a%3Db=2&y=2',
   );
   expect(buildURL(undefined, '/a?[a=b]=1', { a: 2 })).toBe('/a?[a=b]=1&a=2');
-  expect(buildURL(undefined, '/a?a[b=c]=1&y=2', { a: 2 })).toBe('/a?y=2&a=2');
+  expect(buildURL(undefined, '/a?a[b=c]=1&y=2', { a: 2 })).toBe('/a?a=2&y=2');
   expect(buildURL(undefined, '/a?x=[1]=2', { x: 3 })).toBe('/a?x=[1]=2&x=3');
   expect(buildURL(undefined, '/a?x=[1]=2&y=2', { 'x=': 3 })).toBe(
-    '/a?y=2&x%3D=3',
+    '/a?x%3D=3&y=2',
   );
 });
 
@@ -5960,7 +5959,7 @@ test('a path pair with encoded brackets is keyed as qs keys it, brackets decoded
   // Lowercase escapes too.
   expect(
     buildURL('http://e.test', '/x?%5ba=b%5d=1&y=2', { 'a=b': 'NEW' }),
-  ).toBe('http://e.test/x?y=2&a%3Db=NEW');
+  ).toBe('http://e.test/x?a%3Db=NEW&y=2');
 });
 
 test('MockAdapter parity with a real server', async () => {
@@ -6378,6 +6377,33 @@ test("a cancel from FetchAdapter's final upload event, once a 302's headers arri
     expect(response.wasRedirectFollowed).toBe(false);
     expect(response.detectedRedirectURL).toBe(`${baseURL}/next`);
     expect(paths).toEqual(['/start']);
+  } finally {
+    server.close();
+  }
+});
+
+test('a stream factory that declines an answer reports its status to onAttemptEnd, and ends cancelled', async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(206, { 'content-type': 'text/plain' });
+    res.end('partial');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    for (const decline of [null, { cancel: true as const }]) {
+      const statuses: number[] = [];
+      const builder = new HTTPClient({ adapter: new NodeAdapter(), baseURL })
+        .get('/part')
+        .streamResponse(() => decline)
+        .onAttemptEnd((event) => {
+          statuses.push(event.status);
+        });
+      await builder.send();
+
+      expect(builder.error?.code).toBe('cancelled');
+      expect(statuses).toEqual([206]);
+    }
   } finally {
     server.close();
   }
@@ -18727,6 +18753,68 @@ test('a filter list is read by index, not through its own iterator', async () =>
   await client.post('/x').send();
 
   expect(seen).toEqual(['GET http://mock.test/x']);
+});
+
+test("in a browser, a path that joined to baseURL '/' would name another host is refused, not sent there with the default headers", async () => {
+  const names = ['window', 'document'] as const;
+  const saved = names.map(
+    (name) =>
+      [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+  );
+  const globals: Record<string, unknown> = {
+    window: {},
+    document: { baseURI: 'https://app.test/page' },
+  };
+  for (const name of names) {
+    Object.defineProperty(globalThis, name, {
+      value: globals[name],
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  try {
+    const sent: string[] = [];
+    const adapter: HTTPAdapter = {
+      getType: () => 'fetch',
+      send: (request) => {
+        sent.push(request.requestURL);
+        return Promise.resolve<AdapterResponse>({
+          status: 200,
+          headers: {},
+          body: null,
+        });
+      },
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: '/',
+      defaultHeaders: { authorization: 'Bearer for-app' },
+    });
+
+    for (const path of ['/\\evil.test/x', '/\t/evil.test/x']) {
+      const failure = await client
+        .get(path)
+        .send()
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      expect(failure).toBeInstanceOf(TypeError);
+      expect(String(failure)).toContain('would name another host');
+    }
+    await client.get('/a\\b').send();
+
+    expect(sent).toEqual(['https://app.test/a/b']);
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor === undefined) {
+        delete (globalThis as Record<string, unknown>)[name];
+      } else {
+        Object.defineProperty(globalThis, name, descriptor);
+      }
+    }
+  }
 });
 
 test('every refusal XHRAdapter makes in a browser names it as XHRAdapter', async () => {

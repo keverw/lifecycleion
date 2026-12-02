@@ -2546,17 +2546,17 @@ function assertLogSink(
     );
   }
 
-  let write: unknown;
-  let writeDiagnostic: unknown;
-  try {
-    write = (sink as Partial<LogSink>).write;
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- only its type is read
-    writeDiagnostic = (sink as LogSink).writeDiagnostic;
-  } catch (error) {
-    throw new TypeError(`${label} has a method that could not be read`, {
-      cause: error,
-    });
-  }
+  const readMember = (name: 'write' | 'writeDiagnostic'): unknown => {
+    try {
+      return (sink as Partial<LogSink>)[name];
+    } catch (error) {
+      throw new TypeError(`${label} has a method that could not be read`, {
+        cause: error,
+      });
+    }
+  };
+
+  const writeDiagnostic = readMember('writeDiagnostic');
 
   // A sink of either list is handed diagnostics through `writeDiagnostic` when it has
   // one - a regular sink when no diagnostic sink is set - so one it has must be a method.
@@ -2567,11 +2567,14 @@ function assertLogSink(
   }
 
   // A regular sink is handed entries through `write`, and a diagnostic sink with no
-  // `writeDiagnostic` its diagnostics.
-  if (
-    (!isDiagnostic || isNullish(writeDiagnostic)) &&
-    typeof write !== 'function'
-  ) {
+  // `writeDiagnostic` its diagnostics. A diagnostic sink with one is never handed
+  // anything through `write`, which is not read.
+  if (isDiagnostic && !isNullish(writeDiagnostic)) {
+    return;
+  }
+
+  const write = readMember('write');
+  if (typeof write !== 'function') {
     throw new TypeError(
       `${label} must be a sink with ${needs} (got write: ${describeValue(write)})`,
     );

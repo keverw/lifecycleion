@@ -4874,9 +4874,13 @@ export class BaseHTTPClient {
                       : undefined;
               params.markCancelled(factoryCancelReason);
 
+              // The status of the answer the factory declined: its headers had arrived, as
+              // a cancel over an answer reports it.
               emitAttemptEnd({
                 willRetry: false,
-                status: 0,
+                status:
+                  factoryAnsweredResponse?.status ??
+                  (didCallStreamFactory ? streamFactoryStatus : 0),
               });
 
               return {

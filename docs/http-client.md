@@ -239,7 +239,7 @@ client.request<T>(method, path, options?)
 - Relative paths (`/v1/users`, `v1/users`) are appended to `baseURL`. An empty path, or one that is only a query or fragment (`?page=2`), is added to `baseURL` as written, with no slash inserted.
 - `baseURL`'s path is a prefix, not a boundary. Dot segments in a path are resolved as any URL's are, so `/users/../../admin` (or `/users/%2e%2e/%2e%2e/admin`) under `baseURL: 'https://api.test/tenant-a'` is sent to `https://api.test/admin`, with the client's default headers. Put an untrusted value into a path with `encodeURIComponent`, which keeps it to one segment, and refuse `.` and `..`, which it leaves as they are.
 - Absolute `http(s)://` URLs bypass `baseURL` entirely and work with or without a `baseURL`. With a `baseURL`, a path must start `scheme://` to do this: `http:evil.test/x` and ` https://evil.test/x` are relative paths like any other, though the URL parser alone would read a host from them. A path that starts `scheme://` is never joined to `baseURL`: one that is no valid `http(s)` URL (`http://host:99999/x`, `ftp://files.test/a`) is refused, as it is with no `baseURL`.
-- In a browser runtime, a URL still relative after `baseURL` - every relative path when `baseURL` is omitted (MockAdapter aside, see below), or one joined to a relative `baseURL` (`/api`, `api`) - is resolved against the document's base URL (a worker's location), as `fetch` and XHR resolve it: from a page at `https://app.test/dir/page`, `v1/users` is `https://app.test/dir/v1/users`, and `users` under `baseURL: 'api'` is `https://app.test/dir/api/users`. Unlike a configured `baseURL`, the page URL is not treated as a directory.
+- In a browser runtime, a URL still relative after `baseURL` - every relative path when `baseURL` is omitted (MockAdapter aside, see below), or one joined to a relative `baseURL` (`/api`, `api`) - is resolved against the document's base URL (a worker's location), as `fetch` and XHR resolve it: from a page at `https://app.test/dir/page`, `v1/users` is `https://app.test/dir/v1/users`, and `users` under `baseURL: 'api'` is `https://app.test/dir/api/users`. Unlike a configured `baseURL`, the page URL is not treated as a directory. A path joined to `baseURL: '/'` that the URL parser would read as naming a host - `/\evil.test/x`, read as `//evil.test/x`, or one a tab or newline splits the same way - makes `send()` throw a `TypeError` rather than send it, with the client's default headers, to that host; address another host with a URL that starts `//` or `https://`.
 - Protocol-relative `//host/path` URLs also bypass `baseURL` as a path prefix. If `baseURL` is configured, they are resolved using its scheme. If `baseURL` is omitted, browser runtimes resolve them against the current page/worker scheme, `MockAdapter` materializes them as `http://host/...`, and other server-side adapters cannot resolve them so the request fails at send time as a configuration error.
 - A host in brackets that is no IPv6 address (`http://[::1:]/`) is refused as an invalid URL on every runtime, as the URL standard and Node refuse it, though Bun's own parser reads it as `[::1]`: as a request's URL, `baseURL`, a redirect's `Location` or one given to an adapter. The cookie jar reads and stores no cookies for one.
 
@@ -386,16 +386,16 @@ client
 // → /search?q=hello&filter%5Bactive%5D=true&tags%5B0%5D=a&tags%5B1%5D=b
 ```
 
-**Merging with a query in the path.** The path's query is kept as written, and `.params()` is added after it. When both name the same top-level key, the `.params()` value wins and the path's pairs for that key are dropped:
+**Merging with a query in the path.** The path's query is kept as written, and `.params()` is added after it. When both name the same top-level key, the `.params()` value wins: it takes the place of the first of the path's pairs for that key, and the rest are dropped, as `URLSearchParams.set()` replaces a value:
 
 ```typescript
 client.get('/search?page=2&sort=new').params({ page: 3 }).send();
-// → /search?sort=new&page=3
+// → /search?page=3&sort=new
 ```
 
 - A value of `undefined`, or an object holding only `undefined`, does not count, so the path's pairs stay: `.params({ page: options.page })` with no page keeps `?page=2`.
 - An empty array or object does count, and clears the path's pairs for its key. So does any other value that writes nothing as `{}` does: a function, or a class instance that keeps its state on its prototype or in private fields (see below).
-- A path pair whose key starts with a bare `[]` (`?[]=1`) is always kept.
+- A path pair whose key starts with a bare `[]` (`?[]=1`) is always kept, as `qs` numbers it by the pairs around it - unless an index follows (`?[][1]=a`, which `qs` reads as key `1`), when it is that key.
 
 **What `.params()` takes.** A plain object. `null` or `undefined` clears the params set so far, and a `URLSearchParams`, `Map` or string throws a `TypeError`. The top-level entries, and any array values, are copied when you call it (the same goes for `params` in the request options), so changing them afterwards does not change the request. Nested objects are read when the request is sent, so a change made to one before `send()` is included.
 
