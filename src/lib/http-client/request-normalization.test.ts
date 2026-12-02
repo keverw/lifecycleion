@@ -6338,6 +6338,51 @@ test('a stream factory that fails after headers keeps the cookie and status; pro
   }
 });
 
+test("a cancel from FetchAdapter's final upload event, once a 302's headers arrived, reports the 302 to onAttemptEnd and keeps its target, following nothing", async () => {
+  const paths: string[] = [];
+  const server = http.createServer((req, res) => {
+    paths.push(req.url ?? '');
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(302, { location: '/next' });
+      res.end('moved');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    const statuses: number[] = [];
+    const builder = new HTTPClient({
+      adapter: new FetchAdapter(),
+      baseURL,
+      followRedirects: true,
+    })
+      .post('/start')
+      .text('hello')
+      .onAttemptEnd((event) => {
+        statuses.push(event.status);
+      });
+    builder.onUploadProgress((event) => {
+      if (event.progress === 1) {
+        builder.cancel();
+      }
+    });
+    const response = await builder.send();
+
+    expect(builder.error?.code).toBe('cancelled');
+    expect(statuses).toEqual([302]);
+    // As a cancel after an answer resolved reports it: no status, the redirect kept.
+    expect(response.status).toBe(0);
+    expect(response.wasRedirectDetected).toBe(true);
+    expect(response.wasRedirectFollowed).toBe(false);
+    expect(response.detectedRedirectURL).toBe(`${baseURL}/next`);
+    expect(paths).toEqual(['/start']);
+  } finally {
+    server.close();
+  }
+});
+
 test('a cancel from the final download event of a chunked body keeps its cookie; a single Location with ", " is kept whole', async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { 'set-cookie': 'sid=abc; Path=/' });

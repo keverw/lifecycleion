@@ -4664,10 +4664,21 @@ export class BaseHTTPClient {
 
         // The attempt ended by a cancel: reported to `onAttemptEnd` with the status `send()`
         // resolved with, if it had, and to the caller with its reason.
-        const endCancelled = (reported: HeldAttemptRequest) => {
+        // `answered`: the answer whose headers had arrived before the cancel cut it off, which
+        // the adapter carried on the error. Its status goes to `onAttemptEnd`, and the
+        // redirect it detected to the cancelled response, though none is followed; the
+        // response itself reports no status or headers, as a cancel that lands after an
+        // answer resolved reports none (see the late cancel in `send`).
+        const endCancelled = (
+          reported: HeldAttemptRequest,
+          answered?: {
+            status: number;
+            headers: Record<string, string | string[]>;
+          },
+        ) => {
           emitAttemptEnd({
             willRetry: false,
-            status: answeredStatus,
+            status: answered?.status ?? answeredStatus,
           });
 
           const signalReason = getSignalCancelReason(cancelSignal);
@@ -4680,6 +4691,19 @@ export class BaseHTTPClient {
             // A cancel is the outcome, as the docs say a timeout is "instead": not both.
             wasTimeout: false,
             isRetriesExhausted: false,
+            ...(answered
+              ? {
+                  answeredResponse: {
+                    status: 0,
+                    headers: {},
+                    ...derivedRedirectFields(
+                      sentRequest.requestURL,
+                      answered.status,
+                      answered.headers,
+                    ),
+                  },
+                }
+              : {}),
             ...(signalReason !== undefined
               ? { cancelReason: signalReason }
               : {}),
@@ -4759,7 +4783,7 @@ export class BaseHTTPClient {
           // drop the tagged status and headers, letting a post-header failure reach the
           // generic network path as a retryable `status: 0`.
           if (isCancelOutcome()) {
-            return endCancelled(reportedSentRequest);
+            return endCancelled(reportedSentRequest, abortedResponse);
           }
 
           // A browser-fired XHR timeout over an answer is a timeout, as the client's own is.
