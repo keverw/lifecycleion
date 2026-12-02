@@ -2079,4 +2079,20 @@ describe("a binary subclass's Symbol.species", () => {
     tracking.set([1, 2, 3, 4]);
     expect([...deepClone(tracking)]).toEqual([1, 2, 3, 4]);
   });
+
+  test("the snapshot is not built through Uint8Array's own species", () => {
+    class Own extends Uint8Array {}
+    withSpecies(Own, Own);
+    const own = new Own([1, 2]);
+    Object.defineProperty(Uint8Array, Symbol.species, {
+      get: () => Uint16Array,
+      configurable: true,
+    });
+
+    try {
+      expect([...deepClone(own)]).toEqual([1, 2]);
+    } finally {
+      Reflect.deleteProperty(Uint8Array, Symbol.species);
+    }
+  });
 });

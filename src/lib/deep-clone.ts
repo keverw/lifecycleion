@@ -1399,8 +1399,10 @@ function copySubclassBuffer(
  * The bytes are read once, into a snapshot - a worker may write or grow shared memory
  * between reads - which is written in before the species runs, so a constructor that
  * reads them (a header it caches) sees them, and again after, so the copy holds exactly
- * those bytes whatever the constructor wrote: its cached fields and its bytes agree. A
- * source the species left out of bounds is refused, as `slice` refuses one.
+ * those bytes whatever the constructor wrote. A field the constructor caches from the
+ * bytes as handed to it agrees with the copy; one it derives after writing its own view
+ * (a header it normalizes first) may not. A source the species left out of bounds is
+ * refused, as `slice` refuses one.
  */
 function copySubclassView(
   view: ArrayBufferView,
@@ -1410,7 +1412,11 @@ function copySubclassView(
   assertTypedArrayInBounds(view);
   const read = (key: string, target: object): unknown =>
     Reflect.get(typedArrayPrototype(), key, target);
-  const snapshot = plainBytesView(view).slice();
+  // Copied by `set` into a `Uint8Array` made here, not by `slice`, which would build the
+  // snapshot through `Uint8Array[Symbol.species]`.
+  const source = plainBytesView(view);
+  const snapshot = new Uint8Array(source.byteLength);
+  snapshot.set(source);
   const elementSize = Reflect.get(View, 'BYTES_PER_ELEMENT') as number;
   const length = snapshot.byteLength / elementSize;
   const memory = new ArrayBuffer(snapshot.byteLength);
