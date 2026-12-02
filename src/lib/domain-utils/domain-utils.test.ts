@@ -3113,6 +3113,29 @@ describe('domain-utils', () => {
         });
       });
 
+      it("keeps a non-special scheme's opaque host as the URL parser does, its case included", () => {
+        expect(normalizeOrigin('foo://API.Example')).toBe('foo://API.Example');
+        expect(
+          matchesCORSCredentialsList('foo://API.Example', [
+            'foo://api.example',
+          ]),
+        ).toBe(false);
+        expect(
+          matchesCORSCredentialsList('foo://api.example', [
+            'foo://api.example',
+          ]),
+        ).toBe(true);
+        expect(
+          matchesOriginList('foo://API.Example', ['foo://api.example']),
+        ).toBe(false);
+        // A special scheme's host is a domain, and its case folds.
+        expect(
+          matchesCORSCredentialsList('https://API.Example', [
+            'https://api.example',
+          ]),
+        ).toBe(true);
+      });
+
       it('rejects a wildcard pattern whose fixed labels leave no room for a wildcard label', () => {
         const label = 'a'.repeat(63);
         // 253 characters: the most a name holds, so `*.` before it matches none.

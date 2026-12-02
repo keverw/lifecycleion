@@ -279,14 +279,20 @@ function foldOriginDots(text: string): string {
 /**
  * A URL's hostname normalized as the URL parser read it. A special scheme's host may be
  * an IPv4 address (`2130706433` is `127.0.0.1`). A non-special scheme's is opaque - kept
- * as written, never an IPv4 address: reading it as one would refuse `foo://a.2.3.4` and
- * merge `foo://2130706433` with `foo://127.0.0.1` - except an IPv6 literal, which the
- * parser reads for every scheme, so `foo://[::1]` keeps its brackets and matches itself.
+ * as the parser keeps it, its case included (`foo://API.Example` is not
+ * `foo://api.example`), never an IPv4 address: reading it as one would refuse
+ * `foo://a.2.3.4` and merge `foo://2130706433` with `foo://127.0.0.1` - except an IPv6
+ * literal, which the parser reads for every scheme, so `foo://[::1]` keeps its brackets
+ * and matches itself.
  */
 function normalizeOriginHostname(protocol: string, hostname: string): string {
-  return isSpecialScheme(protocol) || hostname.startsWith('[')
-    ? normalizeDomain(hostname)
-    : normalizeDomainName(hostname);
+  if (isSpecialScheme(protocol) || hostname.startsWith('[')) {
+    return normalizeDomain(hostname);
+  }
+
+  // Held to the rules a domain name is, so one that could be none is refused (`''`), but
+  // kept as written.
+  return normalizeDomainName(hostname) === '' ? '' : hostname;
 }
 
 /**

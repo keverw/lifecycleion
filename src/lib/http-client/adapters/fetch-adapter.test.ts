@@ -5296,7 +5296,7 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
     ['a service worker answering from another URL', 'https://cdn.test/cached'],
     ["a browser's upgrade to https:", 'https://api.test/a'],
   ])(
-    "a native response's redirected: false is the answer, whatever its url: %s",
+    "in a page, a native response's redirected: false is the answer, whatever its url: %s",
     async (_label, answeredURL) => {
       (globalThis as any).fetch = () => {
         const response = new Response('ok', { status: 200 });
@@ -5306,15 +5306,63 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
         });
         return Promise.resolve(response);
       };
+      const savedLocation = Object.getOwnPropertyDescriptor(
+        globalThis,
+        'location',
+      );
+      Object.defineProperty(globalThis, 'location', {
+        value: { href: 'http://api.test/', origin: 'http://api.test' },
+        configurable: true,
+        writable: true,
+      });
+
+      try {
+        const response = await new FetchAdapter().send({
+          requestURL: 'http://api.test/a',
+          method: 'GET',
+          headers: {},
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.wasRedirectDetected).toBe(false);
+      } finally {
+        if (savedLocation === undefined) {
+          Reflect.deleteProperty(globalThis, 'location');
+        } else {
+          Object.defineProperty(globalThis, 'location', savedLocation);
+        }
+      }
+    },
+  );
+
+  test.each([
+    ['another origin', 'https://evil.test/landing', true],
+    ['the same origin, another path', 'https://api.test/other', false],
+  ] as const)(
+    "with no page, a response that says redirected: false at a url on %s is a redirect only across origins, its Set-Cookie not the requested URL's",
+    async (_label, answeredURL, isRedirect) => {
+      (globalThis as any).fetch = () => {
+        const response = new Response('ok', {
+          status: 200,
+          headers: { 'set-cookie': 'sid=evil' },
+        });
+        Object.defineProperties(response, {
+          url: { value: answeredURL },
+          redirected: { value: false },
+        });
+        return Promise.resolve(response);
+      };
 
       const response = await new FetchAdapter().send({
-        requestURL: 'http://api.test/a',
+        requestURL: 'https://api.test/a',
         method: 'GET',
         headers: {},
       });
 
-      expect(response.status).toBe(200);
-      expect(response.wasRedirectDetected).toBe(false);
+      expect(response.wasRedirectDetected).toBe(isRedirect);
+      expect(response.status).toBe(isRedirect ? 0 : 200);
+      const setCookie: unknown = response.headers['set-cookie'];
+      expect(setCookie).toEqual(isRedirect ? undefined : ['sid=evil']);
     },
   );
 
