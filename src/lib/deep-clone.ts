@@ -1394,10 +1394,11 @@ function copySubclassBuffer(
  * constructor sets its fields up over memory that is the copy's alone. Held to
  * {@link assertOwnCopy}: of the view's type and the original's class, its length, and over
  * exactly that buffer from its start, still attached. The species never chooses the
- * memory, so nothing it returns can be the original's or shared. The bytes are read once,
- * before the species runs - a worker may grow a length-tracking view's shared buffer
- * between reads - and written in after it, so a constructor that fills its view does not
- * overwrite them.
+ * memory, so nothing it returns can be the original's or shared. The length is read once -
+ * a worker may grow a length-tracking view's shared buffer between reads - and the bytes
+ * are written in before the species runs, so a constructor that reads them (a header it
+ * checks) sees them, and again after, so one that writes its view does not leave its own
+ * bytes in the copy. No snapshot beside the copy is kept.
  */
 function copySubclassView(
   view: ArrayBufferView,
@@ -1407,10 +1408,22 @@ function copySubclassView(
   assertTypedArrayInBounds(view);
   const read = (key: string, target: object): unknown =>
     Reflect.get(typedArrayPrototype(), key, target);
-  const bytes = plainBytesView(view).slice();
+  const byteLength = plainBytesView(view).byteLength;
   const elementSize = Reflect.get(View, 'BYTES_PER_ELEMENT') as number;
-  const length = bytes.byteLength / elementSize;
-  const memory = new ArrayBuffer(bytes.byteLength);
+  const length = byteLength / elementSize;
+  const memory = new ArrayBuffer(byteLength);
+  const target = new Uint8Array(memory);
+  // The source's bytes, up to the length read, as it holds them now: one the species left
+  // out of bounds throws, as `slice` refuses one.
+  const writeSource = (): void => {
+    assertTypedArrayInBounds(view);
+    const source = plainBytesView(view);
+    target.set(
+      source.byteLength > byteLength ? source.subarray(0, byteLength) : source,
+    );
+  };
+
+  writeSource();
   const copy = constructCopy(view, View, [memory, 0, length]);
 
   assertOwnCopy(
@@ -1426,7 +1439,7 @@ function copySubclassView(
       read('length', copy) === length,
   );
 
-  new Uint8Array(memory).set(bytes);
+  writeSource();
   return copy;
 }
 
@@ -1477,10 +1490,10 @@ function constructCopy(
 
 /**
  * Refuses, with a `TypeError`, a copy `isSound` says is not of `kind`, its extent and
- * memory its own - or not of the original's class: one with every member the original's
- * chain has (see {@link hasEveryMember}), so an instance given a prototype of its own over
- * its class (`Object.create(Sub.prototype)`) is copied as that class, while a parent class
- * or a built-in prototype, which lack the subclass's methods, are refused. A value
+ * memory its own - or not of the original's class: one at or below the nearest class
+ * prototype in the original's chain (see {@link isAtOrBelowClass}), so an instance given a prototype of its own over its
+ * class is copied as that class, while a parent class or the base type - which lack the
+ * subclass's methods and the fields its constructor sets - are refused. A value
  * moved onto some realm's `Object.prototype` or a null prototype has no class of its own:
  * its copy is this realm's base type.
  */
@@ -1499,7 +1512,7 @@ function assertOwnCopy(
   const copyPrototype = Reflect.getPrototypeOf(copy);
   const isOwnClass = isClassless
     ? copyPrototype === Base.prototype
-    : copyPrototype !== null && hasEveryMember(original, copyPrototype);
+    : copyPrototype !== null && isAtOrBelowClass(original, copyPrototype);
 
   if (!isOwnClass || !isSound()) {
     throw new TypeError(
@@ -1509,13 +1522,13 @@ function assertOwnCopy(
 }
 
 /**
- * Whether `prototype` is in `value`'s chain with nothing above it that brings members of
- * its own: no prototype between `value` and it holds a property but `constructor`. So a
- * copy whose prototype it is has every method the original has - an `Object.create` layer
- * over the class, one that only forwards or carries a `constructor`, passed over - while a
- * parent class, or the base type, under a class with methods of its own, is not.
+ * Whether `prototype` is in `value`'s chain no further up than its nearest class
+ * prototype - one whose own `constructor` is a function whose `prototype` is that
+ * prototype - so layers made with `Object.create(Sub.prototype)` over the class, whatever
+ * they hold, are passed over, while a parent class or the base type, past it, are not. A
+ * prototype whose `constructor` is not its own is no class to tell, and is passed over too.
  */
-function hasEveryMember(value: object, prototype: object): boolean {
+function isAtOrBelowClass(value: object, prototype: object): boolean {
   for (
     let link = Reflect.getPrototypeOf(value);
     link !== null;
@@ -1525,7 +1538,14 @@ function hasEveryMember(value: object, prototype: object): boolean {
       return true;
     }
 
-    if (Reflect.ownKeys(link).some((key) => key !== 'constructor')) {
+    const constructor: unknown = Reflect.getOwnPropertyDescriptor(
+      link,
+      'constructor',
+    )?.value;
+    if (
+      typeof constructor === 'function' &&
+      Reflect.getOwnPropertyDescriptor(constructor, 'prototype')?.value === link
+    ) {
       return false;
     }
   }

@@ -1845,7 +1845,7 @@ describe("a binary subclass's Symbol.species", () => {
     expect([...deepClone(foreign)]).toEqual([7]);
   });
 
-  test('the bytes are read once, before the species runs, so a species that resizes the source does not change the copy', () => {
+  test('a species that leaves the source out of bounds is refused, and one that grows it is copied to the length read', () => {
     const resizable = new (ArrayBuffer as any)(4, {
       maxByteLength: 8,
     }) as ArrayBuffer;
@@ -1856,7 +1856,8 @@ describe("a binary subclass's Symbol.species", () => {
     });
     const fixed = new Shrinking(resizable, 0, 4);
     fixed.set([1, 2, 3, 4]);
-    expect([...deepClone(fixed)]).toEqual([1, 2, 3, 4]);
+    // Left out of bounds by its species: refused, as `slice` refuses it.
+    expect(() => deepClone(fixed)).toThrow(TypeError);
 
     const growable = new (SharedArrayBuffer as any)(4, {
       maxByteLength: 8,
@@ -1871,7 +1872,7 @@ describe("a binary subclass's Symbol.species", () => {
     expect([...deepClone(tracking)]).toEqual([1, 2, 3, 4]);
   });
 
-  test('a class boundary is the nearest prototype with a constructor of its own: past an Object.create layer, and at one whose constructor carries the species', () => {
+  test("the class is the original's own prototype or the nearest class prototype past Object.create layers", () => {
     class Token extends Uint8Array {}
     Object.defineProperty(Token.prototype, 'constructor', {
       value: { [Symbol.species]: Token },
@@ -1891,7 +1892,9 @@ describe("a binary subclass's Symbol.species", () => {
       value: { [Symbol.species]: Mid },
       configurable: true,
     });
-    expect(() => deepClone(new Leaf([1]))).toThrow(refusal);
+    // A prototype whose constructor is not its own is no class to tell: the nearest one
+    // that is, `Mid`, is taken (documented).
+    expect(deepClone(new Leaf([1]))).toBeInstanceOf(Mid);
 
     class Layered extends Uint8Array {
       public layered(): number {
@@ -1973,7 +1976,7 @@ describe("a binary subclass's Symbol.species", () => {
     expect(() => deepClone(new Detaching(0))).toThrow(refusal);
   });
 
-  test('layers that only carry a constructor are passed over; a class with no members of its own may clone as the class it extends', () => {
+  test('Object.create layers over the class are passed over, whatever they hold; the base type is refused for a class without methods too', () => {
     class Bytes extends Uint8Array {
       public bytes(): number {
         return 1;
@@ -1995,7 +1998,51 @@ describe("a binary subclass's Symbol.species", () => {
     ) as Bytes;
     expect([...deepClone(carrying)]).toEqual([2]);
 
+    // A labelled per-instance layer is passed over too.
+    const labelled = Object.setPrototypeOf(
+      new Bytes([4]),
+      Object.create(Bytes.prototype, {
+        label: { value: 'instance' },
+      }) as object,
+    ) as Bytes;
+    expect(deepClone(labelled).bytes()).toBe(1);
+
+    // A class with no methods may still set fields: the base type is refused.
     const Empty = withSpecies(class extends Uint8Array {}, Uint8Array);
-    expect([...deepClone(new Empty([3]))]).toEqual([3]);
+    expect(() => deepClone(new Empty([3]))).toThrow(refusal);
+  });
+
+  test("a class's fields and private state are kept, and its constructor sees the bytes it is built over", () => {
+    class Packet extends Uint8Array {
+      #token = 7;
+      public ready = (): boolean => true;
+      public static tokenOf(packet: Packet): number {
+        return packet.#token;
+      }
+    }
+    const packet = new Packet([1, 2]);
+    const clone = deepClone(packet);
+    expect(clone.ready()).toBe(true);
+    expect(Packet.tokenOf(clone)).toBe(7);
+
+    // Its species the base type: the fields would be lost, so it is refused.
+    const Losing = withSpecies(
+      class extends Uint8Array {
+        public ready = (): boolean => true;
+      },
+      Uint8Array,
+    );
+    expect(() => deepClone(new Losing([1]))).toThrow(refusal);
+
+    class Framed extends Uint8Array {
+      constructor(...args: [ArrayBuffer, number, number]) {
+        super(...args);
+        if (this.length > 0 && this[0] !== 0x7f) {
+          throw new TypeError('not a frame');
+        }
+      }
+    }
+    const frame = new Framed(new Uint8Array([0x7f, 1]).buffer, 0, 2);
+    expect([...deepClone(frame)]).toEqual([0x7f, 1]);
   });
 });
