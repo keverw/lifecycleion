@@ -1394,11 +1394,13 @@ function copySubclassBuffer(
  * constructor sets its fields up over memory that is the copy's alone. Held to
  * {@link assertOwnCopy}: of the view's type and the original's class, its length, and over
  * exactly that buffer from its start, still attached. The species never chooses the
- * memory, so nothing it returns can be the original's or shared. The length is read once -
- * a worker may grow a length-tracking view's shared buffer between reads - and the bytes
- * are written in before the species runs, so a constructor that reads them (a header it
- * checks) sees them, and again after, so one that writes its view does not leave its own
- * bytes in the copy. No snapshot beside the copy is kept.
+ * memory, so nothing it returns can be the original's or shared.
+ *
+ * The bytes are read once, into a snapshot - a worker may write or grow shared memory
+ * between reads - which is written in before the species runs, so a constructor that
+ * reads them (a header it caches) sees them, and again after, so the copy holds exactly
+ * those bytes whatever the constructor wrote: its cached fields and its bytes agree. A
+ * source the species left out of bounds is refused, as `slice` refuses one.
  */
 function copySubclassView(
   view: ArrayBufferView,
@@ -1408,22 +1410,12 @@ function copySubclassView(
   assertTypedArrayInBounds(view);
   const read = (key: string, target: object): unknown =>
     Reflect.get(typedArrayPrototype(), key, target);
-  const byteLength = plainBytesView(view).byteLength;
+  const snapshot = plainBytesView(view).slice();
   const elementSize = Reflect.get(View, 'BYTES_PER_ELEMENT') as number;
-  const length = byteLength / elementSize;
-  const memory = new ArrayBuffer(byteLength);
+  const length = snapshot.byteLength / elementSize;
+  const memory = new ArrayBuffer(snapshot.byteLength);
   const target = new Uint8Array(memory);
-  // The source's bytes, up to the length read, as it holds them now: one the species left
-  // out of bounds throws, as `slice` refuses one.
-  const writeSource = (): void => {
-    assertTypedArrayInBounds(view);
-    const source = plainBytesView(view);
-    target.set(
-      source.byteLength > byteLength ? source.subarray(0, byteLength) : source,
-    );
-  };
-
-  writeSource();
+  target.set(snapshot);
   const copy = constructCopy(view, View, [memory, 0, length]);
 
   assertOwnCopy(
@@ -1439,7 +1431,8 @@ function copySubclassView(
       read('length', copy) === length,
   );
 
-  writeSource();
+  assertTypedArrayInBounds(view);
+  target.set(snapshot);
   return copy;
 }
 
@@ -1522,11 +1515,13 @@ function assertOwnCopy(
 }
 
 /**
- * Whether `prototype` is in `value`'s chain no further up than its nearest class
- * prototype - one whose own `constructor` is a function whose `prototype` is that
- * prototype - so layers made with `Object.create(Sub.prototype)` over the class, whatever
- * they hold, are passed over, while a parent class or the base type, past it, are not. A
- * prototype whose `constructor` is not its own is no class to tell, and is passed over too.
+ * Whether `prototype` is in `value`'s chain no further up than its nearest class layer: a
+ * prototype whose own `constructor` is a function whose `prototype` is that prototype, or
+ * one that holds methods or accessors of its own. So layers made with
+ * `Object.create(Sub.prototype)` over the class are passed over, whatever data they hold
+ * (a forwarded `constructor`, a species carrier, a label), while a parent class or the
+ * base type, past the class, are not - a class's own methods mark it even where its
+ * `constructor` has been replaced.
  */
 function isAtOrBelowClass(value: object, prototype: object): boolean {
   for (
@@ -1538,19 +1533,44 @@ function isAtOrBelowClass(value: object, prototype: object): boolean {
       return true;
     }
 
-    const constructor: unknown = Reflect.getOwnPropertyDescriptor(
-      link,
-      'constructor',
-    )?.value;
-    if (
-      typeof constructor === 'function' &&
-      Reflect.getOwnPropertyDescriptor(constructor, 'prototype')?.value === link
-    ) {
+    if (isClassLayer(link)) {
       return false;
     }
   }
 
   return false;
+}
+
+/**
+ * Whether `link` is a class's own prototype: its own `constructor` is a function whose
+ * `prototype` is `link`, or it holds a method or accessor of its own besides `constructor`.
+ * Read by descriptor, so no getter runs.
+ */
+function isClassLayer(link: object): boolean {
+  const constructor: unknown = Reflect.getOwnPropertyDescriptor(
+    link,
+    'constructor',
+  )?.value;
+  if (
+    typeof constructor === 'function' &&
+    Reflect.getOwnPropertyDescriptor(constructor, 'prototype')?.value === link
+  ) {
+    return true;
+  }
+
+  return Reflect.ownKeys(link).some((key) => {
+    if (key === 'constructor') {
+      return false;
+    }
+
+    const descriptor = Reflect.getOwnPropertyDescriptor(link, key);
+    return (
+      descriptor !== undefined &&
+      (descriptor.get !== undefined ||
+        descriptor.set !== undefined ||
+        typeof descriptor.value === 'function')
+    );
+  });
 }
 
 /**

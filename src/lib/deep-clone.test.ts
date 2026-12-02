@@ -1892,9 +1892,9 @@ describe("a binary subclass's Symbol.species", () => {
       value: { [Symbol.species]: Mid },
       configurable: true,
     });
-    // A prototype whose constructor is not its own is no class to tell: the nearest one
-    // that is, `Mid`, is taken (documented).
-    expect(deepClone(new Leaf([1]))).toBeInstanceOf(Mid);
+    // Its constructor replaced, `Leaf.prototype` is still a class by the methods it holds:
+    // a copy of `Mid` would lose them, and is refused.
+    expect(() => deepClone(new Leaf([1]))).toThrow(refusal);
 
     class Layered extends Uint8Array {
       public layered(): number {
@@ -2044,5 +2044,39 @@ describe("a binary subclass's Symbol.species", () => {
     }
     const frame = new Framed(new Uint8Array([0x7f, 1]).buffer, 0, 2);
     expect([...deepClone(frame)]).toEqual([0x7f, 1]);
+  });
+
+  test("the copy holds the bytes read once, whatever the source or the class's constructor does meanwhile, so its cached fields and bytes agree", () => {
+    const held: { source?: Uint8Array } = {};
+    class Packet extends Uint8Array {
+      public readonly header: number;
+      constructor(...args: [ArrayBuffer, number, number]) {
+        super(...args);
+        this.header = this.length > 0 ? this[0] : -1;
+      }
+    }
+    withSpecies(Packet, function (...args: [ArrayBuffer, number, number]) {
+      const copy = new Packet(...args);
+      // The source written after the constructor read the header.
+      (held.source as Uint8Array)[0] = 9;
+      return copy;
+    });
+    held.source = new Packet(new Uint8Array([3, 4]).buffer, 0, 2);
+    const packet = deepClone(held.source as Packet);
+    expect(packet.header).toBe(3);
+    expect([...packet]).toEqual([3, 4]);
+
+    const growable = new (SharedArrayBuffer as any)(4, {
+      maxByteLength: 8,
+    }) as SharedArrayBuffer;
+    class Filling extends Uint8Array {}
+    withSpecies(Filling, function (...args: [ArrayBuffer, number, number]) {
+      const copy = new Filling(...args);
+      copy.fill(255);
+      return copy;
+    });
+    const tracking = new Filling(growable as unknown as ArrayBuffer);
+    tracking.set([1, 2, 3, 4]);
+    expect([...deepClone(tracking)]).toEqual([1, 2, 3, 4]);
   });
 });
