@@ -1884,6 +1884,33 @@ describe("a binary subclass's Symbol.species", () => {
     expect(() => deepClone(new Leaf([1]))).toThrow(refusal);
   });
 
+  test("the copy is held to the original's prototype as it was before the species ran, so a species that reparents the original is refused", () => {
+    class Mid extends Uint8Array {}
+    class Leaf extends Mid {
+      public ready(): boolean {
+        return true;
+      }
+    }
+    const leaf = new Leaf([1]);
+    withSpecies(
+      Leaf,
+      function (buffer: ArrayBuffer, offset: number, length: number) {
+        Object.setPrototypeOf(leaf, Mid.prototype);
+        return new Mid(buffer, offset, length);
+      },
+    );
+    expect(() => deepClone(leaf)).toThrow(refusal);
+
+    const ArrayBufferLeaf = class extends ArrayBuffer {};
+    const MidBuffer = class extends ArrayBuffer {};
+    const buffer = new ArrayBufferLeaf(2);
+    withSpecies(ArrayBufferLeaf, function (length: number) {
+      Object.setPrototypeOf(buffer, MidBuffer.prototype);
+      return new MidBuffer(length);
+    });
+    expect(() => deepClone(buffer)).toThrow(refusal);
+  });
+
   test('a species that builds its own storage rather than over the buffer it is handed is refused', () => {
     class Prefixed extends Uint8Array {}
     withSpecies(
@@ -1944,6 +1971,27 @@ describe("a binary subclass's Symbol.species", () => {
       },
     );
     expect(() => deepClone(new Detaching(0))).toThrow(refusal);
+  });
+
+  test('a per-instance prototype layer over a class is refused unless the species returns a copy with that same layer', () => {
+    class Labeled extends Uint8Array {}
+    const layer = Object.create(Labeled.prototype, {
+      label: { value: 'instance' },
+    }) as object;
+    withSpecies(
+      Labeled,
+      function (buffer: ArrayBuffer, offset: number, length: number) {
+        return Object.setPrototypeOf(
+          new Labeled(buffer, offset, length),
+          layer,
+        ) as Labeled;
+      },
+    );
+    const clone = deepClone(
+      Object.setPrototypeOf(new Labeled([4]), layer) as Labeled,
+    );
+    expect(Reflect.getPrototypeOf(clone)).toBe(layer);
+    expect([...clone]).toEqual([4]);
   });
 
   test('per-instance prototype layers over a class, whatever they hold, are refused rather than cloned as the class without them', () => {

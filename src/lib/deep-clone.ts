@@ -1366,13 +1366,13 @@ function copySubclassBuffer(
   if (kind === 'ArrayBuffer' && length === 0) {
     new Uint8Array(buffer as ArrayBuffer);
   }
+  const expected = copyPrototypeOf(buffer, Kind);
   const copy = constructCopy(buffer, Kind, [length]);
 
   assertOwnCopy(
-    buffer,
+    expected,
     copy,
     kind,
-    Kind,
     () =>
       arrayBufferKindOf(copy) === kind &&
       copy !== buffer &&
@@ -1422,13 +1422,13 @@ function copySubclassView(
   const memory = new ArrayBuffer(snapshot.byteLength);
   const target = new Uint8Array(memory);
   target.set(snapshot);
+  const expected = copyPrototypeOf(view, View);
   const copy = constructCopy(view, View, [memory, 0, length]);
 
   assertOwnCopy(
-    view,
+    expected,
     copy,
     name,
-    View,
     () =>
       typedArrayNameOf(copy) === name &&
       read('buffer', copy) === memory &&
@@ -1488,31 +1488,38 @@ function constructCopy(
 }
 
 /**
- * Refuses, with a `TypeError`, a copy `isSound` says is not of `kind`, its extent and
- * memory its own - or not of the original's class: exactly the original's own prototype,
- * so a copy can never lack a method, field or private state the original has. A parent
- * class or the base type is refused, and so is a class copy of an instance whose
- * prototype was swapped for one of its own (`Object.create(Sub.prototype)`), whose species
- * cannot make such a copy. A value
- * moved onto some realm's `Object.prototype` or a null prototype has no class of its own:
- * its copy is this realm's base type.
+ * The prototype `original`'s copy must have: its own, read before its species runs, so a
+ * species that reparents the original cannot move the check. A value moved onto some
+ * realm's `Object.prototype` or a null prototype has no class of its own: its copy is
+ * this realm's base type.
  */
-function assertOwnCopy(
+function copyPrototypeOf(
   original: object,
-  copy: object,
-  kind: string,
   Base: { readonly prototype: object },
-  isSound: () => boolean,
-): void {
+): object {
   const prototype = Reflect.getPrototypeOf(original);
   const isClassless =
     prototype === null ||
     (basePrototypeName(prototype) === 'Object' &&
       Reflect.getPrototypeOf(prototype) === null);
-  const isOwnClass =
-    Reflect.getPrototypeOf(copy) === (isClassless ? Base.prototype : prototype);
+  return isClassless ? Base.prototype : prototype;
+}
 
-  if (!isOwnClass || !isSound()) {
+/**
+ * Refuses, with a `TypeError`, a copy `isSound` says is not of `kind`, its extent and
+ * memory its own - or whose prototype is not `expected` (see {@link copyPrototypeOf}),
+ * the original's own, so a parent class or the base type is refused, and so is a class
+ * copy of an instance whose prototype was swapped for one of its own
+ * (`Object.create(Sub.prototype)`). Only the prototype is checked: the fields and private
+ * state an instance holds are what its species's constructor set up.
+ */
+function assertOwnCopy(
+  expected: object,
+  copy: object,
+  kind: string,
+  isSound: () => boolean,
+): void {
+  if (Reflect.getPrototypeOf(copy) !== expected || !isSound()) {
     throw new TypeError(
       `deepClone: a ${kind} subclass's Symbol.species made a copy that is not one of its own class, length and memory`,
     );
