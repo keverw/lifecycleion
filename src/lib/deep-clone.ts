@@ -33,6 +33,7 @@ import {
   isResizableBuffer,
   typedArrayNameOf,
   assertTypedArrayInBounds,
+  plainBytesView,
 } from './internal/binary-view';
 
 /** Options for {@link deepClone}. */
@@ -1341,29 +1342,31 @@ function cloneView(view: ArrayBufferView): object {
 }
 
 /**
- * A buffer subclass's copy, by the kind's own `slice` - through its `Symbol.species`, so
- * the class's constructor sets its fields up - held to {@link assertOwnCopy} after: of the
- * buffer's kind and the original's class, exactly the original's length, and fixed.
- * Checked after the bytes are written, which for a buffer cannot reach the original:
- * `slice` refuses a detached source before the species runs, refuses the source itself as
- * the copy (and V8 a copy over its shared memory), and copies what is left of a source the
- * species shrank.
+ * A buffer subclass's copy: built by its `Symbol.species` with the original's length, as
+ * `slice` builds one, so the class's constructor sets its fields up - and held to
+ * {@link assertOwnCopy} before a byte is written: of the buffer's kind and the original's
+ * class, exactly that length, fixed, and not the original. So a species that hands back a
+ * buffer that is not a copy - one of a parent class, say, already holding other bytes - is
+ * refused with that buffer untouched. Then filled here. The length is read once, so a
+ * worker growing a shared buffer meanwhile cannot make the copy and the check disagree,
+ * and no more than the bytes the source still holds are copied, as `slice` copies a
+ * source its species shrank. A species that hands back another wrapper over a
+ * `SharedArrayBuffer`'s own memory cannot be told from a new one.
  */
 function copySubclassBuffer(
   buffer: object,
   kind: BufferKind,
   Kind: BufferConstructorLike,
 ): object {
-  const byteLength = Reflect.get(
-    Kind.prototype,
-    'byteLength',
-    buffer,
-  ) as number;
-  const copy = Reflect.apply(
-    Reflect.get(Kind.prototype, 'slice') as (begin: number) => object,
-    buffer,
-    [0],
-  );
+  const byteLength = (): number =>
+    Reflect.get(Kind.prototype, 'byteLength', buffer) as number;
+  const length = byteLength();
+  // A detached buffer reads as empty: refused before its species runs, as `slice`
+  // refuses one.
+  if (kind === 'ArrayBuffer' && length === 0) {
+    new Uint8Array(buffer as ArrayBuffer);
+  }
+  const copy = constructCopy(buffer, Kind, [length]);
 
   assertOwnCopy(
     buffer,
@@ -1374,21 +1377,24 @@ function copySubclassBuffer(
       arrayBufferKindOf(copy) === kind &&
       copy !== buffer &&
       !isResizableBuffer(copy, kind) &&
-      Reflect.get(Kind.prototype, 'byteLength', copy) === byteLength,
+      Reflect.get(Kind.prototype, 'byteLength', copy) === length,
   );
 
+  const count = Math.min(length, byteLength());
+  new Uint8Array(copy as ArrayBuffer, 0, count).set(
+    new Uint8Array(buffer as ArrayBuffer, 0, count),
+  );
   return copy;
 }
 
 /**
- * A typed array subclass's copy - a `Buffer`, a caller's class - built by its
- * `Symbol.species` and held to {@link assertOwnCopy} before a byte is written: of the
- * view's type and the original's class, its length, and over a fixed `ArrayBuffer` of its
- * own - so not the original's memory, nor shared memory another wrapper may hold; where in
- * that buffer it sits is the class's own choice. The source is checked again once the
- * species has run, as `slice` checks it: one it left out of bounds is refused, and no more
- * than the bytes the source held when the copy was asked for are copied, whatever it grew
- * to meanwhile.
+ * A typed array subclass's copy - a `Buffer`, a caller's class: the bytes the view covers,
+ * read once into a fixed `ArrayBuffer` made here, then given to its `Symbol.species` as
+ * `subarray` gives a view's buffer to it - `(buffer, 0, length)` - so the class's
+ * constructor sets its fields up over memory that is the copy's alone. Held to
+ * {@link assertOwnCopy}: of the view's type and the original's class, its length, and over
+ * exactly that buffer from its start. The species never chooses the memory, so nothing it
+ * returns can be the original's or shared, and nothing is written into what it returns.
  */
 function copySubclassView(
   view: ArrayBufferView,
@@ -1398,51 +1404,40 @@ function copySubclassView(
   assertTypedArrayInBounds(view);
   const read = (key: string, target: object): unknown =>
     Reflect.get(typedArrayPrototype(), key, target);
-  const length = read('length', view) as number;
-  const byteLength = read('byteLength', view) as number;
-  const copy = constructCopy(view, View, length);
+  // One reading of the bytes - a worker may grow a length-tracking view's shared buffer
+  // between reads - and the element count derived from it.
+  const bytes = plainBytesView(view).slice();
+  const elementSize = Reflect.get(View, 'BYTES_PER_ELEMENT') as number;
+  const length = bytes.byteLength / elementSize;
+  const memory = bytes.buffer;
+  const copy = constructCopy(view, View, [memory, 0, length]);
 
-  assertOwnCopy(view, copy, name, View, () => {
-    if (typedArrayNameOf(copy) !== name) {
-      return false;
-    }
-
-    const copyBuffer = read('buffer', copy) as object;
-    return (
-      read('length', copy) === length &&
-      arrayBufferKindOf(copyBuffer) === 'ArrayBuffer' &&
-      !isResizableBuffer(copyBuffer, 'ArrayBuffer') &&
-      copyBuffer !== read('buffer', view)
-    );
-  });
-
-  assertTypedArrayInBounds(view);
-  const count = Math.min(byteLength, read('byteLength', view) as number);
-  new Uint8Array(
-    read('buffer', copy) as ArrayBuffer,
-    read('byteOffset', copy) as number,
-    count,
-  ).set(
-    new Uint8Array(
-      read('buffer', view) as ArrayBuffer,
-      read('byteOffset', view) as number,
-      count,
-    ),
+  assertOwnCopy(
+    view,
+    copy,
+    name,
+    View,
+    () =>
+      typedArrayNameOf(copy) === name &&
+      read('buffer', copy) === memory &&
+      read('byteOffset', copy) === 0 &&
+      read('length', copy) === length,
   );
+
   return copy;
 }
 
 /**
- * A new instance from the constructor `slice` would build `original`'s copy with - its
- * `constructor`'s `Symbol.species`, or `Default` where either is unset (as for a value
- * moved onto `Object.prototype`, whose `Object` names none) - given `size`, as `slice`
- * gives it. A `constructor` that is not an object, or a species that is not a
- * constructor, is refused with a `TypeError`, as `slice` refuses them.
+ * A new instance from the constructor `slice` and `subarray` build `original`'s copies
+ * with - its `constructor`'s `Symbol.species`, or `Default` where either is unset (as for
+ * a value moved onto `Object.prototype`, whose `Object` names none) - given `args`. A
+ * `constructor` that is not an object, or a species that is not a constructor, is refused
+ * with a `TypeError`, as `slice` refuses them.
  */
 function constructCopy(
   original: object,
   Default: unknown,
-  size: number,
+  args: readonly unknown[],
 ): object {
   const constructor: unknown = Reflect.get(original, 'constructor');
   let Species: unknown = Default;
@@ -1469,7 +1464,7 @@ function constructCopy(
     );
   }
 
-  return Reflect.construct(Species, [size]) as object;
+  return Reflect.construct(Species, args) as object;
 }
 
 /**
@@ -1493,14 +1488,9 @@ function assertOwnCopy(
     prototype === null ||
     (basePrototypeName(prototype) === 'Object' &&
       Reflect.getPrototypeOf(prototype) === null);
-  const copyPrototype = Reflect.getPrototypeOf(copy);
-  // The original's own prototype, or the nearest class's past any `Object.create` link -
-  // so a class whose `constructor` is not itself (one set to carry a species) still
-  // matches its own instances.
-  const isOwnClass = isClassless
-    ? copyPrototype === Base.prototype
-    : copyPrototype === prototype ||
-      copyPrototype === nearestClassPrototype(original);
+  const isOwnClass =
+    Reflect.getPrototypeOf(copy) ===
+    (isClassless ? Base.prototype : nearestClassPrototype(original));
 
   if (!isOwnClass || !isSound()) {
     throw new TypeError(
@@ -1510,9 +1500,10 @@ function assertOwnCopy(
 }
 
 /**
- * The first prototype in `value`'s chain that is a class's own - named by its own
- * `constructor` (see {@link basePrototypeName}) - passing over prototypes made with
- * `Object.create`, which name none. `null` for a chain with none.
+ * The first prototype in `value`'s chain that is a class's own: one with a `constructor`
+ * of its own - a class's prototype, or one whose `constructor` was set to carry a
+ * species - passing over prototypes made with `Object.create`, which have none. `null`
+ * for a chain with none.
  */
 function nearestClassPrototype(value: object): object | null {
   for (
@@ -1520,7 +1511,7 @@ function nearestClassPrototype(value: object): object | null {
     link !== null;
     link = Reflect.getPrototypeOf(link)
   ) {
-    if (basePrototypeName(link) !== undefined) {
+    if (Object.hasOwn(link, 'constructor')) {
       return link;
     }
   }

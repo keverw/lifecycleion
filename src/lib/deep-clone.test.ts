@@ -1755,8 +1755,9 @@ describe("a binary subclass's Symbol.species", () => {
       new Leaf([7]),
       new LeafBuffer(2),
     ]) {
-      // A buffer of another kind is refused by the buffer's own `slice` first.
-      expect(() => deepClone(value)).toThrow(TypeError);
+      // Refused - by the check, or by the species itself, which cannot build a view of
+      // another type over the bytes it is handed.
+      expect(() => deepClone(value)).toThrow();
     }
   });
 
@@ -1833,44 +1834,33 @@ describe("a binary subclass's Symbol.species", () => {
     expect([...deepClone(foreign)]).toEqual([7]);
   });
 
-  test('the source is checked again once the species has run: one left out of bounds is refused, and no more than it held is copied', () => {
+  test('the bytes are read once, before the species runs, so a species that resizes the source does not change the copy', () => {
     const resizable = new (ArrayBuffer as any)(4, {
       maxByteLength: 8,
     }) as ArrayBuffer;
     class Shrinking extends Uint8Array {}
-    withSpecies(Shrinking, function (length: number) {
+    withSpecies(Shrinking, function (...args: [ArrayBuffer, number, number]) {
       (resizable as any).resize(2);
-      return new Shrinking(length);
+      return new Shrinking(...args);
     });
     const fixed = new Shrinking(resizable, 0, 4);
     fixed.set([1, 2, 3, 4]);
-    expect(() => deepClone(fixed)).toThrow(TypeError);
+    expect([...deepClone(fixed)]).toEqual([1, 2, 3, 4]);
 
     const growable = new (SharedArrayBuffer as any)(4, {
       maxByteLength: 8,
     }) as SharedArrayBuffer;
     class Growing extends Uint8Array {}
-    withSpecies(Growing, function (length: number) {
+    withSpecies(Growing, function (...args: [ArrayBuffer, number, number]) {
       (growable as any).grow(6);
-      return new Growing(length);
+      return new Growing(...args);
     });
     const tracking = new Growing(growable as unknown as ArrayBuffer);
     tracking.set([1, 2, 3, 4]);
     expect([...deepClone(tracking)]).toEqual([1, 2, 3, 4]);
   });
 
-  test('a copy over fresh storage at an offset of its own, or a class whose constructor carries the species, is taken', () => {
-    class Prefixed extends Uint8Array {}
-    withSpecies(Prefixed, function (length: number) {
-      const storage = new ArrayBuffer(length + 1);
-      new Uint8Array(storage)[0] = 0xff;
-      return new Prefixed(storage, 1, length);
-    });
-    const prefixed = deepClone(new Prefixed([5, 6]));
-    expect(prefixed).toBeInstanceOf(Prefixed);
-    expect([...prefixed]).toEqual([5, 6]);
-    expect(new Uint8Array(prefixed.buffer)[0]).toBe(0xff);
-
+  test('a class boundary is the nearest prototype with a constructor of its own: past an Object.create layer, and at one whose constructor carries the species', () => {
     class Token extends Uint8Array {}
     Object.defineProperty(Token.prototype, 'constructor', {
       value: { [Symbol.species]: Token },
@@ -1879,6 +1869,61 @@ describe("a binary subclass's Symbol.species", () => {
     const token = deepClone(new Token([9]));
     expect(token).toBeInstanceOf(Token);
     expect([...token]).toEqual([9]);
+
+    class Mid extends Uint8Array {}
+    class Leaf extends Mid {
+      public leafOnly(): number {
+        return 1;
+      }
+    }
+    Object.defineProperty(Leaf.prototype, 'constructor', {
+      value: { [Symbol.species]: Mid },
+      configurable: true,
+    });
+    expect(() => deepClone(new Leaf([1]))).toThrow(refusal);
+
+    class Layered extends Uint8Array {
+      public layered(): number {
+        return 2;
+      }
+    }
+    Object.defineProperty(Layered.prototype, 'constructor', {
+      value: { [Symbol.species]: Layered },
+      configurable: true,
+    });
+    const layered = Object.setPrototypeOf(
+      new Layered([3]),
+      Object.create(Layered.prototype) as object,
+    ) as Layered;
+    const layeredClone = deepClone(layered);
+    expect(layeredClone.layered()).toBe(2);
+    expect([...layeredClone]).toEqual([3]);
+  });
+
+  test('a species that builds its own storage rather than over the buffer it is handed is refused', () => {
+    class Prefixed extends Uint8Array {}
+    withSpecies(
+      Prefixed,
+      function (_buffer: ArrayBuffer, _offset: number, length: number) {
+        return new Prefixed(new ArrayBuffer(length + 1), 1, length);
+      },
+    );
+    expect(() => deepClone(new Prefixed([5, 6]))).toThrow(refusal);
+  });
+
+  test('a buffer species that hands back an existing buffer of another class is refused before a byte is written into it', () => {
+    class Parent extends ArrayBuffer {}
+    class Child extends Parent {}
+    const scratch = new Parent(4);
+    new Uint8Array(scratch).fill(9);
+    withSpecies(Child, function () {
+      return scratch;
+    });
+    const source = new Child(2);
+    new Uint8Array(source).set([1, 2]);
+
+    expect(() => deepClone(source)).toThrow(refusal);
+    expect([...new Uint8Array(scratch)]).toEqual([9, 9, 9, 9]);
   });
 
   test('an ArrayBuffer subclass is copied by its own slice, which copies what is left of a source the species shrank', () => {
