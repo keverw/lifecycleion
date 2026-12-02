@@ -102,7 +102,7 @@ The built-in estimator is runtime-aware. If a Node/Bun-style global `Buffer` imp
 
 If neither `defaultTtl` nor `customTtl` is provided, entries do not expire.
 
-If a single value is larger than `maxSize`, `set()` skips that write entirely and leaves the cache unchanged. If `onChange` is configured, the cache emits `reason: 'skip'` with `cause: 'maxSize'`.
+If a single value is larger than `maxSize`, `set()` skips that write and leaves every live entry as it was, an existing value under the same key included. Its write-time cleanup still runs first, so entries that had already expired are removed (each reported as `reason: 'expired'` before the skip). If `onChange` is configured, the cache emits `reason: 'skip'` with `cause: 'maxSize'`.
 
 With `maxSize` set, the built-in estimator stops walking an array, nested arrays included, as soon as its running estimate passes `maxSize` with indices still to walk (holes included), and the write is skipped with `sizeEstimateStoppedEarly: true`; entries after that point, getters included, are not read. A value whose estimate is exactly `maxSize` is accepted, and every accepted value is counted at its full estimate for `byteSize` and eviction. The stop applies between array entries only: a single step such as sizing an object through `JSON.stringify()` still runs in full. A `sizeCalculator` is always called as before.
 

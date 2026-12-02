@@ -3067,6 +3067,10 @@ export class BaseHTTPClient {
       // then is that timeout settled the moment it fires. A custom adapter may retry
       // after it, or answer within the abort grace.
       let isBuiltInNodeSend = false;
+      // Whether this attempt's adapter is a built-in network adapter, whose body is memory
+      // of its own: a custom adapter's is copied before any callback runs (see
+      // `fixedAnsweredBody`).
+      let isBuiltInAdapterSend = false;
       // Whether the attempt ended cancelled, read at each exit as the cancel signal is,
       // except when the stream's own end came first (see `isStreamEndedFirst`).
       const isCancelOutcome = (): boolean =>
@@ -3663,6 +3667,7 @@ export class BaseHTTPClient {
         // Told once, for the stream factory's timeout and the body the adapter is handed.
         const isBuiltInSend = isBuiltInNetworkSend(adapter, send);
         isBuiltInNodeSend = this._adapterType === 'node' && isBuiltInSend;
+        isBuiltInAdapterSend = isBuiltInSend;
         // The built-in FetchAdapter and XHRAdapter send a body's real length whatever a
         // caller set (`fetch` and XHR frame it themselves), so a caller's `Content-Length`
         // is neither handed to them nor shown to observers as sent. A custom adapter is
@@ -4028,10 +4033,11 @@ export class BaseHTTPClient {
         }
         adapterResponse.headers = normalizeAdapterResponseHeaders(headers);
         answeredHeaders = adapterResponse.headers;
-        // A custom adapter that says nothing of a redirect has its answer read as the
-        // built-in adapters read theirs, from the status and `Location`, so a `3xx` is
-        // reported as detected whether or not it is followed.
-        if (adapterResponse.wasRedirectDetected === undefined) {
+        // A custom adapter that does not say it detected a redirect has its answer read as
+        // the built-in adapters read theirs, from the status and `Location`, so a `3xx` is
+        // reported as detected whether or not it is followed: the same reading the client
+        // follows it by, so a `false` beside one it follows is not reported.
+        if (adapterResponse.wasRedirectDetected !== true) {
           const derived = derivedRedirectFields(
             sentRequest.requestURL,
             adapterResponse.status,
@@ -4115,6 +4121,7 @@ export class BaseHTTPClient {
                 adapterResponse.body = fixedAnsweredBody(
                   answeredBody,
                   answeredBodySize,
+                  !isBuiltInAdapterSend,
                 ) as Uint8Array;
               } catch (error) {
                 // Bytes that cannot be read - a detached buffer - are no body, rather than
@@ -6485,8 +6492,17 @@ function answeredBodySizeOf(body: unknown): number | 'string' | null {
  * `Buffer`) or over any other is copied, so the body's `buffer` holds the body alone and
  * is held to the same rule. A view is delivered as a `Uint8Array` whatever
  * memory it is over. Read through the intrinsic getters, as the body was measured.
+ *
+ * Where `isCopied` - a custom adapter's body - it is always copied: the adapter may still
+ * hold its memory, and write, transfer or reuse it before the response is delivered (from
+ * an `onAttemptEnd` it shares the buffer with, say), as it is handed a copy of the request
+ * body for the same reason. A built-in adapter's body is memory no one else holds.
  */
-function fixedAnsweredBody(body: object, size: number): unknown {
+function fixedAnsweredBody(
+  body: object,
+  size: number,
+  isCopied: boolean,
+): unknown {
   const isBuffer = arrayBufferKindOf(body) !== undefined;
 
   // Nothing to copy: an empty body is a fixed empty one, as the memory under it could grow
@@ -6515,7 +6531,7 @@ function fixedAnsweredBody(body: object, size: number): unknown {
 
   const bufferByteLength = fixedUnsharedByteLength(buffer);
 
-  if (bufferByteLength !== null) {
+  if (bufferByteLength !== null && !isCopied) {
     if (!isBuffer) {
       const view = plainBytesView(body as ArrayBufferView);
 

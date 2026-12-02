@@ -1762,19 +1762,30 @@ describe('XHRAdapter', () => {
     expect(headers?.['set-cookie']).toBeUndefined();
   });
 
-  test('an answer at load from an XHR that shows no URL keeps its Set-Cookie', async () => {
-    const promise = new XHRAdapter().send({
-      requestURL: 'https://api.test/start',
-      method: 'GET',
-      headers: {},
-    });
+  test('an answer at load from an XHR that shows no URL reports no Set-Cookie, and keeps it once the URL shown is the one requested', async () => {
+    for (const [shownURL, expected] of [
+      ['', undefined],
+      ['https://api.test/start', ['sid=1']],
+    ] as Array<[string, string[] | undefined]>) {
+      const promise = new XHRAdapter().send({
+        requestURL: 'https://api.test/start',
+        method: 'GET',
+        headers: {},
+      });
 
-    lastXHR.simulateHeadersReceived(200, 'set-cookie: sid=1\r\n');
-    lastXHR.response = textBody('ok');
-    lastXHR.simulateLoad();
-    const response = await promise;
+      lastXHR.simulateHeadersReceived(
+        200,
+        'set-cookie: sid=1\r\nx-kept: 1\r\n',
+      );
+      lastXHR.responseURL = shownURL;
+      lastXHR.response = textBody('ok');
+      lastXHR.simulateLoad();
+      const response = await promise;
 
-    expect(response.headers['set-cookie']).toEqual(['sid=1']);
+      expect(response.status).toBe(200);
+      expect(response.headers['x-kept']).toBe('1');
+      expect(response.headers['set-cookie'] as unknown).toEqual(expected);
+    }
   });
 
   test("a shim's progress event whose counts are no byte counts reports none of them", async () => {
@@ -2958,6 +2969,7 @@ describe('XHRAdapter', () => {
     });
 
     lastXHR.status = 200;
+    lastXHR.responseURL = 'https://api.test/data';
     lastXHR.response = textBody('ok');
     lastXHR.getAllResponseHeadersResult =
       'set-cookie: session=abc\r\nset-cookie: theme=dark\r\n';
@@ -2993,6 +3005,7 @@ describe('XHRAdapter', () => {
     });
 
     lastXHR.status = 200;
+    lastXHR.responseURL = 'https://api.test/data';
     lastXHR.response = textBody('ok');
     lastXHR.getAllResponseHeadersResult = `set-cookie: ${line}\r\n`;
     lastXHR.simulateLoad();
@@ -3013,6 +3026,7 @@ describe('XHRAdapter', () => {
     });
 
     lastXHR.status = 200;
+    lastXHR.responseURL = 'https://api.test/data';
     lastXHR.response = textBody('ok');
     lastXHR.getAllResponseHeadersResult =
       'set-cookie: session={"id":"x","sig":"abcd=="}; Path=/; HttpOnly\r\n' +

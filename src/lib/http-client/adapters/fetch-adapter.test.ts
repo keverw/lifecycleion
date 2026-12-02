@@ -1690,6 +1690,47 @@ describe('FetchAdapter', () => {
     expect(isArrayBufferCalled).toBe(false);
   });
 
+  test('an abort ends a whole-body read that arrayBuffer() does not end, and its later rejection is observed', async () => {
+    let failRead: (error: unknown) => void = () => {};
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        // A locked stream: the cancel is refused, as a web stream refuses it.
+        body: {
+          cancel: () => Promise.reject(new TypeError('locked')),
+        },
+        arrayBuffer: () =>
+          new Promise<ArrayBuffer>((_resolve, reject) => {
+            failRead = reject;
+          }),
+      } as unknown as Response);
+
+    const controller = new AbortController();
+    const sent = new FetchAdapter().send({
+      requestURL: 'https://local.test/whole',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: Infinity,
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+
+    expect(
+      await Promise.race([
+        sent.then(
+          () => 'resolved',
+          (error: unknown) => (error as Error).name,
+        ),
+        new Promise((resolve) => setTimeout(() => resolve('pending'), 50)),
+      ]),
+    ).toBe('AbortError');
+
+    failRead(new TypeError('terminated'));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
   test('304 responses skip reading the body', async () => {
     let isArrayBufferCalled = false;
 

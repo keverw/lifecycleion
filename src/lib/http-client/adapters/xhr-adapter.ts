@@ -929,19 +929,18 @@ export class XHRAdapter implements HTTPAdapter {
       };
 
       /**
-       * The headers of an answer the send ends at before `load`, without its `Set-Cookie`
-       * where the XHR, which showed no `responseURL` when the answer was read, shows none
-       * now either, or shows one it was redirected to: one outside a browser may show the
-       * URL it ended at only by `load` (see `withRedirectSeenLater`), so a redirect it
-       * followed - to another site - may be unknown here, and the destination's cookies
-       * would be stored as the URL requested. The rest are reported as they are. A browser
-       * shows `responseURL` with the headers (and hides `Set-Cookie`). At `load` the URL is
-       * as known as it will be, and an XHR that shows none then keeps its `Set-Cookie`.
+       * The headers of an answer, without its `Set-Cookie` where the XHR, which showed no
+       * `responseURL` when the answer was read, shows none now either, or shows one it was
+       * redirected to: one outside a browser may follow a redirect and never say so, so
+       * the origin that set the cookies is unknown, and the destination's - another
+       * site's - would be stored as the URL requested. The rest are reported as they are.
+       * A browser shows `responseURL` with the headers (and hides `Set-Cookie`), and so
+       * does any XHR that implements it, by `load` at the latest.
        */
-      const headersBeforeLoad = (
+      const attributedHeaders = (
         answer: AnsweredHeaders,
       ): Record<string, string | string[]> => {
-        if (didLoad || answer.responseURL !== '') {
+        if (answer.responseURL !== '') {
           return answer.headers;
         }
 
@@ -975,7 +974,7 @@ export class XHRAdapter implements HTTPAdapter {
             tooLargeAnswer(
               answeringURL,
               answer.status,
-              headersBeforeLoad(answer),
+              attributedHeaders(answer),
               maxResponseBytes,
             ),
           );
@@ -989,7 +988,7 @@ export class XHRAdapter implements HTTPAdapter {
        */
       const answerBodilessEarly = (answer: AnsweredHeaders): void => {
         endDownloadAt(answer, () => {
-          const headers = headersBeforeLoad(answer);
+          const headers = attributedHeaders(answer);
           // The answer is in, as at `load`: a cancel from the final download callback is
           // left to it (see `onAbort`), so it is ignored here as there.
           didLoad = true;
@@ -1053,7 +1052,7 @@ export class XHRAdapter implements HTTPAdapter {
         // React Native sets `responseURL` once that event's listeners have run. So the
         // refusal waits a microtask for it, by when a redirect it followed is told by it
         // (see `withRedirectShownSinceRead`) and a same-URL answer keeps its `Set-Cookie`
-        // (see `headersBeforeLoad`).
+        // (see `attributedHeaders`).
         isRefusalDeferred = true;
         queueMicrotask(
           refusingOnThrow(() => {
@@ -1292,7 +1291,8 @@ export class XHRAdapter implements HTTPAdapter {
             return;
           }
 
-          const { status, headers: responseHeaders } = answer;
+          const { status } = answer;
+          const responseHeaders = attributedHeaders(answer);
 
           if (isSignalAbortedQuietly(signal)) {
             // With the answer read here, for an XHR that reported none of it before - an
@@ -1396,7 +1396,7 @@ export class XHRAdapter implements HTTPAdapter {
               streamErrorAnswer(
                 answeringURL,
                 answeredAtHeaders.status,
-                headersBeforeLoad(answeredAtHeaders),
+                attributedHeaders(answeredAtHeaders),
                 'stream_response_error',
                 new Error('XHR network error'),
               ),
@@ -1482,7 +1482,7 @@ export class XHRAdapter implements HTTPAdapter {
             : markResponseStreamAbort(
                 abortError,
                 answer.status,
-                headersBeforeLoad(answer),
+                attributedHeaders(answer),
               );
 
         // Hidden, as the adapters' other tags are: kept out of a serialized error.

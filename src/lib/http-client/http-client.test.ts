@@ -11708,6 +11708,43 @@ describe('HTTPClient — phase-aware interceptors', () => {
   });
 });
 describe('observational callbacks never change the outcome', () => {
+  test.each(['ArrayBuffer', 'Uint8Array'] as const)(
+    "a custom adapter's %s body is delivered whole when its memory is transferred during onAttemptEnd",
+    async (kind) => {
+      const memory = new TextEncoder().encode('payload').buffer;
+      const adapter: HTTPAdapter = {
+        getType: () => 'node',
+        send: (): Promise<AdapterResponse> =>
+          Promise.resolve({
+            status: 200,
+            headers: { 'content-type': 'application/octet-stream' },
+            body: (kind === 'ArrayBuffer'
+              ? memory
+              : new Uint8Array(memory)) as Uint8Array,
+          }),
+      };
+
+      const response = await new HTTPClient({
+        adapter,
+        baseURL: 'http://example.test',
+      })
+        .get('/bytes')
+        .onAttemptEnd(() => {
+          structuredClone(memory, { transfer: [memory] });
+        })
+        .send();
+
+      expect(memory.byteLength).toBe(0);
+      expect(response.status).toBe(200);
+      expect(response.isFailed).toBe(false);
+      expect(
+        new TextDecoder().decode(
+          new Uint8Array(response.body as ArrayBuffer | Uint8Array),
+        ),
+      ).toBe('payload');
+    },
+  );
+
   // The rule, in one place. `onUploadProgress`, `onDownloadProgress`, `onAttemptStart` and
   // `onAttemptEnd` exist to *describe* a request, so a bug in one must not be able to
   // decide whether that request succeeded. Two of them could: called bare, a throw from
@@ -12655,6 +12692,45 @@ describe('redirect fields agree whether the answer is read, undecodable or refus
       expect(observed[2]).toEqual(observed[0]);
     },
   );
+});
+
+test('a 3xx with Location the client follows is reported to redirect-phase observers as detected, even where the adapter said it was not', async () => {
+  let hop = 0;
+  const adapter: HTTPAdapter = {
+    getType: () => 'mock',
+    send: () =>
+      Promise.resolve<AdapterResponse>(
+        ++hop === 1
+          ? {
+              status: 302,
+              headers: { location: '/next' },
+              body: null,
+              wasRedirectDetected: false,
+            }
+          : { status: 200, headers: {}, body: null },
+      ),
+  };
+  const client = new HTTPClient({
+    adapter,
+    baseURL: 'https://example.test',
+    followRedirects: true,
+  });
+  const observed: Array<[boolean, string | undefined]> = [];
+  client.addResponseObserver(
+    (response) => {
+      observed.push([
+        response.wasRedirectDetected,
+        response.detectedRedirectURL,
+      ]);
+    },
+    { phases: ['redirect'] },
+  );
+
+  const response = await client.get('/start').send();
+
+  expect(response.status).toBe(200);
+  expect(hop).toBe(2);
+  expect(observed).toEqual([[true, 'https://example.test/next']]);
 });
 
 test('a hop after a followed 3xx whose body is invalid keeps the earlier hop upload outcome', async () => {

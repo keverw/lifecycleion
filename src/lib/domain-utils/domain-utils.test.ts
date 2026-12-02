@@ -4632,6 +4632,20 @@ describe('a wildcard over a tail with a public suffix beneath it', () => {
 });
 
 describe('allowlist entries the validator refuses', () => {
+  test('an exact-origin entry with another control character at its edge matches nothing, as validateConfigEntry refuses it', () => {
+    for (const entry of [
+      'https://example.com\u0000',
+      '\u0001https://example.com',
+      'https://example.com\u001F',
+    ]) {
+      expect(validateConfigEntry(entry, 'origin').valid).toBe(false);
+      expect(matchesOriginList('https://example.com', [entry])).toBe(false);
+      expect(matchesCORSCredentialsList('https://example.com', [entry])).toBe(
+        false,
+      );
+    }
+  });
+
   test('an exact-origin entry with a tab, CR or LF inside it matches nothing', () => {
     for (const [entry, origin] of [
       ['https://exa\tmple.com', 'https://example.com'],

@@ -19619,13 +19619,16 @@ test("a custom adapter's view over part of its buffer - a pooled Buffer - is del
   }
 });
 
-test("a custom adapter's view over all of its buffer is delivered over that buffer, not copied", async () => {
+test("a custom adapter's view over all of its buffer is delivered as a plain Uint8Array over a copy", async () => {
   const sent = Uint8Array.of(1, 2, 3, 4);
   const response = await customAdapterAnswering(new DataView(sent.buffer))
     .get('/x')
     .send();
+  const body = response.body as Uint8Array;
 
-  expect((response.body as Uint8Array).buffer).toBe(sent.buffer);
+  expect(Object.getPrototypeOf(body)).toBe(Uint8Array.prototype);
+  expect(body.buffer).not.toBe(sent.buffer);
+  expect([...body]).toEqual([1, 2, 3, 4]);
 });
 
 const unusualBuffers = [
@@ -19682,11 +19685,14 @@ test.each(unusualBuffers)(
   },
 );
 
-test("a custom adapter's plain ArrayBuffer over fixed memory is delivered as it is", async () => {
+test("a custom adapter's plain ArrayBuffer over fixed memory is delivered as a copy", async () => {
   const sent = Uint8Array.of(1, 2, 3, 4).buffer;
   const response = await customAdapterAnswering(sent).get('/x').send();
 
-  expect(response.body).toBe(sent);
+  expect(response.body).not.toBe(sent);
+  expect([...new Uint8Array(response.body as ArrayBuffer)]).toEqual([
+    1, 2, 3, 4,
+  ]);
 });
 
 type GrowableBuffer = { byteLength: number; grow?: (n: number) => void };

@@ -735,7 +735,7 @@ async function readResponseBody(
  * `maxResponseBytes`, with `body` (as already read) let go of on an abort.
  * That reaches a polyfill's Node `Readable`, which `arrayBuffer()` does not lock. A web
  * stream it has locked refuses the cancel: native `fetch` ends that read through its own
- * signal, and a polyfill that does not heed it reads on.
+ * signal, and the read of a polyfill that does not heed it is waited on no longer.
  */
 async function readWholeBody(
   response: Response,
@@ -743,29 +743,63 @@ async function readWholeBody(
   maxResponseBytes: number,
   signal: AbortSignal | undefined,
 ): Promise<Uint8Array | typeof RESPONSE_TOO_LARGE> {
+  // Ends the wait on `arrayBuffer()`, as the chunked read ends its wait on a chunk: a read
+  // the abort's cancel does not end - a locked stream refuses it, and a polyfill need not
+  // heed the signal - is waited on no longer. Past one task, so a read the abort or the
+  // cancel does end rejects with its own error (the signal's reason, as native `fetch`
+  // rejects with it) rather than this one's.
+  let wakeOnAbort: (() => void) | undefined;
+  let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   const stopWatching = letGoOnAbort(signal, () => {
     cancelBodyQuietly(body);
+    wakeOnAbort?.();
   });
 
   try {
-    // A body whose read fails is let go of, as the chunked read lets go of one: a
-    // polyfill's producer or connection would otherwise run on after the request settled.
-    const buffer: unknown = await (async () => {
-      try {
-        return await response.arrayBuffer();
-      } catch (error) {
-        // An abort has let go of it already (see `letGoOnAbort`).
-        if (!isSignalAbortedQuietly(signal)) {
-          cancelBodyQuietly(body);
-        }
-        throw error;
-      }
-    })();
-
-    // A cancel can end the read as if finished; what it read is not the whole body.
     if (isSignalAbortedQuietly(signal)) {
       throw makeAbortError();
     }
+
+    // A body whose read fails is let go of, as the chunked read lets go of one: a
+    // polyfill's producer or connection would otherwise run on after the request settled.
+    // Adopted, and handed both outcomes, so a read left behind by an abort that later
+    // rejects is observed.
+    const read = await new Promise<{ value: unknown } | typeof ABORTED_READ>(
+      (resolve, reject) => {
+        const fail = (error: unknown): void => {
+          // An abort has let go of it already (see `letGoOnAbort`).
+          if (!isSignalAbortedQuietly(signal)) {
+            cancelBodyQuietly(body);
+          }
+          // The read's own error, whatever it is, as awaiting it would throw.
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          reject(error);
+        };
+        wakeOnAbort = () => {
+          wakeTimer = setTimeout(() => {
+            resolve(ABORTED_READ);
+          }, 0);
+        };
+        let reading: Promise<ArrayBuffer>;
+        try {
+          reading = response.arrayBuffer();
+        } catch (error) {
+          fail(error);
+          return;
+        }
+        adoptPromise(reading).then(resolve, fail);
+      },
+    ).finally(() => {
+      wakeOnAbort = undefined;
+      clearTimeout(wakeTimer);
+    });
+
+    // A cancel can end the read as if finished; what it read is not the whole body.
+    if (read === ABORTED_READ || isSignalAbortedQuietly(signal)) {
+      throw makeAbortError();
+    }
+
+    const buffer = read.value;
 
     // A polyfill may hand over a buffer that can change size, which a view would track,
     // or shared memory another thread writes: measured once, refused before anything is

@@ -1883,14 +1883,21 @@ export function validateConfigEntry(
 
 /**
  * {@link parseExactOriginForMatching} for an allowlist entry, which is refused - `null` -
- * when a tab, CR or LF is left inside it, as `validateConfigEntry` refuses it, rather
- * than read with them deleted as the URL parser reads an `Origin`: `https://exa\tmple.com`
- * is no entry for `https://example.com`.
+ * when a control character (U+0000 to U+001F) is left in it, as `validateConfigEntry`
+ * refuses it, rather than read with it deleted or stripped as the URL parser reads an
+ * `Origin`: `https://exa\tmple.com` is no entry for `https://example.com`, and nor is
+ * `https://example.com\0`, whose NUL the parser strips from the edge.
  */
 function parseExactOriginEntry(
   entry: string,
 ): ReturnType<typeof parseExactOriginForMatching> {
-  return /[\t\n\r]/.test(entry) ? null : parseExactOriginForMatching(entry);
+  for (let index = 0; index < entry.length; index++) {
+    if (entry.charCodeAt(index) <= 0x1f) {
+      return null;
+    }
+  }
+
+  return parseExactOriginForMatching(entry);
 }
 
 /**
