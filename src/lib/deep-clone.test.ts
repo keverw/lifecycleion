@@ -1745,12 +1745,23 @@ describe("a binary subclass's Symbol.species", () => {
     }
     withSpecies(Leaf, Mid);
     class MidBuffer extends ArrayBuffer {}
-    class LeafBuffer extends MidBuffer {}
+    class LeafBuffer extends MidBuffer {
+      public leafOnly(): number {
+        return 1;
+      }
+    }
     withSpecies(LeafBuffer, MidBuffer);
 
     for (const value of [
       new (withSpecies(class extends Uint8Array {}, Uint16Array))([1, 2]),
-      new (withSpecies(class extends Uint8Array {}, Uint8Array))([3]),
+      new (withSpecies(
+        class extends Uint8Array {
+          public own(): number {
+            return 1;
+          }
+        },
+        Uint8Array,
+      ))([3]),
       new (withSpecies(class extends ArrayBuffer {}, SharedArrayBuffer))(4),
       new Leaf([7]),
       new LeafBuffer(2),
@@ -1935,5 +1946,56 @@ describe("a binary subclass's Symbol.species", () => {
       return new Shrunk(length);
     });
     expect([...new Uint8Array(deepClone(source))]).toEqual([1, 2, 0, 0]);
+  });
+
+  test("the bytes are written after the class's constructor runs, so one that fills its view does not overwrite them", () => {
+    class Filling extends Uint8Array {
+      constructor(...args: [ArrayBuffer, number, number]) {
+        super(...args);
+        this.fill(255);
+      }
+    }
+    const original = new Filling(new ArrayBuffer(2), 0, 2);
+    original.set([5, 6]);
+    expect([...deepClone(original)]).toEqual([5, 6]);
+  });
+
+  test('a copy whose buffer the species detached is refused', () => {
+    class Detaching extends Uint8Array {}
+    withSpecies(
+      Detaching,
+      function (buffer: ArrayBuffer, offset: number, length: number) {
+        const copy = new Detaching(buffer, offset, length);
+        structuredClone(buffer, { transfer: [buffer] });
+        return copy;
+      },
+    );
+    expect(() => deepClone(new Detaching(0))).toThrow(refusal);
+  });
+
+  test('layers that only carry a constructor are passed over; a class with no members of its own may clone as the class it extends', () => {
+    class Bytes extends Uint8Array {
+      public bytes(): number {
+        return 1;
+      }
+    }
+    const forwarding = Object.setPrototypeOf(
+      new Bytes([1]),
+      Object.create(Bytes.prototype, {
+        constructor: { value: Bytes },
+      }) as object,
+    ) as Bytes;
+    expect(deepClone(forwarding).bytes()).toBe(1);
+
+    const carrying = Object.setPrototypeOf(
+      new Bytes([2]),
+      Object.create(Bytes.prototype, {
+        constructor: { value: { [Symbol.species]: Bytes } },
+      }) as object,
+    ) as Bytes;
+    expect([...deepClone(carrying)]).toEqual([2]);
+
+    const Empty = withSpecies(class extends Uint8Array {}, Uint8Array);
+    expect([...deepClone(new Empty([3]))]).toEqual([3]);
   });
 });

@@ -1388,13 +1388,16 @@ function copySubclassBuffer(
 }
 
 /**
- * A typed array subclass's copy - a `Buffer`, a caller's class: the bytes the view covers,
- * read once into a fixed `ArrayBuffer` made here, then given to its `Symbol.species` as
+ * A typed array subclass's copy - a `Buffer`, a caller's class - as lodash's `cloneDeep`
+ * builds one: its `Symbol.species` given a new, fixed `ArrayBuffer` made here, as
  * `subarray` gives a view's buffer to it - `(buffer, 0, length)` - so the class's
  * constructor sets its fields up over memory that is the copy's alone. Held to
  * {@link assertOwnCopy}: of the view's type and the original's class, its length, and over
- * exactly that buffer from its start. The species never chooses the memory, so nothing it
- * returns can be the original's or shared, and nothing is written into what it returns.
+ * exactly that buffer from its start, still attached. The species never chooses the
+ * memory, so nothing it returns can be the original's or shared. The bytes are read once,
+ * before the species runs - a worker may grow a length-tracking view's shared buffer
+ * between reads - and written in after it, so a constructor that fills its view does not
+ * overwrite them.
  */
 function copySubclassView(
   view: ArrayBufferView,
@@ -1404,12 +1407,10 @@ function copySubclassView(
   assertTypedArrayInBounds(view);
   const read = (key: string, target: object): unknown =>
     Reflect.get(typedArrayPrototype(), key, target);
-  // One reading of the bytes - a worker may grow a length-tracking view's shared buffer
-  // between reads - and the element count derived from it.
   const bytes = plainBytesView(view).slice();
   const elementSize = Reflect.get(View, 'BYTES_PER_ELEMENT') as number;
   const length = bytes.byteLength / elementSize;
-  const memory = bytes.buffer;
+  const memory = new ArrayBuffer(bytes.byteLength);
   const copy = constructCopy(view, View, [memory, 0, length]);
 
   assertOwnCopy(
@@ -1420,11 +1421,18 @@ function copySubclassView(
     () =>
       typedArrayNameOf(copy) === name &&
       read('buffer', copy) === memory &&
+      !isDetachedBuffer(memory) &&
       read('byteOffset', copy) === 0 &&
       read('length', copy) === length,
   );
 
+  new Uint8Array(memory).set(bytes);
   return copy;
+}
+
+/** Whether `buffer`, an `ArrayBuffer`, is detached - where the runtime can say. */
+function isDetachedBuffer(buffer: ArrayBuffer): boolean {
+  return Reflect.get(ArrayBuffer.prototype, 'detached', buffer) === true;
 }
 
 /**
@@ -1469,10 +1477,10 @@ function constructCopy(
 
 /**
  * Refuses, with a `TypeError`, a copy `isSound` says is not of `kind`, its extent and
- * memory its own - or not of the original's class: the nearest class in the original's
- * chain (see {@link nearestClassPrototype}), so an instance given a prototype of its own
- * over its class (`Object.create(Sub.prototype)`) is copied as that class, while a parent
- * class or a built-in prototype, which lack the subclass's methods, are refused. A value
+ * memory its own - or not of the original's class: one with every member the original's
+ * chain has (see {@link hasEveryMember}), so an instance given a prototype of its own over
+ * its class (`Object.create(Sub.prototype)`) is copied as that class, while a parent class
+ * or a built-in prototype, which lack the subclass's methods, are refused. A value
  * moved onto some realm's `Object.prototype` or a null prototype has no class of its own:
  * its copy is this realm's base type.
  */
@@ -1488,9 +1496,10 @@ function assertOwnCopy(
     prototype === null ||
     (basePrototypeName(prototype) === 'Object' &&
       Reflect.getPrototypeOf(prototype) === null);
-  const isOwnClass =
-    Reflect.getPrototypeOf(copy) ===
-    (isClassless ? Base.prototype : nearestClassPrototype(original));
+  const copyPrototype = Reflect.getPrototypeOf(copy);
+  const isOwnClass = isClassless
+    ? copyPrototype === Base.prototype
+    : copyPrototype !== null && hasEveryMember(original, copyPrototype);
 
   if (!isOwnClass || !isSound()) {
     throw new TypeError(
@@ -1500,23 +1509,28 @@ function assertOwnCopy(
 }
 
 /**
- * The first prototype in `value`'s chain that is a class's own: one with a `constructor`
- * of its own - a class's prototype, or one whose `constructor` was set to carry a
- * species - passing over prototypes made with `Object.create`, which have none. `null`
- * for a chain with none.
+ * Whether `prototype` is in `value`'s chain with nothing above it that brings members of
+ * its own: no prototype between `value` and it holds a property but `constructor`. So a
+ * copy whose prototype it is has every method the original has - an `Object.create` layer
+ * over the class, one that only forwards or carries a `constructor`, passed over - while a
+ * parent class, or the base type, under a class with methods of its own, is not.
  */
-function nearestClassPrototype(value: object): object | null {
+function hasEveryMember(value: object, prototype: object): boolean {
   for (
     let link = Reflect.getPrototypeOf(value);
     link !== null;
     link = Reflect.getPrototypeOf(link)
   ) {
-    if (Object.hasOwn(link, 'constructor')) {
-      return link;
+    if (link === prototype) {
+      return true;
+    }
+
+    if (Reflect.ownKeys(link).some((key) => key !== 'constructor')) {
+      return false;
     }
   }
 
-  return null;
+  return false;
 }
 
 /**
