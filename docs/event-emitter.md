@@ -123,10 +123,7 @@ Emits an event with optional data.
 
 - Handles both synchronous and asynchronous event handlers
 - Catches and logs errors from handlers
-- Snapshots the listeners present when each emission starts. Removing or clearing a
-  listener during a callback does not skip it in the current emission, and a listener
-  added during dispatch waits until a later emission. A nested `emit()` is a new emission
-  and takes its own current snapshot.
+- Snapshots the listeners present when each emission starts. Removing or clearing a listener during a callback does not skip it in the current emission, and a listener added during dispatch waits until a later emission. A nested `emit()` is a new emission and takes its own current snapshot.
 
 ### `hasListener(event: string, callback: Function): boolean`
 
@@ -146,11 +143,8 @@ Gets the number of subscribers for an event.
 
 Removes event listeners.
 
-- With event name: removes all listeners for that event only. Any value other than
-  `undefined` or `null` is treated as an event name, so `clear('')` removes only
-  listeners registered under `''`
-- Without event name (or with `undefined`, or `null` from JavaScript): removes all
-  listeners for all events
+- With event name: removes all listeners for that event only. Any value other than `undefined` or `null` is treated as an event name, so `clear('')` removes only listeners registered under `''`
+- Without event name (or with `undefined`, or `null` from JavaScript): removes all listeners for all events
 
 ## Error Handling
 
@@ -180,12 +174,9 @@ The error messages include the event name and detailed error information, making
 
 ### Overriding Where Handler Failures Go
 
-The global `'error'` channel is not always the right destination. An emitter whose own
-events are logged can feed its handler failures straight back into itself: a failing
-`'logger'` handler would be reported, which logs, which emits again, which fails again.
+The global `'error'` channel is not always the right destination. An emitter whose own events are logged can feed its handler failures straight back into itself: a failing `'logger'` handler would be reported, which logs, which emits again, which fails again.
 
-`EventEmitterProtected` therefore exposes the reporting step as a `protected` hook that a
-subclass can override:
+`EventEmitterProtected` therefore exposes the reporting step as a `protected` hook that a subclass can override:
 
 ```typescript
 protected handleEventHandlerFailure(
@@ -195,9 +186,7 @@ protected handleEventHandlerFailure(
 ): void;
 ```
 
-The default calls `reportCallbackError(...)` from
-[safe-handle-callback](./safe-handle-callback.md), which is what puts the failure on the
-global `'error'` channel. Override it to send failures somewhere that cannot loop back:
+The default calls `reportCallbackError(...)` from [safe-handle-callback](./safe-handle-callback.md), which is what puts the failure on the global `'error'` channel. Override it to send failures somewhere that cannot loop back:
 
 ```typescript
 class MyEmitter extends EventEmitterProtected {
@@ -217,14 +206,9 @@ class MyEmitter extends EventEmitterProtected {
 }
 ```
 
-The optional `data` is the value emitted to the failing handler, including for an async
-rejection. Two rules for an override: it should not throw - a throw does not escape
-`emit()`, but it is only written to `console.error` alongside the original failure, so the
-report the override meant to make is lost - and it must not assume `error` is an `Error`.
-Use [`describeError`](./to-error.md#describeerror), which satisfies both.
+The optional `data` is the value emitted to the failing handler, including for an async rejection. Two rules for an override: it should not throw - a throw does not escape `emit()`, but it is only written to `console.error` alongside the original failure, so the report the override meant to make is lost - and it must not assume `error` is an `Error`. Use [`describeError`](./to-error.md#describeerror), which satisfies both.
 
-[`Logger`](./logger.md) overrides this exact hook for the loop described above, routing
-its own `'logger'` handler failures to its separate asynchronous diagnostic channel.
+[`Logger`](./logger.md) overrides this exact hook for the loop described above, routing its own `'logger'` handler failures to its separate asynchronous diagnostic channel.
 
 ## Memory Management
 

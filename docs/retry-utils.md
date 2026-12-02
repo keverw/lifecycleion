@@ -105,19 +105,7 @@ randomOffset = (Math.random() * 2 - 1) * (delay * dispersion);
 finalDelay = clamp(delay + randomOffset, minTimeoutMS, maxTimeoutMS);
 ```
 
-> Retry durations use their defaults when omitted, `null`, or `undefined`. Explicit `NaN` or
-> non-number `delayMS`, `minTimeoutMS`, or `maxTimeoutMS` values throw `TypeError` at
-> construction, and negative ones throw `RangeError` - they are not clamped. Zero becomes the
-> 1 ms minimum; positive `Infinity` selects the timer ceiling.
-> `maxRetryAttempts`, `factor` and `dispersion` also throw `TypeError` for an explicit
-> `NaN` or non-number value (no coercion: `'3'` throws too, and so does `null`); only
-> omitted or `undefined` uses the default. Past that check `maxRetryAttempts` and
-> `factor` are each clamped to a minimum of `1` and accept `Infinity`, so
-> `maxRetryAttempts: 0` (or a negative count) still allows one retry - there is no
-> "no retries" value; skip the retry utilities for that. `maxRetryAttempts` is
-> additionally floored to an integer after clamping. `dispersion` is clamped to
-> `[0, 1]`, so `-Infinity` reads as `0` and `Infinity` as `1`. If
-> `maxTimeoutMS < minTimeoutMS`, the values are swapped.
+> Retry durations use their defaults when omitted, `null`, or `undefined`. Explicit `NaN` or non-number `delayMS`, `minTimeoutMS`, or `maxTimeoutMS` values throw `TypeError` at construction, and negative ones throw `RangeError` - they are not clamped. Zero becomes the 1 ms minimum; positive `Infinity` selects the timer ceiling. `maxRetryAttempts`, `factor` and `dispersion` also throw `TypeError` for an explicit `NaN` or non-number value (no coercion: `'3'` throws too, and so does `null`); only omitted or `undefined` uses the default. Past that check `maxRetryAttempts` and `factor` are each clamped to a minimum of `1` and accept `Infinity`, so `maxRetryAttempts: 0` (or a negative count) still allows one retry - there is no "no retries" value; skip the retry utilities for that. `maxRetryAttempts` is additionally floored to an integer after clamping. `dispersion` is clamped to `[0, 1]`, so `-Infinity` reads as `0` and `Infinity` as `1`. If `maxTimeoutMS < minTimeoutMS`, the values are swapped.
 
 > **Delays are capped at 2,147,483,647 ms (about 24.8 days).** `delayMS`, `minTimeoutMS` and `maxTimeoutMS` are each bounded there, and so is every delay computed from them. `setTimeout` keeps its delay in a signed 32-bit integer and reads anything larger as `1` ms, so an uncapped `delayMS: 3e9` would read as "wait 34 days" and retry roughly every millisecond instead. `maxRetryAttempts` is not a duration and `Infinity` remains a supported value there.
 
@@ -131,8 +119,7 @@ The `RetryPolicy` class provides low-level control over retry behavior. It track
 new RetryPolicy(options: RetryPolicyOptions)
 ```
 
-Throws `RetryUtilsErrPolicyConfigInvalidStrategy` for an invalid strategy, and
-`TypeError` or `RangeError` for invalid explicit retry durations.
+Throws `RetryUtilsErrPolicyConfigInvalidStrategy` for an invalid strategy, and `TypeError` or `RangeError` for invalid explicit retry durations.
 
 ### Methods
 
@@ -183,18 +170,18 @@ Resets the policy to its initial state, clearing all errors and attempt tracking
 
 ### Properties
 
-| Property                 | Type                   | Description                                                                                                  |
-| ------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `policyInfo`             | `RetryPolicyValidated` | A fresh snapshot of the validated policy settings                                                            |
-| `attempts`               | `number`               | Total attempts made (initial + retries)                                                                      |
-| `retryCount`             | `number`               | Number of retries (excluding initial attempt)                                                                |
-| `maxRetryAttempts`       | `number`               | Maximum retry attempts allowed                                                                               |
-| `areAttemptsExhausted`   | `boolean`              | Whether max attempts have been reached                                                                       |
-| `wasInitialAttemptTaken` | `boolean`              | Whether the initial attempt has been made                                                                    |
-| `wasSuccessful`          | `boolean`              | Whether the operation was marked successful                                                                  |
-| `errors`                 | `unknown[]`            | Array of errors encountered                                                                                  |
-| `mostCommonError`        | `unknown`              | Most frequent error (grouped by reference equality and message string), or `null` if no errors have occurred |
-| `lastError`              | `unknown`              | Most recent error, or `null` if no errors have been recorded                                                 |
+| Property | Type | Description |
+| --- | --- | --- |
+| `policyInfo` | `RetryPolicyValidated` | A fresh snapshot of the validated policy settings |
+| `attempts` | `number` | Total attempts made (initial + retries) |
+| `retryCount` | `number` | Number of retries (excluding initial attempt) |
+| `maxRetryAttempts` | `number` | Maximum retry attempts allowed |
+| `areAttemptsExhausted` | `boolean` | Whether max attempts have been reached |
+| `wasInitialAttemptTaken` | `boolean` | Whether the initial attempt has been made |
+| `wasSuccessful` | `boolean` | Whether the operation was marked successful |
+| `errors` | `unknown[]` | Array of errors encountered |
+| `mostCommonError` | `unknown` | Most frequent error (grouped by reference equality and message string), or `null` if no errors have occurred |
+| `lastError` | `unknown` | Most recent error, or `null` if no errors have been recorded |
 
 > **Note:** `mostCommonError` uses two strategies to determine frequency - reference equality (`===`) and message-string grouping - and returns whichever finds the highest count. Reference equality catches reused error objects (including those with unstable or dynamic messages). Message grouping uses the `.message` property for `Error` instances and objects, nested `.error.message` for wrapped errors, or `String()` conversion as a fallback, so distinct objects with the same message are counted together. The first instance encountered for the winning group is returned. Ties favor reference equality: a message group is returned only when its count is strictly higher than every reference count, and within each strategy the tied error or group encountered first wins.
 
@@ -251,15 +238,15 @@ Throws what `new RetryPolicy(policy)` throws for invalid policy options, and a `
 
 The `runnerState` property reflects the current lifecycle state:
 
-| State           | Description                                                  |
-| --------------- | ------------------------------------------------------------ |
-| `'not-started'` | Runner has not been started                                  |
-| `'running'`     | Operation is running or retrying                             |
-| `'stopping'`    | Cancel requested, waiting for current attempt to acknowledge |
-| `'stopped'`     | Successfully canceled                                        |
-| `'completed'`   | Operation succeeded                                          |
-| `'exhausted'`   | All retry attempts used                                      |
-| `'fatal-error'` | Operation reported a fatal error                             |
+| State | Description |
+| --- | --- |
+| `'not-started'` | Runner has not been started |
+| `'running'` | Operation is running or retrying |
+| `'stopping'` | Cancel requested, waiting for current attempt to acknowledge |
+| `'stopped'` | Successfully canceled |
+| `'completed'` | Operation succeeded |
+| `'exhausted'` | All retry attempts used |
+| `'fatal-error'` | Operation reported a fatal error |
 
 ### reportResult Function
 
@@ -320,29 +307,29 @@ const operation = async (reportResult, signal) => {
 
 ### Properties
 
-| Property                 | Type                   | Description                                                                                                                                                                                                                                           |
-| ------------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runnerState`            | `RunnerState`          | Current lifecycle state (see Runner States)                                                                                                                                                                                                           |
-| `operationLabel`         | `string`               | The label provided in constructor options (default: `'Unnamed Operation'`)                                                                                                                                                                            |
-| `attempts`               | `number`               | Total attempts made (includes initial attempt and all retries, whether successful or not)                                                                                                                                                             |
-| `retryCount`             | `number`               | Number of retries made (excludes the initial attempt, counts only subsequent retry attempts)                                                                                                                                                          |
-| `maxRetryAttempts`       | `number`               | Maximum retry attempts allowed                                                                                                                                                                                                                        |
-| `errors`                 | `unknown[]`            | All errors encountered                                                                                                                                                                                                                                |
-| `mostCommonError`        | `unknown`              | Most frequent error (grouped by reference equality and message string), or `null` if no errors have occurred                                                                                                                                          |
-| `lastError`              | `unknown`              | Most recent error, or `null` if no errors have been recorded                                                                                                                                                                                          |
-| `wasSuccessful`          | `boolean`              | Whether the operation succeeded                                                                                                                                                                                                                       |
-| `wasInitialAttemptTaken` | `boolean`              | Whether the initial attempt was made                                                                                                                                                                                                                  |
-| `areAttemptsExhausted`   | `boolean`              | Whether all attempts are used                                                                                                                                                                                                                         |
-| `isRetryPending`         | `boolean`              | Whether a retry is currently scheduled                                                                                                                                                                                                                |
-| `isOperationRunning`     | `boolean`              | Whether the operation is running or stopping                                                                                                                                                                                                          |
-| `isAttemptRunning`       | `boolean`              | Whether an individual attempt is in progress                                                                                                                                                                                                          |
-| `canForceTry`            | `boolean`              | Whether `forceTry()` would be accepted now: `false` once `completed`, during terminal publication, or while another call dispatches. Accepted can mean attaching to the in-flight attempt, even while `'stopping'` (see `forceTry()`)                 |
-| `wasLastAttemptForced`   | `boolean`              | Whether the last attempt was triggered by `forceTry()`                                                                                                                                                                                                |
-| `retryTimeRemaining`     | `number`               | MS until next retry, or `-1` if none pending                                                                                                                                                                                                          |
-| `timeTakenMS`            | `number`               | Total operation time (includes all retries and delays). Resets when calling `run()`, `resume()`, or `forceTry()` from terminal states. Does NOT reset when `forceTry()` accelerates a pending retry. Freezes when operation ends. `-1` if not started |
-| `attemptTimeTakenMS`     | `number`               | Current attempt duration in MS. While an attempt is running, shows elapsed time. When no attempt is running, shows the duration of the last completed attempt. `-1` if no attempt has run yet                                                         |
-| `policyInfo`             | `RetryPolicyValidated` | A fresh snapshot of the validated policy settings (all options resolved to their defaults)                                                                                                                                                            |
-| `graceCancelPeriodMS`    | `number`               | How long `cancel()` waits for the operation to respond before force-stopping (default: 1000ms)                                                                                                                                                        |
+| Property | Type | Description |
+| --- | --- | --- |
+| `runnerState` | `RunnerState` | Current lifecycle state (see Runner States) |
+| `operationLabel` | `string` | The label provided in constructor options (default: `'Unnamed Operation'`) |
+| `attempts` | `number` | Total attempts made (includes initial attempt and all retries, whether successful or not) |
+| `retryCount` | `number` | Number of retries made (excludes the initial attempt, counts only subsequent retry attempts) |
+| `maxRetryAttempts` | `number` | Maximum retry attempts allowed |
+| `errors` | `unknown[]` | All errors encountered |
+| `mostCommonError` | `unknown` | Most frequent error (grouped by reference equality and message string), or `null` if no errors have occurred |
+| `lastError` | `unknown` | Most recent error, or `null` if no errors have been recorded |
+| `wasSuccessful` | `boolean` | Whether the operation succeeded |
+| `wasInitialAttemptTaken` | `boolean` | Whether the initial attempt was made |
+| `areAttemptsExhausted` | `boolean` | Whether all attempts are used |
+| `isRetryPending` | `boolean` | Whether a retry is currently scheduled |
+| `isOperationRunning` | `boolean` | Whether the operation is running or stopping |
+| `isAttemptRunning` | `boolean` | Whether an individual attempt is in progress |
+| `canForceTry` | `boolean` | Whether `forceTry()` would be accepted now: `false` once `completed`, during terminal publication, or while another call dispatches. Accepted can mean attaching to the in-flight attempt, even while `'stopping'` (see `forceTry()`) |
+| `wasLastAttemptForced` | `boolean` | Whether the last attempt was triggered by `forceTry()` |
+| `retryTimeRemaining` | `number` | MS until next retry, or `-1` if none pending |
+| `timeTakenMS` | `number` | Total operation time (includes all retries and delays). Resets when calling `run()`, `resume()`, or `forceTry()` from terminal states. Does NOT reset when `forceTry()` accelerates a pending retry. Freezes when operation ends. `-1` if not started |
+| `attemptTimeTakenMS` | `number` | Current attempt duration in MS. While an attempt is running, shows elapsed time. When no attempt is running, shows the duration of the last completed attempt. `-1` if no attempt has run yet |
+| `policyInfo` | `RetryPolicyValidated` | A fresh snapshot of the validated policy settings (all options resolved to their defaults) |
+| `graceCancelPeriodMS` | `number` | How long `cancel()` waits for the operation to respond before force-stopping (default: 1000ms) |
 
 ### Methods
 
@@ -431,15 +418,9 @@ Resets the current operation so the runner can be used again from scratch, unles
 
 Returns `Promise<void>`.
 
-Reset applies to the operation current when it is requested. This includes an ordinary
-reset waiting for cancellation and a reset requested by a terminal event listener.
-If a newer operation starts before that wait ends, reset resolves without clearing or
-canceling the newer operation. Its `Promise<void>` does not distinguish this superseded
-case; completion alone does not guarantee `runnerState === 'not-started'` when calls
-race. Serialize reset and start/force calls if you need that guarantee.
+Reset applies to the operation current when it is requested. This includes an ordinary reset waiting for cancellation and a reset requested by a terminal event listener. If a newer operation starts before that wait ends, reset resolves without clearing or canceling the newer operation. Its `Promise<void>` does not distinguish this superseded case; completion alone does not guarantee `runnerState === 'not-started'` when calls race. Serialize reset and start/force calls if you need that guarantee.
 
-A terminal listener's reset waits for its operation's result before clearing state.
-A replacement attempt has its own cancellation acknowledgement and grace period.
+A terminal listener's reset waits for its operation's result before clearing state. A replacement attempt has its own cancellation acknowledgement and grace period.
 
 ```typescript
 await runner.reset();
@@ -521,13 +502,7 @@ const result = await runner.forceTry({
 
 #### `overrideGraceCancelPeriodMS(ms)`
 
-Overrides the default 1000ms cancellation grace period. This setter requires a numeric
-argument: `null`, `undefined`, an omitted argument, or `NaN` throws `TypeError`; negative
-values throw `RangeError`. To restore the default, pass `1000` explicitly. `Infinity`
-selects the timer ceiling. A value of `0` force-cancels on the next timer turn: the zero-length timer
-is still armed, so an operation that acknowledges the abort signal before it fires - in its
-`'abort'` listener or a microtask - still settles the cancellation as `'canceled'` rather
-than `'abandoned'`.
+Overrides the default 1000ms cancellation grace period. This setter requires a numeric argument: `null`, `undefined`, an omitted argument, or `NaN` throws `TypeError`; negative values throw `RangeError`. To restore the default, pass `1000` explicitly. `Infinity` selects the timer ceiling. A value of `0` force-cancels on the next timer turn: the zero-length timer is still armed, so an operation that acknowledges the abort signal before it fires - in its `'abort'` listener or a microtask - still settles the cancellation as `'canceled'` rather than `'abandoned'`.
 
 ### Events
 
@@ -535,13 +510,13 @@ Subscribe using the `on` method or provide handlers in the constructor.
 
 > **Note:** Event handlers should not return values. Any returned values are ignored. Both sync and async handlers are supported. Errors from either are caught and dispatched as `ErrorEvent` objects of type `'error'` via `globalThis.dispatchEvent()` (listen with `globalThis.addEventListener('error', handler)`). This reporting path is supported in Node.js 25+, Bun, Deno, and modern browsers. Errors do not propagate to the runner or interrupt its operation.
 
-| Event               | Constant            | Payload                                                                                                                                                |
-| ------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `operation-started` | `OPERATION_STARTED` | `{ operationType: 'initial' \| 'resume' \| 'force' }`                                                                                                  |
-| `operation-ended`   | `OPERATION_ENDED`   | `{ runnerState: RunnerState, timeTakenMS: number }`                                                                                                    |
-| `attempt-started`   | `ATTEMPT_STARTED`   | `{ attemptID: string, operationTimeElapsedMS: number, attemptTimeElapsedMS: number }`                                                                  |
-| `attempt-handled`   | `ATTEMPT_HANDLED`   | `{ attemptID: string, status: ReportResultStatus, operationTimeElapsedMS: number, attemptTimeElapsedMS: number, data?, error?, wasCanceled: boolean }` |
-| `report-discarded`  | `REPORT_DISCARDED`  | `{ attemptID: string, status: ReportResultStatus \| 'invalid' \| 'throw', value: unknown, reason: ReportDiscardedReason }`                             |
+| Event | Constant | Payload |
+| --- | --- | --- |
+| `operation-started` | `OPERATION_STARTED` | `{ operationType: 'initial' \| 'resume' \| 'force' }` |
+| `operation-ended` | `OPERATION_ENDED` | `{ runnerState: RunnerState, timeTakenMS: number }` |
+| `attempt-started` | `ATTEMPT_STARTED` | `{ attemptID: string, operationTimeElapsedMS: number, attemptTimeElapsedMS: number }` |
+| `attempt-handled` | `ATTEMPT_HANDLED` | `{ attemptID: string, status: ReportResultStatus, operationTimeElapsedMS: number, attemptTimeElapsedMS: number, data?, error?, wasCanceled: boolean }` |
+| `report-discarded` | `REPORT_DISCARDED` | `{ attemptID: string, status: ReportResultStatus \| 'invalid' \| 'throw', value: unknown, reason: ReportDiscardedReason }` |
 
 **Time fields:**
 
@@ -694,23 +669,23 @@ if (result.status === 'attempt_success') {
 
 All error classes are exported and can be used for `instanceof` checks:
 
-| Error Class                                     | Thrown By / Code                | Description                                                                            | Error Message                                                                                                                                                                    |
-| ----------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RetryUtilsErrPolicyConfigInvalidStrategy`      | `RetryPolicy` constructor       | Invalid strategy provided                                                              | `"Invalid strategy provided."`                                                                                                                                                   |
-| `RetryUtilsErrRunnerAlreadyCompleted`           | `already_completed`             | Operation already finished                                                             | `"The runner has already completed running the operation. Use the .reset() method, and .run() to run the operation again."`                                                      |
-| `RetryUtilsErrRunnerAlreadyRunning`             | `already_running`               | Operation is already in progress                                                       | `"The operation is already running and cannot be started again."`                                                                                                                |
-| `RetryUtilsErrRunnerCancelPending`              | `cancel_pending`                | A cancellation is in progress                                                          | `"A cancel operation is pending. The operation cannot be started again."`                                                                                                        |
-| `RetryUtilsErrRunnerRetryCanceled`              | `retry_canceled`                | Operation was canceled                                                                 | `"The operation was already canceled. Use either .resume(), .forceTry() or .reset() and .run() to run the operation again."`                                                     |
-| `RetryUtilsErrRunnerLastRetryFatallyFailed`     | `fatally_failed`                | Last attempt failed fatally                                                            | `"The last retry attempt failed fatally. The operation cannot be retried. Use either .reset() then .run() or .forceTry() to run the operation again."`                           |
-| `RetryUtilsErrRunnerAttemptsExhausted`          | `attempts_exhausted`            | All retry attempts used                                                                | `"All attempts were exhausted. The operation cannot be retried. Use either .reset() then .run() or .forceTry() to run the operation again."`                                     |
-| `RetryUtilsErrRunnerLockAcquisitionError`       | `lock_error`                    | Re-entrant call detected (e.g., calling `run()` from an event listener during setup)   | `"Failed to acquire operation lock. Cannot attempt to run the operation."`                                                                                                       |
-| `RetryUtilsErrRunnerTerminalDispatchInProgress` | `terminal_dispatch_in_progress` | `run()`, `resume()` or `forceTry()` called while a terminal outcome is being published | `"The current operation is publishing its terminal outcome. Wait for it to settle (waitForCompletion()) before starting more work."`                                             |
-| `RetryUtilsErrRunnerNotPaused`                  | `not_paused`                    | Runner is not in stopped state (for `resume()`)                                        | `"The runner is not in a paused state. resume() can only be called when the runner state is stopped."`                                                                           |
-| `RetryUtilsErrRunnerNotRunning`                 | `not_running`                   | Runner has not been started (for `waitForCompletion`)                                  | `"The operation is not currently running."`                                                                                                                                      |
-| `RetryUtilsErrRunnerUnknownState`               | Internal                        | Unknown runner state encountered (should not occur in normal usage)                    | `"An unknown runner state was encountered."`                                                                                                                                     |
-| `RetryUtilsErrRunnerForceTryRetryInProgress`    | `force_try_in_progress`         | A forced attempt is already running                                                    | `"Force try retry is already in progress."`                                                                                                                                      |
-| `RetryUtilsErrRunnerForceTrySuperseded`         | `force_try_superseded`          | A newer abort-listener cancel/reset prevented a non-waiting forced retry               | `"A newer cancel or reset request superseded this forced retry after abort was sent. Await that request before deciding whether to retry with forceTry() or reset() and run()."` |
-| `RetryUtilsErrRunnerUnexpectedError`            | `unexpected_error`              | An unexpected internal error occurred                                                  | `"An unexpected error occurred."`                                                                                                                                                |
+| Error Class | Thrown By / Code | Description | Error Message |
+| --- | --- | --- | --- |
+| `RetryUtilsErrPolicyConfigInvalidStrategy` | `RetryPolicy` constructor | Invalid strategy provided | `"Invalid strategy provided."` |
+| `RetryUtilsErrRunnerAlreadyCompleted` | `already_completed` | Operation already finished | `"The runner has already completed running the operation. Use the .reset() method, and .run() to run the operation again."` |
+| `RetryUtilsErrRunnerAlreadyRunning` | `already_running` | Operation is already in progress | `"The operation is already running and cannot be started again."` |
+| `RetryUtilsErrRunnerCancelPending` | `cancel_pending` | A cancellation is in progress | `"A cancel operation is pending. The operation cannot be started again."` |
+| `RetryUtilsErrRunnerRetryCanceled` | `retry_canceled` | Operation was canceled | `"The operation was already canceled. Use either .resume(), .forceTry() or .reset() and .run() to run the operation again."` |
+| `RetryUtilsErrRunnerLastRetryFatallyFailed` | `fatally_failed` | Last attempt failed fatally | `"The last retry attempt failed fatally. The operation cannot be retried. Use either .reset() then .run() or .forceTry() to run the operation again."` |
+| `RetryUtilsErrRunnerAttemptsExhausted` | `attempts_exhausted` | All retry attempts used | `"All attempts were exhausted. The operation cannot be retried. Use either .reset() then .run() or .forceTry() to run the operation again."` |
+| `RetryUtilsErrRunnerLockAcquisitionError` | `lock_error` | Re-entrant call detected (e.g., calling `run()` from an event listener during setup) | `"Failed to acquire operation lock. Cannot attempt to run the operation."` |
+| `RetryUtilsErrRunnerTerminalDispatchInProgress` | `terminal_dispatch_in_progress` | `run()`, `resume()` or `forceTry()` called while a terminal outcome is being published | `"The current operation is publishing its terminal outcome. Wait for it to settle (waitForCompletion()) before starting more work."` |
+| `RetryUtilsErrRunnerNotPaused` | `not_paused` | Runner is not in stopped state (for `resume()`) | `"The runner is not in a paused state. resume() can only be called when the runner state is stopped."` |
+| `RetryUtilsErrRunnerNotRunning` | `not_running` | Runner has not been started (for `waitForCompletion`) | `"The operation is not currently running."` |
+| `RetryUtilsErrRunnerUnknownState` | Internal | Unknown runner state encountered (should not occur in normal usage) | `"An unknown runner state was encountered."` |
+| `RetryUtilsErrRunnerForceTryRetryInProgress` | `force_try_in_progress` | A forced attempt is already running | `"Force try retry is already in progress."` |
+| `RetryUtilsErrRunnerForceTrySuperseded` | `force_try_superseded` | A newer abort-listener cancel/reset prevented a non-waiting forced retry | `"A newer cancel or reset request superseded this forced retry after abort was sent. Await that request before deciding whether to retry with forceTry() or reset() and run()."` |
+| `RetryUtilsErrRunnerUnexpectedError` | `unexpected_error` | An unexpected internal error occurred | `"An unexpected error occurred."` |
 
 > **Note:** All error instances include detailed messages with guidance on how to recover (e.g., which methods to call to resolve the error state).
 
@@ -718,38 +693,38 @@ All error classes are exported and can be used for `instanceof` checks:
 
 The following types are exported for use in consuming code:
 
-| Type                                    | Description                                                                                                                                          |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RetryPolicyOptions`                    | Union of fixed and exponential strategy option interfaces                                                                                            |
-| `RetryPolicyOptionsStrategyFixed`       | Options interface for the `'fixed'` strategy                                                                                                         |
-| `RetryPolicyOptionsStrategyExponential` | Options interface for the `'exponential'` strategy                                                                                                   |
-| `RetryPolicyValidated`                  | `RetryPolicyOptions` with every option resolved: required and non-null (narrow on `strategy` to access strategy-specific properties)                 |
-| `RetryQueryResult`                      | Return type of `RetryPolicy.shouldRetry()`: `{ shouldRetry: boolean, delayMS: number, baseDelayMS: number }`                                         |
-| `RunAttemptStatusCodes`                 | Union of all possible `status` values in `RunResult`                                                                                                 |
-| `RunnerErrorCode`                       | Union of all possible `code` values in pre-operation errors                                                                                          |
-| `RunResult<T>`                          | Return type of `run()`, `resume()`, `forceTry()`, `waitForCompletion()`. Discriminated union - narrow on `status`                                    |
-| `RunResultSuccess<T>`                   | Success branch of `RunResult<T>`: `{ status: 'attempt_success', data?: T }`                                                                          |
-| `RunResultNonSuccess`                   | Non-success branch of `RunResult<T>`: `{ status, code?, error?, reattached? }` (`reattached` only present for `status: 'running'` from `forceTry()`) |
-| `RunnerState`                           | Union of all runner lifecycle states                                                                                                                 |
-| `ReportResult<T>`                       | Type of the `reportResult` callback passed to the operation                                                                                          |
-| `ReportResultStatus`                    | Union of report result statuses: `'success' \| 'error' \| 'fatal' \| 'skip'`                                                                         |
-| `CancelResult`                          | Return type of `cancel()`: `'canceled' \| 'abandoned' \| 'not-running' \| 'superseded'`                                                              |
-| `ForceTryOptions`                       | Options for `forceTry()`                                                                                                                             |
-| `RetryRunnerOptions<T>`                 | Options for the `RetryRunner` constructor (operation label and event handlers)                                                                       |
-| `OnOperationStartedInfo`                | Payload for the `operation-started` event                                                                                                            |
-| `OnOperationEndedInfo`                  | Payload for the `operation-ended` event                                                                                                              |
-| `OnAttemptStartedInfo`                  | Payload for the `attempt-started` event                                                                                                              |
-| `OnAttemptHandledInfo<T>`               | Payload for the `attempt-handled` event                                                                                                              |
-| `OnReportDiscardedInfo`                 | Payload for the `report-discarded` event                                                                                                             |
-| `ReportDiscardedReason`                 | Why a report was discarded: `'already-reported' \| 'abandoned' \| 'replaced'`                                                                        |
-| `OperationStartedType`                  | Union of operation start types: `'initial' \| 'resume' \| 'force'`                                                                                   |
+| Type | Description |
+| --- | --- |
+| `RetryPolicyOptions` | Union of fixed and exponential strategy option interfaces |
+| `RetryPolicyOptionsStrategyFixed` | Options interface for the `'fixed'` strategy |
+| `RetryPolicyOptionsStrategyExponential` | Options interface for the `'exponential'` strategy |
+| `RetryPolicyValidated` | `RetryPolicyOptions` with every option resolved: required and non-null (narrow on `strategy` to access strategy-specific properties) |
+| `RetryQueryResult` | Return type of `RetryPolicy.shouldRetry()`: `{ shouldRetry: boolean, delayMS: number, baseDelayMS: number }` |
+| `RunAttemptStatusCodes` | Union of all possible `status` values in `RunResult` |
+| `RunnerErrorCode` | Union of all possible `code` values in pre-operation errors |
+| `RunResult<T>` | Return type of `run()`, `resume()`, `forceTry()`, `waitForCompletion()`. Discriminated union - narrow on `status` |
+| `RunResultSuccess<T>` | Success branch of `RunResult<T>`: `{ status: 'attempt_success', data?: T }` |
+| `RunResultNonSuccess` | Non-success branch of `RunResult<T>`: `{ status, code?, error?, reattached? }` (`reattached` only present for `status: 'running'` from `forceTry()`) |
+| `RunnerState` | Union of all runner lifecycle states |
+| `ReportResult<T>` | Type of the `reportResult` callback passed to the operation |
+| `ReportResultStatus` | Union of report result statuses: `'success' \| 'error' \| 'fatal' \| 'skip'` |
+| `CancelResult` | Return type of `cancel()`: `'canceled' \| 'abandoned' \| 'not-running' \| 'superseded'` |
+| `ForceTryOptions` | Options for `forceTry()` |
+| `RetryRunnerOptions<T>` | Options for the `RetryRunner` constructor (operation label and event handlers) |
+| `OnOperationStartedInfo` | Payload for the `operation-started` event |
+| `OnOperationEndedInfo` | Payload for the `operation-ended` event |
+| `OnAttemptStartedInfo` | Payload for the `attempt-started` event |
+| `OnAttemptHandledInfo<T>` | Payload for the `attempt-handled` event |
+| `OnReportDiscardedInfo` | Payload for the `report-discarded` event |
+| `ReportDiscardedReason` | Why a report was discarded: `'already-reported' \| 'abandoned' \| 'replaced'` |
+| `OperationStartedType` | Union of operation start types: `'initial' \| 'resume' \| 'force'` |
 
 The following constants are also exported:
 
-| Constant            | Value                 | Description                       |
-| ------------------- | --------------------- | --------------------------------- |
-| `OPERATION_STARTED` | `'operation-started'` | Event name for operation started  |
-| `OPERATION_ENDED`   | `'operation-ended'`   | Event name for operation ended    |
-| `ATTEMPT_STARTED`   | `'attempt-started'`   | Event name for attempt started    |
-| `ATTEMPT_HANDLED`   | `'attempt-handled'`   | Event name for attempt handled    |
-| `REPORT_DISCARDED`  | `'report-discarded'`  | Event name for a discarded report |
+| Constant | Value | Description |
+| --- | --- | --- |
+| `OPERATION_STARTED` | `'operation-started'` | Event name for operation started |
+| `OPERATION_ENDED` | `'operation-ended'` | Event name for operation ended |
+| `ATTEMPT_STARTED` | `'attempt-started'` | Event name for attempt started |
+| `ATTEMPT_HANDLED` | `'attempt-handled'` | Event name for attempt handled |
+| `REPORT_DISCARDED` | `'report-discarded'` | Event name for a discarded report |

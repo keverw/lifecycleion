@@ -88,8 +88,7 @@ Pick a helper for your scenario and validate entries at startup:
 
 - **Public APIs (no credentials)**: `matchesOriginList` + `validateConfigEntry(..., "origin")`
 - **Credentials (exact only)**: `matchesCORSCredentialsList`
-- **Credentials (subdomains)**: `matchesCORSCredentialsList(..., { allowWildcardSubdomains: true })` + `validateConfigEntry`
-  Only host subdomain wildcards are honored in credentials mode. Protocol-only wildcards such as `https://*` and global `"*"` remain invalid at match time even if they are structurally valid in general origin validation.
+- **Credentials (subdomains)**: `matchesCORSCredentialsList(..., { allowWildcardSubdomains: true })` + `validateConfigEntry` Only host subdomain wildcards are honored in credentials mode. Protocol-only wildcards such as `https://*` and global `"*"` remain invalid at match time even if they are structurally valid in general origin validation.
 - **Domain-only checks**: `matchesDomainList` (schemes are not allowed)
 
 Example:
@@ -196,9 +195,7 @@ matchesWildcardDomain('example.com', '*.example.com'); // false (apex)
 
 Matches a bare origin against a single wildcard pattern. Supports protocol-specific wildcards. A host's trailing dot is part of the origin, as browsers read it: a host wildcard matches a dotted origin (`https://a.example.com.`) only when it ends with the dot too (`*.example.com.`), and `*` and `https://*` match either.
 
-- The `origin` input must be an origin string, not a full URL.
-  Valid examples: `https://api.example.com`, `http://localhost:3000`, `https://[::1]`, `https://api.example.com/` (trailing slash accepted)
-  Invalid examples: `https://api.example.com/path`, `https://api.example.com?x=1`, `https://user@example.com`, `https://example.com:`
+- The `origin` input must be an origin string, not a full URL. Valid examples: `https://api.example.com`, `http://localhost:3000`, `https://[::1]`, `https://api.example.com/` (trailing slash accepted) Invalid examples: `https://api.example.com/path`, `https://api.example.com?x=1`, `https://user@example.com`, `https://example.com:`
 - A bare domain pattern like `*.example.com` or `**.example.com` matches an `http` or `https` origin, either scheme, and ignores the origin port. No wildcard matches an origin of another scheme.
 - A protocol-specific pattern like `https://*.example.com` or `https://*` requires that exact scheme.
 - Wildcard patterns do not include ports. If you need an exact port match, use `matchesOriginList` or `matchesCORSCredentialsList` with exact origins instead.
@@ -524,10 +521,7 @@ Inputs: a single entry (domain, domain pattern, origin, or protocol wildcard)
 
 Outputs: `{ valid, info?, wildcardKind }`, where `wildcardKind` is `"none" | "global" | "protocol" | "subdomain"` and `info` may include hints (for example, when an exact origin uses a non-HTTP(S) scheme).
 
-For exact origins, the scheme must be syntactically valid and any explicit port must be numeric. Exact origins with non-HTTP(S) schemes are structurally valid and may return an informational hint because wildcard matching is CORS-oriented. A single trailing slash on an exact origin is accepted and normalized at runtime, so entries like `https://example.com/` remain valid, but paths other than that bare-origin form are rejected. Wildcard origin patterns are restricted to `http` and `https`. Entries like `1http://example.com`, `://example.com`, `https://example.com/path`, `https://example.com//`, `https://example.com:abc`, or `https://[::1]:abc` are rejected at validation time.
-Ports must also be in the valid URL range `0-65535`. Entries like `https://example.com:65536` are rejected.
-Wildcard patterns are also rejected when they exceed the runtime label-processing cap.
-The literal string `"null"` is valid only in origin context, where it represents the browser `Origin: null` value. In domain context, `"null"` is invalid:
+For exact origins, the scheme must be syntactically valid and any explicit port must be numeric. Exact origins with non-HTTP(S) schemes are structurally valid and may return an informational hint because wildcard matching is CORS-oriented. A single trailing slash on an exact origin is accepted and normalized at runtime, so entries like `https://example.com/` remain valid, but paths other than that bare-origin form are rejected. Wildcard origin patterns are restricted to `http` and `https`. Entries like `1http://example.com`, `://example.com`, `https://example.com/path`, `https://example.com//`, `https://example.com:abc`, or `https://[::1]:abc` are rejected at validation time. Ports must also be in the valid URL range `0-65535`. Entries like `https://example.com:65536` are rejected. Wildcard patterns are also rejected when they exceed the runtime label-processing cap. The literal string `"null"` is valid only in origin context, where it represents the browser `Origin: null` value. In domain context, `"null"` is invalid:
 
 ```typescript
 validateConfigEntry('null', 'domain');

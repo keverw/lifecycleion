@@ -37,10 +37,7 @@ function stringifyValue(
 
 Never throws. A value that resists rendering degrades to a placeholder rather than raising an error out of whatever was trying to describe it.
 
-`stringifyValue` is intended for display, logging, and diagnostic output. Its output is
-lossy and may contain descriptive markers, so do not use it as an API payload, persistence
-format, or round-trip serialization format. Use JSON for structured data interchange, or a format such as BSON or CBOR when
-JSON's data model is insufficient.
+`stringifyValue` is intended for display, logging, and diagnostic output. Its output is lossy and may contain descriptive markers, so do not use it as an API payload, persistence format, or round-trip serialization format. Use JSON for structured data interchange, or a format such as BSON or CBOR when JSON's data model is insufficient.
 
 ### Options
 
@@ -87,37 +84,22 @@ type RedactFunctionResult =
   string | number | RedactMaskConfig | null | undefined;
 ```
 
-The value reaching your `redactFunction` is **always a `string`** - the leaf is rendered
-before the function is called, whatever it started as. That is also what stops a mutating
-function reaching into the value you passed in.
+The value reaching your `redactFunction` is **always a `string`** - the leaf is rendered before the function is called, whatever it started as. That is also what stops a mutating function reaching into the value you passed in.
 
 #### Bounding and Observing the Render
 
-One allowance covers the whole call, shared by every level of the value - and shared by
-both halves of it, so masking a value and rendering the result spend one budget between
-them rather than a megabyte each:
+One allowance covers the whole call, shared by every level of the value - and shared by both halves of it, so masking a value and rendering the result spend one budget between them rather than a megabyte each:
 
 ```typescript
 stringifyValue(value, { maxRenderLength: 20_000_000 });
 stringifyValue(value, { maxRenderLength: Infinity }); // no bound
 ```
 
-The cap bounds the _content_. Every cut leaves a short `[max length exceeded]` marker
-where it stopped, and the markers are not charged against it, so the output can run past
-`maxRenderLength` by a marker or two - never by more than a small, fixed amount, since a
-container that has spent its allowance drops its tail rather than marking every entry.
-`maxRenderLength: 1` renders a few dozen characters, not one. Set the cap for the size you
-can carry and read `onTruncate` for whether it held.
+The cap bounds the _content_. Every cut leaves a short `[max length exceeded]` marker where it stopped, and the markers are not charged against it, so the output can run past `maxRenderLength` by a marker or two - never by more than a small, fixed amount, since a container that has spent its allowance drops its tail rather than marking every entry. `maxRenderLength: 1` renders a few dozen characters, not one. Set the cap for the size you can carry and read `onTruncate` for whether it held.
 
-`Infinity` is the only way to render unbounded. Anything else unusable - a negative, zero,
-`NaN`, a non-number - takes the default rather than being honoured, because this is the
-bound that makes an untrusted payload safe to render and a typo must not be what switches
-it off.
+`Infinity` is the only way to render unbounded. Anything else unusable - a negative, zero, `NaN`, a non-number - takes the default rather than being honoured, because this is the bound that makes an untrusted payload safe to render and a typo must not be what switches it off.
 
-Truncation is a degradation rather than a failure, so it does **not** reach
-`onFormatError` - that channel means something _refused_ to render and hands you an error.
-There is no error here. The walk succeeded but could not represent everything. Ask for
-`onTruncate` instead:
+Truncation is a degradation rather than a failure, so it does **not** reach `onFormatError` - that channel means something _refused_ to render and hands you an error. There is no error here. The walk succeeded but could not represent everything. Ask for `onTruncate` instead:
 
 ```typescript
 stringifyValue(value, {
@@ -127,50 +109,32 @@ stringifyValue(value, {
 });
 ```
 
-It fires at most once per call, carrying the first cut - the one that explains the rest.
-`dropped` is only ever present for `'length'`: a cycle and a depth cap drop a subtree that
-was never rendered, so its size was never established.
+It fires at most once per call, carrying the first cut - the one that explains the rest. `dropped` is only ever present for `'length'`: a cycle and a depth cap drop a subtree that was never rendered, so its size was never established.
 
 `curlyBrackets` and `errorToString` take the same two options and report the same shape.
 
 ##### Binary Data
 
-A `Buffer`, `TypedArray` or `DataView` is rendered as its ordinary text when it is small
-enough to keep, and replaced by a `<binary: Kind, N bytes>` marker when it is not:
+A `Buffer`, `TypedArray` or `DataView` is rendered as its ordinary text when it is small enough to keep, and replaced by a `<binary: Kind, N bytes>` marker when it is not:
 
 ```typescript
 stringifyValue({ body: Buffer.from('hello') }); // {"body":"hello"}
 stringifyValue({ body: Buffer.alloc(8_000_000) }); // {"body":"<binary: Buffer, 8000000 bytes>"}
 ```
 
-The test is the view's size against what is left of the allowance, so the decision is
-about whether decoding could have produced anything you keep - not about the value being
-binary. A view nested in a nearly-full container is judged against what that container has
-left, so the same buffer can render at the top of a value and be summarized deeper in.
+The test is the view's size against what is left of the allowance, so the decision is about whether decoding could have produced anything you keep - not about the value being binary. A view nested in a nearly-full container is judged against what that container has left, so the same buffer can render at the top of a value and be summarized deeper in.
 
-A view too large for the remaining allowance skips decoding entirely. Measuring the decoded
-form requires building it in full: `String(buffer)` on forty megabytes costs about a second
-and forty megabytes to produce a couple of hundred characters of surviving output.
+A view too large for the remaining allowance skips decoding entirely. Measuring the decoded form requires building it in full: `String(buffer)` on forty megabytes costs about a second and forty megabytes to produce a couple of hundred characters of surviving output.
 
-The substitution is a `'length'` truncation like any other, so `onTruncate` fires for it.
-`dropped` is absent: the text was never built, so nothing ever measured what was lost.
+The substitution is a `'length'` truncation like any other, so `onTruncate` fires for it. `dropped` is absent: the text was never built, so nothing ever measured what was lost.
 
-`maxRenderLength: Infinity` has no allowance to exceed, so every view decodes - which is
-what asking for an unbounded render means.
+`maxRenderLength: Infinity` has no allowance to exceed, so every view decodes - which is what asking for an unbounded render means.
 
-An `ArrayBuffer` or `SharedArrayBuffer` - the backing store rather than a view over one -
-is always named with its size, whatever the allowance. There is no decode to skip: a buffer
-has no useful string form at any size. The summary identifies its kind and byte length.
-Nothing is dropped, so it is not counted as a truncation.
+An `ArrayBuffer` or `SharedArrayBuffer` - the backing store rather than a view over one - is always named with its size, whatever the allowance. There is no decode to skip: a buffer has no useful string form at any size. The summary identifies its kind and byte length. Nothing is dropped, so it is not counted as a truncation.
 
-Every view type is recognized by its own name - `Uint8Array`, `Int16Array`, `DataView`,
-Node's `Buffer` - and the size is always in bytes, not elements. Recognition uses the
-intrinsic `byteLength` getters rather than `instanceof`, so a buffer or view from another
-realm (an iframe, a `vm` context) is named like any other.
+Every view type is recognized by its own name - `Uint8Array`, `Int16Array`, `DataView`, Node's `Buffer` - and the size is always in bytes, not elements. Recognition uses the intrinsic `byteLength` getters rather than `instanceof`, so a buffer or view from another realm (an iframe, a `vm` context) is named like any other.
 
-`serializeError` marks every view unconditionally rather than following this rule. Its
-output is a JSON payload crossing a process boundary, where a `Buffer` would otherwise
-arrive as one key per byte, and there is no allowance in that shape to test against.
+`serializeError` marks every view unconditionally rather than following this rule. Its output is a JSON payload crossing a process boundary, where a `Buffer` would otherwise arrive as one key per byte, and there is no allowance in that shape to test against.
 
 ### redactValue
 
@@ -208,14 +172,14 @@ The value passed in is never modified. Copies are built only along the branches 
 
 A plain object or array renders as JSON, so its contents are readable and an array cannot be confused with one element containing a comma. A value **renders the same way wherever it appears** - alone, or nested any number of levels down. Only plain objects and arrays are walked. Everything else is a single leaf rendered by its own string form:
 
-| value               | renders as                                                                      |
-| ------------------- | ------------------------------------------------------------------------------- |
-| plain object, array | `{"k":"v"}`, `["a","b"]` - walked, leaf by leaf                                 |
-| `Error`             | `Error: boom`                                                                   |
-| `Date`              | `2020-01-01T00:00:00.000Z` (ISO - sortable, parseable, timezone-explicit)       |
-| `URL`               | `https://example.test/y`                                                        |
-| `Map`, `Set`        | `[Map]`, `[Set]` - never walked, so nesting one inside another is a single leaf |
-| class instance      | `[ClassName]`                                                                   |
+| value | renders as |
+| --- | --- |
+| plain object, array | `{"k":"v"}`, `["a","b"]` - walked, leaf by leaf |
+| `Error` | `Error: boom` |
+| `Date` | `2020-01-01T00:00:00.000Z` (ISO - sortable, parseable, timezone-explicit) |
+| `URL` | `https://example.test/y` |
+| `Map`, `Set` | `[Map]`, `[Set]` - never walked, so nesting one inside another is a single leaf |
+| class instance | `[ClassName]` |
 
 Anything that is not walked keeps a string form of its own. A class instance that defines no `toString` inherits `Object.prototype`'s, which renders `[object Object]` and names nothing, so it renders as `[ClassName]` instead - enough to identify what was passed without dumping fields the caller never asked to print.
 
@@ -227,9 +191,9 @@ A cycle is cut where it closes - `{"a":1,"self":"[circular]"}` - rather than los
 
 Two limits bound a render that would otherwise run away, and both leave a marker where they stopped so a truncated render never looks complete:
 
-| marker                  | limit                                                                     |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `[max depth exceeded]`  | nesting past 100 levels                                                   |
+| marker | limit |
+| --- | --- |
+| `[max depth exceeded]` | nesting past 100 levels |
 | `[max length exceeded]` | roughly 1 MB of output, after which the walk stops rather than continuing |
 
 The length limit is what bounds breadth, which depth cannot. Rendering _is_ recursive over shared references - an object reached by two paths is rendered at both, deliberately, since it is not a cycle - so a graph reusing one child under two keys doubles per level. Twenty-two levels of `{ l: child, r: child }` is only 45 objects and would render to 96 MB without a cap. Both limits are far outside ordinary use: 1 MB is around 8,500 typical records or 12,000 config entries in a single line, and reaching either usually means more was passed to a log call than was meant. The length limit is approximate rather than exact - it is checked before descending into a container, so the last one entered can overshoot, by under 10% on flat data and around 30% on deeply nested data.

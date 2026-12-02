@@ -161,18 +161,13 @@ const client = new HTTPClient({
 
 **Platform constraints:**
 
-| Feature           | Browser + FetchAdapter | Browser + XHRAdapter | Server + FetchAdapter | Server + NodeAdapter | MockAdapter |
-| ----------------- | ---------------------- | -------------------- | --------------------- | -------------------- | ----------- |
-| `cookieJar`       | Not supported          | Not supported        | Supported             | Supported            | Supported   |
-| `userAgent`       | Not supported          | Not supported        | Supported             | Supported            | Supported   |
-| `followRedirects` | Not supported          | Not supported        | Supported             | Supported            | Supported   |
+| Feature | Browser + FetchAdapter | Browser + XHRAdapter | Server + FetchAdapter | Server + NodeAdapter | MockAdapter |
+| --- | --- | --- | --- | --- | --- |
+| `cookieJar` | Not supported | Not supported | Supported | Supported | Supported |
+| `userAgent` | Not supported | Not supported | Supported | Supported | Supported |
+| `followRedirects` | Not supported | Not supported | Supported | Supported | Supported |
 
-The constructor throws immediately on unsupported combinations so failures are caught at startup, not at request time.
-`followRedirects`, `retryNonIdempotentMethods`, `includeRequestID` and `includeAttemptHeader` must be booleans, `userAgent` a string, and `cookieJar` a `CookieJar`; `null` or omitted reads as unset - the default (`cookieJar: null` is no jar; see [Sub-Clients](#sub-client-creation) for which a sub-client inherits on `null`) - and anything else throws a `TypeError`, as does a sub-client `defaultHeadersStrategy` other than `'replace'`, `'merge'` or unset (`'replace'`). A request's `retryNonIdempotentMethods` option may be a boolean or unset, falling back to the client's; the builder's `.retryNonIdempotentMethods()` takes a boolean only. Client `defaultHeaders` is copied at construction - names lowercased, unset values dropped, a removed `user-agent` kept as removing the built-in one - so changing the object afterwards does not affect the client or its sub-clients; change a header for some requests with an interceptor or a sub-client. Client `retryPolicy` is validated and copied at construction. The internal snapshot is frozen and may be shared with sub-clients. Subclasses must not mutate `this._config.retryPolicy` in place; supply a new policy through client or sub-client configuration instead. A per-request
-`.retryPolicy(options)` is validated and copied when called, before request interceptors
-run. Invalid retry durations throw there, and later mutations to the supplied object do
-not change the policy. Each request starts with a fresh retry budget; `null` on the
-builder disables retries inherited from the client.
+The constructor throws immediately on unsupported combinations so failures are caught at startup, not at request time. `followRedirects`, `retryNonIdempotentMethods`, `includeRequestID` and `includeAttemptHeader` must be booleans, `userAgent` a string, and `cookieJar` a `CookieJar`; `null` or omitted reads as unset - the default (`cookieJar: null` is no jar; see [Sub-Clients](#sub-client-creation) for which a sub-client inherits on `null`) - and anything else throws a `TypeError`, as does a sub-client `defaultHeadersStrategy` other than `'replace'`, `'merge'` or unset (`'replace'`). A request's `retryNonIdempotentMethods` option may be a boolean or unset, falling back to the client's; the builder's `.retryNonIdempotentMethods()` takes a boolean only. Client `defaultHeaders` is copied at construction - names lowercased, unset values dropped, a removed `user-agent` kept as removing the built-in one - so changing the object afterwards does not affect the client or its sub-clients; change a header for some requests with an interceptor or a sub-client. Client `retryPolicy` is validated and copied at construction. The internal snapshot is frozen and may be shared with sub-clients. Subclasses must not mutate `this._config.retryPolicy` in place; supply a new policy through client or sub-client configuration instead. A per-request `.retryPolicy(options)` is validated and copied when called, before request interceptors run. Invalid retry durations throw there, and later mutations to the supplied object do not change the policy. Each request starts with a fresh retry budget; `null` on the builder disables retries inherited from the client.
 
 **A misspelled option throws.** An option object that carries an own enumerable field it does not take - `folowRedirects`, `timout`, `maxRetryAttemps`, or the other strategy's `delayMS` on an exponential policy - is refused with a `TypeError` naming that field, rather than read as absent while the option it meant stays at its default. A field set to `null` or `undefined` is read as absent, as it would be anyway. This applies to:
 
@@ -201,20 +196,7 @@ builder disables retries inherited from the client.
 
 **Interceptors.** An interceptor's returned request is read for its four fields; any other field is dropped.
 
-**Invalid timeouts, size limits, retry policies and bodies throw synchronously.** A
-`timeout` that is `NaN` or not a number (a `TypeError`), a `maxResponseBytes` that is not
-a positive integer or `Infinity` (a `TypeError`), or an invalid `retryPolicy`, throws from
-the call that supplies it: `new HTTPClient()`, `createSubClient()`,
-`client.get(path, { timeout, maxResponseBytes, retryPolicy })` and the other method helpers,
-`.timeout()`, `.maxResponseBytes()`, and `.retryPolicy()`. So does a request body that
-cannot be copied (see [Body Types](#body-types)) - one of an unsupported type (a
-`TypeError`), a `BigInt` or a circular reference, a getter or `toJSON` that throws - from
-`.body()`, `.json()`, `.text()`, `.formData()`, or `client.post(path, { body })` and the
-other method helpers; so does a `.text()` given anything but a string, or a `.formData()`
-anything but a `FormData` - `null` or `undefined` aside, which is no body for every setter - which would otherwise go out as a body of its own type. It never reaches `send()`, so it does not resolve as a
-`request_setup_error` and no `'error'` observer sees it. A malformed setting is a
-programming mistake that no retry or response handling can repair, so it fails where it
-was written.
+**Invalid timeouts, size limits, retry policies and bodies throw synchronously.** A `timeout` that is `NaN` or not a number (a `TypeError`), a `maxResponseBytes` that is not a positive integer or `Infinity` (a `TypeError`), or an invalid `retryPolicy`, throws from the call that supplies it: `new HTTPClient()`, `createSubClient()`, `client.get(path, { timeout, maxResponseBytes, retryPolicy })` and the other method helpers, `.timeout()`, `.maxResponseBytes()`, and `.retryPolicy()`. So does a request body that cannot be copied (see [Body Types](#body-types)) - one of an unsupported type (a `TypeError`), a `BigInt` or a circular reference, a getter or `toJSON` that throws - from `.body()`, `.json()`, `.text()`, `.formData()`, or `client.post(path, { body })` and the other method helpers; so does a `.text()` given anything but a string, or a `.formData()` anything but a `FormData` - `null` or `undefined` aside, which is no body for every setter - which would otherwise go out as a body of its own type. It never reaches `send()`, so it does not resolve as a `request_setup_error` and no `'error'` observer sees it. A malformed setting is a programming mistake that no retry or response handling can repair, so it fails where it was written.
 
 ## Making Requests
 
@@ -288,13 +270,13 @@ const response = await client
 
 ### Body Types
 
-| Method / value       | Content-Type set                                      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| -------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.json(data)`        | `application/json; charset=utf-8` for an object/array | The same as `.body(data)`: an object or array is serialized via `JSON.stringify`. A string is sent as `text/plain; charset=utf-8` and a number or boolean is refused - see the note below for a JSON primitive. `null` or `undefined` is no body.                                                                                                                                                                          |
-| `.text(str)`         | `text/plain; charset=utf-8`                           | UTF-8 encoded                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `.formData(fd)`      | _(none, set by adapter)_                              | The library does not set this header. The adapter, or browser runtime, sets `multipart/form-data` with the boundary, in place of any `Content-Type` the request carries - one an adapter driven directly is given included, since `multipart/form-data` without the boundary is a body the server cannot split. Not visible in `request.headers` inside interceptors. Use `request.body instanceof FormData` to detect it. |
-| `.body(data)`        | Inferred from value type (see below)                  | Generic form. Accepts JSON objects/arrays (`application/json; charset=utf-8`), strings (`text/plain; charset=utf-8`), Uint8Array (`application/octet-stream`; another realm's, such as a `vm` context's or a `Buffer` under jsdom, included), FormData (see `.formData`), null, or undefined                                                                                                                               |
-| `undefined` / `null` | none                                                  | No body sent                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Method / value | Content-Type set | Notes |
+| --- | --- | --- |
+| `.json(data)` | `application/json; charset=utf-8` for an object/array | The same as `.body(data)`: an object or array is serialized via `JSON.stringify`. A string is sent as `text/plain; charset=utf-8` and a number or boolean is refused - see the note below for a JSON primitive. `null` or `undefined` is no body. |
+| `.text(str)` | `text/plain; charset=utf-8` | UTF-8 encoded |
+| `.formData(fd)` | _(none, set by adapter)_ | The library does not set this header. The adapter, or browser runtime, sets `multipart/form-data` with the boundary, in place of any `Content-Type` the request carries - one an adapter driven directly is given included, since `multipart/form-data` without the boundary is a body the server cannot split. Not visible in `request.headers` inside interceptors. Use `request.body instanceof FormData` to detect it. |
+| `.body(data)` | Inferred from value type (see below) | Generic form. Accepts JSON objects/arrays (`application/json; charset=utf-8`), strings (`text/plain; charset=utf-8`), Uint8Array (`application/octet-stream`; another realm's, such as a `vm` context's or a `Buffer` under jsdom, included), FormData (see `.formData`), null, or undefined |
+| `undefined` / `null` | none | No body sent |
 
 > **Sending a `File` or `Blob`:** a `Blob` body is not supported - send its bytes, `client.put(url).body(new Uint8Array(await file.arrayBuffer()))`, which reads the whole file into memory first, or append it to a `FormData`, whose `File` and `Blob` entries `NodeAdapter` streams. An `ArrayBuffer` is sent the same way, as `new Uint8Array(buffer)`. A React Native `FormData`, which has no `has()`, is refused by the client as an unsupported body type, in a message that says so, since the client copies a form and reads its entries and such a form lets it do neither; `FetchAdapter` and `XHRAdapter` driven directly send one as it is (`await new FetchAdapter().send({ requestURL, method: 'POST', headers: {}, body: form })`).
 
@@ -452,18 +434,7 @@ For ordinary requests, the server receives the body and then responds. No separa
 
 In browsers, `XHRAdapter` adds upload progress but currently does not expose `requestBodySettled` either. Progress reporting does not provide the same client-managed wait. XHR also follows redirects automatically before this adapter can detect them. Browser `FetchAdapter` blocks redirects instead. Neither browser adapter supports client-managed redirect following.
 
-`requestBodySettled` resolves with an `Error` if the upload failed or with `undefined`
-if the adapter finished writing it. It never rejects. For `NodeAdapter`, it is available
-once a supported body has entered the adapter's upload tracking, including when the
-response arrives after the upload has finished. It does not prove that the server
-processed or committed the data. The same outcome is shared by the attempt's retry,
-redirect, and response handling. An upload Error is always a wrapper, on every runtime:
-the adapter's original Error is its `cause`, and it copies the original's readable
-`message`, `name`, `stack`, and `code`, plus a Node system error's `errno`, `syscall`,
-`address`, `port` and `path`, so `error.syscall === 'write'` still reads as it would on
-the original. `instanceof` does not: check `error.cause` for the original's class. A rejection with a non-Error value is normalized
-into an Error that likewise carries the value as `cause`. Inspect `cause` for the
-original's identity, class, or other custom fields.
+`requestBodySettled` resolves with an `Error` if the upload failed or with `undefined` if the adapter finished writing it. It never rejects. For `NodeAdapter`, it is available once a supported body has entered the adapter's upload tracking, including when the response arrives after the upload has finished. It does not prove that the server processed or committed the data. The same outcome is shared by the attempt's retry, redirect, and response handling. An upload Error is always a wrapper, on every runtime: the adapter's original Error is its `cause`, and it copies the original's readable `message`, `name`, `stack`, and `code`, plus a Node system error's `errno`, `syscall`, `address`, `port` and `path`, so `error.syscall === 'write'` still reads as it would on the original. `instanceof` does not: check `error.cause` for the original's class. A rejection with a non-Error value is normalized into an Error that likewise carries the value as `cause`. Inspect `cause` for the original's identity, class, or other custom fields.
 
 Check that the field exists before interpreting its resolution:
 
@@ -480,112 +451,28 @@ if (response.requestBodySettled !== undefined) {
 }
 ```
 
-The client carries reported outcomes onto cancellation, timeout, transport-error, and
-redirect results. Absence means no adapter reported an outcome: for example, a bodiless
-request, a request refused before upload tracking began, or an adapter without this
-capability. The final response carries the outcome of the latest attempt that had a
-body, or that reported one (a custom adapter may report one for a bodiless request),
-across retries and redirects: a bodied `POST` that becomes a bodiless `GET` after a
-redirect, or a retry whose interceptor dropped the body, still reports the bodied
-attempt's outcome. If that latest bodied attempt was given up on after its adapter
-ignored the abort, the outcome resolves with an `Error` saying the upload's fate is
-unknown; if it reported none - a custom adapter's failure that carried none - the response
-reports none either. Neither reports an earlier attempt's or hop's. A body that sends
-nothing - an empty string or no bytes - is no body here. A form with no entries is one:
-it still goes out as its closing boundary.
-Redirect-phase observers see that hop's outcome.
+The client carries reported outcomes onto cancellation, timeout, transport-error, and redirect results. Absence means no adapter reported an outcome: for example, a bodiless request, a request refused before upload tracking began, or an adapter without this capability. The final response carries the outcome of the latest attempt that had a body, or that reported one (a custom adapter may report one for a bodiless request), across retries and redirects: a bodied `POST` that becomes a bodiless `GET` after a redirect, or a retry whose interceptor dropped the body, still reports the bodied attempt's outcome. If that latest bodied attempt was given up on after its adapter ignored the abort, the outcome resolves with an `Error` saying the upload's fate is unknown; if it reported none - a custom adapter's failure that carried none - the response reports none either. Neither reports an earlier attempt's or hop's. A body that sends nothing - an empty string or no bytes - is no body here. A form with no entries is one: it still goes out as its closing boundary. Redirect-phase observers see that hop's outcome.
 
-Before following a redirect or retrying, the client waits for a reported upload outcome.
-A redirect whose next hop sends no body - a `303`, or a `301`/`302` that rewrote a `POST`
-to `GET` - follows without waiting, since nothing goes out beside the upload, and the
-answered hop's upload, unless it is known to have finished, is torn down as it is
-followed, as a browser's redirect ends it. When that ends the upload as an abort, the
-final response's `requestBodySettled` resolves with an Error whose message is `Request
-body upload ended: a redirect was followed` and whose `cause` is the upload's failure as
-the client reports one (the adapter's own error is on that one's `cause`), so it is told
-from a cancel. An upload that ended in a failure of its own, such as a reset, reports
-that failure. In both cases the server answered without the rest of the body, and the
-request itself succeeded.
-Cancellation ends the wait. The request's `timeout` bounds inactivity during this wait,
-including silence since dispatch. Upload-progress reports restart that inactivity clock:
-the client hands an adapter an `onUploadProgress` for every request with a body to watch
-for them, except an `xhr` adapter, which is handed one only for a request that asked for
-upload progress (see [XHRAdapter](#xhradapter)). With `NodeAdapter`, time its multipart
-writer spends waiting on pending `File` or `Blob` reads counts as activity too, for up to
-the roughly sixty seconds the adapter itself allows them (below), counted from the first
-read since the upload last reported progress - a read that returns no bytes does not start
-that allowance over. Within it, the inactivity clock restarts when a read answers; past it
-the reads are inactivity. Upload progress always counts.
-On expiry, the client returns a timeout, aborts the attempt, and reports the stalled
-settlement through the global `'error'` channel; the same `Error`, naming the request ID,
-is the timeout's `cause`. Whenever the client tears an upload down - a redirect
-followed without waiting, a cancel during this wait, or its expiry - if the adapter does
-not settle the outcome within a second of the abort, it resolves with the Error saying the
-upload's outcome is unknown, as an attempt given up on does. `timeout: 0`, negative values, and
-`Infinity` disable this client wait bound. A custom adapter that supplies the promise
-must settle it and honor cancellation.
-A `null` or omitted request timeout inherits the client timeout. Explicit `NaN` or another non-number
-throws before dispatch; finite negative values and either infinity retain the documented
-disabled-timeout behavior. Do not pass an expired `deadline - Date.now()` directly: a zero or negative result disables the timer, rather than timing out immediately. Check whether the deadline has passed before sending the request.
+Before following a redirect or retrying, the client waits for a reported upload outcome. A redirect whose next hop sends no body - a `303`, or a `301`/`302` that rewrote a `POST` to `GET` - follows without waiting, since nothing goes out beside the upload, and the answered hop's upload, unless it is known to have finished, is torn down as it is followed, as a browser's redirect ends it. When that ends the upload as an abort, the final response's `requestBodySettled` resolves with an Error whose message is `Request body upload ended: a redirect was followed` and whose `cause` is the upload's failure as the client reports one (the adapter's own error is on that one's `cause`), so it is told from a cancel. An upload that ended in a failure of its own, such as a reset, reports that failure. In both cases the server answered without the rest of the body, and the request itself succeeded. Cancellation ends the wait. The request's `timeout` bounds inactivity during this wait, including silence since dispatch. Upload-progress reports restart that inactivity clock: the client hands an adapter an `onUploadProgress` for every request with a body to watch for them, except an `xhr` adapter, which is handed one only for a request that asked for upload progress (see [XHRAdapter](#xhradapter)). With `NodeAdapter`, time its multipart writer spends waiting on pending `File` or `Blob` reads counts as activity too, for up to the roughly sixty seconds the adapter itself allows them (below), counted from the first read since the upload last reported progress - a read that returns no bytes does not start that allowance over. Within it, the inactivity clock restarts when a read answers; past it the reads are inactivity. Upload progress always counts. On expiry, the client returns a timeout, aborts the attempt, and reports the stalled settlement through the global `'error'` channel; the same `Error`, naming the request ID, is the timeout's `cause`. Whenever the client tears an upload down - a redirect followed without waiting, a cancel during this wait, or its expiry - if the adapter does not settle the outcome within a second of the abort, it resolves with the Error saying the upload's outcome is unknown, as an attempt given up on does. `timeout: 0`, negative values, and `Infinity` disable this client wait bound. A custom adapter that supplies the promise must settle it and honor cancellation. A `null` or omitted request timeout inherits the client timeout. Explicit `NaN` or another non-number throws before dispatch; finite negative values and either infinity retain the documented disabled-timeout behavior. Do not pass an expired `deadline - Date.now()` directly: a zero or negative result disables the timer, rather than timing out immediately. Check whether the deadline has passed before sending the request.
 
-An upload is not cut short because the server answered: the server may still be reading
-it. One still running when the request moves on or ends at an answered attempt is left to
-finish - under a final answer, and a
-redirect the client does not follow (`redirect_disabled`, `redirect_loop`, `redirect_unsupported`) or fails to set
-up - and its outcome is carried onto the response. A cancel while the request is still
-running tears it down, and so does a deadline on the wait above.
+An upload is not cut short because the server answered: the server may still be reading it. One still running when the request moves on or ends at an answered attempt is left to finish - under a final answer, and a redirect the client does not follow (`redirect_disabled`, `redirect_loop`, `redirect_unsupported`) or fails to set up - and its outcome is carried onto the response. A cancel while the request is still running tears it down, and so does a deadline on the wait above.
 
-`NodeAdapter` also watches uploads left running after an early response closes. It checks
-socket progress at roughly five-second intervals and allows pending multipart source reads
-roughly sixty seconds, counted from the first read since the socket last accepted bytes,
-before declaring the upload stalled at the end of that allowance - reads that return no
-bytes do not restart it; once a read answers, the socket again gets the full five seconds
-to accept what it produced. A connection that closes, or that
-the adapter tears down, while a multipart source read is pending cancels that read and
-settles the upload outcome with a failure. These adapter safeguards are
-separate from the client's timeout. Continuing progress does not waive the normal
-per-attempt response deadline.
+`NodeAdapter` also watches uploads left running after an early response closes. It checks socket progress at roughly five-second intervals and allows pending multipart source reads roughly sixty seconds, counted from the first read since the socket last accepted bytes, before declaring the upload stalled at the end of that allowance - reads that return no bytes do not restart it; once a read answers, the socket again gets the full five seconds to accept what it produced. A connection that closes, or that the adapter tears down, while a multipart source read is pending cancels that read and settles the upload outcome with a failure. These adapter safeguards are separate from the client's timeout. Continuing progress does not waive the normal per-attempt response deadline.
 
-The upload outcome is advisory: its resolved error does not itself change the received
-status, `isFailed`, `isNetworkError`, or retry eligibility. This preserves an early `413`
-and its explanation even if the server stops reading the body - as long as the answer
-reaches the client. A server that closes the connection with the body unread can reset
-it before the client has read its answer: nginx avoids this by reading and discarding the
-rest of the body for a while (`lingering_close`, on by default), but a server that does
-not linger can make the upload fail as a transport error (`status: 0`) on Node, where
-writing into the reset connection fails before the buffered answer is read. Bun reads the
-answer first. Such a failure is retried as any transport failure is, for an idempotent
-method. Failures detected after an early response are also reported on the global
-`'error'` channel, including a connection reset while a `streamResponse` factory is still
-opening its sink or its body streams. An upload cut short because the adapter itself
-ended the connection - a cancel or timeout, a stream factory that declined or failed, a
-streaming sink that failed, a response body over `maxResponseBytes` or one that fails to
-decode - settles `requestBodySettled` with that failure but is not reported there, and so
-does one cut short because the answer said it would close the connection (`Connection:
-close`, HTTP/1.0 without keep-alive, or a body only the close can end - one with neither a
-`Content-Length` nor a `Transfer-Encoding`, a `205` among them, or one whose
-`Transfer-Encoding` does not end in `chunked`): the runtime stops writing to it as the
-answer ends, so the adapter ends the upload there, settling `requestBodySettled` with
-`Request body upload ended: the answer closed the connection`.
+The upload outcome is advisory: its resolved error does not itself change the received status, `isFailed`, `isNetworkError`, or retry eligibility. This preserves an early `413` and its explanation even if the server stops reading the body - as long as the answer reaches the client. A server that closes the connection with the body unread can reset it before the client has read its answer: nginx avoids this by reading and discarding the rest of the body for a while (`lingering_close`, on by default), but a server that does not linger can make the upload fail as a transport error (`status: 0`) on Node, where writing into the reset connection fails before the buffered answer is read. Bun reads the answer first. Such a failure is retried as any transport failure is, for an idempotent method. Failures detected after an early response are also reported on the global `'error'` channel, including a connection reset while a `streamResponse` factory is still opening its sink or its body streams. An upload cut short because the adapter itself ended the connection - a cancel or timeout, a stream factory that declined or failed, a streaming sink that failed, a response body over `maxResponseBytes` or one that fails to decode - settles `requestBodySettled` with that failure but is not reported there, and so does one cut short because the answer said it would close the connection (`Connection: close`, HTTP/1.0 without keep-alive, or a body only the close can end - one with neither a `Content-Length` nor a `Transfer-Encoding`, a `205` among them, or one whose `Transfer-Encoding` does not end in `chunked`): the runtime stops writing to it as the answer ends, so the adapter ends the upload there, settling `requestBodySettled` with `Request body upload ended: the answer closed the connection`.
 
-When an upload fails after an early answer that is still arriving, NodeAdapter tears the
-request down at once, as `fetch` and Node's own `pipeline` do: a request whose body cannot be
-completed is not one the server can finish answering, so the response fails as a stream
-error. A response its consumer is still working through - complete, paused under a slow
-`streamResponse` sink, or buffered for a factory still opening its sink - is waited for
-however long that takes, and torn down if it goes back to waiting on the network. A timeout while the
-client waits to dispatch another hop is a separate request failure.
+When an upload fails after an early answer that is still arriving, NodeAdapter tears the request down at once, as `fetch` and Node's own `pipeline` do: a request whose body cannot be completed is not one the server can finish answering, so the response fails as a stream error. A response its consumer is still working through - complete, paused under a slow `streamResponse` sink, or buffered for a factory still opening its sink - is waited for however long that takes, and torn down if it goes back to waiting on the network. A timeout while the client waits to dispatch another hop is a separate request failure.
 
 ### Content-Type Detection and Body Parsing
 
 The response `Content-Type` header determines how the body is parsed. Only its media type is read - the first one, when fetch or XHR joined a repeated header, and without its parameters, trimmed of HTTP whitespace and in any ASCII case. A `charset` is one of those parameters: text is decoded as UTF-8 whatever it names, as fetch's `response.text()` decodes it, with bytes that are not UTF-8 read as U+FFFD. Stream the response with `streamResponse`, or have it served as a binary type, to decode it some other way:
 
-| Media type                                            | `contentType` | Body type                 |
-| ----------------------------------------------------- | ------------- | ------------------------- |
-| `application/json`, `text/json`, or ends with `+json` | `'json'`      | Parsed via `JSON.parse()` |
-| Starts with `text/`                                   | `'text'`      | UTF-8 decoded string      |
-| `application/x-www-form-urlencoded`                   | `'text'`      | UTF-8 decoded string      |
-| Absent or anything else (`application/jsonl`)         | `'binary'`    | Raw `Uint8Array`          |
+| Media type | `contentType` | Body type |
+| --- | --- | --- |
+| `application/json`, `text/json`, or ends with `+json` | `'json'` | Parsed via `JSON.parse()` |
+| Starts with `text/` | `'text'` | UTF-8 decoded string |
+| `application/x-www-form-urlencoded` | `'text'` | UTF-8 decoded string |
+| Absent or anything else (`application/jsonl`) | `'binary'` | Raw `Uint8Array` |
 
 `isText` mirrors `contentType === 'text'`. `isJSON` is `true` only when JSON parsing actually succeeded, and it stays `false` on a parse failure. `isParseError` is `true` when the server sent a JSON `Content-Type` but the body could not be parsed. In that case `contentType` is still `'json'`, `isJSON` is `false`, and `body` falls back to the raw string. An empty body is no body, whatever the `Content-Type` and the adapter: `body` is `null` and `isParseError` is `false`. So is a JSON or text body that is a byte-order mark alone, which is empty once the mark is dropped. A JSON or text body is decoded as UTF-8 with the runtime's global `TextDecoder`, a leading byte order mark dropped (a custom adapter's string body's too); a runtime without `TextDecoder` needs a polyfill for one.
 
@@ -672,21 +559,21 @@ interface HTTPClientError {
 
 ### Error Codes
 
-| Code                    | Meaning                                                                                                                                                                                                                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `network_error`         | Transport-level failure before a response was received, or a response that is malformed: a status line the runtime cannot read, or a status no server may send (`HTTP/1.1 099`)                                                                                               |
-| `timeout`               | Request exceeded the configured timeout                                                                                                                                                                                                                                       |
-| `cancelled`             | Request was cancelled via `builder.cancel()`, `client.cancel()`, AbortSignal, or an interceptor/stream factory cancel                                                                                                                                                         |
-| `redirect_disabled`     | A redirect was received while `followRedirects` is `false`: a `3xx` with a `Location`, or one the adapter detected with `status: 0` and none (a browser's, or a `fetch` that followed it itself)                                                                              |
-| `redirect_loop`         | The configured `maxRedirects` limit was reached                                                                                                                                                                                                                               |
-| `redirect_unsupported`  | With `followRedirects: true`, the adapter reported a redirect with `status: 0` and no `Location` to follow - one the runtime's `fetch` followed itself, say. Never retried                                                                                                    |
-| `request_setup_error`   | Request setup or local orchestration failure before a normal adapter response was produced (e.g. invalid configuration, a body an interceptor returned that cannot be copied, unresolved URL)                                                                                 |
-| `adapter_error`         | The adapter threw an unexpected error, or resolved a response the client could not read (the latter is never retried)                                                                                                                                                         |
-| `interceptor_error`     | A request interceptor threw, or returned a request that is unreadable or invalid                                                                                                                                                                                              |
-| `stream_write_error`    | Writing chunks to the StreamResponseFactory writable failed                                                                                                                                                                                                                   |
-| `stream_response_error` | The upstream response stream errored after headers arrived                                                                                                                                                                                                                    |
-| `stream_setup_error`    | The StreamResponseFactory threw an error during setup, returned something other than a writable, `null`, or a cancel object, or the attempt timed out while it was still setting up (`isTimeout: true`, not retried: the factory may have opened its sink)                    |
-| `response_too_large`    | A buffered response body passed `maxResponseBytes`. The real status and headers are kept, with `isStreamError: true`; retried only on a retryable status (a `503` with an oversized page), as the status alone is the answer. See [Response Size Limit](#response-size-limit) |
+| Code | Meaning |
+| --- | --- |
+| `network_error` | Transport-level failure before a response was received, or a response that is malformed: a status line the runtime cannot read, or a status no server may send (`HTTP/1.1 099`) |
+| `timeout` | Request exceeded the configured timeout |
+| `cancelled` | Request was cancelled via `builder.cancel()`, `client.cancel()`, AbortSignal, or an interceptor/stream factory cancel |
+| `redirect_disabled` | A redirect was received while `followRedirects` is `false`: a `3xx` with a `Location`, or one the adapter detected with `status: 0` and none (a browser's, or a `fetch` that followed it itself) |
+| `redirect_loop` | The configured `maxRedirects` limit was reached |
+| `redirect_unsupported` | With `followRedirects: true`, the adapter reported a redirect with `status: 0` and no `Location` to follow - one the runtime's `fetch` followed itself, say. Never retried |
+| `request_setup_error` | Request setup or local orchestration failure before a normal adapter response was produced (e.g. invalid configuration, a body an interceptor returned that cannot be copied, unresolved URL) |
+| `adapter_error` | The adapter threw an unexpected error, or resolved a response the client could not read (the latter is never retried) |
+| `interceptor_error` | A request interceptor threw, or returned a request that is unreadable or invalid |
+| `stream_write_error` | Writing chunks to the StreamResponseFactory writable failed |
+| `stream_response_error` | The upstream response stream errored after headers arrived |
+| `stream_setup_error` | The StreamResponseFactory threw an error during setup, returned something other than a writable, `null`, or a cancel object, or the attempt timed out while it was still setting up (`isTimeout: true`, not retried: the factory may have opened its sink) |
+| `response_too_large` | A buffered response body passed `maxResponseBytes`. The real status and headers are kept, with `isStreamError: true`; retried only on a retryable status (a `503` with an oversized page), as the status alone is the answer. See [Response Size Limit](#response-size-limit) |
 
 When `adapter_error` comes from a response the client could not read, the server did answer, so the response keeps the status that answer carried (the same status `onAttemptEnd` reports) and its headers once they were normalized, with `isFailed: true`, `isNetworkError: false` and a `null` body, as a stream error keeps its real status. Treat `isFailed` and the error code as authoritative, not the status. The status is `0` when the response object's own fields could not be read, and the headers are empty when they were what failed. `wasRedirectDetected` and `detectedRedirectURL` are the adapter's own when its response object was read, as on a healthy response. When there was none to read them from - a cookie jar that threw on a body stream aborted after headers, or a response whose own fields could not be read - they are derived from the status and `Location`. When it was the configured cookie jar that threw while storing the response's `Set-Cookie`, the error's `message` is `Cookie jar failed to process response headers` and its `cause` is what the jar threw. A cancel takes precedence over a jar failure, and so does a per-attempt timeout that cut the body stream: the request ends as that cancel or timeout instead. A jar failure on an answer that arrived whole is this `adapter_error` even if the attempt's timer had fired.
 
@@ -696,14 +583,7 @@ An `AbortError` an adapter rejects with before any answer, with no cancel made, 
 
 ## Request Interceptors
 
-Each run of an interceptor or response/error observer chain snapshots its
-registrations when it begins. A request runs these chains once per phase: the initial
-interceptors, then again for each retry, each redirect hop and the final outcome.
-Adding or removing a callback while a chain is running affects the next chain run,
-which can be a later phase of the same request; removing an earlier callback cannot
-skip a later one in the current snapshot. A sub-client's chain run snapshots its
-parent's registrations and its own together, so a parent callback that registers one
-on the sub-client does not run it in that same chain run.
+Each run of an interceptor or response/error observer chain snapshots its registrations when it begins. A request runs these chains once per phase: the initial interceptors, then again for each retry, each redirect hop and the final outcome. Adding or removing a callback while a chain is running affects the next chain run, which can be a later phase of the same request; removing an earlier callback cannot skip a later one in the current snapshot. A sub-client's chain run snapshots its parent's registrations and its own together, so a parent callback that registers one on the sub-client does not run it in that same chain run.
 
 Interceptors run **before** an adapter attempt and can change the outgoing request (its headers and URL in place, a new body in place of a JSON one) or cancel it entirely. They are the right place for auth token injection, URL rewriting, or pre-flight validation. They run before each attempt's `timeout` is armed, so a token refresh does not spend it, and the request waits for them with no timeout of its own: one that never settles holds the request until it is cancelled.
 
@@ -1014,10 +894,7 @@ interface ErrorObserverFilter {
 }
 ```
 
-Include `'retry'` in `phases` to also run when an attempt that ended in an error will be retried - the adapter threw, or the attempt timed out. A transport failure the adapter reports as a response - a refused connection on any built-in adapter, or a `MockAdapter` `transportError` - is a `status: 0` response, and reaches response observers in the `retry` phase instead.
-So does a retried answer whose buffered body was past `maxResponseBytes` (a `503` with an
-oversized page), with `isFailed: true` and `isStreamError: true`: it reaches the error
-observers, as `response_too_large`, only when no retry follows:
+Include `'retry'` in `phases` to also run when an attempt that ended in an error will be retried - the adapter threw, or the attempt timed out. A transport failure the adapter reports as a response - a refused connection on any built-in adapter, or a `MockAdapter` `transportError` - is a `status: 0` response, and reaches response observers in the `retry` phase instead. So does a retried answer whose buffered body was past `maxResponseBytes` (a `503` with an oversized page), with `isFailed: true` and `isStreamError: true`: it reaches the error observers, as `response_too_large`, only when no retry follows:
 
 ```typescript
 client.addErrorObserver(
@@ -1043,22 +920,7 @@ Phases describe where in the request lifecycle a callback fires. Interceptors, r
 | `redirect` | Yes           | Yes                | No              |
 | `final`    | No            | Yes (default)      | Yes (default)   |
 
-**`retry` phase** carries `{ type: 'retry', attempt, maxAttempts, redirect? }`.
-`attempt` and `maxAttempts` use the same global adapter-attempt numbering, including
-redirect hops. For a retry-phase interceptor `attempt` is the attempt about to be sent;
-for a retry-phase observer it is the attempt that just failed - so for one retry the
-observer sees `attempt: 1` and the interceptor `attempt: 2`. `maxAttempts` is the highest attempt number available to the current retry
-loop after retries spent on earlier hops. The optional `redirect` field is set when the
-retry is occurring on a post-redirect URL. On such a retry to an origin other than the
-request's caller-selected origin, while the interceptors keep the hop's host, the retry goes
-out with the hop's own URL (but for an upgrade from `http:` to `https:` that leaves the port
-as it was), the hop's own body and body headers (or, if they removed or emptied it, an empty body
-without the hop's body headers or theirs), and, of the headers they add that the hop did not already carry, only those on
-the cross-origin allow-list. A retry they send to another host selects that host, and the
-rule does not apply. What they return is still checked as on any other retry: a body of an
-unsupported type or a URL that is not an absolute `http(s)` URL, for example, fails the
-request as `interceptor_error`, even on a hop that would have gone out with its own. See
-[Redirect Handling](#redirect-handling).
+**`retry` phase** carries `{ type: 'retry', attempt, maxAttempts, redirect? }`. `attempt` and `maxAttempts` use the same global adapter-attempt numbering, including redirect hops. For a retry-phase interceptor `attempt` is the attempt about to be sent; for a retry-phase observer it is the attempt that just failed - so for one retry the observer sees `attempt: 1` and the interceptor `attempt: 2`. `maxAttempts` is the highest attempt number available to the current retry loop after retries spent on earlier hops. The optional `redirect` field is set when the retry is occurring on a post-redirect URL. On such a retry to an origin other than the request's caller-selected origin, while the interceptors keep the hop's host, the retry goes out with the hop's own URL (but for an upgrade from `http:` to `https:` that leaves the port as it was), the hop's own body and body headers (or, if they removed or emptied it, an empty body without the hop's body headers or theirs), and, of the headers they add that the hop did not already carry, only those on the cross-origin allow-list. A retry they send to another host selects that host, and the rule does not apply. What they return is still checked as on any other retry: a body of an unsupported type or a URL that is not an absolute `http(s)` URL, for example, fails the request as `interceptor_error`, even on a hop that would have gone out with its own. See [Redirect Handling](#redirect-handling).
 
 **`redirect` phase** carries `{ type: 'redirect', hop, from, to, statusCode }`.
 
@@ -1142,11 +1004,11 @@ For example: `Sun, 6-Nov-1994 03:49 EST`, `15 November 2026 12:01:00 GMT`, `Nov 
 
 How the settings meet, for a `429` or `503` the policy would retry:
 
-| The server's `Retry-After`                                  | What the client does                                   |
-| ----------------------------------------------------------- | ------------------------------------------------------ |
-| None, or one it cannot read                                 | Waits the policy's own delay                           |
-| Shorter than the policy's delay for this retry              | Waits the policy's delay, so it still backs off        |
-| Longer than the policy's delay, within `maxRetryAfterMS`    | Waits what the server asked                            |
+| The server's `Retry-After` | What the client does |
+| --- | --- |
+| None, or one it cannot read | Waits the policy's own delay |
+| Shorter than the policy's delay for this retry | Waits the policy's delay, so it still backs off |
+| Longer than the policy's delay, within `maxRetryAfterMS` | Waits what the server asked |
 | Longer than `maxRetryAfterMS` (and than the policy's delay) | Stops and returns the response: `retry_after_too_long` |
 
 `timeout` is per attempt and plays no part: the wait between attempts is not counted against it, and each attempt gets its own. With `maxTimeoutMS: 100` and no `maxRetryAfterMS`, `Retry-After: 1` waits a second and retries, and `Retry-After: 5` stops.
@@ -1250,13 +1112,7 @@ The jar is bounded as Chromium bounds its store: 180 cookies per site, and 3300 
 - `fromJSON()` applies its entries in payload order, as one `setCookie()` after another, so of two entries for the same cookie the later replaces the earlier, or deletes it when it has expired, however recently either was used. The limits then evict the stalest of what is left.
 - A cookie restored without `lastAccessedAt` counts as used at the restore, and `setCookie()` reads a `lastAccessedAt` later than now as now.
 
-Fetch uses `Headers.getSetCookie()` to preserve individual response cookie lines.
-On legacy implementations without it, the fallback accepts a single unambiguous
-cookie, including Expires date commas. If a comma is followed by text containing
-`=` before the next comma or semicolon, the entire Set-Cookie header is omitted:
-it could be combined cookies or text inside a Path/extension attribute, and
-splitting it could invent cookies or broaden their scope. Use a runtime with
-`getSetCookie()` or NodeAdapter to reliably receive multiple cookies.
+Fetch uses `Headers.getSetCookie()` to preserve individual response cookie lines. On legacy implementations without it, the fallback accepts a single unambiguous cookie, including Expires date commas. If a comma is followed by text containing `=` before the next comma or semicolon, the entire Set-Cookie header is omitted: it could be combined cookies or text inside a Path/extension attribute, and splitting it could invent cookies or broaden their scope. Use a runtime with `getSetCookie()` or NodeAdapter to reliably receive multiple cookies.
 
 ```typescript
 import { CookieJar, HTTPClient } from 'lifecycleion/http-client';
@@ -1274,80 +1130,19 @@ When a `CookieJar` is attached to the client:
 2. After every response the `set-cookie` headers are parsed and stored in the jar.
 3. Cookies are maintained across redirect hops.
 
-**Secure cookies and the request scheme.** `getCookiesFor()` sends Secure cookies only
-over a secure request: `https:` or `wss:`, or `http:` or `ws:` to a loopback host -
-`localhost`, a name under `.localhost`, `127.0.0.0/8` or `[::1]` - which Chrome and Firefox
-treat as secure, so a local dev server's Secure session cookie works as it does in the
-browser. The jar takes the host's word for it: a `fetch` that routes even loopback through
-an `HTTP_PROXY` (Bun's does, unless `NO_PROXY` names it) sends those cookies to the proxy
-in plain text, so list `localhost` in `NO_PROXY` there. It also takes the resolver's word
-that a name under `.localhost` is this machine. Browsers answer those names with loopback
-themselves, as RFC 6761 asks, and so do macOS and systemd-resolved, but on a server the
-adapter asks the system resolver, and one that forwards `.localhost` names to DNS (some
-minimal Linux images do) lets that DNS point `app.localhost` at another machine, which
-would then receive its Secure cookies in plain text. Where that resolver cannot be
-trusted, map the names used in `/etc/hosts`, or send to `localhost` itself. Where neither can be vouched for - a server whose proxy or resolver settings come from its environment - build the jar with `new CookieJar({ allowSecureOnLocal: false })`, and Secure cookies travel only over `https:` and `wss:`, loopback included. Response parsing refuses Secure cookies from any other request,
-and refuses insecure cookies that would replace or shadow an existing, unexpired Secure
-cookie of the same name whose scope covers it, including deletion attempts: domains that
-match in either direction, and a path at or inside the Secure cookie's. As in RFC 6265bis
-and browsers, a wider path (`Path=/` beside a Secure `Path=/admin`) is stored, and is sent
-after the Secure cookie on a request to its path.
-Secure responses may replace or downgrade their cookies. A `MockAdapter` route answers
-from `http://localhost` unless the request names another origin, so its Secure cookies are
-kept too.
+**Secure cookies and the request scheme.** `getCookiesFor()` sends Secure cookies only over a secure request: `https:` or `wss:`, or `http:` or `ws:` to a loopback host - `localhost`, a name under `.localhost`, `127.0.0.0/8` or `[::1]` - which Chrome and Firefox treat as secure, so a local dev server's Secure session cookie works as it does in the browser. The jar takes the host's word for it: a `fetch` that routes even loopback through an `HTTP_PROXY` (Bun's does, unless `NO_PROXY` names it) sends those cookies to the proxy in plain text, so list `localhost` in `NO_PROXY` there. It also takes the resolver's word that a name under `.localhost` is this machine. Browsers answer those names with loopback themselves, as RFC 6761 asks, and so do macOS and systemd-resolved, but on a server the adapter asks the system resolver, and one that forwards `.localhost` names to DNS (some minimal Linux images do) lets that DNS point `app.localhost` at another machine, which would then receive its Secure cookies in plain text. Where that resolver cannot be trusted, map the names used in `/etc/hosts`, or send to `localhost` itself. Where neither can be vouched for - a server whose proxy or resolver settings come from its environment - build the jar with `new CookieJar({ allowSecureOnLocal: false })`, and Secure cookies travel only over `https:` and `wss:`, loopback included. Response parsing refuses Secure cookies from any other request, and refuses insecure cookies that would replace or shadow an existing, unexpired Secure cookie of the same name whose scope covers it, including deletion attempts: domains that match in either direction, and a path at or inside the Secure cookie's. As in RFC 6265bis and browsers, a wider path (`Path=/` beside a Secure `Path=/admin`) is stored, and is sent after the Secure cookie on a request to its path. Secure responses may replace or downgrade their cookies. A `MockAdapter` route answers from `http://localhost` unless the request names another origin, so its Secure cookies are kept too.
 
-Cookie-name prefixes are matched case-insensitively. `__Secure-` requires `Secure`, while
-`__Host-` also requires no non-empty `Domain` attribute (an empty `Domain=` reads as absent, host-only) and an explicit `Path=/`, as RFC 6265bis
-and browsers require: an omitted `Path` is refused even where it would default to `/`.
-`__Http-` requires `Secure` and `HttpOnly`, and `__Host-Http-` the `__Host-` rules and
-`HttpOnly`, as Chrome and Firefox require.
-A nameless cookie whose value starts with any of these prefixes is ignored, deletions
-included.
-A cookie set with `setCookie()` is a domain cookie unless `hostOnly: true` is given. A
-server's `Set-Cookie` without `Domain=` for the same name is a separate, host-only cookie,
-as Chrome and Firefox keep the two apart, so both are sent. Seed a cookie the server will
-refresh with `hostOnly: true` to have its `Set-Cookie` replace it. A cookie whose domain is
-a public suffix (`localhost`) is the exception: it is stored host-only either way, so the
-server's `Set-Cookie` replaces it.
-Programmatic `setCookie()` and `fromJSON()` have no request scheme to check, but still
-validate prefixes: `__Host-` requires `secure: true`, `hostOnly: true` (or a domain stored host-only
-whatever it says: a public suffix or an IP address), and a path of `/` - an absent or relative
-`path` is stored as `/`, as a `Set-Cookie` without one is. `__Http-` and `__Host-Http-`
-also require `httpOnly: true`.
-They also validate domains, expiry, and header framing, so cookies are not stored unchecked. They do not apply the rule that keeps an insecure cookie from replacing or shadowing a Secure one: a cookie given without `secure: true` replaces a Secure cookie of the same name, domain and path, as the caller's own choice. A `Secure` cookie restored by `fromJSON()` keeps its flag, so response parsing protects it as above; restore only JSON a jar of yours wrote.
+Cookie-name prefixes are matched case-insensitively. `__Secure-` requires `Secure`, while `__Host-` also requires no non-empty `Domain` attribute (an empty `Domain=` reads as absent, host-only) and an explicit `Path=/`, as RFC 6265bis and browsers require: an omitted `Path` is refused even where it would default to `/`. `__Http-` requires `Secure` and `HttpOnly`, and `__Host-Http-` the `__Host-` rules and `HttpOnly`, as Chrome and Firefox require. A nameless cookie whose value starts with any of these prefixes is ignored, deletions included. A cookie set with `setCookie()` is a domain cookie unless `hostOnly: true` is given. A server's `Set-Cookie` without `Domain=` for the same name is a separate, host-only cookie, as Chrome and Firefox keep the two apart, so both are sent. Seed a cookie the server will refresh with `hostOnly: true` to have its `Set-Cookie` replace it. A cookie whose domain is a public suffix (`localhost`) is the exception: it is stored host-only either way, so the server's `Set-Cookie` replaces it. Programmatic `setCookie()` and `fromJSON()` have no request scheme to check, but still validate prefixes: `__Host-` requires `secure: true`, `hostOnly: true` (or a domain stored host-only whatever it says: a public suffix or an IP address), and a path of `/` - an absent or relative `path` is stored as `/`, as a `Set-Cookie` without one is. `__Http-` and `__Host-Http-` also require `httpOnly: true`. They also validate domains, expiry, and header framing, so cookies are not stored unchecked. They do not apply the rule that keeps an insecure cookie from replacing or shadowing a Secure one: a cookie given without `secure: true` replaces a Secure cookie of the same name, domain and path, as the caller's own choice. A `Secure` cookie restored by `fromJSON()` keeps its flag, so response parsing protects it as above; restore only JSON a jar of yours wrote.
 
-**Cookie scoping uses the full Public Suffix List.** The jar refuses a `Domain=` that
-spans a public suffix, and both halves of the list count: the ICANN half (`com`,
-`co.uk`) and the private half (`github.io`, `herokuapp.com`,
-`s3.amazonaws.com`). The private half is what
-keeps one tenant of a shared platform from setting a cookie every other tenant on it would
-send - browsers consult it for exactly that reason. Hosts under a public suffix are also
-bucketed separately, so `evil.github.io` and `victim.github.io` never share cookie storage.
-IP literals are not public suffixes. Bare single-label hostnames such as `localhost`,
-`myapp`, and unqualified machine names are treated as public suffixes because the list
-provides no registrable name beneath them. A response from `https://evil.localhost/`
-cannot set a `Domain=localhost` cookie for requests to `http://localhost/`.
+**Cookie scoping uses the full Public Suffix List.** The jar refuses a `Domain=` that spans a public suffix, and both halves of the list count: the ICANN half (`com`, `co.uk`) and the private half (`github.io`, `herokuapp.com`, `s3.amazonaws.com`). The private half is what keeps one tenant of a shared platform from setting a cookie every other tenant on it would send - browsers consult it for exactly that reason. Hosts under a public suffix are also bucketed separately, so `evil.github.io` and `victim.github.io` never share cookie storage. IP literals are not public suffixes. Bare single-label hostnames such as `localhost`, `myapp`, and unqualified machine names are treated as public suffixes because the list provides no registrable name beneath them. A response from `https://evil.localhost/` cannot set a `Domain=localhost` cookie for requests to `http://localhost/`.
 
-Under RFC 6265bis §5.5, a `Domain=` that names a public suffix is refused when it differs
-from the request host and kept **host-only** when it matches. For example,
-`Domain=localhost` from `http://localhost/` and `Domain=github.io` from
-`https://github.io/` are accepted as host-only cookies.
+Under RFC 6265bis §5.5, a `Domain=` that names a public suffix is refused when it differs from the request host and kept **host-only** when it matches. For example, `Domain=localhost` from `http://localhost/` and `Domain=github.io` from `https://github.io/` are accepted as host-only cookies.
 
-These checks apply when cookies are stored, including deletion attempts. A
-`Max-Age=0; Domain=localhost` response cookie from `https://evil.localhost/` cannot evict
-a cookie belonging to `http://localhost/`. Hosts under a bare name are bucketed separately,
-so a `Domain=localhost` cookie is not sent to `sub.localhost`, just as cookies for
-`evil.github.io` and `victim.github.io` remain separate.
+These checks apply when cookies are stored, including deletion attempts. A `Max-Age=0; Domain=localhost` response cookie from `https://evil.localhost/` cannot evict a cookie belonging to `http://localhost/`. Hosts under a bare name are bucketed separately, so a `Domain=localhost` cookie is not sent to `sub.localhost`, just as cookies for `evil.github.io` and `victim.github.io` remain separate.
 
-The list ships compiled into `tldts` and is looked up offline - nothing is downloaded at
-runtime - which also means it is a snapshot frozen at the installed `tldts` version. Since
-`tldts` is a peer dependency, you can refresh the list by upgrading it within its supported
-range without waiting on a Lifecycleion release.
+The list ships compiled into `tldts` and is looked up offline - nothing is downloaded at runtime - which also means it is a snapshot frozen at the installed `tldts` version. Since `tldts` is a peer dependency, you can refresh the list by upgrading it within its supported range without waiting on a Lifecycleion release.
 
-**Extending or trimming the list.** Pass `publicSuffixes` when the public list does not
-describe your deployment. Both lists take plain suffixes - no leading dot required (one is
-accepted and dropped), no wildcards - and are matched whole-label, so `corp.internal`
-covers `a.corp.internal` and not `notcorp.internal`:
+**Extending or trimming the list.** Pass `publicSuffixes` when the public list does not describe your deployment. Both lists take plain suffixes - no leading dot required (one is accepted and dropped), no wildcards - and are matched whole-label, so `corp.internal` covers `a.corp.internal` and not `notcorp.internal`:
 
 ```typescript
 const jar = new CookieJar({
@@ -1361,12 +1156,7 @@ const jar = new CookieJar({
 });
 ```
 
-The overrides belong to that jar alone. Another `CookieJar` in the same process is
-unaffected. They are validated once in the constructor and a bad entry throws a `TypeError`
-rather than being ignored - an empty suffix, a wildcard, an empty label, a character other than an ASCII letter (in either case), digit, `_` or hyphen (a Unicode suffix goes in its `xn--` form, and a look-alike such as the Kelvin sign `\u212A` is not read as `k`), a non-string, or a
-suffix named in both lists or added beneath a removed suffix. A removed ancestor
-allows shared cookies, which conflicts with an added child's tenant isolation. A typo that silently did nothing would be a scoping hole you
-would only discover as a cookie going somewhere it should not. A `remove` entry the bundled list does not treat as a suffix (`a.example.com`, or one a later list has dropped) changes nothing. A removal opens a scope only as far as a browser with the same list would: a host may set a `Domain=` within its own site, its registrable domain under the effective list. A suffix still listed beneath a removal keeps its tenants sites of their own - with `uk` removed, `x.co.uk` may not set `Domain=uk` while `co.uk` is listed, though `plain.uk` may, and `x.co.uk` is sent that cookie. A removed suffix whose parent is no suffix either joins the registrable domain above it: with `s3.amazonaws.com` removed, its hosts are part of the `amazonaws.com` site and may set `Domain=amazonaws.com` cookies, which are sent to every host under `amazonaws.com`, tenants of the suffixes still listed beneath it (`compute-1.amazonaws.com`) included, as a browser with that list sends them. A removed name that is a suffix only through a wildcard rule is the registrable domain itself, as the exception rule `!foo.sch.uk` would make it: with `foo.sch.uk` removed (the list has `*.sch.uk`), its hosts may set `Domain=foo.sch.uk` but not `Domain=sch.uk`, which would reach every other registrant under `sch.uk`.
+The overrides belong to that jar alone. Another `CookieJar` in the same process is unaffected. They are validated once in the constructor and a bad entry throws a `TypeError` rather than being ignored - an empty suffix, a wildcard, an empty label, a character other than an ASCII letter (in either case), digit, `_` or hyphen (a Unicode suffix goes in its `xn--` form, and a look-alike such as the Kelvin sign `\u212A` is not read as `k`), a non-string, or a suffix named in both lists or added beneath a removed suffix. A removed ancestor allows shared cookies, which conflicts with an added child's tenant isolation. A typo that silently did nothing would be a scoping hole you would only discover as a cookie going somewhere it should not. A `remove` entry the bundled list does not treat as a suffix (`a.example.com`, or one a later list has dropped) changes nothing. A removal opens a scope only as far as a browser with the same list would: a host may set a `Domain=` within its own site, its registrable domain under the effective list. A suffix still listed beneath a removal keeps its tenants sites of their own - with `uk` removed, `x.co.uk` may not set `Domain=uk` while `co.uk` is listed, though `plain.uk` may, and `x.co.uk` is sent that cookie. A removed suffix whose parent is no suffix either joins the registrable domain above it: with `s3.amazonaws.com` removed, its hosts are part of the `amazonaws.com` site and may set `Domain=amazonaws.com` cookies, which are sent to every host under `amazonaws.com`, tenants of the suffixes still listed beneath it (`compute-1.amazonaws.com`) included, as a browser with that list sends them. A removed name that is a suffix only through a wildcard rule is the registrable domain itself, as the exception rule `!foo.sch.uk` would make it: with `foo.sch.uk` removed (the list has `*.sch.uk`), its hosts may set `Domain=foo.sch.uk` but not `Domain=sch.uk`, which would reach every other registrant under `sch.uk`.
 
 **SameSite is stored, not enforced.** The `SameSite` attribute is parsed and kept on the stored cookie for callers to read, but `getCookiesFor()` does not consult it. This jar serves a client, not a browser: there is no navigation, no top-level "site" to compare against, and no notion of a cross-site request, so every cookie whose domain, path, expiry and `Secure` rules match is sent, whatever its `SameSite` value.
 
@@ -1529,15 +1319,9 @@ The exception is a redirect a browser followed for XHRAdapter, which reports `xh
 
 If you follow a same-origin target yourself, decide about its credentials yourself, and treat the field as untrusted remote input if you log it. A `Location` that does not resolve to a URL (`http://[bad`) reports no `detectedRedirectURL` at all; `wasRedirectDetected` still says there was a redirect.
 
-**A `Location` that cannot be resolved to an absolute `http(s)` URL is refused** before
-adapter dispatch and reported as `request_setup_error`. Relative locations are resolved
-against the current request. Redirect interceptors run before this validation and may
-repair or cancel the target. An invalid URL introduced by an interceptor is reported as
-`interceptor_error`.
+**A `Location` that cannot be resolved to an absolute `http(s)` URL is refused** before adapter dispatch and reported as `request_setup_error`. Relative locations are resolved against the current request. Redirect interceptors run before this validation and may repair or cancel the target. An invalid URL introduced by an interceptor is reported as `interceptor_error`.
 
-Redirects start from the latest dispatched attempt, including retry-interceptor changes
-to its method, body, and headers. Structured JSON and form bodies remain available for
-redirect interceptors, and generated body headers are recalculated after their edits.
+Redirects start from the latest dispatched attempt, including retry-interceptor changes to its method, body, and headers. Structured JSON and form bodies remain available for redirect interceptors, and generated body headers are recalculated after their edits.
 
 **Scheme downgrades are followed.** A `307` or `308` from an `https:` URL to an `http:` `Location` is followed with the method and body intact, as Node's `fetch` follows it: the target is the server's instruction, and the hop counts as cross-origin, so forwarded credentials are stripped and jar cookies are recomputed for the target. Secure cookies are withheld (unless the target is a loopback host, which counts as secure - see [Secure cookies and the request scheme](#cookie-jar)), but matching non-Secure cookies can be sent. The request body itself does go out in the clear on that hop. If that is not acceptable for a given client, leave `followRedirects` off and handle the `redirect_disabled` error, or reject the hop from a redirect-phase interceptor by checking `request.requestURL`'s scheme.
 
@@ -1587,8 +1371,7 @@ client.cancel(builder.requestID);
 client.cancel(builder.requestID, 'shutdown');
 ```
 
-`client.cancel()`'s `requestID` must be a string, and so must a `reason` given to any of them, or the call throws a `TypeError`. All five cancel methods return **how many requests they cancelled**, so a `cancel()` that
-matched nothing is visible rather than a silent no-op:
+`client.cancel()`'s `requestID` must be a string, and so must a `reason` given to any of them, or the call throws a `TypeError`. All five cancel methods return **how many requests they cancelled**, so a `cancel()` that matched nothing is visible rather than a silent no-op:
 
 ```typescript
 if (client.cancel(someID) === 0) {
@@ -1653,40 +1436,16 @@ A timeout given up on this way is retried or not as follows:
 
 ### Abort Listeners That Throw
 
-The client hands two signals of its own to code it does not own: the per-attempt
-`AdapterRequest.signal` an adapter receives (which matters for a custom `HTTPAdapter`),
-and the `signal` a [`streamResponse` factory](#streaming-responses) receives. Their
-`'abort'` listeners run inside `builder.cancel()`, `client.cancelAll()`, the per-attempt
-timer, or the adapter's own teardown. On an ordinary `AbortSignal`, a listener that throws
-is reported by the runtime as an uncaught exception (`process` `'uncaughtException'` in
-Node and Bun), which terminates a process that has no handler.
+The client hands two signals of its own to code it does not own: the per-attempt `AdapterRequest.signal` an adapter receives (which matters for a custom `HTTPAdapter`), and the `signal` a [`streamResponse` factory](#streaming-responses) receives. Their `'abort'` listeners run inside `builder.cancel()`, `client.cancelAll()`, the per-attempt timer, or the adapter's own teardown. On an ordinary `AbortSignal`, a listener that throws is reported by the runtime as an uncaught exception (`process` `'uncaughtException'` in Node and Bun), which terminates a process that has no handler.
 
-Both signals guard against that. An error thrown by an `'abort'` listener added with
-`signal.addEventListener()` (a function, or an object's `handleEvent`) or by
-`signal.onabort` - or a rejection from an async one - is reported on the global `'error'`
-channel like any other callback failure (see
-[safe-handle-callback](./safe-handle-callback.md)), as
-`Error in a callback HTTPClient attempt abort listener` or
-`Error in a callback NodeAdapter streamResponse abort listener`, with the thrown value as
-`cause`. The listeners after it still run, and the request settles as it otherwise would.
+Both signals guard against that. An error thrown by an `'abort'` listener added with `signal.addEventListener()` (a function, or an object's `handleEvent`) or by `signal.onabort` - or a rejection from an async one - is reported on the global `'error'` channel like any other callback failure (see [safe-handle-callback](./safe-handle-callback.md)), as `Error in a callback HTTPClient attempt abort listener` or `Error in a callback NodeAdapter streamResponse abort listener`, with the thrown value as `cause`. The listeners after it still run, and the request settles as it otherwise would.
 
-The guard is the signal's own `addEventListener`, `removeEventListener` and `onabort`,
-defined on that instance and backed by the `EventTarget` methods. They otherwise behave
-as natively: a duplicate listener with the same capture
-flag is still ignored, `removeEventListener()` with the original listener removes it,
-`once`, `passive` and `signal` options apply, a `null` listener is ignored, `onabort` runs
-at the position where it was first set, and other event types are not wrapped. Native
-consumers such as `fetch(url, { signal })` and `AbortSignal.any([signal])` follow it as
-usual. Two gaps remain the runtime's:
+The guard is the signal's own `addEventListener`, `removeEventListener` and `onabort`, defined on that instance and backed by the `EventTarget` methods. They otherwise behave as natively: a duplicate listener with the same capture flag is still ignored, `removeEventListener()` with the original listener removes it, `once`, `passive` and `signal` options apply, a `null` listener is ignored, `onabort` runs at the position where it was first set, and other event types are not wrapped. Native consumers such as `fetch(url, { signal })` and `AbortSignal.any([signal])` follow it as usual. Two gaps remain the runtime's:
 
-- Listeners on a signal **derived** from it - `AbortSignal.any([signal, ...])`, for
-  instance - belong to that signal and are not guarded.
-- Calling `EventTarget.prototype.addEventListener.call(signal, ...)` (or the prototype's
-  `onabort` setter) registers the raw listener, deliberately bypassing the guard.
+- Listeners on a signal **derived** from it - `AbortSignal.any([signal, ...])`, for instance - belong to that signal and are not guarded.
+- Calling `EventTarget.prototype.addEventListener.call(signal, ...)` (or the prototype's `onabort` setter) registers the raw listener, deliberately bypassing the guard.
 
-Catch inside listeners in those two cases. A signal you pass in yourself, through
-`.signal()` or the `signal` request option, is yours and is not modified: its listeners
-run when you call `abort()`.
+Catch inside listeners in those two cases. A signal you pass in yourself, through `.signal()` or the `signal` request option, is yours and is not modified: its listeners run when you call `abort()`.
 
 ## Client Identity
 
@@ -1935,26 +1694,9 @@ TLS material given as bytes is copied once, and the copy reused while your buffe
 
 TLS certificate errors resolve as status `495` (transport error, not retryable) rather than throwing, so they flow through the normal error path - those the runtime reports as a certificate failure. That includes every revocation failure, such as `CERT_REVOKED`, `UNABLE_TO_GET_CRL`, `CRL_HAS_EXPIRED` and friends. A server rejecting the client certificate may only close or reset the connection on some runtimes (Bun does for TLS 1.3), which is status `0` and retried as any transport failure is.
 
-**URL credentials and TLS identity are scoped to the caller-selected origin.**
-`AdapterRequest.initialURL` identifies that origin, including one a retry interceptor
-selects by changing the host. Changing only the scheme or port of a redirect target - an
-"upgrade to https on retry" interceptor - keeps the server's choice of host, and selects
-nothing. On a hop to another origin, all network adapters
-withhold URL userinfo, and `NodeAdapter` also withholds `servername` and
-`mtls.cert` / `mtls.key`. The client strips cross-origin Location userinfo before
-recording the followed hop. Same-origin userinfo is preserved. Node uses it for Basic
-auth. `fetch` sends none of it: the Fetch Standard has `fetch` refuse a URL with
-credentials, so FetchAdapter refuses one (`https://user:pass@host/`, `https://user@host/`)
-on every runtime, Bun included, as a non-retryable `adapter_error` before calling
-`fetch`. Set `Authorization` yourself with FetchAdapter.
+**URL credentials and TLS identity are scoped to the caller-selected origin.** `AdapterRequest.initialURL` identifies that origin, including one a retry interceptor selects by changing the host. Changing only the scheme or port of a redirect target - an "upgrade to https on retry" interceptor - keeps the server's choice of host, and selects nothing. On a hop to another origin, all network adapters withhold URL userinfo, and `NodeAdapter` also withholds `servername` and `mtls.cert` / `mtls.key`. The client strips cross-origin Location userinfo before recording the followed hop. Same-origin userinfo is preserved. Node uses it for Basic auth. `fetch` sends none of it: the Fetch Standard has `fetch` refuse a URL with credentials, so FetchAdapter refuses one (`https://user:pass@host/`, `https://user@host/`) on every runtime, Bun included, as a non-retryable `adapter_error` before calling `fetch`. Set `Authorization` yourself with FetchAdapter.
 
-TLS trust settings (`ca`, `mtls.ca`, `crl`, and `rejectUnauthorized`) apply on every
-connection. A target requiring the withheld client certificate can fail TLS or reject
-the request. This does not guarantee one particular HTTP status. Address that origin
-directly, or explicitly select it in an initial- or retry-phase interceptor (a redirect-phase rewrite does not), if it should receive the configured
-identity. For direct adapter calls, omitting `initialURL` applies the configured identity, while
-an unparseable `initialURL` is treated as cross-origin, and one that is not a string
-is refused as a non-retryable `adapter_error`.
+TLS trust settings (`ca`, `mtls.ca`, `crl`, and `rejectUnauthorized`) apply on every connection. A target requiring the withheld client certificate can fail TLS or reject the request. This does not guarantee one particular HTTP status. Address that origin directly, or explicitly select it in an initial- or retry-phase interceptor (a redirect-phase rewrite does not), if it should receive the configured identity. For direct adapter calls, omitting `initialURL` applies the configured identity, while an unparseable `initialURL` is treated as cross-origin, and one that is not a string is refused as a non-retryable `adapter_error`.
 
 **The socket you configured stays with the origin you addressed, too.** `socketPath` is your chosen endpoint, usually a local daemon. `/var/run/docker.sock` is the usual example. A redirect to a different origin is refused before anything is sent, as a non-retryable `adapter_error`: sent over your socket with only the request line and `Host` header changed, it would be a request you never made against that daemon, and sent over TCP it would leave the daemon for the network, a `307` or `308` replaying the body there. The refused hop is the response's `requestURL` and last `redirectHistory` entry. To follow such a redirect, set `followRedirects: false`, read `detectedRedirectURL`, and send it yourself. Same-origin redirects keep the socket, and the adapter driven directly (no `initialURL`) uses it as configured.
 
@@ -2133,26 +1875,11 @@ interface MockAdapterConfig {
 }
 ```
 
-Changes to the supplied config's `defaultDelay` or `onHandlerError` affect later
-requests. Inherited error handlers are supported and receive the config as `this`.
-The default delay is validated at construction and when a response uses it;
-a response-specific `delay` takes precedence.
+Changes to the supplied config's `defaultDelay` or `onHandlerError` affect later requests. Inherited error handlers are supported and receive the config as `this`. The default delay is validated at construction and when a response uses it; a response-specific `delay` takes precedence.
 
-A `null` or omitted mock default delay uses zero. A `null` or omitted response delay
-inherits the current default delay. Explicit `NaN`, other non-number, or negative delays throw;
-`Infinity` and oversized durations use the timer ceiling. A route's response `delay`
-overrides `defaultDelay` and is validated before its response is sent. An invalid
-response delay fails that attempt with `adapter_error` and its original validation
-error as the cause, without retrying the route handler even when retries are enabled.
+A `null` or omitted mock default delay uses zero. A `null` or omitted response delay inherits the current default delay. Explicit `NaN`, other non-number, or negative delays throw; `Infinity` and oversized durations use the timer ceiling. A route's response `delay` overrides `defaultDelay` and is validated before its response is sent. An invalid response delay fails that attempt with `adapter_error` and its original validation error as the cause, without retrying the route handler even when retries are enabled.
 
-`onHandlerError` receives the original thrown or rejected value, including non-Error
-values, regardless of whether the request has an AbortSignal. If a route or error
-handler aborts its own request, the request ends with AbortError while its returned
-promise remains observed so a later rejection cannot become unhandled. The same holds
-for a signal that refuses listeners: one whose `addEventListener` throws fails the
-request as a non-retryable `adapter_error` - the adapter's refusal, not the handler's, so
-`onHandlerError` is not called - one whose `removeEventListener` throws does not hold up
-the response, and the handler's promise is observed either way.
+`onHandlerError` receives the original thrown or rejected value, including non-Error values, regardless of whether the request has an AbortSignal. If a route or error handler aborts its own request, the request ends with AbortError while its returned promise remains observed so a later rejection cannot become unhandled. The same holds for a signal that refuses listeners: one whose `addEventListener` throws fails the request as a non-retryable `adapter_error` - the adapter's refusal, not the handler's, so `onHandlerError` is not called - one whose `removeEventListener` throws does not hold up the response, and the handler's promise is observed either way.
 
 `mock.routes.clear()` removes all registered mock routes.
 
@@ -2309,125 +2036,44 @@ const response = await client
 
 #### Writing Your Own `WritableLike`
 
-A Node stream, such as `fs.createWriteStream()`, a socket, or a `zlib` transform, satisfies
-`WritableLike` as it is, and everything below is already true of it. The rest of this
-section only matters if you hand-roll the sink.
+A Node stream, such as `fs.createWriteStream()`, a socket, or a `zlib` transform, satisfies `WritableLike` as it is, and everything below is already true of it. The rest of this section only matters if you hand-roll the sink.
 
 Expectations for a custom writable:
 
-- **Define `off` or `removeListener`.** Both are optional on the type so an existing
-  object still compiles, but the adapter attaches listeners for the life of a request and
-  takes them off again afterwards. With neither method it cannot, so it attaches one
-  permanent listener per event to that writable instead and registers each request behind
-  it - rather than adding a listener per request to a sink reused across many of them,
-  until Node warns about a leak. Reporting is unchanged either way: an `'error'` that
-  reaches that permanent listener within about a second of the last request leaving it is
-  reported through the host error reporter, as the bounded listener described below
-  reports it. The one difference is that the permanent listener never detaches, so a later
-  `'error'` is still absorbed rather than becoming an uncaught exception, but it is not
-  reported; handle those with your own `'error'` listener. What you save by defining one is
-  that listener. Either name works. A Node stream has both.
-- **An `async` `write` is backpressure.** The response is held until the promise it
-  returns fulfils, as an `await` on each write would hold it, so writes reach the sink one
-  at a time and in order, and `end` is called only once the last has fulfilled. A chunk
-  counts as written, for download progress, once its promise fulfils or `write`'s callback
-  reports it, whichever comes first. One that rejects fails the download as
-  `stream_write_error`, and `end` is not called.
-- **Call `end`'s callback when the sink is finished**, as a Node stream does, even from
-  an `async` `end`: its promise fulfilling does not end the download, since such an `end`
-  may hand the callback to an inner stream that is still closing. A promise `end` returns
-  that rejects fails the download as `stream_write_error`, as an error through the callback
-  does, and the download is delivered only once it has fulfilled. A promise or callback
-  that never comes is bounded by the attempt timeout.
-- **Report a failed write.** Either call the callback passed to `write` / `end` with the
-  error, or emit `'error'`, which is what a Node stream does. A write that fails destroys
-  the stream and its `'error'` often arrives after the request has already settled, so the
-  adapter keeps an `'error'` listener on your sink across that gap to stop the event from
-  becoming an uncaught exception. The wait is bounded but not brief because a real
-  `fs.WriteStream` closes its file descriptor asynchronously before it emits, so the error
-  lands a poll phase later. The listener window is measured by elapsed time so a delayed
-  poll phase does not expire that coverage before the error arrives.
-  See [How long that listener stays](#how-long-that-listener-stays).
-- **Return `false` from `write` only to ask for a pause, then emit `'drain'`.** The
-  adapter pauses the response for `false`, as `pipe()` does, and resumes it on `'drain'`;
-  a promise holds it too, until it fulfils (above), and any other return, `undefined`
-  included, reads as ready for more. A sink whose
-  `on('drain', ...)` throws is written to without pausing, since nothing could resume it.
-- **Emit `'close'` when you are finished.** That is how the adapter learns nothing further
-  is coming and takes the listener off at once, instead of waiting out the timers below.
-  A sink that closes with no error before `end` has been called (destroyed by its owner,
-  a proxied client that went away) fails the download as `stream_write_error` - `end`
-  waits on a write promise still running, so that includes a close after the response has
-  ended while one is. Once `end` has been called, a `'close'` is a failure only when the
-  sink reports `writableFinished: false`, as a Node stream destroyed with writes still
-  queued does; otherwise `end`'s callback answers.
-- **Set `errored` if you can, but you need not.** A Node stream records the error it failed
-  with there, and the adapter reads it as a second signal when `end`'s callback reports
-  success on a stream that was destroyed underneath it. It is optional, and a sink without
-  it loses nothing as long as it honours the point above. The read is guarded, so an
-  `errored` accessor that throws costs that one signal rather than the request. It happens
-  inside `end`'s callback, a tick after the call, where an escaping throw would be an
-  uncaught exception rather than a failed download. Implement listener registration and destruction reliably: throwing methods can prevent
-  the adapter from observing failures or completing cleanup.
+- **Define `off` or `removeListener`.** Both are optional on the type so an existing object still compiles, but the adapter attaches listeners for the life of a request and takes them off again afterwards. With neither method it cannot, so it attaches one permanent listener per event to that writable instead and registers each request behind it - rather than adding a listener per request to a sink reused across many of them, until Node warns about a leak. Reporting is unchanged either way: an `'error'` that reaches that permanent listener within about a second of the last request leaving it is reported through the host error reporter, as the bounded listener described below reports it. The one difference is that the permanent listener never detaches, so a later `'error'` is still absorbed rather than becoming an uncaught exception, but it is not reported; handle those with your own `'error'` listener. What you save by defining one is that listener. Either name works. A Node stream has both.
+- **An `async` `write` is backpressure.** The response is held until the promise it returns fulfils, as an `await` on each write would hold it, so writes reach the sink one at a time and in order, and `end` is called only once the last has fulfilled. A chunk counts as written, for download progress, once its promise fulfils or `write`'s callback reports it, whichever comes first. One that rejects fails the download as `stream_write_error`, and `end` is not called.
+- **Call `end`'s callback when the sink is finished**, as a Node stream does, even from an `async` `end`: its promise fulfilling does not end the download, since such an `end` may hand the callback to an inner stream that is still closing. A promise `end` returns that rejects fails the download as `stream_write_error`, as an error through the callback does, and the download is delivered only once it has fulfilled. A promise or callback that never comes is bounded by the attempt timeout.
+- **Report a failed write.** Either call the callback passed to `write` / `end` with the error, or emit `'error'`, which is what a Node stream does. A write that fails destroys the stream and its `'error'` often arrives after the request has already settled, so the adapter keeps an `'error'` listener on your sink across that gap to stop the event from becoming an uncaught exception. The wait is bounded but not brief because a real `fs.WriteStream` closes its file descriptor asynchronously before it emits, so the error lands a poll phase later. The listener window is measured by elapsed time so a delayed poll phase does not expire that coverage before the error arrives. See [How long that listener stays](#how-long-that-listener-stays).
+- **Return `false` from `write` only to ask for a pause, then emit `'drain'`.** The adapter pauses the response for `false`, as `pipe()` does, and resumes it on `'drain'`; a promise holds it too, until it fulfils (above), and any other return, `undefined` included, reads as ready for more. A sink whose `on('drain', ...)` throws is written to without pausing, since nothing could resume it.
+- **Emit `'close'` when you are finished.** That is how the adapter learns nothing further is coming and takes the listener off at once, instead of waiting out the timers below. A sink that closes with no error before `end` has been called (destroyed by its owner, a proxied client that went away) fails the download as `stream_write_error` - `end` waits on a write promise still running, so that includes a close after the response has ended while one is. Once `end` has been called, a `'close'` is a failure only when the sink reports `writableFinished: false`, as a Node stream destroyed with writes still queued does; otherwise `end`'s callback answers.
+- **Set `errored` if you can, but you need not.** A Node stream records the error it failed with there, and the adapter reads it as a second signal when `end`'s callback reports success on a stream that was destroyed underneath it. It is optional, and a sink without it loses nothing as long as it honours the point above. The read is guarded, so an `errored` accessor that throws costs that one signal rather than the request. It happens inside `end`'s callback, a tick after the call, where an escaping throw would be an uncaught exception rather than a failed download. Implement listener registration and destruction reliably: throwing methods can prevent the adapter from observing failures or completing cleanup.
 
 ##### How Long That Listener Stays
 
 Worth knowing, because the writable is yours and the adapter is holding a listener on it.
 
-Nothing can promise "no more errors, ever." The operating system does not offer that
-guarantee and a writable is free to emit an hour from now, so the adapter does not wait for
-an answer it cannot get. **It waits for a bounded time and then lets go.**
+Nothing can promise "no more errors, ever." The operating system does not offer that guarantee and a writable is free to emit an hour from now, so the adapter does not wait for an answer it cannot get. **It waits for a bounded time and then lets go.**
 
-One `'error'` listener is shared per writable rather than per request, so ten concurrent
-downloads into one sink attach one listener between them, not ten. It comes off at the
-first of these:
+One `'error'` listener is shared per writable rather than per request, so ten concurrent downloads into one sink attach one listener between them, not ten. It comes off at the first of these:
 
-| Signal                             | What happens                                                                                                                                                                                                                                                                                     |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The `'error'` arrives              | Absorbed, and reported through the host error reporter unless the request already handed it to you as `errorCause`. Released one turn later, so a sibling request's late error is still covered                                                                                                  |
-| `'close'`                          | The stream has finished tearing down and nothing further is coming, so it is released immediately                                                                                                                                                                                                |
-| ~1 second with neither             | The per-request window. Every request that settles while the listener is already attached restarts it, so each gets a window of its own rather than the remainder of the first one's. With less than a whole window left before the ceiling below, the request attaches a fresh listener instead |
-| ~5 seconds since it first attached | The absolute ceiling on one listener, which no amount of restarting extends                                                                                                                                                                                                                      |
+| Signal | What happens |
+| --- | --- |
+| The `'error'` arrives | Absorbed, and reported through the host error reporter unless the request already handed it to you as `errorCause`. Released one turn later, so a sibling request's late error is still covered |
+| `'close'` | The stream has finished tearing down and nothing further is coming, so it is released immediately |
+| ~1 second with neither | The per-request window. Every request that settles while the listener is already attached restarts it, so each gets a window of its own rather than the remainder of the first one's. With less than a whole window left before the ceiling below, the request attaches a fresh listener instead |
+| ~5 seconds since it first attached | The absolute ceiling on one listener, which no amount of restarting extends |
 
-That last row is the one to hold on to: **the absorber does not live forever, and it is not
-per process.** Without the ceiling, a caller streaming continuously into `process.stdout` or
-a pooled sink, exactly the kind of writable that never errors and never closes, would push the
-window out on every settle and keep the _first_ request's closure pinned to that stream for
-the life of the process.
+That last row is the one to hold on to: **the absorber does not live forever, and it is not per process.** Without the ceiling, a caller streaming continuously into `process.stdout` or a pooled sink, exactly the kind of writable that never errors and never closes, would push the window out on every settle and keep the _first_ request's closure pinned to that stream for the life of the process.
 
-When the ceiling is reached the listener detaches, and the next request to settle on that
-writable attaches a fresh one with a fresh ceiling. Continuous traffic therefore does keep a
-listener on the sink continuously. What it cannot do is keep any one request's scope alive
-behind it.
+When the ceiling is reached the listener detaches, and the next request to settle on that writable attaches a fresh one with a fresh ceiling. Continuous traffic therefore does keep a listener on the sink continuously. What it cannot do is keep any one request's scope alive behind it.
 
-The same listener covers a writable the factory returns after its request has already
-ended. When the request is cancelled, times out, or loses its connection while an async
-factory is still awaiting, the adapter destroys the writable the factory eventually
-returns, with this listener attached first. An error that writable emits anyway, such as a
-`createWriteStream()` into a missing directory failing to open, is reported through the
-host error reporter, because the request it belonged to has already answered.
+The same listener covers a writable the factory returns after its request has already ended. When the request is cancelled, times out, or loses its connection while an async factory is still awaiting, the adapter destroys the writable the factory eventually returns, with this listener attached first. An error that writable emits anyway, such as a `createWriteStream()` into a missing directory failing to open, is reported through the host error reporter, because the request it belonged to has already answered.
 
-A Node stream the factory returns already failed (destroyed with an error, by a sync
-factory or an `async` one) settles the request as a `stream_write_error` with that error
-as its cause. A Node stream emits that error a tick after `destroy()`; the factory is
-called from a microtask, so in Node and Bun the adapter's listener is on the stream
-first, and a sync factory's stream also gets the late-error listener above the moment it
-is returned. Not covered: a stream an `async` factory fails and then awaits I/O or a
-timer before returning, which emits while the stream is not the adapter's yet, and a
-hand-written `WritableLike` that emits `'error'` from inside `destroy()` itself. Give
-either an `'error'` listener of your own.
+A Node stream the factory returns already failed (destroyed with an error, by a sync factory or an `async` one) settles the request as a `stream_write_error` with that error as its cause. A Node stream emits that error a tick after `destroy()`; the factory is called from a microtask, so in Node and Bun the adapter's listener is on the stream first, and a sync factory's stream also gets the late-error listener above the moment it is returned. Not covered: a stream an `async` factory fails and then awaits I/O or a timer before returning, which emits while the stream is not the adapter's yet, and a hand-written `WritableLike` that emits `'error'` from inside `destroy()` itself. Give either an `'error'` listener of your own.
 
-That destroy is one of three: the adapter also destroys the writable when the request is
-cancelled or times out mid-stream, and when the stream fails mid-body. A sink handed to
-several concurrent requests is therefore destroyed as soon as any one of them ends that
-way, under the others still writing to it. Return a fresh writable from each factory call
-unless that is what you want.
+That destroy is one of three: the adapter also destroys the writable when the request is cancelled or times out mid-stream, and when the stream fails mid-body. A sink handed to several concurrent requests is therefore destroyed as soon as any one of them ends that way, under the others still writing to it. Return a fresh writable from each factory call unless that is what you want.
 
-The practical consequence for a sink you wrote: an error emitted more than a few seconds
-after the last request touching it settled is yours to handle. On a Node stream with no
-`'error'` listener of your own, that is an uncaught exception under the ordinary contract for a
-stream you own, and the reason the two points above ask for an `'error'` or a `'close'`
-rather than silence.
+The practical consequence for a sink you wrote: an error emitted more than a few seconds after the last request touching it settled is yours to handle. On a Node stream with no `'error'` listener of your own, that is an uncaught exception under the ordinary contract for a stream you own, and the reason the two points above ask for an `'error'` or a `'close'` rather than silence.
 
 Return `null` or `{ cancel: true, reason? }` from the factory to cancel the request (produces `isCancelled: true`, error code `cancelled`). The `reason` string is surfaced on `HTTPClientError.cancelReason`. If the factory throws, or returns anything other than a writable, `null`, or a cancel object (such as `undefined` from a forgotten `return`), the error code is `stream_setup_error` instead. The factory is only called once the response's headers have arrived, so in every one of these cases - a cancel, a setup failure, or a timeout while an async factory is still setting up - the response's `Set-Cookie` is stored, and a `stream_setup_error` response carries the answer's real status.
 
@@ -2453,12 +2099,12 @@ If the factory throws, that produces a `stream_setup_error` and is also not retr
 
 For deciding whether a request may be resent, a stream error groups with a **real response**, not with a transport failure, even though both leave you without a usable body:
 
-| Outcome                                       | Did the server receive it?     | Safe to replay a non-idempotent write? |
-| --------------------------------------------- | ------------------------------ | -------------------------------------- |
-| Transport failure with `wasDefinitelyNotSent` | No, no connection was made     | Yes, nothing could have been applied   |
-| Transport failure, delivery not proven        | Unknown                        | No, it may have arrived                |
-| `isStreamError`, real status                  | Yes, and it may have committed | No, the outcome is unknown             |
-| `5xx` with an intact body                     | Yes, and it may have committed | No, the outcome is unknown             |
+| Outcome | Did the server receive it? | Safe to replay a non-idempotent write? |
+| --- | --- | --- |
+| Transport failure with `wasDefinitelyNotSent` | No, no connection was made | Yes, nothing could have been applied |
+| Transport failure, delivery not proven | Unknown | No, it may have arrived |
+| `isStreamError`, real status | Yes, and it may have committed | No, the outcome is unknown |
+| `5xx` with an intact body | Yes, and it may have committed | No, the outcome is unknown |
 
 A transport failure is not by itself a licence to replay. `status: 0` means no usable response came back, which is not the same as the request never arriving. A connection dropped after the request was written looks identical from here. Only an adapter that can name the cause (a refused connection, a name that did not resolve) can turn that into proof.
 
@@ -2472,12 +2118,12 @@ Two things deliberately do **not** set the flag. A caller's own `AbortSignal` fi
 
 #### Adapter Support
 
-| Adapter        | `isStreamError` | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NodeAdapter`  | Full            | Streamed and buffered bodies, distinguishing `stream_write_error` from `stream_response_error`                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `FetchAdapter` | Buffered bodies | Server runtimes and browsers alike. A body that fails mid-read is a `stream_response_error`, and one past `maxResponseBytes` a `response_too_large`; it has no `streamResponse`, so never a `stream_write_error`                                                                                                                                                                                                                                                                                                       |
-| `MockAdapter`  | Simulated       | Opt in per response with `streamError: true`, or name the code explicitly                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `XHRAdapter`   | Buffered bodies | Reads the status and headers as they arrive, so a network error or timeout mid-body keeps them, as does a body it cannot read. Chromium holds back the headers of a response it sniffs (no `Content-Type`, `text/plain`, `application/unknown` or `unknown/unknown`, without `X-Content-Type-Options: nosniff`) until 1 KiB of the body or its end has arrived, so a failure before then is a `network_error` or a plain timeout with `status: 0`, and a `Content-Length` past `maxResponseBytes` is refused only then |
+| Adapter | `isStreamError` | Notes |
+| --- | --- | --- |
+| `NodeAdapter` | Full | Streamed and buffered bodies, distinguishing `stream_write_error` from `stream_response_error` |
+| `FetchAdapter` | Buffered bodies | Server runtimes and browsers alike. A body that fails mid-read is a `stream_response_error`, and one past `maxResponseBytes` a `response_too_large`; it has no `streamResponse`, so never a `stream_write_error` |
+| `MockAdapter` | Simulated | Opt in per response with `streamError: true`, or name the code explicitly |
+| `XHRAdapter` | Buffered bodies | Reads the status and headers as they arrive, so a network error or timeout mid-body keeps them, as does a body it cannot read. Chromium holds back the headers of a response it sniffs (no `Content-Type`, `text/plain`, `application/unknown` or `unknown/unknown`, without `X-Content-Type-Options: nosniff`) until 1 KiB of the body or its end has arrived, so a failure before then is a `network_error` or a plain timeout with `status: 0`, and a `Content-Length` past `maxResponseBytes` is refused only then |
 
 Every adapter, `XHRAdapter` included, also reports `response_too_large` as a stream error for a buffered body past `maxResponseBytes` (see [Response Size Limit](#response-size-limit)): there the adapter itself stops the read, while the headers are still in hand.
 
@@ -2540,30 +2186,19 @@ Since the client treats anything other than `false` as retryable, an unset value
 
 `willRetry: false` on an `onAttemptEnd` event does not say whether a retry was declined by the policy or suppressed by a safety rule. When the status alone would have allowed one, `retrySuppressedReason` names which rule stopped it:
 
-| Value                   | Meaning                                                                                                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adapter_veto`          | The adapter vetoed automatic retry for this response                                                                                                    |
-| `stream_error`          | The body failed after headers arrived, so the server received the request                                                                               |
-| `non_idempotent_method` | A non-idempotent method (`POST`, `PATCH`, a custom one) with no proof of non-delivery                                                                   |
-| `upload_unsettled`      | The adapter ignored a bodied attempt's timeout, and the body may still be going out                                                                     |
-| `retry_after_too_long`  | A `429` or `503` asked, by `Retry-After`, for a longer wait than `maxRetryAfterMS` (at least the policy's own delay for that retry, without its jitter) |
+| Value | Meaning |
+| --- | --- |
+| `adapter_veto` | The adapter vetoed automatic retry for this response |
+| `stream_error` | The body failed after headers arrived, so the server received the request |
+| `non_idempotent_method` | A non-idempotent method (`POST`, `PATCH`, a custom one) with no proof of non-delivery |
+| `upload_unsettled` | The adapter ignored a bodied attempt's timeout, and the body may still be going out |
+| `retry_after_too_long` | A `429` or `503` asked, by `Retry-After`, for a longer wait than `maxRetryAfterMS` (at least the policy's own delay for that retry, without its jitter) |
 
 It is absent when a retry was scheduled, when no policy is configured, when the policy has no attempts left, or when the status was never retryable in the first place. In those cases nothing was suppressed, so naming a cause would misdescribe why the request stopped. It is also absent when the attempt ends as an `adapter_error` that stopped a planned retry - a response whose body could not be decoded, or whose `Set-Cookie` the jar could not store: the request failed, and the error code says why. A retry already suppressed for one of the reasons above keeps its reason when the body then cannot be decoded, and the request still ends as that `adapter_error`.
 
-`willRetry: true` announces a retry before its backoff and before the wait for the
-attempt's upload to settle (see
-[Uploads That Outlive the Response](#uploads-that-outlive-the-response)), and the request's
-state reads `waiting_for_retry` from then on. The retry can still be given up on: a cancel
-during either wait, or the upload wait reaching its deadline, ends the request with no
-further `onAttemptStart` or `onAttemptEnd`, since no attempt ran. The request's final
-response and error are its outcome, and supersede the announcement. A retry-phase
-interceptor that cancels or fails ends the retry's own attempt, which reports its
-`onAttemptEnd` with `willRetry: false`.
+`willRetry: true` announces a retry before its backoff and before the wait for the attempt's upload to settle (see [Uploads That Outlive the Response](#uploads-that-outlive-the-response)), and the request's state reads `waiting_for_retry` from then on. The retry can still be given up on: a cancel during either wait, or the upload wait reaching its deadline, ends the request with no further `onAttemptStart` or `onAttemptEnd`, since no attempt ran. The request's final response and error are its outcome, and supersede the announcement. A retry-phase interceptor that cancels or fails ends the retry's own attempt, which reports its `onAttemptEnd` with `willRetry: false`.
 
-The built-in real transport adapters do not currently produce `adapter_veto`: their
-TLS-certificate veto uses status `495`, which is already non-retryable. `MockAdapter`
-can produce it with `transportError: { isRetryable: false }` at the default status `0`;
-a custom adapter can also veto a status the client would otherwise retry.
+The built-in real transport adapters do not currently produce `adapter_veto`: their TLS-certificate veto uses status `495`, which is already non-retryable. `MockAdapter` can produce it with `transportError: { isRetryable: false }` at the default status `0`; a custom adapter can also veto a status the client would otherwise retry.
 
 ```typescript
 await client
@@ -2749,18 +2384,18 @@ MockTransportErrorOptions;
 
 From `lifecycleion/http-client`:
 
-| Constant                                   | Value / Type                       | Description                                                                                                                                                                                                                                              |
-| ------------------------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DEFAULT_TIMEOUT_MS`                       | `30_000`                           | Default request timeout                                                                                                                                                                                                                                  |
-| `DEFAULT_MAX_RESPONSE_BYTES`               | `67_108_864` (64 MiB)              | Default buffered response size limit                                                                                                                                                                                                                     |
-| `DEFAULT_REQUEST_ID_HEADER`                | `'x-local-client-request-id'`      | Header name for request IDs                                                                                                                                                                                                                              |
-| `DEFAULT_REQUEST_ATTEMPT_HEADER`           | `'x-local-client-request-attempt'` | Header name for attempt number                                                                                                                                                                                                                           |
-| `DEFAULT_USER_AGENT`                       | `'lifecycleion-http-client'`       | Default User-Agent string                                                                                                                                                                                                                                |
-| `DEFAULT_MAX_REDIRECTS`                    | `5`                                | Default redirect limit                                                                                                                                                                                                                                   |
-| `HTTP_METHODS`                             | `ReadonlyArray<HTTPMethod>`        | The standard methods, sent uppercase. `TRACE` is sent by `NodeAdapter`, `MockAdapter` and `XHRAdapter` outside a browser; `FetchAdapter` refuses it, and `XHRAdapter` and the client do in a browser (see [Request Interceptors](#request-interceptors)) |
-| `RETRYABLE_STATUS_CODES`                   | `ReadonlySet<number>`              | Status codes that trigger a retry                                                                                                                                                                                                                        |
-| `REDIRECT_STATUS_CODES`                    | `ReadonlySet<number>`              | 301, 302, 303, 307, 308                                                                                                                                                                                                                                  |
-| `BROWSER_RESTRICTED_HEADERS`               | `ReadonlySet<string>`              | Exact headers blocked in browsers                                                                                                                                                                                                                        |
-| `BROWSER_RESTRICTED_HEADER_PREFIXES`       | `ReadonlyArray<string>`            | `['proxy-', 'sec-']`                                                                                                                                                                                                                                     |
-| `BROWSER_METHOD_OVERRIDE_HEADER_NAMES`     | `ReadonlySet<string>`              | Method override header names                                                                                                                                                                                                                             |
-| `BROWSER_FORBIDDEN_METHOD_OVERRIDE_VALUES` | `ReadonlySet<string>`              | `connect`, `trace`, `track`                                                                                                                                                                                                                              |
+| Constant | Value / Type | Description |
+| --- | --- | --- |
+| `DEFAULT_TIMEOUT_MS` | `30_000` | Default request timeout |
+| `DEFAULT_MAX_RESPONSE_BYTES` | `67_108_864` (64 MiB) | Default buffered response size limit |
+| `DEFAULT_REQUEST_ID_HEADER` | `'x-local-client-request-id'` | Header name for request IDs |
+| `DEFAULT_REQUEST_ATTEMPT_HEADER` | `'x-local-client-request-attempt'` | Header name for attempt number |
+| `DEFAULT_USER_AGENT` | `'lifecycleion-http-client'` | Default User-Agent string |
+| `DEFAULT_MAX_REDIRECTS` | `5` | Default redirect limit |
+| `HTTP_METHODS` | `ReadonlyArray<HTTPMethod>` | The standard methods, sent uppercase. `TRACE` is sent by `NodeAdapter`, `MockAdapter` and `XHRAdapter` outside a browser; `FetchAdapter` refuses it, and `XHRAdapter` and the client do in a browser (see [Request Interceptors](#request-interceptors)) |
+| `RETRYABLE_STATUS_CODES` | `ReadonlySet<number>` | Status codes that trigger a retry |
+| `REDIRECT_STATUS_CODES` | `ReadonlySet<number>` | 301, 302, 303, 307, 308 |
+| `BROWSER_RESTRICTED_HEADERS` | `ReadonlySet<string>` | Exact headers blocked in browsers |
+| `BROWSER_RESTRICTED_HEADER_PREFIXES` | `ReadonlyArray<string>` | `['proxy-', 'sec-']` |
+| `BROWSER_METHOD_OVERRIDE_HEADER_NAMES` | `ReadonlySet<string>` | Method override header names |
+| `BROWSER_FORBIDDEN_METHOD_OVERRIDE_VALUES` | `ReadonlySet<string>` | `connect`, `trace`, `track` |

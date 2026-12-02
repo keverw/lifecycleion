@@ -59,43 +59,21 @@ interface TruncationInfo {
 }
 ```
 
-`maxRenderLength` is one allowance for the whole table, shared by every row and by the
-masking that runs before them, so an error with a long `cause` chain costs one cap rather
-than one per link. It is separate from `maxRowLength`, which sets the table's _width_.
-This sets how much may be emitted in total.
+`maxRenderLength` is one allowance for the whole table, shared by every row and by the masking that runs before them, so an error with a long `cause` chain costs one cap rather than one per link. It is separate from `maxRowLength`, which sets the table's _width_. This sets how much may be emitted in total.
 
-Truncation does not reach `onFormatError` - that channel means a value _refused_ to render
-and hands you an error, and there is none here. `onTruncate` fires at most once per call
-with the first cut, and takes the same shape `curlyBrackets` and `stringifyValue` use.
+Truncation does not reach `onFormatError` - that channel means a value _refused_ to render and hands you an error, and there is none here. `onTruncate` fires at most once per call with the first cut, and takes the same shape `curlyBrackets` and `stringifyValue` use.
 
-Binary data attached to an error - a `Buffer` on `code`, a `TypedArray` on
-`additionalInfo` - is never expanded byte by byte. It is not enumerated as one row per
-byte, and a view larger than what is left of the allowance is rendered as a
-`<binary: Kind, N bytes>` marker rather than being serialized first: a `Buffer`'s JSON
-form is `{"type":"Buffer","data":[65,...]}`, several characters per byte, and building
-forty megabytes of it to keep a couple of hundred characters is the opposite of what a
-failure-reporting path should cost. A view small enough to keep renders as it always has.
-The marker counts as a `'length'` truncation, so `onTruncate` sees it. See
-[stringify-value](./stringify-value.md#binary-data), which applies the same rule.
+Binary data attached to an error - a `Buffer` on `code`, a `TypedArray` on `additionalInfo` - is never expanded byte by byte. It is not enumerated as one row per byte, and a view larger than what is left of the allowance is rendered as a `<binary: Kind, N bytes>` marker rather than being serialized first: a `Buffer`'s JSON form is `{"type":"Buffer","data":[65,...]}`, several characters per byte, and building forty megabytes of it to keep a couple of hundred characters is the opposite of what a failure-reporting path should cost. A view small enough to keep renders as it always has. The marker counts as a `'length'` truncation, so `onTruncate` sees it. See [stringify-value](./stringify-value.md#binary-data), which applies the same rule.
 
-| Parameter      | Type                   | Default | Description                                                              |
-| -------------- | ---------------------- | ------- | ------------------------------------------------------------------------ |
-| `error`        | `unknown`              | -       | The error or thrown value to format                                      |
-| `maxRowLength` | `number`               | `80`    | Maximum character width for table rows                                   |
-| `options`      | `ErrorToStringOptions` | -       | How sensitive values are masked, and where a masking failure is reported |
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `error` | `unknown` | - | The error or thrown value to format |
+| `maxRowLength` | `number` | `80` | Maximum character width for table rows |
+| `options` | `ErrorToStringOptions` | - | How sensitive values are masked, and where a masking failure is reported |
 
-A table needs nine characters to draw its own borders and one character of each column, so
-`maxRowLength` is raised to `9` if you ask for less than that. A value that names no width
-at all - `0`, a negative number, `NaN` - falls back to the default `80`. It is also capped
-above, at `10,000`: every row is padded out to the table width, so the width alone - not
-the payload - decided the size of the output, and `errorToString(err, 10_000_000)` returned
-a 120 MB string against the one-megabyte render cap. None of the three cases fails:
-rendering at a clamped width is always a better answer than discarding the error's message,
-name, and stack.
+A table needs nine characters to draw its own borders and one character of each column, so `maxRowLength` is raised to `9` if you ask for less than that. A value that names no width at all - `0`, a negative number, `NaN` - falls back to the default `80`. It is also capped above, at `10,000`: every row is padded out to the table width, so the width alone - not the payload - decided the size of the output, and `errorToString(err, 10_000_000)` returned a 120 MB string against the one-megabyte render cap. None of the three cases fails: rendering at a clamped width is always a better answer than discarding the error's message, name, and stack.
 
-`RedactFunctionResult` is the same contract the logger uses - see
-[Choosing how values are masked](#choosing-how-values-are-masked). The value reaching your
-`redactFunction` is always a `string`, already rendered.
+`RedactFunctionResult` is the same contract the logger uses - see [Choosing how values are masked](#choosing-how-values-are-masked). The value reaching your `redactFunction` is always a `string`, already rendered.
 
 ```typescript
 try {
@@ -128,18 +106,9 @@ The following fields are automatically extracted from error objects when their v
 | `cause`     | Cause       |
 | `stack`     | Stack       |
 
-A `cause` is rendered as its own nested table when it is itself an error, so a wrapped
-failure shows the wrapping and the failure together. That is how a report from
-[`safeHandleCallback`](./safe-handle-callback.md) carries the value a callback actually
-threw. A `cause` that is not an error is rendered like any other value and is addressed by
-`sensitiveFieldNames` under the `cause` root - `['cause']` masks the whole of it and
-`['cause.password']` reaches one field inside it.
+A `cause` is rendered as its own nested table when it is itself an error, so a wrapped failure shows the wrapping and the failure together. That is how a report from [`safeHandleCallback`](./safe-handle-callback.md) carries the value a callback actually threw. A `cause` that is not an error is rendered like any other value and is addressed by `sensitiveFieldNames` under the `cause` root - `['cause']` masks the whole of it and `['cause.password']` reaches one field inside it.
 
-A value that is not a plain object or an array - a `Date`, a `Map`, a `URL`, a class
-instance - is rendered by its own string form rather than walked, which is the same rule
-the logger's redaction follows. Naming a path inside such a value therefore masks the whole
-value: masking one field of a class instance and printing its siblings is a disclosure, and
-the two must agree about what counts as structure.
+A value that is not a plain object or an array - a `Date`, a `Map`, a `URL`, a class instance - is rendered by its own string form rather than walked, which is the same rule the logger's redaction follows. Naming a path inside such a value therefore masks the whole value: masking one field of a class instance and printing its siblings is a disclosure, and the two must agree about what counts as structure.
 
 ## Additional Info & Sensitive Fields
 
@@ -231,16 +200,7 @@ To render a literal null, return the string `'null'`. Returning **nothing** defe
 
 The function is handed the key exactly as you wrote it in `sensitiveFieldNames` (`user.password`, not the leaf `password`) and the value already stringified, which is what the logger passes for the same field - so the same function genuinely serves both, and a mutating function cannot reach into your error object.
 
-Pass `onFormatError` to find out why a value failed to redact - it receives the error,
-`kind: 'redaction'`, and the `sensitiveFieldNames` entry it happened on. The same callback
-also reports rendering failures under `kind: 'render'`. Both come from the same walk over
-the same value and address it the same way, which is why they are one callback with a
-discriminator rather than two. It fires at most once per kind per call. With no handler it
-first dispatches a cancelable global `'error'` event. If dispatch is unavailable it uses
-`globalThis.reportError()` when present. An unclaimed dispatch or unavailable/failed
-reporting function ends at guarded `console.error`. The same option is on
-`stringifyValue`. Logger-owned formatting failures instead become `LoggerDiagnostic`
-values on the logger's separate channel.
+Pass `onFormatError` to find out why a value failed to redact - it receives the error, `kind: 'redaction'`, and the `sensitiveFieldNames` entry it happened on. The same callback also reports rendering failures under `kind: 'render'`. Both come from the same walk over the same value and address it the same way, which is why they are one callback with a discriminator rather than two. It fires at most once per kind per call. With no handler it first dispatches a cancelable global `'error'` event. If dispatch is unavailable it uses `globalThis.reportError()` when present. An unclaimed dispatch or unavailable/failed reporting function ends at guarded `console.error`. The same option is on `stringifyValue`. Logger-owned formatting failures instead become `LoggerDiagnostic` values on the logger's separate channel.
 
 If the `redactFunction` throws, or reading the value throws, the result is `***REDACTION FAILED***` - never the original value. That is the same marker the logger uses for the same condition, and it is deliberately distinct from a successful mask so a broken `redactFunction` cannot hide behind output that looks fine.
 
@@ -248,31 +208,18 @@ Masking **fails closed** when the _list itself_ is unusable. A comma-joined stri
 
 ## Never Throws
 
-`errorToString` runs on reporting paths. [safe-handle-callback](./safe-handle-callback.md)
-calls it to render whatever a callback threw, where raising a second failure on top of the
-first is the worst possible outcome. It is written so it cannot:
+`errorToString` runs on reporting paths. [safe-handle-callback](./safe-handle-callback.md) calls it to render whatever a callback threw, where raising a second failure on top of the first is the worst possible outcome. It is written so it cannot:
 
-- Every property read off the value is guarded. `message`, `stack`, `code` and the rest are
-  ordinary properties, and a subclass or a `Proxy` can turn any of them into an accessor
-  that throws. Every one of them is marked rather than dropped - a conventional member,
-  `stack`, `additionalInfo`, `cause`, or an entry inside `additionalInfo` - and the failure
-  is reported on the `'render'` channel, so a member that refused to be read is never
-  mistaken for one that was not there.
-- Values that resist rendering are marked rather than propagating, and the marker names
-  which half refused:
+- Every property read off the value is guarded. `message`, `stack`, `code` and the rest are ordinary properties, and a subclass or a `Proxy` can turn any of them into an accessor that throws. Every one of them is marked rather than dropped - a conventional member, `stack`, `additionalInfo`, `cause`, or an entry inside `additionalInfo` - and the failure is reported on the `'render'` channel, so a member that refused to be read is never mistaken for one that was not there.
+- Values that resist rendering are marked rather than propagating, and the marker names which half refused:
 
-  | Marker                  | Meaning                                                                                                                                                                            |
-  | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `<unrenderable: keys>`  | The container would not be enumerated because of a revoked `Proxy` or a throwing `ownKeys` trap.                                                                                   |
-  | `<unrenderable: value>` | One value would not be read because of a throwing accessor or a revoked `Proxy`.                                                                                                   |
-  | `<unrenderable: text>`  | The value was read but could not be turned into text. `String()` invokes `toString`/`Symbol.toPrimitive`, and `JSON.stringify` throws on a cyclic object and on a nested `BigInt`. |
+  | Marker | Meaning |
+  | --- | --- |
+  | `<unrenderable: keys>` | The container would not be enumerated because of a revoked `Proxy` or a throwing `ownKeys` trap. |
+  | `<unrenderable: value>` | One value would not be read because of a throwing accessor or a revoked `Proxy`. |
+  | `<unrenderable: text>` | The value was read but could not be turned into text. `String()` invokes `toString`/`Symbol.toPrimitive`, and `JSON.stringify` throws on a cyclic object and on a nested `BigInt`. |
 
-  **The cause is deliberately not in the marker.** The thrown value is yours: a getter is
-  free to throw `new Error('cannot read ' + this.password)`, and a marker carrying that
-  message would put the value into the table, past `sensitiveFieldNames`, and into every
-  sink. These three are library-authored text with nothing of yours in them, which is what
-  makes them safe to render. A cause is only ever handed to a callback, never written into
-  the output: pass **`onFormatError`** to receive it.
+  **The cause is deliberately not in the marker.** The thrown value is yours: a getter is free to throw `new Error('cannot read ' + this.password)`, and a marker carrying that message would put the value into the table, past `sensitiveFieldNames`, and into every sink. These three are library-authored text with nothing of yours in them, which is what makes them safe to render. A cause is only ever handed to a callback, never written into the output: pass **`onFormatError`** to receive it.
 
   ```ts
   errorToString(err, 80, {
@@ -285,35 +232,15 @@ first is the worst possible outcome. It is written so it cannot:
   });
   ```
 
-  It fires **at most once per render** (a failure is raised per value, and one report per
-  value would be its own flood). With no handler it first dispatches a cancelable global
-  `'error'` event, so a `logger.registerReportErrorListener()` can record it. If event
-  dispatch is unavailable it uses `globalThis.reportError()` when present. An unclaimed
-  dispatch, unavailable reporting function, or reporting failure ends at guarded
-  `console.error`. Logger-owned formatting uses the logger's separate diagnostic channel.
-  A custom sink that calls this function should pass a handler that terminates locally.
-  Paths keep going through a nested error's own table, so a failure inside a
-  `cause` still says `cause.additionalInfo.token`.
+  It fires **at most once per render** (a failure is raised per value, and one report per value would be its own flood). With no handler it first dispatches a cancelable global `'error'` event, so a `logger.registerReportErrorListener()` can record it. If event dispatch is unavailable it uses `globalThis.reportError()` when present. An unclaimed dispatch, unavailable reporting function, or reporting failure ends at guarded `console.error`. Logger-owned formatting uses the logger's separate diagnostic channel. A custom sink that calls this function should pass a handler that terminates locally. Paths keep going through a nested error's own table, so a failure inside a `cause` still says `cause.additionalInfo.token`.
 
-  Note that a `BigInt` inside `additionalInfo` renders normally, since that walk handles
-  each value individually rather than serializing the object whole.
+  Note that a `BigInt` inside `additionalInfo` renders normally, since that walk handles each value individually rather than serializing the object whole.
 
-- The recursive walk of `additionalInfo` tracks the objects on the current path and cuts a
-  cycle with `<circular>` rather than exhausting the stack. Only a genuine cycle - an
-  object contained within itself - is cut. An object merely referenced twice side by side
-  renders in full both times.
-- The walk is bounded in both directions, sharing its limits with the logger's template
-  rendering. Past 100 levels it stops and marks the spot with `[max depth exceeded]`. Past
-  roughly a megabyte of output it stops and marks it with `[max length exceeded]`. Both
-  matter because the cycle check above deliberately lets an object referenced twice render
-  twice, so a payload that reuses one subtree doubles in size per level without ever being
-  circular or especially deep. The masking walk is bounded the same way.
-- The whole render is still wrapped as a backstop, and returns
-  `<error could not be rendered>` if anything escapes. With the limits above, payload size
-  alone cannot reach this backstop.
+- The recursive walk of `additionalInfo` tracks the objects on the current path and cuts a cycle with `<circular>` rather than exhausting the stack. Only a genuine cycle - an object contained within itself - is cut. An object merely referenced twice side by side renders in full both times.
+- The walk is bounded in both directions, sharing its limits with the logger's template rendering. Past 100 levels it stops and marks the spot with `[max depth exceeded]`. Past roughly a megabyte of output it stops and marks it with `[max length exceeded]`. Both matter because the cycle check above deliberately lets an object referenced twice render twice, so a payload that reuses one subtree doubles in size per level without ever being circular or especially deep. The masking walk is bounded the same way.
+- The whole render is still wrapped as a backstop, and returns `<error could not be rendered>` if anything escapes. With the limits above, payload size alone cannot reach this backstop.
 
-For a single-line description rather than a table, see
-[`describeError`](./to-error.md#describeerror), which offers the same guarantee.
+For a single-line description rather than a table, see [`describeError`](./to-error.md#describeerror), which offers the same guarantee.
 
 ## Notes
 

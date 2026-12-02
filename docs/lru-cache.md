@@ -85,9 +85,7 @@ type LRUCacheChangeEvent<K, V> =
     };
 ```
 
-`onChange` is invoked after the cache state has been updated. Async callbacks are fired and not awaited.
-`onChange` is best used for observation. Avoid mutating the same cache synchronously from inside `onChange` or from functions it calls. If you need a follow-up write, defer it with `queueMicrotask()` or `setTimeout()`.
-When `onChangeReasons` is provided, only events whose `reason` appears in that list are emitted.
+`onChange` is invoked after the cache state has been updated. Async callbacks are fired and not awaited. `onChange` is best used for observation. Avoid mutating the same cache synchronously from inside `onChange` or from functions it calls. If you need a follow-up write, defer it with `queueMicrotask()` or `setTimeout()`. When `onChangeReasons` is provided, only events whose `reason` appears in that list are emitted.
 
 - `reason: 'evict'`: An entry was removed to satisfy `maxEntries` or `maxSize`.
 - `reason: 'expired'`: An entry was removed when the cache discovered it had expired during lazy expiration handling.
@@ -114,16 +112,16 @@ Every successful `set()` emits `reason: 'set'`. When the key already existed, th
 
 ### Methods
 
-| Method                                            | Description                                              |
-| ------------------------------------------------- | -------------------------------------------------------- |
-| `has(key: K): boolean`                            | Check if key exists (does not affect LRU order)          |
-| `get(key: K): V \| undefined`                     | Get a value, returning `undefined` if expired or missing |
-| `set(key: K, value: V, customTtl?: number): void` | Set a value with optional per-entry TTL override         |
-| `delete(key: K): boolean`                         | Delete an entry, returning `true` if it existed          |
-| `clear(): void`                                   | Clear all entries and reset byte size                    |
-| `cleanupExpired(): number`                        | Remove expired entries now and return the number removed |
-| `size: number`                                    | Current stored entry count                               |
-| `byteSize: number`                                | Current stored estimated size in bytes                   |
+| Method | Description |
+| --- | --- |
+| `has(key: K): boolean` | Check if key exists (does not affect LRU order) |
+| `get(key: K): V \| undefined` | Get a value, returning `undefined` if expired or missing |
+| `set(key: K, value: V, customTtl?: number): void` | Set a value with optional per-entry TTL override |
+| `delete(key: K): boolean` | Delete an entry, returning `true` if it existed |
+| `clear(): void` | Clear all entries and reset byte size |
+| `cleanupExpired(): number` | Remove expired entries now and return the number removed |
+| `size: number` | Current stored entry count |
+| `byteSize: number` | Current stored estimated size in bytes |
 
 ### has
 
@@ -323,17 +321,17 @@ const cache = new LRUCache<string, string>(2, {
 
 When no `sizeCalculator` is provided the cache uses a built-in estimator:
 
-| Type                                      | Estimated size                                   |
-| ----------------------------------------- | ------------------------------------------------ |
-| `null` / `undefined`                      | 0 bytes                                          |
-| `boolean`                                 | 4 bytes                                          |
-| `number`                                  | 8 bytes (double precision)                       |
-| `string`                                  | 2 bytes per character (UTF-16)                   |
-| `TypedArray` / `DataView` / `ArrayBuffer` | Actual byte length, from any realm               |
-| `Array`                                   | 40 bytes + recursive sum of element sizes        |
-| `Object`                                  | Estimated from JSON string length (min 40 bytes) |
-| Non-serializable object                   | 1000 bytes (fallback)                            |
-| Other non-object values                   | 100 bytes (fallback)                             |
+| Type | Estimated size |
+| --- | --- |
+| `null` / `undefined` | 0 bytes |
+| `boolean` | 4 bytes |
+| `number` | 8 bytes (double precision) |
+| `string` | 2 bytes per character (UTF-16) |
+| `TypedArray` / `DataView` / `ArrayBuffer` | Actual byte length, from any realm |
+| `Array` | 40 bytes + recursive sum of element sizes |
+| `Object` | Estimated from JSON string length (min 40 bytes) |
+| Non-serializable object | 1000 bytes (fallback) |
+| Other non-object values | 100 bytes (fallback) |
 
 Within one value, an array met again - the same array in two places - counts 8 bytes, a reference, rather than its elements again; one met inside itself (a cycle) counts 1000 bytes, and so does one nested more than 1000 arrays deep, so a deeply nested value does not overflow the stack. An object is sized by its JSON text, arrays inside it included, which spells out a value shared within it once per place it appears - a value whose parts are shared at every level is large and slow to size that way; give it a `sizeCalculator`.
 
