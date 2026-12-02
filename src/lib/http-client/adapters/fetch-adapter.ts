@@ -28,6 +28,7 @@ import {
   extractFetchHeaders,
   derivedRedirectFields,
   findBrowserPage,
+  isBrowserEnvironment,
   reportedRedirectTarget,
   resolveBrowserDispatchURL,
 } from '../utils';
@@ -1201,7 +1202,8 @@ function materializeFetchHeaders(
  * it does not name, or `undefined` for one it did not follow. A native `Response`'s
  * `redirected`, a boolean, decides: its `url` can differ from the one dispatched with no
  * redirect followed - a browser's upgrade to `https:`, a service worker's answer from
- * another URL - except, with no page, a `url` on another origin, which neither explains. A polyfill's response, which carries no `redirected`, is told by its `url`
+ * another URL - except, outside a browser or with no page, a `url` on another origin,
+ * which neither explains. A polyfill's response, which carries no `redirected`, is told by its `url`
  * as XHRAdapter tells a browser-followed redirect (see `compareResponseURL`): another URL,
  * the fragment aside, except a browser's own upgrade to `https:`. A relative `url` is read
  * against the URL dispatched, and one that does not resolve names no URL the answer can be
@@ -1225,13 +1227,15 @@ function followedRedirectURL(
       return parsed?.href ?? '';
     }
 
-    // With no page there is no service worker to answer from another URL, nor a browser
-    // upgrade to `https:`: a `url` on another origin is a redirect a wrapper followed while
-    // saying it followed none, and the answer is that origin's - its `Set-Cookie` too - not
-    // the requested URL's.
+    // Outside a browser there is no service worker to answer from another URL, nor a
+    // browser upgrade to `https:`: a `url` on another origin is a redirect a wrapper
+    // followed while saying it followed none, and the answer is that origin's - its
+    // `Set-Cookie` too - not the requested URL's. Told by the same check that lets a
+    // cookie jar be used (see `isBrowserEnvironment`), so a runtime that shims a
+    // `location` but stores cookies in a jar is held to it too; and with no page at all.
     if (
       parsed !== null &&
-      findBrowserPage() === undefined &&
+      (!isBrowserEnvironment() || findBrowserPage() === undefined) &&
       parsed.origin !== resolvedOrNull(dispatchedURL, dispatchedURL)?.origin
     ) {
       return parsed.href;

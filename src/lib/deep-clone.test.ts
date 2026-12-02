@@ -1726,7 +1726,7 @@ test("another realm's error is cloned as an error on a runtime without Error.isE
   }
 });
 
-test('a binary subclass whose Symbol.species makes another type is refused, not cloned as it', () => {
+test('a binary subclass whose Symbol.species makes a copy of another class is refused, not cloned as it', () => {
   // Each class's species set as the class's own, as a static getter would.
   const withSpecies = <T extends object>(Class: T, Species: unknown): T =>
     Object.defineProperty(Class, Symbol.species, {
@@ -1741,12 +1741,9 @@ test('a binary subclass whose Symbol.species makes another type is refused, not 
   const Plain = withSpecies(class extends Uint8Array {}, Uint8Array);
 
   expect(() => deepClone(new Widening([1, 2]))).toThrow(
-    "deepClone: a Uint8Array subclass's Symbol.species made a copy of another type",
+    "deepClone: a Uint8Array subclass's Symbol.species made a copy of another class",
   );
   expect(() => deepClone(new SharedSpecies(4))).toThrow(TypeError);
-
-  // A species within the kind - the base type - is the clone's class, as it says.
-  const plain = deepClone(new Plain([3]));
-  expect(Object.getPrototypeOf(plain)).toBe(Uint8Array.prototype);
-  expect([...plain]).toEqual([3]);
+  // The base type has none of the subclass's methods, which the clone is typed with.
+  expect(() => deepClone(new Plain([3]))).toThrow(TypeError);
 });

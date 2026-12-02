@@ -138,9 +138,11 @@ export function compareResponseURL(
 /**
  * A character a percent-escape of which reads as the character itself off a browser page:
  * RFC 3986's unreserved characters (section 2.3), which escaping does not change, and the
- * ones the URL parser can leave as written though the RFC does not allow them (`{`, `}`,
- * `^` and a backtick only in a query), which a networking layer that re-serializes the
- * URL may escape.
+ * ones the URL parser can leave as written though the RFC does not allow them there (`{`,
+ * `}`, `^` and a backtick only in a query), which a networking layer that re-serializes
+ * the URL may escape. `[` and `]` are reserved, but RFC 3986 allows them as written only
+ * in a host: in a path or query a literal one can mean nothing but its escape, which a
+ * networking layer writes for a query such as `filter[x]=1`, so the two name one resource.
  */
 const FOLDED_CHARACTER = /^[A-Za-z0-9\-._~|[\]{}^`]$/;
 

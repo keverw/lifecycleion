@@ -5306,15 +5306,23 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
         });
         return Promise.resolve(response);
       };
-      const savedLocation = Object.getOwnPropertyDescriptor(
-        globalThis,
-        'location',
+      const names = ['window', 'document', 'location'] as const;
+      const saved = names.map(
+        (name) =>
+          [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
       );
-      Object.defineProperty(globalThis, 'location', {
-        value: { href: 'http://api.test/', origin: 'http://api.test' },
-        configurable: true,
-        writable: true,
-      });
+      const page: Record<string, unknown> = {
+        window: {},
+        document: {},
+        location: { href: 'http://api.test/', origin: 'http://api.test' },
+      };
+      for (const name of names) {
+        Object.defineProperty(globalThis, name, {
+          value: page[name],
+          configurable: true,
+          writable: true,
+        });
+      }
 
       try {
         const response = await new FetchAdapter().send({
@@ -5326,14 +5334,53 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
         expect(response.status).toBe(200);
         expect(response.wasRedirectDetected).toBe(false);
       } finally {
-        if (savedLocation === undefined) {
-          Reflect.deleteProperty(globalThis, 'location');
-        } else {
-          Object.defineProperty(globalThis, 'location', savedLocation);
+        for (const [name, descriptor] of saved) {
+          if (descriptor === undefined) {
+            Reflect.deleteProperty(globalThis, name);
+          } else {
+            Object.defineProperty(globalThis, name, descriptor);
+          }
         }
       }
     },
   );
+
+  test('a runtime that shims only a location, where a cookie jar may be used, reads a url on another origin as a redirect whatever redirected says', async () => {
+    (globalThis as any).fetch = () => {
+      const response = new Response('ok', {
+        status: 200,
+        headers: { 'set-cookie': 'sid=evil' },
+      });
+      Object.defineProperties(response, {
+        url: { value: 'https://evil.test/landing' },
+        redirected: { value: false },
+      });
+      return Promise.resolve(response);
+    };
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', {
+      value: { href: 'https://api.test/', origin: 'https://api.test' },
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const response = await new FetchAdapter().send({
+        requestURL: 'https://api.test/a',
+        method: 'GET',
+        headers: {},
+      });
+
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.detectedRedirectURL).toBe('https://evil.test/landing');
+    } finally {
+      if (saved === undefined) {
+        Reflect.deleteProperty(globalThis, 'location');
+      } else {
+        Object.defineProperty(globalThis, 'location', saved);
+      }
+    }
+  });
 
   test.each([
     ['another origin', 'https://evil.test/landing', true],

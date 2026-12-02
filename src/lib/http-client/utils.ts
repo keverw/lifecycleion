@@ -483,15 +483,28 @@ export function buildURL(
       // not given, so it leaves the path's pairs alone: `.params({ page: options.page })`
       // with no page keeps `?page=2`. An empty array or object is given, and clears them.
       const paramKeys = Object.keys(snapshot);
-      const topKeys = new Map(
-        paramKeys.map((key) => [key, topLevelKeyOf(wellFormedParamKey(key))]),
-      );
-      const overridden = new Set(
-        paramKeys
-          .filter((key) => isGivenParam(snapshot[key]))
-          .map((key) => topKeys.get(key))
-          .filter((key) => key !== undefined),
-      );
+      // Each `.params()` key under its top-level key, grouped once in the caller's order,
+      // so the walk below looks a group up rather than scanning every key for it.
+      const groups = new Map<string, string[]>();
+      const topKeys = new Map<string, string | undefined>();
+      const overridden = new Set<string>();
+      for (const key of paramKeys) {
+        const top = topLevelKeyOf(wellFormedParamKey(key));
+        topKeys.set(key, top);
+        if (top === undefined) {
+          continue;
+        }
+
+        const group = groups.get(top);
+        if (group === undefined) {
+          groups.set(top, [key]);
+        } else {
+          group.push(key);
+        }
+        if (isGivenParam(snapshot[key])) {
+          overridden.add(top);
+        }
+      }
       // Each group in the order the caller listed its keys, as the snapshot keeps them.
       const stringifyParams = (keys: readonly string[]): string => {
         const group: Record<string, unknown> = {};
@@ -522,9 +535,7 @@ export function buildURL(
         hasRemoved = true;
         if (!placed.has(key)) {
           placed.add(key);
-          const replacement = stringifyParams(
-            paramKeys.filter((paramKey) => topKeys.get(paramKey) === key),
-          );
+          const replacement = stringifyParams(groups.get(key) ?? []);
           if (replacement !== '') {
             fields.push(replacement);
             hasAdded = true;

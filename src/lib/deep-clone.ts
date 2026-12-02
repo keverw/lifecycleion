@@ -1206,6 +1206,7 @@ function copyBuffer(buffer: object, kind: BufferKind): object {
   const Kind = bufferConstructor(kind);
   if (isSubclass(buffer, Kind, kind)) {
     return ofOwnKind(
+      buffer,
       Reflect.apply(
         Reflect.get(Kind.prototype, 'slice') as (begin: number) => object,
         buffer,
@@ -1327,6 +1328,7 @@ function cloneView(view: ArrayBufferView): object {
 
   if (name !== undefined && isSubclass(view, View, name)) {
     return ofOwnKind(
+      view,
       Reflect.apply(
         Reflect.get(typedArrayPrototype(), 'slice') as () => object,
         view,
@@ -1358,20 +1360,28 @@ function cloneView(view: ArrayBufferView): object {
 
 /**
  * `copy`, a subclass's `slice` made through its `Symbol.species`, when it is of the
- * original's kind - `kindOf` names it, as it names the original - whatever class within
- * the kind the species chose (the subclass, or the base type, as a species that returns
- * it says). One of another kind - a `Uint16Array` for a `Uint8Array` subclass, a
- * `SharedArrayBuffer` for an `ArrayBuffer` one - is refused with a `TypeError`, rather
- * than handing back a value of another type than the clone is typed as.
+ * original's own class, as the clone is typed. One of another class is refused with a
+ * `TypeError` rather than handed back as the subclass: another kind (a `Uint16Array` for a
+ * `Uint8Array` subclass, a `SharedArrayBuffer` for an `ArrayBuffer` one), or the base type
+ * from a species that returns it, which has none of the subclass's methods. A value moved
+ * onto `Object.prototype` or a null prototype has no class of its own: its copy is the
+ * kind's base type, as `slice` makes it.
  */
 function ofOwnKind(
+  original: object,
   copy: object,
   kind: string,
   kindOf: (value: object) => string | undefined,
 ): object {
-  if (kindOf(copy) !== kind) {
+  const prototype = Reflect.getPrototypeOf(original);
+  const isClassless = prototype === null || prototype === Object.prototype;
+
+  if (
+    kindOf(copy) !== kind ||
+    (!isClassless && Reflect.getPrototypeOf(copy) !== prototype)
+  ) {
     throw new TypeError(
-      `deepClone: a ${kind} subclass's Symbol.species made a copy of another type`,
+      `deepClone: a ${kind} subclass's Symbol.species made a copy of another class`,
     );
   }
 
