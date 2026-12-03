@@ -165,7 +165,7 @@ Each library has reference documentation in the [docs](./docs) folder. Click a l
 
 ## Security Scope
 
-Lifecycleion defends against hostile values you hand it, such as getters, Proxies, thenables, and objects whose prototype was polluted. It is also not misled by ordinary prototype pollution, meaning writable data properties added to `Object.prototype` or `Array.prototype`, like the ones a merged `__proto__` key leaves behind. It does not defend against code that redefines built-ins after import, such as an accessor or read-only property defined on `Array.prototype`, or a replaced `Promise`.
+Lifecycleion defends against hostile values you hand it, such as getters, Proxies and thenables. Lists it copies, such as domain and origin allowlists and header values, are read by their own entries, so a writable index added to `Array.prototype` or `Object.prototype` is not read as an entry. It does not otherwise defend against prototype pollution, so a polluted option name such as `Object.prototype.maxSize` can still be read as a setting. Nor does it defend against code that redefines built-ins, such as an accessor or read-only property on `Array.prototype`, or a replaced `Promise`.
 
 ## Change Log
 
