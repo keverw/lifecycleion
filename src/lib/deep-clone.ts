@@ -63,7 +63,7 @@ interface CloneState {
   frames: Frame[];
   /** This realm's `SharedArrayBuffer`, looked up once per call for the buffer check. */
   SharedBuffer: (new () => object) | undefined;
-  /** How many plain objects are being filled by recursion (see {@link RECURSION_LIMIT}). */
+  /** How many plain objects and frame steps are filling by recursion (see {@link RECURSION_LIMIT}). */
   depth: number;
 }
 
@@ -128,12 +128,21 @@ export function deepClone<T>(obj: T, options?: DeepCloneOptions | null): T {
   return result;
 }
 
-/** Fill the frames above `base`, innermost first, until none is left above it. */
+/**
+ * Fill the frames above `base`, innermost first, until none is left above it. Each step
+ * counts against the recursion budget, as a plain object being filled does: a plain
+ * object a frame's entry holds is filled by recursion inside that step, so a chain that
+ * alternates objects with arrays, `Map`s, `Set`s, errors or patterns would otherwise add
+ * calls the budget does not see.
+ */
 function fillFrames(state: CloneState, base: number): void {
   const { frames } = state;
 
   while (frames.length > base) {
-    if (!(frames.at(-1) as Frame).step(state)) {
+    state.depth++;
+    const isFilling = (frames.at(-1) as Frame).step(state);
+    state.depth--;
+    if (!isFilling) {
       frames.pop();
     }
   }
@@ -604,12 +613,7 @@ class LastIndexFrame implements Frame {
 
     this.isDone = true;
     const depth = state.frames.length;
-    // Counted against the recursion budget, as an array frame is: a plain object it holds
-    // is filled by recursion inside this call, so a chain of objects each held in a
-    // pattern's `lastIndex` would add calls the budget does not see.
-    state.depth++;
     this.target.lastIndex = cloneValue(this.source, state) as unknown as number;
-    state.depth--;
     return state.frames.length !== depth;
   }
 }
@@ -650,19 +654,7 @@ class ArrayFrame implements Frame {
     this.length = length;
   }
 
-  /**
-   * Counted against the recursion budget while it fills, as a plain object is: an array
-   * between each object and the next adds calls of its own between the two, so a chain of
-   * them would otherwise reach the limit only past what a small stack holds.
-   */
   public step(state: CloneState): boolean {
-    state.depth++;
-    const isFilling = this.fill(state);
-    state.depth--;
-    return isFilling;
-  }
-
-  private fill(state: CloneState): boolean {
     const { source, target } = this;
     const depth = state.frames.length;
 
@@ -1066,11 +1058,23 @@ function errorPrototype(source: Error): object | null {
 
 /**
  * Whether `prototype`, the own prototype of a constructor named `name` (see
- * {@link basePrototypeName}), sits where a realm puts its built-in error prototype of that
- * name - `Error`'s on the realm's root, every other directly on that realm's
- * `Error.prototype`. A subclass named after a built-in sits one link further down.
+ * {@link basePrototypeName}), is a realm's built-in error prototype of that name: its
+ * constructor is native code, not a class (`DOMException` aside), and it sits where a
+ * realm puts that prototype - `Error`'s on the realm's root, every other directly on that
+ * realm's `Error.prototype`. A subclass named after a built-in is a class, and one of a
+ * built-in other than `Error` also sits one link further down.
  */
 function isBuiltInErrorPrototype(prototype: object, name: string): boolean {
+  // Node defines `DOMException` in script, as a class, so it is told by its place alone.
+  if (
+    name !== 'DOMException' &&
+    !isNativeFunction(
+      Reflect.getOwnPropertyDescriptor(prototype, 'constructor')?.value,
+    )
+  ) {
+    return false;
+  }
+
   const parent = Reflect.getPrototypeOf(prototype);
   const errorPrototype = name === 'Error' ? prototype : parent;
 
@@ -1678,6 +1682,25 @@ function basePrototypeName(prototype: object): string | undefined {
     'name',
   )?.value;
   return typeof name === 'string' ? name : undefined;
+}
+
+/**
+ * Whether `value` is a function whose source text is native code, as a realm's built-in
+ * constructors are, read through this realm's intrinsic `Function.prototype.toString`, so
+ * one from another realm is told too. A class or a function written in script is not.
+ */
+function isNativeFunction(value: unknown): boolean {
+  if (typeof value !== 'function') {
+    return false;
+  }
+
+  try {
+    return /\{\s*\[native code\]\s*\}\s*$/.test(
+      Function.prototype.toString.call(value),
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** A constructor this realm defines under `name`, if it does. */

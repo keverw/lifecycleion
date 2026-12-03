@@ -258,10 +258,44 @@ function qsBufferRead(
   const text =
     typeof isBuffer === 'function' &&
     Reflect.apply(isBuffer, constructor, [value])
-      ? // eslint-disable-next-line @typescript-eslint/no-base-to-string -- a buffer's own `toString`, reached by `String` as `qs` reaches it
-        String(value)
+      ? qsBufferText(value)
       : undefined;
   return { text, isBuffer };
+}
+
+/**
+ * The text `qs`'s encoder writes for a buffer: `String` of it where it has a `toString`
+ * or `Symbol.toPrimitive` to reach, else of the primitive its `valueOf` answers, else its
+ * `Object.prototype.toString` tag (`[object Object]`), so one with no way to be a string -
+ * on a null prototype, say - is still written rather than thrown for.
+ */
+function qsBufferText(value: object): string {
+  const candidate = value as {
+    toString?: unknown;
+    valueOf?: unknown;
+    [Symbol.toPrimitive]?: unknown;
+  };
+  if (
+    typeof candidate.toString === 'function' ||
+    (candidate[Symbol.toPrimitive] !== undefined &&
+      candidate[Symbol.toPrimitive] !== null)
+  ) {
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- a buffer's own `toString`, reached by `String` as `qs` reaches it
+    return String(value);
+  }
+
+  const valueOf = candidate.valueOf;
+  if (typeof valueOf === 'function') {
+    const primitive: unknown = Reflect.apply(valueOf, value, []);
+    if (
+      !primitive ||
+      (typeof primitive !== 'object' && typeof primitive !== 'function')
+    ) {
+      return String(primitive);
+    }
+  }
+
+  return Object.prototype.toString.call(value);
 }
 
 interface ParamSnapshotWalk extends CollectionLookup {

@@ -161,6 +161,11 @@ export class HTTPRequestBuilder<T = unknown> {
 
   private _sendFn: SendFn<T>;
   private _sent = false;
+  /**
+   * How many setters are reading the caller's value - its getters, a `toJSON`, a `Proxy`'s
+   * traps - so a `send()` that code makes is refused rather than sent without that value.
+   */
+  private _readingCount = 0;
 
   // Post-send state (public read-only after send)
   private _requestID: string = generateID('ulid');
@@ -228,12 +233,14 @@ export class HTTPRequestBuilder<T = unknown> {
     // An array value copied (see `copyArrayValue`), so an item added to the caller's
     // afterwards is not sent. Every value is copied before any is applied, so a call
     // whose value throws - an array's index getter, say - changes no header.
-    const staged = Object.entries(headers).map(
-      ([key, value]) =>
-        [
-          lowerCaseHeaderName(key),
-          copyArrayValue(value, HEADER_VALUE_LABEL),
-        ] as const,
+    const staged = this._read(() =>
+      Object.entries(headers).map(
+        ([key, value]) =>
+          [
+            lowerCaseHeaderName(key),
+            copyArrayValue(value, HEADER_VALUE_LABEL),
+          ] as const,
+      ),
     );
     for (const [name, value] of staged) {
       defineEntry(this._headers, name, value);
@@ -263,11 +270,14 @@ export class HTTPRequestBuilder<T = unknown> {
     // a query name rather than a prototype. Listed in the order the caller's record lists
     // them (see `inKeyOrder`), so a `Proxy` that puts `2` after `mode` is sent so.
     // Read by `Object.entries`, which skips a key an earlier getter has deleted.
-    const entries = Object.entries(params);
-    const copied: Record<string, unknown> = {};
-    for (const [key, value] of entries) {
-      defineEntry(copied, key, copyParamArrayValue(value));
-    }
+    const { entries, copied } = this._read(() => {
+      const read = Object.entries(params);
+      const record: Record<string, unknown> = {};
+      for (const [key, value] of read) {
+        defineEntry(record, key, copyParamArrayValue(value));
+      }
+      return { entries: read, copied: record };
+    });
     const ordered = inKeyOrder(
       copied,
       entries.map(([key]) => key),
@@ -284,7 +294,7 @@ export class HTTPRequestBuilder<T = unknown> {
    */
   public json(data: unknown): this {
     this._assertNotSent('json');
-    this._body = copyRequestBody(data);
+    this._body = this._read(() => copyRequestBody(data));
     return this;
   }
 
@@ -307,7 +317,7 @@ export class HTTPRequestBuilder<T = unknown> {
         `HTTPRequestBuilder formData must be a FormData (got ${describeValue(candidate)})`,
       );
     }
-    this._body = copyRequestBody(data);
+    this._body = this._read(() => copyRequestBody(data));
     return this;
   }
 
@@ -324,7 +334,7 @@ export class HTTPRequestBuilder<T = unknown> {
         `HTTPRequestBuilder text must be a string (got ${describeValue(candidate)})`,
       );
     }
-    this._body = copyRequestBody(data);
+    this._body = this._read(() => copyRequestBody(data));
     return this;
   }
 
@@ -338,7 +348,7 @@ export class HTTPRequestBuilder<T = unknown> {
    */
   public body(data: unknown): this {
     this._assertNotSent('body');
-    this._body = copyRequestBody(data);
+    this._body = this._read(() => copyRequestBody(data));
     return this;
   }
 
@@ -383,7 +393,7 @@ export class HTTPRequestBuilder<T = unknown> {
     if (
       typeof candidate !== 'object' ||
       candidate === null ||
-      !isAbortSignal(candidate)
+      !this._read(() => isAbortSignal(candidate))
     ) {
       throw new TypeError(
         `HTTPRequestBuilder signal must be an AbortSignal (got ${describeValue(candidate)})`,
@@ -417,7 +427,9 @@ export class HTTPRequestBuilder<T = unknown> {
     this._assertNotSent('retryPolicy');
     this._retryPolicy = isNullish(options)
       ? options
-      : snapshotRetryPolicyOptions(options, 'HTTPRequestBuilder retryPolicy');
+      : this._read(() =>
+          snapshotRetryPolicyOptions(options, 'HTTPRequestBuilder retryPolicy'),
+        );
     return this;
   }
 
@@ -598,6 +610,12 @@ export class HTTPRequestBuilder<T = unknown> {
     if (this._sent) {
       throw new Error(
         'HTTPRequestBuilder.send() can only be called once per builder instance.',
+      );
+    }
+
+    if (this._readingCount > 0) {
+      throw new Error(
+        'HTTPRequestBuilder.send() cannot be called while a setter is still reading its value.',
       );
     }
 
@@ -796,6 +814,16 @@ export class HTTPRequestBuilder<T = unknown> {
     const streamResponse = opts.streamResponse;
     if (!isNullish(streamResponse)) {
       this.streamResponse(streamResponse);
+    }
+  }
+
+  /** `read()`'s result, with `send()` refused while it runs (see `_readingCount`). */
+  private _read<R>(read: () => R): R {
+    this._readingCount++;
+    try {
+      return read();
+    } finally {
+      this._readingCount--;
     }
   }
 

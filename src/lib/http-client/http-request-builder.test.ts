@@ -1937,3 +1937,86 @@ test("the entry exports HTTPRequestBuilder as a type only, and a client's method
   const client = new HTTPClient({ adapter: new MockAdapter() });
   expect(client.get('/x')).toBeInstanceOf(HTTPRequestBuilder);
 });
+
+describe('send() while a setter reads its value', () => {
+  test('a send() made from a body getter is refused, and the request later goes out with that body', async () => {
+    const adapter = new MockAdapter();
+    let received: unknown;
+    adapter.routes.post('/x', (request) => {
+      received = request.body;
+      return { status: 200 };
+    });
+    const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+    const builder = client.post('/x');
+    let early: Promise<unknown> | undefined;
+
+    builder.json({
+      get name() {
+        early = builder.send();
+        return 'kept';
+      },
+    });
+
+    expect(early).toBeDefined();
+    let earlyError: unknown;
+    try {
+      await early;
+    } catch (error) {
+      earlyError = error;
+    }
+    expect(String(earlyError)).toContain(
+      'cannot be called while a setter is still reading its value',
+    );
+
+    const response = await builder.send();
+    expect(response.status).toBe(200);
+    expect(received).toEqual({ name: 'kept' });
+  });
+
+  test('a send() made from a params or headers getter is refused too', async () => {
+    const client = new HTTPClient({ adapter: new MockAdapter() });
+    for (const set of ['params', 'headers'] as const) {
+      const builder = client.get('http://api.test/x');
+      let early: Promise<unknown> | undefined;
+      const value = {
+        get a() {
+          early = builder.send();
+          return '1';
+        },
+      };
+      if (set === 'params') {
+        builder.params(value);
+      } else {
+        builder.headers(value);
+      }
+
+      let earlyError: unknown;
+      try {
+        await early;
+      } catch (error) {
+        earlyError = error;
+      }
+      expect(String(earlyError)).toContain('still reading its value');
+    }
+  });
+});
+
+test('a JSON body copy reads its own data, not a data field polluted onto Object.prototype', async () => {
+  const adapter = new MockAdapter();
+  adapter.routes.post('/x', () => ({ status: 200 }));
+  const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+  let seen: unknown;
+  client.addRequestInterceptor((request) => {
+    seen = readJSONBodyData(request.body);
+    return request;
+  });
+
+  (Object.prototype as Record<string, unknown>).data = { polluted: true };
+  try {
+    await client.post('/x').json({ real: 1 }).send();
+  } finally {
+    delete (Object.prototype as Record<string, unknown>).data;
+  }
+
+  expect(seen).toEqual({ real: 1 });
+});

@@ -14,7 +14,8 @@ import { parseExactJSON } from './exact-json-parse';
  */
 interface CopyRecord {
   readonly text: string | undefined;
-  data?: object;
+  /** Own from the start, so a `data` on `Object.prototype` is never read as it. */
+  data: object | undefined;
 }
 
 /**
@@ -116,7 +117,7 @@ export function isScalarJSONBodyCopy(body: unknown): boolean {
 
 /** `copy`, frozen and recorded as the JSON body copy that serializes to `text`. */
 function recordedCopy(copy: object, text: string | undefined): object {
-  recordByCopy.set(Object.freeze(copy), { text });
+  recordByCopy.set(Object.freeze(copy), { text, data: undefined });
   return copy;
 }
 

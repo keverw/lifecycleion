@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import qs from 'qs';
 import { CookieJar } from './cookie-jar';
 import { HTTPClient } from './http-client';
 import { MockAdapter } from './adapters/mock-adapter';
@@ -2280,3 +2281,30 @@ describe('redirect Location helpers', () => {
     expect(isAmbiguousSetCookieLine(line)).toBe(isAmbiguous);
   });
 });
+
+test.each([
+  [
+    'a null prototype',
+    () =>
+      Object.assign(Object.create(null) as object, {
+        constructor: { isBuffer: () => true },
+      }),
+  ],
+  [
+    'a valueOf to a primitive',
+    () =>
+      Object.assign(Object.create(null) as object, {
+        constructor: { isBuffer: () => true },
+        valueOf: () => 7,
+      }),
+  ],
+])(
+  'a buffer-like param value with no toString, on %s, is written as qs writes it',
+  (_label, make) => {
+    const expected = qs.stringify({ item: make() });
+
+    expect(buildURL(undefined, 'https://a.test/x', { item: make() })).toBe(
+      `https://a.test/x?${expected}`,
+    );
+  },
+);

@@ -106,6 +106,51 @@ test.each([
       assert.equal(node, 0);
     `,
   ],
+  [
+    'objects each held as a Map value holding the next',
+    250,
+    `
+      let original = 0;
+      for (let level = 0; level < 1500; level++) {
+        original = { map: new Map([['next', original]]) };
+      }
+      let node = deepClone(original);
+      for (let level = 0; level < 1500; level++) {
+        node = node.map.get('next');
+      }
+      assert.equal(node, 0);
+    `,
+  ],
+  [
+    'objects each held in a Set holding the next',
+    250,
+    `
+      let original = 0;
+      for (let level = 0; level < 1500; level++) {
+        original = { set: new Set([original]) };
+      }
+      let node = deepClone(original);
+      for (let level = 0; level < 1500; level++) {
+        node = [...node.set][0];
+      }
+      assert.equal(node, 0);
+    `,
+  ],
+  [
+    'objects each held as an error cause holding the next',
+    250,
+    `
+      let original = 0;
+      for (let level = 0; level < 1500; level++) {
+        original = { error: new Error('x', { cause: original }) };
+      }
+      let node = deepClone(original);
+      for (let level = 0; level < 1500; level++) {
+        node = node.error.cause;
+      }
+      assert.equal(node, 0);
+    `,
+  ],
 ])(
   'Node clones %s on a small call stack',
   async (_label, stackSize, body) => {

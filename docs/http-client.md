@@ -1854,7 +1854,7 @@ Routes are registered with `get`, `post`, `put`, `patch`, `delete`, `head` and `
 - A `HEAD` request needs its own `head` route - it is not answered from a `get` route.
 - A `CONNECT` request is refused when it is sent, whatever is registered for it - and `HTTPClient` refuses one before it reaches the adapter.
 - A path parameter up to 16,384 characters once decoded (16 KiB, the whole request head Node's `http` server takes by default) matches its route, so a token or JWT in the path does. A longer one does not, and the request falls to a `/*` route or the default `404`.
-- A path whose percent-encoding does not decode (`/%E0%A4%A`, `/u/%ZZ`) is answered `400` with `{ message: 'Bad Request' }`, as Fastify answers one, without reaching any route - a `/*` route included.
+- A path whose percent-encoding does not decode (`/%E0%A4%A`, `/u/%ZZ`) is answered `400` with `{ message: 'Bad Request' }`, without reaching any route - a `/*` route included.
 
 **Requests and handlers:**
 
@@ -1892,7 +1892,7 @@ interface MockRequest {
   method: string;
   path: string;
   params: Record<string, string>; // Path params from :paramName segments
-  query: QueryObject; // Parsed with qs, as Express's extended query parser reads it (the Express 4 default): nested `a[b]=1` keys, keys like `constructor` kept, qs's limits apply (an array past 20 items is an object). Express 5's and Fastify's default parsers read nested keys flat.
+  query: QueryObject; // Parsed with qs: nested `a[b]=1` keys read as nested objects, keys like `constructor` kept, and qs's limits apply (an array past 20 items is an object). A server whose query parser reads keys flat sees `a[b]` as one key instead.
   headers: Record<string, string>; // Lowercase names, with `host` added (`localhost` for a path-only URL) and a FormData body's multipart `content-type` and the body's `content-length` set (in place of ones the request carries; without a body, `0` on a `POST`, `PUT` or `PATCH` and none on a `GET`, `HEAD`, `DELETE`, `OPTIONS` or `TRACE`, as Node sends it - a `Transfer-Encoding` header is refused, as NodeAdapter refuses it) as a server receives them. Names and values are otherwise as set: not checked or trimmed as the real adapters check and trim them, so a header NodeAdapter or FetchAdapter refuses (a CR or LF in a value, a space in a name) reaches the handler
   cookies: Record<string, string>; // Pre-parsed from cookie header: trimmed of spaces and tabs only (as the cookie jar trims), unquoted and percent-decoded, the first of a repeated name
   body?: unknown; // Parsed: JSON object, string, Uint8Array (a copy of the request's bytes, so a handler that changes it does not change the caller's buffer), or MockFormData ({ fields, files } with the last value of a name, { allFields, allFiles } with every value; names and string values as the wire encoding writes them - line breaks as CRLF, `"`, CR and LF in a name percent-encoded - and each file the form's own)

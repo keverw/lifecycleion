@@ -400,7 +400,8 @@ describe('deepClone', () => {
         class Named extends TypeError { static name = 'TypeError' }
         const Base = Error;
         const Shadow = class Error extends Base {};
-        [new Error('a'), new AggregateError([], 'b'), new Custom('c'), new Named('d'), new Shadow('e')]
+        const Direct = class TypeError extends Base { hello() { return 'hi'; } };
+        [new Error('a'), new AggregateError([], 'b'), new Custom('c'), new Named('d'), new Shadow('e'), new Direct('f')]
       `) as Error[];
 
       expect(Object.getPrototypeOf(deepClone(plain))).toBe(Error.prototype);

@@ -1757,6 +1757,32 @@ describe('FetchAdapter', () => {
     expect(cancels).toBe(1);
   });
 
+  test('a body arrayBuffer() hands over past the limit is let go of', async () => {
+    let cancels = 0;
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        body: {
+          cancel: () => {
+            cancels++;
+            return Promise.resolve();
+          },
+        },
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+      } as unknown as Response);
+
+    const result = await new FetchAdapter().send({
+      requestURL: 'https://local.test/whole',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: 4,
+    });
+
+    expect(result.streamErrorCode).toBe('response_too_large');
+    expect(cancels).toBe(1);
+  });
+
   test('304 responses skip reading the body', async () => {
     let isArrayBufferCalled = false;
 

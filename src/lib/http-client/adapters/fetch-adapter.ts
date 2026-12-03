@@ -799,14 +799,19 @@ async function readWholeBody(
       throw makeAbortError();
     }
 
+    // A read that handed over something unusable, or more than the limit, is let go of,
+    // as a failed one is: a polyfill may resolve before its producer has finished.
+    let bytes: Uint8Array | typeof RESPONSE_TOO_LARGE;
     try {
-      return wholeBodyBytes(read.value, maxResponseBytes);
+      bytes = wholeBodyBytes(read.value, maxResponseBytes);
     } catch (error) {
-      // A read that handed over something unusable is let go of, as a failed one is: a
-      // polyfill may resolve before its producer has finished.
       cancelBodyQuietly(body);
       throw error;
     }
+    if (bytes === RESPONSE_TOO_LARGE) {
+      cancelBodyQuietly(body);
+    }
+    return bytes;
   } finally {
     stopWatching();
   }
