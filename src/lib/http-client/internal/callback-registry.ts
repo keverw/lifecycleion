@@ -137,7 +137,11 @@ function filterFieldsOf(filter: object): FilterFields {
       const descriptor = Object.getOwnPropertyDescriptor(current, name);
       const isInheritedMethod =
         current !== filter && typeof descriptor?.value === 'function';
-      if (name !== 'constructor' && !isInheritedMethod) {
+      // A class's `constructor`, inherited, is no field; one the filter holds as its own
+      // is, and is refused as any other field it does not take.
+      const isInheritedConstructor =
+        name === 'constructor' && current !== filter;
+      if (!isInheritedConstructor && !isInheritedMethod) {
         names.add(name);
       }
     }

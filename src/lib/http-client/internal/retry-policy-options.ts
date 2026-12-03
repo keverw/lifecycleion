@@ -107,6 +107,11 @@ export function snapshotRetryPolicyOptions(
   let strategy: unknown;
   try {
     strategy = options.strategy;
+    // Unset when it is only polluted onto `Object.prototype`, as the other fields are
+    // (below): an empty policy must not turn into a retrying one.
+    if (isInheritedFromRealmRoot(options, 'strategy', strategy)) {
+      strategy = undefined;
+    }
   } catch (error) {
     // A misspelling is still named ahead of the getter's own failure.
     assertKnownFields(shape, ANY_STRATEGY_FIELDS, label);

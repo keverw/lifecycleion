@@ -77,8 +77,17 @@ export interface HTTPAdapter {
  * a buffer as a plain `ArrayBuffer` - a shared one, or one that is not plain, as a copy -
  * and a string as the text it is.
  */
-export interface HTTPAdapterResponse extends Omit<AdapterResponse, 'body'> {
+export interface HTTPAdapterResponse extends Omit<
+  AdapterResponse,
+  'body' | 'headers'
+> {
   body?: string | ArrayBufferLike | ArrayBufferView | null;
+  /**
+   * As {@link AdapterResponse.headers}, a value also a finite number (a `content-length`
+   * of `2`), or a list of them, which the client reads as its text. A `set-cookie` line
+   * must be a string.
+   */
+  headers: Record<string, string | number | Array<string | number>>;
 }
 
 export interface AdapterRequest {

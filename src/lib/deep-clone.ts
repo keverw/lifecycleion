@@ -439,7 +439,17 @@ function cloneBuiltIn(
   if (obj instanceof RegExp || foreignTypes.includes('RegExp')) {
     const cloned = cloneRegExp(obj);
     if (cloned !== undefined) {
-      return remember(state.seen, obj, cloned);
+      remember(state.seen, obj, cloned);
+      // Copied as it is held, not only when it is a number: matching coerces it, so a
+      // `'1'` starts a sticky or global match at index 1, as it does on the original. An
+      // object held there (an array matching coerces) is cloned with the rest of the
+      // graph, once the pattern is remembered, so the copy shares nothing with the
+      // original, and a value reached twice is one copy.
+      cloned.lastIndex = cloneValue(
+        Reflect.get(obj, 'lastIndex'),
+        state,
+      ) as number;
+      return cloned;
     }
   }
 
@@ -481,8 +491,8 @@ const REGEXP_FLAGS: ReadonlyArray<readonly [string, string]> = [
 /**
  * A `RegExp`'s clone, from the source and flags its internal slots hold - read through
  * the intrinsic getters, so neither an own `source` or `flags` it shadows them with nor a
- * `Symbol.match` of its own is read - with its `lastIndex` as it holds it; `undefined` for a
- * value without the slot.
+ * `Symbol.match` of its own is read - its `lastIndex` left for the caller to copy;
+ * `undefined` for a value without the slot.
  */
 function cloneRegExp(obj: object): RegExp | undefined {
   const source = getIntrinsic(RegExp.prototype, 'source', obj);
@@ -497,12 +507,7 @@ function cloneRegExp(obj: object): RegExp | undefined {
     }
   }
 
-  const cloned = new RegExp(source, flags);
-  // Copied as it is held, not only when it is a number: matching coerces it, so a `'1'`
-  // starts a sticky or global match at index 1, as it does on the original.
-  cloned.lastIndex = Reflect.get(obj, 'lastIndex') as number;
-
-  return cloned;
+  return new RegExp(source, flags);
 }
 
 /**
@@ -616,7 +621,19 @@ class ArrayFrame implements Frame {
     this.length = length;
   }
 
+  /**
+   * Counted against the recursion budget while it fills, as a plain object is: an array
+   * between each object and the next adds calls of its own between the two, so a chain of
+   * them would otherwise reach the limit only past what a small stack holds.
+   */
   public step(state: CloneState): boolean {
+    state.depth++;
+    const isFilling = this.fill(state);
+    state.depth--;
+    return isFilling;
+  }
+
+  private fill(state: CloneState): boolean {
     const { source, target } = this;
     const depth = state.frames.length;
 
@@ -1510,11 +1527,21 @@ function copyPrototypeOf(
   Base: { readonly prototype: object },
 ): object {
   const prototype = Reflect.getPrototypeOf(original);
-  const isClassless =
+  return prototype === null || isClasslessPrototype(prototype)
+    ? Base.prototype
+    : prototype;
+}
+
+/**
+ * Whether `prototype` gives a value no class of its own: `null`, or some realm's
+ * `Object.prototype`. Such a value is copied as this realm's base type.
+ */
+function isClasslessPrototype(prototype: object | null): boolean {
+  return (
     prototype === null ||
     (basePrototypeName(prototype) === 'Object' &&
-      Reflect.getPrototypeOf(prototype) === null);
-  return isClassless ? Base.prototype : prototype;
+      Reflect.getPrototypeOf(prototype) === null)
+  );
 }
 
 /**
@@ -1566,7 +1593,13 @@ function isSubclass(
 ): boolean {
   const prototype = Object.getPrototypeOf(original) as object | null;
 
-  if (prototype === null || prototype === Base.prototype) {
+  // No class at all - a null prototype or some realm's `Object.prototype` - is no
+  // subclass: copied as the base type, its buffer's kind kept (see `copyPrototypeOf`).
+  if (
+    prototype === null ||
+    prototype === Base.prototype ||
+    isClasslessPrototype(prototype)
+  ) {
     return false;
   }
 

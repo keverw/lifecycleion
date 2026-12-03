@@ -47,6 +47,7 @@ import type {
   AdapterRequest,
   AdapterResponse,
   HTTPAdapter,
+  HTTPAdapterResponse,
   HTTPClientConfig,
   InterceptedRequest,
   RedirectHopInfo,
@@ -13900,3 +13901,55 @@ test.each([
     );
   },
 );
+
+test('an empty retryPolicy is refused, not given the strategy polluted onto Object.prototype', () => {
+  Object.defineProperty(Object.prototype, 'strategy', {
+    value: 'fixed',
+    writable: true,
+    configurable: true,
+  });
+  try {
+    expect(() => new HTTPClient({ retryPolicy: {} as never })).toThrow(
+      'Invalid strategy provided.',
+    );
+  } finally {
+    delete (Object.prototype as Record<string, unknown>).strategy;
+  }
+});
+
+test('a callback filter with an own constructor field is refused as any field it does not take', () => {
+  const client = new HTTPClient({});
+  const filter = Object.defineProperty({}, 'constructor', {
+    value: ['GET'],
+    enumerable: true,
+  });
+
+  expect(() => client.addResponseObserver(() => {}, filter as never)).toThrow(
+    'HTTPClient response observer filter has no "constructor" field',
+  );
+});
+
+test('a numeric response header value type-checks, from a custom adapter and a mock route, and is read as its text', async () => {
+  const answer: HTTPAdapterResponse = {
+    status: 200,
+    headers: { 'content-length': 2, 'x-list': [1, 'b'] },
+    body: 'ok',
+  };
+  const custom = new HTTPClient({
+    adapter: { getType: () => 'mock', send: () => Promise.resolve(answer) },
+  });
+  const adapter = new MockAdapter();
+  adapter.routes.get('/x', () => ({
+    status: 200,
+    headers: { 'content-length': 2 },
+    body: 'ok',
+  }));
+  const mocked = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+
+  const fromCustom = await custom.get('http://api.test/x').send();
+  const fromMock = await mocked.get('/x').send();
+
+  expect(fromCustom.headers['content-length']).toBe('2');
+  expect(fromCustom.headers['x-list']).toBe('1, b');
+  expect(fromMock.headers['content-length']).toBe('2');
+});

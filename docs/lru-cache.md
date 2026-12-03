@@ -333,7 +333,7 @@ When no `sizeCalculator` is provided the cache uses a built-in estimator:
 | Non-serializable object | 1000 bytes (fallback) |
 | Other non-object values | 100 bytes (fallback) |
 
-Within one value, an array met again - the same array in two places - counts 8 bytes, a reference, rather than its elements again. An array met inside itself (a cycle) counts 1000 bytes, and so does one nested more than 1000 arrays deep, so a deeply nested value does not overflow the stack. An object is sized by its JSON text, arrays inside it included, which spells out a value shared within it once per place it appears - a value whose parts are shared at every level is large and slow to size that way, so give it a `sizeCalculator`.
+Within one value, an array met again - the same array in two places - counts 8 bytes, a reference, rather than its elements again. An array met inside itself (a cycle) counts 1000 bytes, and so does one nested more than 200 arrays deep, so a deeply nested value does not overflow the stack, even a small one. An object is sized by its JSON text, arrays inside it included, which spells out a value shared within it once per place it appears - a value whose parts are shared at every level is large and slow to size that way, so give it a `sizeCalculator`.
 
 An array counts its own entries only: a hole counts nothing, one its prototype fills included. An Array subclass's or another realm's array is checked index by index with `Object.hasOwn`, since its prototype can claim a hole. On Bun that takes about 145 ms per million entries, against about 1 ms for a plain array, so give a large one a `sizeCalculator`.
 

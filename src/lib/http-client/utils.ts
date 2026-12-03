@@ -504,10 +504,12 @@ export function buildURL(
         defineEntry(group, key, snapshot[key]);
         const text = qs.stringify(group, QS_STRINGIFY_DEPTH);
         const isGiven = isGivenParam(snapshot[key]);
-        // Its name's top-level key too, so an empty array or object, which writes
-        // nothing, still clears the path's pairs for it.
+        // Its name's top-level key when it writes nothing, so an empty array or object
+        // still clears the path's pairs for it. One that writes pairs replaces only the
+        // keys they are read by: `{ '': { q } }` writes `[q]=`, read as `q`, and leaves a
+        // path's `=keep` alone.
         const named = topLevelKeyOf(wellFormedParamKey(key));
-        if (isGiven && named !== undefined) {
+        if (isGiven && named !== undefined && text === '') {
           overridden.add(named);
         }
         for (const pair of text === '' ? [] : text.split('&')) {

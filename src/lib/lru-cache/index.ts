@@ -15,9 +15,11 @@ import type { FillCheckpoint } from '../internal/array-indices';
 
 /**
  * How deep the default size estimate follows arrays nested in arrays: one nested deeper
- * takes the fallback estimate, so a value nested 200,000 deep does not overflow the stack.
+ * takes the fallback estimate, so a deeply nested value does not overflow the stack. Each
+ * level is two calls (`calculateSize` and `entrySize`), so this leaves room for a caller
+ * already deep in a small stack - a third of Node's default, as `deepClone` allows for.
  */
-const MAX_SIZED_ARRAY_DEPTH = 1000;
+const MAX_SIZED_ARRAY_DEPTH = 200;
 
 /**
  * The default size estimate of what cannot be sized: a circular or too deeply nested

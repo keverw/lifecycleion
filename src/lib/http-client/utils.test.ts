@@ -155,6 +155,12 @@ describe('buildURL', () => {
       { a: 'direct', '': { a: 'nested', b: 'newB' } },
       'https://a.test/x?%5Bb%5D=newB&keep=1&a=direct&%5Ba%5D=nested',
     ],
+    // A path pair with an empty name of its own is no key the value writes.
+    [
+      'https://a.test/x?=keep&q=old',
+      { '': { q: 'new' } },
+      'https://a.test/x?=keep&%5Bq%5D=new',
+    ],
   ])(
     'a params key with no name of its own replaces the path pairs under the names its value writes: %s',
     (path, params, expected) => {

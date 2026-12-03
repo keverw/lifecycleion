@@ -1663,6 +1663,39 @@ describe('deepClone', () => {
       }
     });
 
+    test.each([
+      ['a null prototype', null],
+      ['Object.prototype', Object.prototype],
+    ])(
+      'a typed array moved onto %s keeps its buffer kind, copied as the base type',
+      (_label, prototype) => {
+        const view = new Uint8Array(new SharedArrayBuffer(4));
+        view[0] = 7;
+        Object.setPrototypeOf(view, prototype);
+
+        const cloned = deepClone(view);
+
+        expect(Reflect.getPrototypeOf(cloned)).toBe(Uint8Array.prototype);
+        expect(
+          Reflect.getPrototypeOf((cloned as unknown as Uint8Array).buffer),
+        ).toBe(SharedArrayBuffer.prototype);
+        expect((cloned as unknown as Uint8Array)[0]).toBe(7);
+      },
+    );
+
+    test("a RegExp's object lastIndex is cloned with the graph, so the copy shares it with nothing", () => {
+      const index = [1];
+      const pattern = /a/y;
+      pattern.lastIndex = index as unknown as number;
+
+      const cloned = deepClone({ pattern, index });
+
+      expect(cloned.pattern.lastIndex).toBe(cloned.index as unknown as number);
+      expect(cloned.index).not.toBe(index);
+      index[0] = 0;
+      expect(cloned.pattern.test('ba')).toBe(true);
+    });
+
     test("a RegExp's own Symbol.match is not read", () => {
       const pattern = /a/g;
       Object.defineProperty(pattern, Symbol.match, {

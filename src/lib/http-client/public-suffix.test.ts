@@ -271,3 +271,19 @@ test('a suffix is lowercased in ASCII only, so a Kelvin sign is refused rather t
   expect(resolver.isPublicSuffix('korp.internal')).toBe(true);
   expect(resolver.isPublicSuffix('\u212Aorp.internal')).toBe(false);
 });
+
+test.each(['xn--.example', 'xn--zz.example', 'xn--abc-.example'])(
+  'an xn-- label that is no Punycode the URL parser reads is refused: %s',
+  (entry) => {
+    expect(() => new PublicSuffixResolver({ add: [entry] })).toThrow(
+      'is not a valid hostname suffix',
+    );
+  },
+);
+
+test.each(['xn--mnchen-3ya.example', 'a-.example', '_x.example'])(
+  'a Punycode label, an edge hyphen and an underscore are still accepted: %s',
+  (entry) => {
+    expect(() => new PublicSuffixResolver({ add: [entry] })).not.toThrow();
+  },
+);

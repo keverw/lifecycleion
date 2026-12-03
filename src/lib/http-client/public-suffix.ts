@@ -115,7 +115,11 @@ function normalizeSuffix(
     // Narrower than the hosts the jar stores, which may hold any punctuation the URL parser
     // allows: letters, digits, `_` and hyphens, an edge hyphen included, so a `my_net` the
     // jar keeps cookies for can be declared a suffix to isolate its tenants.
-    if (label.length > 63 || !/^[a-z0-9_-]+$/.test(label)) {
+    if (
+      label.length > 63 ||
+      !/^[a-z0-9_-]+$/.test(label) ||
+      (label.startsWith('xn--') && !isParsedPunycodeLabel(label))
+    ) {
       throw new TypeError(`${entryName} is not a valid hostname suffix`);
     }
   }
@@ -131,6 +135,20 @@ function normalizeSuffix(
   }
 
   return normalized;
+}
+
+/**
+ * Whether an `xn--` label is Punycode the URL parser reads: `xn--` alone, or `xn--zz`,
+ * names no Unicode label, so a host holding it is refused by the parser, and a suffix
+ * rule naming it could never match a request host.
+ */
+function isParsedPunycodeLabel(label: string): boolean {
+  try {
+    new URL(`http://${label}.example/`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A list's suffixes normalized, index for index, so a refusal can name an entry's place. */

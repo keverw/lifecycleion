@@ -8,7 +8,12 @@
  */
 export function once<T>(compute: () => T): () => T {
   let pending: (() => T) | undefined = compute;
-  let outcome: { value: T } | { error: unknown } | undefined;
+  // Told apart by `isError`, which each outcome holds as its own, not by `in`: an `error`
+  // polluted onto `Object.prototype` would read as every outcome's.
+  let outcome:
+    | { isError: false; value: T }
+    | { isError: true; error: unknown }
+    | undefined;
 
   return () => {
     if (outcome === undefined) {
@@ -22,13 +27,13 @@ export function once<T>(compute: () => T): () => T {
 
       pending = undefined;
       try {
-        outcome = { value: run() };
+        outcome = { isError: false, value: run() };
       } catch (error) {
-        outcome = { error };
+        outcome = { isError: true, error };
       }
     }
 
-    if ('error' in outcome) {
+    if (outcome.isError) {
       throw outcome.error;
     }
 

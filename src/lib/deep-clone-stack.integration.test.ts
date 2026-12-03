@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Each case on a small stack - a third of Node's default, or less where the path costs
-// fewer calls per level - so one that recursed past what it holds overflows here.
+// Each case on a small stack, under a third of Node's default, so one that recursed past
+// what it holds overflows here.
 test.each([
   [
     'deep JSON mixing objects and arrays',
-    300,
+    250,
     `
       const depth = 1500;
       const original = JSON.parse('{"a":['.repeat(depth) + '1' + ']}'.repeat(depth));

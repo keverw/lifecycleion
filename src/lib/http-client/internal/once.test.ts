@@ -58,3 +58,17 @@ test('a named re-entry error that escapes compute is its outcome, thrown again',
     'HTTPClient value read again while it was being computed',
   );
 });
+
+test('a value is answered, not an error polluted onto Object.prototype', () => {
+  Object.defineProperty(Object.prototype, 'error', {
+    value: new Error('polluted'),
+    writable: true,
+    configurable: true,
+  });
+  try {
+    const read = once(() => 42);
+    expect(read()).toBe(42);
+  } finally {
+    delete (Object.prototype as Record<string, unknown>).error;
+  }
+});

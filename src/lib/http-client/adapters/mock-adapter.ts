@@ -186,9 +186,11 @@ export interface MockResponse {
   body?: unknown;
   /**
    * Raw response headers. Use `set-cookie: string[]` for multiple cookies,
-   * same as real HTTP. Merged with any entries from `cookies`.
+   * same as real HTTP. Merged with any entries from `cookies`. A value may also be a
+   * finite number (`'content-length': 2`), or a list of them, sent as its text; a
+   * `set-cookie` line must be a string.
    */
-  headers?: Record<string, string | string[]>;
+  headers?: Record<string, string | number | Array<string | number>>;
   contentType?: ContentType;
   /** Null or undefined uses the adapter default delay. */
   delay?: number | null;
