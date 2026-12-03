@@ -409,11 +409,14 @@ export function isParamDate(value: object): boolean {
   }
 
   // The values a query is mostly made of - arrays and plain records of this realm - are
-  // told apart without the throw the slot check costs each time it says no. Not one with
-  // no prototype: a `Date` whose prototype was removed is one too.
+  // told apart without the throw the slot check costs each time it says no: a record by
+  // its built-in tag, which names a `Date` whatever its prototype, so one moved onto
+  // `Object.prototype` is still checked below. Not one with no prototype either, as a
+  // `Date` whose prototype was removed is one.
   if (
     Array.isArray(value) ||
-    Reflect.getPrototypeOf(value) === Object.prototype
+    (Reflect.getPrototypeOf(value) === Object.prototype &&
+      Object.prototype.toString.call(value) !== '[object Date]')
   ) {
     return false;
   }

@@ -1154,17 +1154,26 @@ test('params writes a Date from another realm as a date, replacing the path valu
   ).toThrow('HTTPRequestBuilder params.since is not a valid Date');
 });
 
-test('params writes a Date whose prototype was removed as a date', async () => {
-  const adapter = new MockAdapter();
-  adapter.routes.get('/events', () => ({ status: 200 }));
-  const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
-  const since = Object.setPrototypeOf(new Date(0), null) as Date;
+test.each([
+  ['removed', null],
+  ['moved onto Object.prototype', Object.prototype],
+])(
+  'params writes a Date whose prototype was %s as a date, replacing the path value',
+  async (_label, prototype) => {
+    const adapter = new MockAdapter();
+    adapter.routes.get('/events', () => ({ status: 200 }));
+    const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+    const since = Object.setPrototypeOf(new Date(0), prototype) as Date;
 
-  const response = await client.get('/events').params({ since }).send();
-  expect(decodeURIComponent(response.requestURL)).toBe(
-    'http://api.test/events?since=1970-01-01T00:00:00.000Z',
-  );
-});
+    const response = await client
+      .get('/events?since=old')
+      .params({ since })
+      .send();
+    expect(decodeURIComponent(response.requestURL)).toBe(
+      'http://api.test/events?since=1970-01-01T00:00:00.000Z',
+    );
+  },
+);
 
 test('params tells plain records and arrays from dates without a slot check that throws for each', async () => {
   const adapter = new MockAdapter();

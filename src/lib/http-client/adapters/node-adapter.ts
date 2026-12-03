@@ -4731,22 +4731,22 @@ function normalizeCRL(
   }
 
   assertCRLParses(normalized);
-  // Kept as a copy this adapter owns, not the caller's: a single-block buffer normalizes
-  // to the caller's own, which goes out as it is now, and a later value with the same
-  // bytes in another buffer would be answered with that one - which its owner may since
-  // have reused for something else.
+  // Kept, and handed to `tls`, as a copy this adapter owns, never the caller's: a
+  // single-block buffer normalizes to the caller's own, which the caller could change
+  // before `tls` reads it, or reuse for something else once a later value with the same
+  // bytes is answered from here.
   // One copy, not two: a value that normalized to itself keeps its input copy as its
   // normalized form too, and bytes this adapter copied already while reading the value -
   // shared or resizable memory, a block with its byte-order mark cut off - are kept as
   // they are, copied no more.
   const input = copyCRLInput(given);
-  const isPassedThrough = normalized === given;
-  const owned = isPassedThrough
-    ? (input as string | Buffer)
-    : Array.isArray(normalized)
-      ? normalized.map(ownCRLEntry)
-      : ownCRLEntry(normalized);
-  lastParsedCRLs.set(owner, { input, normalized: owned, isPassedThrough });
+  const owned =
+    normalized === given
+      ? (input as string | Buffer)
+      : Array.isArray(normalized)
+        ? normalized.map(ownCRLEntry)
+        : ownCRLEntry(normalized);
+  lastParsedCRLs.set(owner, { input, normalized: owned });
 
   // The owned copy, so the bytes `tls` reads are the ones validated here: the caller's own
   // buffer could change before the context is built.
@@ -4994,8 +4994,6 @@ const lastParsedCRLs = new WeakMap<
   {
     input: CRLInputCopy;
     normalized: string | Buffer | Array<string | Buffer>;
-    /** Whether the value normalized to itself: a single-block buffer, passed on as is. */
-    isPassedThrough: boolean;
   }
 >();
 

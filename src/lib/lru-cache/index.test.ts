@@ -2231,12 +2231,12 @@ test('an entry that expires at the epoch itself is expired once the clock passes
   Date.now = () => now;
   try {
     const cache = new LRUCache<string, number>(10);
+    // Both due at 0, the epoch itself; each read on its own path.
     cache.set('a', 1, 5);
+    cache.set('b', 2, 5);
     now = 1;
 
     expect(cache.has('a')).toBe(false);
-    cache.set('b', 2, 5);
-    now = 7;
     expect(cache.get('b')).toBeUndefined();
   } finally {
     Date.now = originalNow;

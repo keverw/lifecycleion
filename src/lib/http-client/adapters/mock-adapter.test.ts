@@ -4459,3 +4459,44 @@ test('MockAdapter does not refuse a caller Content-Length it replaces, as NodeAd
   expect(response.status).toBe(200);
   expect(seen).toHaveLength(1);
 });
+
+test.each([
+  [
+    'a text body Content-Length',
+    'POST',
+    'hello',
+    { 'content-length': '\u2603' },
+    "the value of header 'content-length'",
+  ],
+  [
+    'a form body Content-Type',
+    'POST',
+    'form',
+    { 'content-type': '\u2603' },
+    "the value of header 'content-type'",
+  ],
+])(
+  'MockAdapter refuses %s that NodeAdapter refuses, though the mock replaces it',
+  async (_label, method, kind, headers, part) => {
+    const adapter = new MockAdapter();
+    let routed = 0;
+    adapter.routes.post('/x', () => {
+      routed++;
+      return { status: 201 };
+    });
+    const body = kind === 'form' ? new FormData() : kind;
+    let refusal: unknown;
+    try {
+      await adapter.send({
+        requestURL: 'http://api.test/x',
+        method,
+        headers,
+        body,
+      });
+    } catch (error) {
+      refusal = error;
+    }
+    expect((refusal as Error).message).toBe(`MockAdapter refused ${part}`);
+    expect(routed).toBe(0);
+  },
+);

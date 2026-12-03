@@ -54,6 +54,23 @@ test.each([
       assert.equal(node, 0);
     `,
   ],
+  [
+    'match results whose indices.groups holds the next',
+    250,
+    `
+      let original = 0;
+      for (let level = 0; level < 1500; level++) {
+        const match = /a/d.exec('a');
+        match.indices.groups = { inner: original };
+        original = match;
+      }
+      let node = deepClone(original);
+      for (let level = 0; level < 1500; level++) {
+        node = node.indices.groups.inner;
+      }
+      assert.equal(node, 0);
+    `,
+  ],
 ])(
   'Node clones %s on a small call stack',
   async (_label, stackSize, body) => {

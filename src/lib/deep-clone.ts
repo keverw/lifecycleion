@@ -728,11 +728,14 @@ class ArrayFrame implements Frame {
         return true;
       }
 
-      defineEntry(
-        copy as unknown as Record<string, unknown>,
-        'groups',
-        cloneValue((value as Record<string, unknown>).groups, state),
+      // Counted against the recursion budget, as a named entry's value is (below).
+      state.depth++;
+      const groups = cloneValue(
+        (value as Record<string, unknown>).groups,
+        state,
       );
+      state.depth--;
+      defineEntry(copy as unknown as Record<string, unknown>, 'groups', groups);
       return true;
     }
 
