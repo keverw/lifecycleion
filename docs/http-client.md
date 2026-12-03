@@ -385,7 +385,7 @@ client.get('/search?page=2&sort=new').params({ page: 3 }).send();
 **Values that are refused.** A value `qs` cannot write correctly is refused with a `TypeError` naming its key:
 
 - a `Map`, `Set`, `WeakMap`, `WeakSet`, `URLSearchParams`, `Headers`, `FormData`, `Blob` (or `File`) or `URL`, at any depth: `qs` would send nothing for it, so `{ ids: new Set(ids) }` would send no `ids` at all. Pass an array (`[...ids]`), a plain object (`Object.fromEntries(map)`) or the URL's `href` instead;
-- an invalid `Date` (`new Date('nope')`), from any realm. A valid one from another realm (an iframe, a `vm` context) is written as a date, as one from this realm is. A `Date` whose prototype was set to this realm's `Object.prototype` is read as the plain record it presents itself as, and writes nothing, as `qs` reads it;
+- an invalid `Date` (`new Date('nope')`), from any realm. A valid one from another realm (an iframe, a `vm` context) is written as a date, as one from this realm is. A `Date` whose prototype was set to this realm's `Object.prototype` is read as the plain record it presents itself as, as `qs` reads it: it writes its own enumerable fields, if any, and otherwise nothing;
 - an object nested inside itself;
 - a value nested more than 1000 levels deep.
 
