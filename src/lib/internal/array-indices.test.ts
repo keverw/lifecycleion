@@ -1,7 +1,12 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { deepClone } from '../deep-clone';
 import { LRUCache } from '../lru-cache';
-import { forEachOwnIndex, indicesFrom, SPARSE_RUN } from './array-indices';
+import {
+  forEachOwnIndex,
+  holdsOwnIndex,
+  indicesFrom,
+  SPARSE_RUN,
+} from './array-indices';
 
 describe('indicesFrom', () => {
   test('lists own indices from start to length, in order, and nothing else', () => {
@@ -116,6 +121,39 @@ describe('forEachOwnIndex', () => {
 
     expect(visited).toEqual([0, SPARSE_RUN * 3]);
   });
+});
+
+describe('an index put on a shared prototype', () => {
+  test.each([
+    ['Array.prototype', Array.prototype],
+    ['Object.prototype', Object.prototype],
+  ])(
+    'is not read as an entry where the array has a hole: %s',
+    (_label, prototype) => {
+      Object.defineProperty(prototype, 1, {
+        value: 'polluted',
+        writable: true,
+        configurable: true,
+      });
+      try {
+        const array: unknown[] = ['a'];
+        array.length = 3;
+        array[2] = 'c';
+        const visited: number[] = [];
+
+        forEachOwnIndex(array, 3, (index) => visited.push(index));
+
+        expect(visited).toEqual([0, 2]);
+        expect([0, 1, 2].map((index) => holdsOwnIndex(array, index))).toEqual([
+          true,
+          false,
+          true,
+        ]);
+      } finally {
+        delete (prototype as Record<number, unknown>)[1];
+      }
+    },
+  );
 });
 
 describe('an array that opens with a run of holes', () => {

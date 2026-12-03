@@ -12735,6 +12735,52 @@ test('a 3xx with Location the client follows is reported to redirect-phase obser
   expect(observed).toEqual([[true, 'https://example.test/next']]);
 });
 
+test.each([
+  ['names no target', undefined],
+  ['names its target as a URL object', new URL('https://example.test/next')],
+])(
+  'a 3xx the adapter says it detected but whose target it %s reports the Location target the client follows',
+  async (_label, target) => {
+    let hop = 0;
+    const adapter: HTTPAdapter = {
+      getType: () => 'mock',
+      send: () =>
+        Promise.resolve<AdapterResponse>(
+          ++hop === 1
+            ? ({
+                status: 302,
+                headers: { location: '/next' },
+                body: null,
+                wasRedirectDetected: true,
+                detectedRedirectURL: target,
+              } as unknown as AdapterResponse)
+            : { status: 200, headers: {}, body: null },
+        ),
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.test',
+      followRedirects: true,
+    });
+    const observed: Array<[boolean, string | undefined]> = [];
+    client.addResponseObserver(
+      (response) => {
+        observed.push([
+          response.wasRedirectDetected,
+          response.detectedRedirectURL,
+        ]);
+      },
+      { phases: ['redirect'] },
+    );
+
+    const response = await client.get('/start').send();
+
+    expect(response.status).toBe(200);
+    expect(hop).toBe(2);
+    expect(observed).toEqual([[true, 'https://example.test/next']]);
+  },
+);
+
 test('a hop after a followed 3xx whose body is invalid keeps the earlier hop upload outcome', async () => {
   const failure = new Error('upload cut');
   let sends = 0;

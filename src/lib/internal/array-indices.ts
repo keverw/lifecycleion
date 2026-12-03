@@ -133,36 +133,41 @@ function isMostlyFilledFrom(
 
 /**
  * Whether `array` holds `index` as its own, for a walk that reads each entry as it goes:
- * told by `in` while its prototype, read now, is this realm's `Array.prototype` -
- * `Object.hasOwn` costs hundreds of times as much per index on a large array on
- * JavaScriptCore - and by `Object.hasOwn` otherwise. Any other prototype, one an entry
- * read a moment ago swapped in included, can answer `in` for a hole: an Array subclass's
- * or another realm's as much as any, since one that lists no index can still be a `Proxy`
- * whose `has` answers for every hole, and nothing here tells one apart. A `Proxy` array is
- * answered as its own traps answer, its `getPrototypeOf` and `has` included - a hole it
- * says it holds is read as an entry, as `Object.hasOwn` would read one its
- * `getOwnPropertyDescriptor` says it holds.
+ * told by `in` while its prototype, read now, is this realm's `Array.prototype` and that
+ * prototype holds no such index - `Object.hasOwn` costs hundreds of times as much per
+ * index on a large array on JavaScriptCore - and by `Object.hasOwn` otherwise. So an index
+ * put on `Array.prototype` or `Object.prototype` (prototype pollution) is not read as an
+ * entry where the array has a hole. Any other prototype, one an entry read a moment ago
+ * swapped in included, can answer `in` for a hole: an Array subclass's or another realm's
+ * as much as any, since one that lists no index can still be a `Proxy` whose `has` answers
+ * for every hole, and nothing here tells one apart. A `Proxy` array is answered as its own
+ * traps answer, its `getPrototypeOf` and `has` included - a hole it says it holds is read
+ * as an entry, as `Object.hasOwn` would read one its `getOwnPropertyDescriptor` says it
+ * holds.
  */
 export function holdsOwnIndex(array: unknown[], index: number): boolean {
-  return Reflect.getPrototypeOf(array) === Array.prototype
+  return Reflect.getPrototypeOf(array) === Array.prototype &&
+    !(index in Array.prototype)
     ? index in array
     : Object.hasOwn(array, index);
 }
 
 /**
  * Whether `source` holds `index` as its own, for a copy of a caller's list: an entry is
- * told by `in` while `source`'s prototype is this realm's `Array.prototype` -
- * `Object.hasOwn` costs hundreds of times as much per index on JavaScriptCore - and by
- * `Object.hasOwn` where `in` says no, or the prototype is any other. So a hole an Array
- * subclass's or other prototype fills is not read as an entry, and nor is an own entry a
- * `Proxy`'s `has` hides lost; this realm's `Array.prototype` is taken as filling none.
- * A `Proxy` whose `has`
+ * told by `in` while `source`'s prototype is this realm's `Array.prototype` and that
+ * prototype holds no such index - `Object.hasOwn` costs hundreds of times as much per
+ * index on JavaScriptCore - and by `Object.hasOwn` where `in` says no, or the prototype is
+ * any other, or holds the index. So a hole an Array subclass's or other prototype fills is
+ * not read as an entry, nor is one an index put on `Array.prototype` or `Object.prototype`
+ * fills, and nor is an own entry a `Proxy`'s `has` hides lost. A `Proxy` whose `has`
  * answers for a hole is read as holding it, as `holdsOwnIndex` reads one. Unlike
  * `holdsOwnIndex`, a hole costs an `Object.hasOwn`.
  */
 function holdsCopiedIndex(source: readonly unknown[], index: number): boolean {
   return (
-    (Reflect.getPrototypeOf(source) === Array.prototype && index in source) ||
+    (Reflect.getPrototypeOf(source) === Array.prototype &&
+      index in source &&
+      !(index in Array.prototype)) ||
     Object.hasOwn(source, index)
   );
 }

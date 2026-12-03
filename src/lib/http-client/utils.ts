@@ -341,13 +341,18 @@ function topLevelKeyOf(key: string): string | undefined {
   // A key that opens with a bracket (`[x]=1`) is read by `qs` as the name inside it, up
   // to the bracket that closes it, brackets nested inside counted: `[item[id]old]` is
   // `item[id]old`. One never closed is the whole key, as `qs` keeps it. One that opens
-  // with `[]` and whose next bracket holds an index written as `qs` writes one (`0`, or
-  // no leading zero) is that index: `qs` reads `[][1]=a`, and `[]x[1]=a`, as key `1`.
-  // Any other that opens with `[]` has no name: `qs` numbers it by the pairs around it
-  // (`[]=1&[]=2` is `0` and `1`, `[][a]=1&[]=2` both `0`, `[][01]=1` `0`), so it matches
-  // no `.params()` key, and no other key matches it - not even `[[]]`, whose name is `[]`.
+  // with `[]` and whose next bracket holds an index written as `qs` writes one - digits
+  // that `parseInt` reads back as the same text, so no leading zero and no more than a
+  // number holds exactly - is that index: `qs` reads `[][1]=a`, and `[]x[1]=a`, as key
+  // `1`. Any other that opens with `[]` has no name: `qs` numbers it by the pairs around
+  // it (`[]=1&[]=2` is `0` and `1`, `[][a]=1&[]=2` both `0`, `[][01]=1` and
+  // `[][9007199254740993]=1` `0`), so it matches no `.params()` key, and no other key
+  // matches it - not even `[[]]`, whose name is `[]`.
   if (key.startsWith('[]')) {
-    return /^\[\][^[\]]*\[(0|[1-9]\d*)\]/.exec(key)?.[1];
+    const digits = /^\[\][^[\]]*\[(\d+)\]/.exec(key)?.[1];
+    return digits !== undefined && String(parseInt(digits, 10)) === digits
+      ? digits
+      : undefined;
   }
 
   let level = 0;
@@ -1434,15 +1439,24 @@ function isEmptyHeaderValue(value: string): boolean {
 }
 
 /**
- * Whether a `Set-Cookie` line may hold several cookies a runtime joined with commas: a
- * comma before another `name=value`. Such a comma may be a cookie boundary, a valid part
- * of a `Path` or extension attribute, or an invalid cookie-value octet a permissive server
- * sent, so the line cannot be read safely: splitting it can invent cookies or broaden
- * their scope, and keeping it whole can apply one cookie's attributes to another. An
- * ordinary `Expires` date's comma has no `=` before the next delimiter, and is not one.
+ * Whether a `Set-Cookie` line may hold several cookies a runtime joined with commas: any
+ * comma but the one after the weekday that opens an `Expires` date (`Wed, 21 Oct ...`).
+ * Such a comma may be a cookie boundary - before another `name=value`, or before a
+ * nameless cookie (`flag`), which is stored too - a valid part of a `Path` or extension
+ * attribute, or an invalid cookie-value octet a permissive server sent, so the line cannot
+ * be read safely: splitting it can invent cookies or broaden their scope, and keeping it
+ * whole can apply one cookie's attributes to another, or hide its `Secure` inside an
+ * attribute no one reads.
  */
 export function isAmbiguousSetCookieLine(line: string): boolean {
-  return /,[^;,]*=/.test(line);
+  return line
+    .split(';')
+    .some((piece, index) =>
+      (index === 0
+        ? piece
+        : piece.replace(/^\s*expires\s*=\s*[a-z]+,(?=\s*\d)/i, '')
+      ).includes(','),
+    );
 }
 
 /**

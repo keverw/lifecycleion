@@ -4038,14 +4038,18 @@ export class BaseHTTPClient {
         // reported as detected whether or not it is followed: the same reading the client
         // follows it by, so a `false` beside one it follows is not reported, and nor is a
         // target of the adapter's own beside the `Location` it follows - both fields are
-        // read together.
-        if (adapterResponse.wasRedirectDetected !== true) {
+        // read together. One that says it detected a redirect but names no target, or one
+        // dropped above, has its target read from `Location` the same way.
+        if (
+          adapterResponse.wasRedirectDetected !== true ||
+          adapterResponse.detectedRedirectURL === undefined
+        ) {
           const derived = derivedRedirectFields(
             sentRequest.requestURL,
             adapterResponse.status,
             adapterResponse.headers,
           );
-          adapterResponse.wasRedirectDetected = derived.wasRedirectDetected;
+          adapterResponse.wasRedirectDetected ||= derived.wasRedirectDetected;
           adapterResponse.detectedRedirectURL = derived.detectedRedirectURL;
         }
         // A target belongs to a detected redirect only: one named beside an answer that

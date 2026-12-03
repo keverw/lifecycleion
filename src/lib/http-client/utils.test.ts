@@ -105,6 +105,17 @@ describe('buildURL', () => {
       { '01': 'new' },
       'https://a.test/x?[][01]=old&01=new',
     ],
+    // Past what a number holds exactly, qs reads no index either.
+    [
+      'https://a.test/x?[][9007199254740993]=old',
+      { '9007199254740993': 'new' },
+      'https://a.test/x?[][9007199254740993]=old&9007199254740993=new',
+    ],
+    [
+      'https://a.test/x?[][9007199254740992]=old',
+      { '9007199254740992': 'new' },
+      'https://a.test/x?9007199254740992=new',
+    ],
     ['https://a.test/x?[]=old', { 0: 'new' }, 'https://a.test/x?[]=old&0=new'],
   ])(
     'a path key that opens with [] and then an index is that index, as qs reads it: %s',
@@ -2179,7 +2190,14 @@ describe('redirect Location helpers', () => {
     ['a=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT', false],
     ['a=1, b=2', true],
     ['a=1; Path=/x,y=z', true],
-    ['a=1; Path=/x,y', false],
+    // A nameless cookie joined after a Secure one would hide its Secure and give it
+    // the second cookie's Path.
+    ['a=1; Secure, flag; Path=/', true],
+    ['a=1; Path=/x,y', true],
+    ['a=1; Expires=Wednesday, 21-Oct-15 07:28:00 GMT; Path=/', false],
+    ['a=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT, flag; Path=/', true],
+    ['a=1; Secure; Expires=Wed, flag; Path=/', true],
+    ['a=x,y', true],
   ])('isAmbiguousSetCookieLine(%j) is %p', (line, isAmbiguous) => {
     expect(isAmbiguousSetCookieLine(line)).toBe(isAmbiguous);
   });

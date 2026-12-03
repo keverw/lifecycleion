@@ -116,6 +116,31 @@ describe('copyArrayValue', () => {
     expect(Reflect.getPrototypeOf(copy)).toBe(Array.prototype);
   });
 
+  test.each([
+    ['Array.prototype', Array.prototype],
+    ['Object.prototype', Object.prototype],
+  ])(
+    'keeps a hole as a hole when an index is put on %s',
+    (_label, prototype) => {
+      Object.defineProperty(prototype, 1, {
+        value: 'polluted',
+        writable: true,
+        configurable: true,
+      });
+      try {
+        const list: unknown[] = ['a'];
+        list.length = 3;
+        list[2] = 'c';
+
+        const copy = copyArrayValue(list);
+        expect(Object.hasOwn(copy, 1)).toBe(false);
+        expect(Object.keys(copy)).toEqual(['0', '2']);
+      } finally {
+        delete (prototype as Record<number, unknown>)[1];
+      }
+    },
+  );
+
   test('copies by index, keeping holes, and leaves a non-array as it is', () => {
     // eslint-disable-next-line no-sparse-arrays
     const copy = copyArrayValue([, 'b']);
