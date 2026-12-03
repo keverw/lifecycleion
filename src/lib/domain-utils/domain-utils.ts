@@ -881,8 +881,11 @@ interface CompiledDomainList {
   source: readonly string[];
   /** Trimmed, with the empty ones dropped. */
   cleaned: readonly string[];
-  /** Compiled as reached; `undefined` until then. */
-  entries: (CompiledDomainEntry | undefined)[];
+  /**
+   * Each entry of `cleaned`, by index, compiled as reached. A `Map`, not an array, so an
+   * index put on `Array.prototype` or `Object.prototype` is never read as one compiled.
+   */
+  entries: Map<number, CompiledDomainEntry>;
   isCached: boolean;
 }
 
@@ -933,7 +936,7 @@ function compiledDomainList(
   const list: CompiledDomainList = {
     source,
     cleaned,
-    entries: [],
+    entries: new Map(),
     // A list that fits the shared caches is cached there too; see
     // `MAX_SHARED_CACHE_ENTRIES`.
     isCached: cleaned.length <= MAX_SHARED_CACHE_ENTRIES,
@@ -948,7 +951,7 @@ function compiledDomainEntry(
   list: CompiledDomainList,
   index: number,
 ): CompiledDomainEntry {
-  const kept = list.entries[index];
+  const kept = list.entries.get(index);
   if (kept !== undefined) {
     return kept;
   }
@@ -963,7 +966,7 @@ function compiledDomainEntry(
         kind: 'exact',
         normalized: normalizedExactEntry(allowed, list.isCached),
       };
-  list.entries[index] = entry;
+  list.entries.set(index, entry);
 
   return entry;
 }
@@ -979,8 +982,12 @@ interface CompiledOriginList {
   cleaned: readonly string[];
   /** The wildcard patterns, compiled as reached (see `wildcardOriginMatcher`). */
   patterns: Map<string, ReturnType<typeof compileWildcardPattern>>;
-  /** Each entry of `cleaned` holding no `*`, by index, read as reached; else `undefined`. */
-  exact: (ExactOriginEntry | undefined)[];
+  /**
+   * Each entry of `cleaned` holding no `*`, by index, read as reached. A `Map`, not an
+   * array, so an index put on `Array.prototype` or `Object.prototype` is never read as
+   * one read.
+   */
+  exact: Map<number, ExactOriginEntry>;
 }
 
 /**
@@ -1009,7 +1016,7 @@ function compiledOriginList(
     source: entries,
     cleaned: entries.map((s) => readTrimmedEntry(s) ?? '').filter(Boolean),
     patterns: new Map(),
-    exact: [],
+    exact: new Map(),
   };
   compiledOriginLists.set(allowedOrigins, list);
 
@@ -1021,11 +1028,11 @@ function exactOriginEntry(
   list: CompiledOriginList,
   index: number,
 ): ExactOriginEntry {
-  let entry = list.exact[index];
+  let entry = list.exact.get(index);
 
   if (entry === undefined) {
     entry = readExactOriginEntry(list.cleaned[index]);
-    list.exact[index] = entry;
+    list.exact.set(index, entry);
   }
 
   return entry;

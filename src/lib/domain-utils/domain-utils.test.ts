@@ -4489,6 +4489,41 @@ describe('a value that is not a string', () => {
     },
   );
 
+  it.each([
+    ['Array.prototype', Array.prototype],
+    ['Object.prototype', Object.prototype],
+  ])(
+    'reads no compiled entry an index put on %s holds in place of the one configured',
+    (_label, prototype) => {
+      Object.defineProperty(prototype, 0, {
+        value: { kind: 'exact', normalized: 'evil.test' },
+        writable: true,
+        configurable: true,
+      });
+      try {
+        // Lists no other test compiles, so each is compiled here.
+        expect(
+          matchesDomainList('pollution-a.test', ['pollution-a.test']),
+        ).toBe(true);
+        expect(matchesDomainList('evil.test', ['pollution-b.test'])).toBe(
+          false,
+        );
+        expect(
+          matchesOriginList('https://pollution-c.test', [
+            'https://pollution-c.test',
+          ]),
+        ).toBe(true);
+        expect(
+          matchesCORSCredentialsList('https://pollution-d.test', [
+            'https://pollution-d.test',
+          ]),
+        ).toBe(true);
+      } finally {
+        delete (prototype as Record<number, unknown>)[0];
+      }
+    },
+  );
+
   it("reads an origin list's entries once a call, not again to check its cache", () => {
     let reads = 0;
     const list = new Proxy(['https://*.a.test'], {
