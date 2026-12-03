@@ -166,7 +166,7 @@ Each library has reference documentation in the [docs](./docs) folder. Click a l
 
 ## Security Scope
 
-Lifecycleion defends against hostile values you hand it, such as getters, Proxies and thenables. Configuration lists and header values it copies, such as domain and origin allowlists, are read by their own entries, so a writable index added to `Array.prototype` or `Object.prototype` is not read as an entry. A JSON request body is serialized by `JSON.stringify`, which does read such an index through an array's hole. It does not otherwise defend against prototype pollution, so a polluted option name such as `Object.prototype.maxSize` can still be read as a setting. Nor does it defend against code that redefines built-ins, such as a replaced `Promise` or `Array.prototype.push`.
+Lifecycleion defends against hostile values you hand it, such as getters, Proxies and thenables. Configuration lists and header values it copies, such as domain and origin allowlists, are read by their own entries, so a writable index added to `Array.prototype` or `Object.prototype` is not read as an entry. A JSON request body is serialized by `JSON.stringify`, which does read such an index through an array's hole. It does not otherwise defend against prototype pollution, so a polluted option name such as `Object.prototype.maxSize` can still be read as a setting. Nor does it defend against code that redefines built-ins, such as an accessor or read-only property on `Array.prototype`, or a replaced `Promise`.
 
 ## Change Log
 

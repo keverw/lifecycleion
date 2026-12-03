@@ -144,29 +144,6 @@ describe('copyArrayValue', () => {
     },
   );
 
-  test.each([
-    ['a setter', { get: () => 'polluted', set: () => {}, configurable: true }],
-    ['a read-only value', { value: 'polluted', configurable: true }],
-  ])(
-    'copies past an index Array.prototype holds as %s, neither swallowing an entry nor throwing',
-    (_label, descriptor) => {
-      const list: unknown[] = ['a'];
-      list.length = 3;
-      list[2] = 'c';
-      Object.defineProperty(Array.prototype, 1, descriptor);
-      Object.defineProperty(Array.prototype, 2, descriptor);
-      try {
-        const copy = copyArrayValue(list);
-        expect(Object.getOwnPropertyDescriptor(copy, 1)?.value).toBeUndefined();
-        expect(Object.hasOwn(copy, 1)).toBe(true);
-        expect(Object.getOwnPropertyDescriptor(copy, 2)?.value).toBe('c');
-      } finally {
-        delete (Array.prototype as unknown as Record<number, unknown>)[1];
-        delete (Array.prototype as unknown as Record<number, unknown>)[2];
-      }
-    },
-  );
-
   test('copies by index, keeping holes, and leaves a non-array as it is', () => {
     // eslint-disable-next-line no-sparse-arrays
     const copy = copyArrayValue([, 'b']);

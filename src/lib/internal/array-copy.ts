@@ -1,4 +1,3 @@
-import { defineEntry } from './define-entry';
 import { forEachOwnIndex, isIndexKey, SPARSE_RUN } from './array-indices';
 
 /**
@@ -79,9 +78,7 @@ function refusal(error: TypeError): TypeError {
  * `Array.prototype` or `Object.prototype` fills (prototype pollution) is written as an
  * own `undefined` instead (see {@link coverInheritedHoles}), since the copy, a plain
  * array, inherits from them too, and `map`, `some`, `filter` and a `for...of` would read
- * that index through the hole. Every entry is defined on the copy, never assigned, so an
- * index those prototypes hold as a setter or a read-only value can neither swallow an
- * entry nor make the copy throw.
+ * that index through the hole.
  * Past enough holes the rest are read by its own keys (see {@link forEachOwnIndex}), and a
  * copy longer than {@link SPARSE_RUN} holds only the entries it was given (see
  * {@link newArrayCopy}), so one entry in a list at the copy cap does not cost 128 MiB.
@@ -98,11 +95,7 @@ export function copyArrayValue<V>(value: V, label = 'A list'): V {
   const copy = newArrayCopy(length);
   let entries = 0;
   forEachOwnIndex(source, length, (index) => {
-    defineEntry(
-      copy as unknown as Record<string, unknown>,
-      index,
-      source[index],
-    );
+    copy[index] = source[index];
     entries++;
   });
   lengthenArrayCopy(copy, length);
@@ -128,7 +121,7 @@ function coverInheritedHoles(copy: unknown[]): void {
         Number(key) < copy.length &&
         !Object.hasOwn(copy, key)
       ) {
-        defineEntry(copy as unknown as Record<string, unknown>, key, undefined);
+        copy[Number(key)] = undefined;
       }
     }
   }
@@ -145,11 +138,7 @@ export function copyOwnEntries(list: unknown[], label = 'A list'): unknown[] {
   const length = readArrayLength(list, label, MAX_COPIED_ARRAY_LENGTH);
   const entries: unknown[] = [];
   forEachOwnIndex(list, length, (index) => {
-    defineEntry(
-      entries as unknown as Record<string, unknown>,
-      entries.length,
-      list[index],
-    );
+    entries.push(list[index]);
   });
 
   return entries;

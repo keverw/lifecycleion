@@ -1175,6 +1175,28 @@ test.each([
   },
 );
 
+test('params reads no Symbol.toStringTag getter of a record, and writes a Date that has a tag of its own as a date', async () => {
+  const adapter = new MockAdapter();
+  adapter.routes.get('/events', () => ({ status: 200 }));
+  const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+  const filter = { a: 1 };
+  Object.defineProperty(filter, Symbol.toStringTag, {
+    get: () => {
+      throw new Error('tag read');
+    },
+  });
+  const since = Object.setPrototypeOf(new Date(0), Object.prototype) as Date;
+  Object.defineProperty(since, Symbol.toStringTag, { value: 'Custom' });
+
+  const response = await client
+    .get('/events?since=old')
+    .params({ filter, since })
+    .send();
+  expect(decodeURIComponent(response.requestURL)).toBe(
+    'http://api.test/events?since=1970-01-01T00:00:00.000Z&filter[a]=1',
+  );
+});
+
 test('params tells plain records and arrays from dates without a slot check that throws for each', async () => {
   const adapter = new MockAdapter();
   adapter.routes.get('/events', () => ({ status: 200 }));
