@@ -135,13 +135,11 @@ function filterFieldsOf(filter: object): FilterFields {
 
     for (const name of Object.getOwnPropertyNames(current)) {
       const descriptor = Object.getOwnPropertyDescriptor(current, name);
+      // An inherited method - a class's `constructor` among them - is no field. Any other
+      // property is, its own or inherited, and is refused as any field it does not take.
       const isInheritedMethod =
         current !== filter && typeof descriptor?.value === 'function';
-      // A class's `constructor`, inherited, is no field; one the filter holds as its own
-      // is, and is refused as any other field it does not take.
-      const isInheritedConstructor =
-        name === 'constructor' && current !== filter;
-      if (!isInheritedConstructor && !isInheritedMethod) {
+      if (!isInheritedMethod) {
         names.add(name);
       }
     }

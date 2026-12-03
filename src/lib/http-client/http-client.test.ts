@@ -42,7 +42,7 @@ import {
   STREAM_ABORT_HEADERS_KEY,
   STREAM_ABORT_STATUS_KEY,
 } from './consts';
-import { MockAdapter } from './adapters/mock-adapter';
+import { MockAdapter, type MockResponse } from './adapters/mock-adapter';
 import type {
   AdapterRequest,
   AdapterResponse,
@@ -13917,16 +13917,35 @@ test('an empty retryPolicy is refused, not given the strategy polluted onto Obje
   }
 });
 
-test('a callback filter with an own constructor field is refused as any field it does not take', () => {
-  const client = new HTTPClient({});
-  const filter = Object.defineProperty({}, 'constructor', {
-    value: ['GET'],
-    enumerable: true,
-  });
+test.each([
+  [
+    'own',
+    Object.defineProperty({}, 'constructor', {
+      value: ['GET'],
+      enumerable: true,
+    }),
+  ],
+  ['inherited', Object.create({ constructor: ['GET'] }) as object],
+])(
+  'a callback filter with an %s constructor data field is refused as any field it does not take',
+  (_label, filter) => {
+    const client = new HTTPClient({});
 
-  expect(() => client.addResponseObserver(() => {}, filter as never)).toThrow(
-    'HTTPClient response observer filter has no "constructor" field',
-  );
+    expect(() => client.addResponseObserver(() => {}, filter as never)).toThrow(
+      'HTTPClient response observer filter has no "constructor" field',
+    );
+  },
+);
+
+test('a callback filter that is a class instance is not refused for its inherited constructor', () => {
+  class Filter {
+    public methods = ['GET'];
+  }
+  const client = new HTTPClient({});
+
+  expect(() =>
+    client.addResponseObserver(() => {}, new Filter() as never),
+  ).not.toThrow();
 });
 
 test('a numeric response header value type-checks, from a custom adapter and a mock route, and is read as its text', async () => {
@@ -13952,4 +13971,23 @@ test('a numeric response header value type-checks, from a custom adapter and a m
   expect(fromCustom.headers['content-length']).toBe('2');
   expect(fromCustom.headers['x-list']).toBe('1, b');
   expect(fromMock.headers['content-length']).toBe('2');
+});
+
+test('a numeric set-cookie line does not type-check, from a custom adapter or a mock route', () => {
+  const custom: HTTPAdapterResponse = {
+    status: 200,
+    // @ts-expect-error A set-cookie line is a string.
+    headers: { 'set-cookie': 42 },
+  };
+  const mocked: MockResponse = {
+    status: 200,
+    // @ts-expect-error A set-cookie line is a string.
+    headers: { 'set-cookie': [1] },
+  };
+  const lines: MockResponse = {
+    status: 200,
+    headers: { 'set-cookie': ['a=1', 'b=2'], 'content-length': 2 },
+  };
+
+  expect([custom, mocked, lines]).toHaveLength(3);
 });

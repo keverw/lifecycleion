@@ -443,12 +443,15 @@ function cloneBuiltIn(
       // Copied as it is held, not only when it is a number: matching coerces it, so a
       // `'1'` starts a sticky or global match at index 1, as it does on the original. An
       // object held there (an array matching coerces) is cloned with the rest of the
-      // graph, once the pattern is remembered, so the copy shares nothing with the
-      // original, and a value reached twice is one copy.
-      cloned.lastIndex = cloneValue(
-        Reflect.get(obj, 'lastIndex'),
-        state,
-      ) as number;
+      // graph, as a frame, so the copy shares nothing with the original, a value reached
+      // twice is one copy, and a chain of patterns each held in the last one's
+      // `lastIndex` does not recurse.
+      const lastIndex: unknown = Reflect.get(obj, 'lastIndex');
+      if (lastIndex !== null && typeof lastIndex === 'object') {
+        state.frames.push(new LastIndexFrame(lastIndex, cloned));
+      } else {
+        cloned.lastIndex = lastIndex as number;
+      }
       return cloned;
     }
   }
@@ -582,6 +585,27 @@ class ObjectFrame implements Frame {
     }
 
     return false;
+  }
+}
+
+/** A `RegExp` clone's `lastIndex`, an object cloned with the rest of the graph. */
+class LastIndexFrame implements Frame {
+  private isDone = false;
+
+  constructor(
+    private readonly source: object,
+    private readonly target: RegExp,
+  ) {}
+
+  public step(state: CloneState): boolean {
+    if (this.isDone) {
+      return false;
+    }
+
+    this.isDone = true;
+    const depth = state.frames.length;
+    this.target.lastIndex = cloneValue(this.source, state) as unknown as number;
+    return state.frames.length !== depth;
   }
 }
 

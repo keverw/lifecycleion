@@ -1696,6 +1696,16 @@ describe('deepClone', () => {
       expect(cloned.pattern.test('ba')).toBe(true);
     });
 
+    test('a RegExp held in its own lastIndex is cloned as its one copy', () => {
+      const pattern = /a/y;
+      pattern.lastIndex = pattern as unknown as number;
+
+      const cloned = deepClone(pattern);
+
+      expect(cloned).not.toBe(pattern);
+      expect(cloned.lastIndex).toBe(cloned as unknown as number);
+    });
+
     test("a RegExp's own Symbol.match is not read", () => {
       const pattern = /a/g;
       Object.defineProperty(pattern, Symbol.match, {

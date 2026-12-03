@@ -71,6 +71,17 @@ export interface HTTPAdapter {
 }
 
 /**
+ * Response headers an adapter, or a mock route, hands the client: as
+ * {@link AdapterResponse.headers}, a value also a finite number (a `content-length` of
+ * `2`), or a list of them, which the client reads as its text. A `set-cookie` line must be
+ * a string.
+ */
+export type AdapterResponseHeaders = Record<
+  string,
+  string | number | Array<string | number>
+> & { 'set-cookie'?: string | string[] };
+
+/**
  * What an adapter's `send()` may resolve: an {@link AdapterResponse} whose body may also
  * be a string, an `ArrayBuffer` or `SharedArrayBuffer`, or any view over one (a `Buffer`,
  * a `DataView`), or left out. The client delivers a view's bytes as a plain `Uint8Array`,
@@ -82,12 +93,8 @@ export interface HTTPAdapterResponse extends Omit<
   'body' | 'headers'
 > {
   body?: string | ArrayBufferLike | ArrayBufferView | null;
-  /**
-   * As {@link AdapterResponse.headers}, a value also a finite number (a `content-length`
-   * of `2`), or a list of them, which the client reads as its text. A `set-cookie` line
-   * must be a string.
-   */
-  headers: Record<string, string | number | Array<string | number>>;
+  /** See {@link AdapterResponseHeaders}. */
+  headers: AdapterResponseHeaders;
 }
 
 export interface AdapterRequest {

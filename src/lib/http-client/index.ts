@@ -11,6 +11,7 @@ export type {
   AdapterType,
   AdapterRequest,
   AdapterResponse,
+  AdapterResponseHeaders,
   HTTPAdapterResponse,
   AdapterProgressEvent,
   HTTPMethod,

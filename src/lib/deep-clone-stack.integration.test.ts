@@ -71,6 +71,24 @@ test.each([
       assert.equal(node, 0);
     `,
   ],
+  [
+    "patterns each held in the last one's lastIndex",
+    250,
+    `
+      let original = /a/y;
+      for (let level = 0; level < 10000; level++) {
+        const pattern = /a/y;
+        pattern.lastIndex = original;
+        original = pattern;
+      }
+      let node = deepClone(original);
+      for (let level = 0; level < 10000; level++) {
+        assert.notEqual(node, node.lastIndex);
+        node = node.lastIndex;
+      }
+      assert.equal(node.lastIndex, 0);
+    `,
+  ],
 ])(
   'Node clones %s on a small call stack',
   async (_label, stackSize, body) => {

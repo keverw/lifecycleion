@@ -168,6 +168,15 @@ describe('buildURL', () => {
     },
   );
 
+  test('a named key qs reads back under a longer name still replaces the path pairs under its own', () => {
+    // `{ '[id': { q } }` writes `[id[q]=new`, which `qs` reads as `[id[q]`, not `[id`.
+    expect(
+      buildURL(undefined, 'https://a.test/x?%5Bid=old&keep=1', {
+        '[id': { q: 'new' },
+      }),
+    ).toBe('https://a.test/x?keep=1&%5Bid%5Bq%5D=new');
+  });
+
   test('a large params group replacing a path key is appended pair by pair, not spread into one call', () => {
     const items = Array.from({ length: 5000 }, (_, index) => index);
     const push = Array.prototype.push;

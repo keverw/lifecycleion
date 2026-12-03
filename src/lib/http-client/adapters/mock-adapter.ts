@@ -94,6 +94,7 @@ import type {
   HTTPAdapter,
   AdapterRequest,
   AdapterResponse,
+  AdapterResponseHeaders,
   AdapterType,
   ContentType,
   QueryObject,
@@ -190,7 +191,7 @@ export interface MockResponse {
    * finite number (`'content-length': 2`), or a list of them, sent as its text; a
    * `set-cookie` line must be a string.
    */
-  headers?: Record<string, string | number | Array<string | number>>;
+  headers?: AdapterResponseHeaders;
   contentType?: ContentType;
   /** Null or undefined uses the adapter default delay. */
   delay?: number | null;
