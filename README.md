@@ -163,6 +163,10 @@ Each library has reference documentation in the [docs](./docs) folder. Click a l
 | [to-error](./docs/to-error.md) | `lifecycleion/to-error` | Coerce any thrown or rejected value into an `Error` (`toError`), or describe it as a string that is always safe to read (`describeError`) |
 | [unix-time-helpers](./docs/unix-time-helpers.md) | `lifecycleion/unix-time-helpers` | Unix timestamp utilities for seconds, milliseconds, high-resolution timing, and unit conversion |
 
+## Security Scope
+
+Lifecycleion defends against hostile values you hand it, such as getters, Proxies, thenables, and objects whose prototype was polluted. It is also not misled by ordinary prototype pollution, meaning writable data properties added to `Object.prototype` or `Array.prototype`, like the ones a merged `__proto__` key leaves behind. It does not defend against code that redefines built-ins after import, such as an accessor or read-only property defined on `Array.prototype`, or a replaced `Promise`.
+
 ## Change Log
 
 See [changelog.md](./changelog.md) for version history and release notes.
