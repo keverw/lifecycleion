@@ -967,7 +967,7 @@ interface ComponentOperationResult {
 
 **Failure codes:** See the centralized list in [Failure Codes](#failure-codes).
 
-**Overlapping operations:** `startComponent()` refuses to run alongside the same component's other lifecycle work. A start already underway returns `component_already_starting`; a stop still in flight returns `component_already_stopping`. This holds even after a global shutdown timeout has already returned: `stopAllComponents()` settles at its deadline while a component's `stop()` or `onShutdownForce()` may still be running, and per-component state keeps the overlap blocked until that work finishes.
+**Overlapping operations:** `startComponent()` refuses to run alongside the same component's other lifecycle work. A start already underway returns `component_already_starting`, and a stop still in flight returns `component_already_stopping`. This holds even after a global shutdown timeout has already returned: `stopAllComponents()` settles at its deadline while a component's `stop()` or `onShutdownForce()` may still be running, and per-component state keeps the overlap blocked until that work finishes.
 
 Both codes are an immediate refusal: the call returns `success: false` without waiting for the in-flight operation to settle, and it does not start the component once that work finishes. To wait for a component to become startable again, poll `getComponentStatus(name).state` until it leaves `stopping` / `force-stopping`, then start it. To make concurrent callers of your own `start()` / `stop()` implementations share a single in-flight promise, see [Best Practice #7](#7-make-component-startup-idempotent-and-coordinate-with-shutdown). The manager only guards its own invocations, so that pattern is still required for the force phase, where `onShutdownForce()` runs concurrently with an unfinished `stop()` by design.
 
@@ -1576,7 +1576,7 @@ logger.exit(0);
 - If you need custom exit logic, set it up manually with `logger.setBeforeExitCallback()`
 - If `logger.exit()` is called while shutdown is already in progress, it does not exit immediately.
 - Only the logger's first exit request (`isFirstExit`) is deferred: if it arrives during a shutdown, its callback stays pending and answers `{ action: 'proceed' }` when the in-flight shutdown completes or reaches its global timeout.
-- Every other `logger.exit()` call during a shutdown returns `{ action: 'wait' }`, so it cannot exit early; the logger still records its code, and the pending exit uses the last non-zero one.
+- Every other `logger.exit()` call during a shutdown returns `{ action: 'wait' }`, so it cannot exit early. The logger still records its code, and the pending exit uses the last non-zero one.
 
 #### Process Exit Design & Rationale
 

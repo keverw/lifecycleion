@@ -182,7 +182,7 @@ parseHostHeader('[::1]:443'); // { domain: '::1', port: '443' }
 
 ### matchesWildcardDomain
 
-Matches a domain/hostname against a single wildcard pattern. Apex domains never match non-global wildcard patterns. List them explicitly. The global `*` is an exception and matches any valid domain including apex. The domain and pattern are trimmed of spaces, tabs, CRs and LFs; with other whitespace left at an end (a no-break space) either one matches nothing. If you start with a full URL, parse it first and pass `url.hostname`.
+Matches a domain/hostname against a single wildcard pattern. Apex domains never match non-global wildcard patterns. List them explicitly. The global `*` is an exception and matches any valid domain including apex. The domain and pattern are trimmed of spaces, tabs, CRs and LFs. If either still has whitespace at an end (such as a no-break space), it matches nothing. If you start with a full URL, parse it first and pass `url.hostname`.
 
 ```typescript
 matchesWildcardDomain('api.example.com', '*.example.com'); // true
@@ -211,7 +211,7 @@ matchesWildcardOrigin('https://example.com', '*'); // true
 
 ### matchesDomainList
 
-Checks if a domain/hostname matches any entry in a list. Throws if any entry looks like an origin URL (starts with a scheme followed by `://`). Pre-validate entries with `validateConfigEntry(..., 'domain')`. Empty or invalid domain inputs return `false` without throwing. The domain input and each entry are trimmed of spaces, tabs, CRs and LFs; a domain input with other whitespace left at an end (a no-break space) matches nothing, and such an entry is skipped. If you start with a full URL, parse it first and pass `url.hostname`.
+Checks if a domain/hostname matches any entry in a list. Throws if any entry looks like an origin URL (starts with a scheme followed by `://`). Pre-validate entries with `validateConfigEntry(..., 'domain')`. Empty or invalid domain inputs return `false` without throwing. The domain input and each entry are trimmed of spaces, tabs, CRs and LFs. A domain input with other whitespace left at an end (a no-break space) matches nothing, and such an entry is skipped. If you start with a full URL, parse it first and pass `url.hostname`.
 
 Exact entries are normalized before comparison, including canonical IP literal handling as the URL parser reads a host (for example, `0x7f.0.0.1` and `2130706433` match `127.0.0.1`).
 
@@ -235,7 +235,7 @@ matchesDomainList('test.com', ['*.example.com', 'other.com']); // false
 
 ### matchesOriginList
 
-Checks if an origin matches any entry in a list. The runtime `origin` input must be an origin string, not a full URL. A host's trailing dot is part of the origin, as browsers read it: `https://example.com.` matches an `https://example.com.` or `example.com.` entry, and not `https://example.com` or `example.com`. An IPv4 address is the exception: the URL parser drops its dot, so `127.0.0.1.` is `127.0.0.1`. A host wildcard matches a dotted origin only when it ends with the dot too (`https://*.example.com.`); `*` and `https://*` match either. The literal browser `Origin` header value `null` must be listed explicitly as the exact string `"null"` to be matched. Allowlist entries may be exact bare origins or bare domains. Exact origins may use non-HTTP(S) schemes and are matched exactly, although wildcard origin matching remains HTTP(S)-only. Full URL inputs with userinfo, paths other than trailing slashes, queries, and fragments are rejected instead of being normalized. Default: `{ treatNoOriginAsAllowed: false }`.
+Checks if an origin matches any entry in a list. The runtime `origin` input must be an origin string, not a full URL. A host's trailing dot is part of the origin, as browsers read it: `https://example.com.` matches an `https://example.com.` or `example.com.` entry, and not `https://example.com` or `example.com`. An IPv4 address is the exception: the URL parser drops its dot, so `127.0.0.1.` is `127.0.0.1`. A host wildcard matches a dotted origin only when it ends with the dot too (`https://*.example.com.`). The patterns `*` and `https://*` match with or without the dot. The literal browser `Origin` header value `null` must be listed explicitly as the exact string `"null"` to be matched. Allowlist entries may be exact bare origins or bare domains. Exact origins may use non-HTTP(S) schemes and are matched exactly, although wildcard origin matching remains HTTP(S)-only. Full URL inputs with userinfo, paths other than trailing slashes, queries, and fragments are rejected instead of being normalized. Default: `{ treatNoOriginAsAllowed: false }`.
 
 `treatNoOriginAsAllowed: true` only takes effect when `"*"` is also present in the allowlist. It does not unconditionally allow no-origin requests. With any other allowlist, a missing `Origin` header always returns `false`.
 
@@ -245,7 +245,7 @@ Allowlist entries are trimmed of spaces, tabs, CRs and LFs, and blank ones are i
 
 - Exact origin entries may include a port: `https://example.com:8443`
 - Exact origin and bare-domain entries are normalized before comparison, including canonical IP literal handling
-- Exact origin or bare-domain entries that equal a public suffix such as `com` or `co.uk` are never matched - for a special scheme's origin; an opaque host (`foo://com`) is not a domain, and matches as written (see `normalizeOrigin`). Internal pseudo-TLDs such as `localhost`, `local`, `test`, and `internal` are handled separately and may be valid exact entries
+- Exact origin or bare-domain entries that equal a public suffix such as `com` or `co.uk` are never matched for a special scheme's origin. An opaque host (`foo://com`) is not a domain, and matches as written (see `normalizeOrigin`). Internal pseudo-TLDs such as `localhost`, `local`, `test`, and `internal` are handled separately and may be valid exact entries
 - Bare-domain entries such as `example.com` match an `http` or `https` origin of that hostname, either scheme and any port, as a host wildcard does. An origin of another scheme (`ftp://example.com`, `myapp://example.com`) needs an exact origin entry: an iOS Capacitor app sends `capacitor://localhost`, so `['localhost', 'capacitor://localhost']` allows both it and `http(s)://localhost` on any port
 - Wildcard entries may be:
   - host-only patterns such as `*.example.com` or `**.example.com`
@@ -272,7 +272,7 @@ Invalid inputs are handled internally. Callers do not need to wrap this helper i
 
 Allowlist entries are trimmed of spaces, tabs, CRs and LFs, and blank ones are ignored. An entry with other whitespace left at an end - a no-break space picked up from pasted config - never matches, and `validateConfigEntry` refuses it. Nor does an exact-origin entry with a tab, CR or LF left inside it (`https://exa\tmple.com`), which `validateConfigEntry` refuses too, though the URL parser would delete them.
 
-Exact origin and bare-domain entries are normalized before comparison, including canonical IP literal handling. Exact origin or bare-domain entries that equal a public suffix such as `com` or `co.uk` are never matched - for a special scheme's origin; an opaque host (`foo://com`) matches as written. Internal pseudo-TLDs such as `localhost`, `local`, `test`, and `internal` are handled separately and may be valid exact entries.
+Exact origin and bare-domain entries are normalized before comparison, including canonical IP literal handling. Exact origin or bare-domain entries that equal a public suffix such as `com` or `co.uk` are never matched for a special scheme's origin. An opaque host (`foo://com`) matches as written. Internal pseudo-TLDs such as `localhost`, `local`, `test`, and `internal` are handled separately and may be valid exact entries.
 
 ```typescript
 // Exact match only (default)
@@ -305,10 +305,10 @@ matchesHostFilter('10.0.0.1', ['*']); // true
 It reads patterns as `matchesDomainList` does - exact names after normalization, `*.` one label, `**.` any depth, neither the tail itself - with three differences:
 
 - A wildcard whose tail is a public suffix or internal pseudo-TLD (`*.internal`, `*.com`, `**.co.uk`) matches the hosts it names, where `matchesDomainList` refuses it. A host under an ICANN public suffix that lies beneath the tail is still never matched: it belongs to another registrant. So scope a credential to such a pattern only if every host under it should get the credential.
-- `*` alone matches any non-empty hostname, one the normalizer cannot read included. A host with a hyphen at a label's edge (`-edge.example.com`), which the URL parser produces, is matched by an exact entry for it, written as the URL parser writes it (`xn----rga.example.com`, not `-ñ.example.com`), and by a wildcard such as `*.example.com`. A wildcard's own fixed labels are read by the domain matcher, so one with such a label (`*.-edge.example.com`) is refused; `**.example.com` reaches the hosts beneath it.
+- `*` alone matches any non-empty hostname, one the normalizer cannot read included. A host with a hyphen at a label's edge (`-edge.example.com`), which the URL parser produces, is matched by an exact entry for it, written as the URL parser writes it (`xn----rga.example.com`, not `-ñ.example.com`), and by a wildcard such as `*.example.com`. A wildcard's own fixed labels are read by the domain matcher, so one with such a label (`*.-edge.example.com`) is refused. The pattern `**.example.com` reaches the hosts beneath it.
 - An entry [`validateHostFilterEntry`](#validatehostfilterentry) refuses (`*.*`, a wildcard around an IP or numeric tail or over a Public Suffix List wildcard rule, a scheme or port, whitespace other than spaces, tabs, CRs and LFs at an end) matches nothing rather than throwing. Check entries with it at startup.
 
-A list that is not an array of strings throws a `TypeError`; a `hostname` that is not a string matches nothing. The patterns are read once per list and read again only when the list changes.
+A list that is not an array of strings throws a `TypeError`. A `hostname` that is not a string matches nothing. The patterns are read once per list and read again only when the list changes.
 
 ### validateHostFilterEntry
 
@@ -322,11 +322,11 @@ validateHostFilterEntry('*.kawasaki.jp');
 // { valid: false, info: 'can never match (wildcard tail is under a public suffix wildcard rule, ...)' }
 ```
 
-It refuses a scheme, path or port; an exact name the matcher cannot read, or one the URL parser reads as another hostname, which is what a request's hostname will be; a wildcard `validateConfigEntry(entry, 'domain', { allowSuffixTails: true })` refuses, `*.` (a template whose domain is unset), or one whose hosts would be IP addresses; and whitespace other than spaces, tabs, CRs and LFs at an end. A wildcard over a Public Suffix List wildcard rule (`*.kawasaki.jp`, `**.ck`) is refused because every label beneath its tail is a public suffix, another registrant's, so it would match only the rule's exceptions.
+It refuses entries with a scheme, path or port. It also refuses an exact name the matcher cannot read or that the URL parser reads as another hostname (the one the request will use). A wildcard is refused if `validateConfigEntry(entry, 'domain', { allowSuffixTails: true })` refuses it, if it is `*.` (a template whose domain is unset), or if its hosts would be IP addresses. Entries with leading or trailing whitespace other than spaces, tabs, CRs and LFs are also refused. A wildcard over a Public Suffix List wildcard rule (`*.kawasaki.jp`, `**.ck`) is refused because every label beneath its tail is a public suffix, another registrant's, so it would match only the rule's exceptions.
 
 ### validateConfigEntry
 
-Validates a domain or origin config entry, returning a result object for any entry; it throws a `TypeError` only for a context or option that is a configuration mistake (see below). Exact origins may include an explicit port, but it must be in the range `0-65535`. See [Configuration & validation](#configuration--validation) for usage guidance.
+Validates a domain or origin config entry and returns a result object for any entry. Only a misconfigured context or option causes a `TypeError` (see below). Exact origins may include an explicit port, but it must be in the range `0-65535`. See [Configuration & validation](#configuration--validation) for usage guidance.
 
 For exact origins with bracketed hosts, the bracket contents must be a valid IPv6 literal.
 
@@ -401,7 +401,7 @@ Validates DNS length constraints for a hostname. Non-throwing. Assumes ASCII inp
 
 - Each label must be ≤ 63 octets
 - Total name must be ≤ 253 characters, a trailing dot aside (255 octets on the wire, counting each label's length octet and the root)
-- Maximum 127 labels (128+ is rejected); a trailing dot's empty label does not count. Within 253 characters a name has at most 127 labels anyway, so the length limit is the one that decides
+- Maximum 127 labels (128+ is rejected). A trailing dot's empty label does not count. Within 253 characters a name has at most 127 labels anyway, so the length limit is the one that decides
 
 ```typescript
 checkDNSLength('example.com'); // true
@@ -584,8 +584,8 @@ const ok = matchesOriginList(
   - Wildcard origin matching is HTTP(S)-only. Protocol wildcards (e.g., `https://*`) and protocol + host wildcards (e.g., `https://*.example.com`) match only that scheme.
   - Wildcard origin matching ignores ports. Use exact origins when the port matters.
   - The literal string `"null"` is never matched by wildcard patterns. If you intend to allow it, include `"null"` explicitly in the allowlist.
-  - Allowlist entries and patterns are trimmed of spaces, tabs, CRs and LFs only; blank entries are ignored, and one with other whitespace left at an end (a no-break space, an em space) never matches and is invalid to `validateConfigEntry`.
-- A domain, origin or `Host` value that is not a string - a request header that was never sent reads as `undefined`; an array or a `String` object is no string either - is invalid input, answered as any other: `''` from the normalizers, `{ domain: '', port: '' }` from `parseHostHeader`, `false` from the matchers and the IP and DNS-length checks, and an invalid result from `validateConfigEntry`. A pattern that is not a string, or an allowlist that is not an array of strings (a comma-separated string read from the environment), is a configuration mistake, and the function throws a `TypeError` naming it, whether or not there is a domain or origin to match. So do options that are not an object or hold a field the function does not take (`allowWildcardSubdomain`), with `null` read as no options, a `validateConfigEntry` option that is not a boolean (one set to `null` or `undefined` takes its default), and a `validateConfigEntry` context other than `'domain'` or `'origin'`.
+  - Allowlist entries and patterns are trimmed of spaces, tabs, CRs and LFs only. Blank entries are ignored, and one with other whitespace left at an end (a no-break space, an em space) never matches and is invalid to `validateConfigEntry`.
+- A domain, origin or `Host` value must be a string. An absent request header reads as `undefined`, and arrays and `String` objects are invalid too. These cases get the same result as any other invalid input: `''` from the normalizers, `{ domain: '', port: '' }` from `parseHostHeader`, `false` from the matchers and the IP and DNS-length checks, and an invalid result from `validateConfigEntry`. A pattern that is not a string, or an allowlist that is not an array of strings (a comma-separated string read from the environment), is a configuration mistake, and the function throws a `TypeError` naming it, whether or not there is a domain or origin to match. So do options that are not an object or hold a field the function does not take (`allowWildcardSubdomain`), with `null` read as no options, a `validateConfigEntry` option that is not a boolean (one set to `null` or `undefined` takes its default), and a `validateConfigEntry` context other than `'domain'` or `'origin'`.
 - Credentials: prefer exact-only matching. Enable wildcard subdomains for credentials only when necessary and after pre-validation.
 - IPv6 zone IDs are intentionally rejected. Plain IPv6 literals such as `"::1"` and `"[2001:db8::1]"` remain supported.
 
