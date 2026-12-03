@@ -409,12 +409,12 @@ export function isParamDate(value: object): boolean {
   }
 
   // The values a query is mostly made of - arrays and plain records of this realm - are
-  // told apart without the throw the slot check costs each time it says no.
-  if (Array.isArray(value)) {
-    return false;
-  }
-  const prototype: unknown = Reflect.getPrototypeOf(value);
-  if (prototype === Object.prototype || prototype === null) {
+  // told apart without the throw the slot check costs each time it says no. Not one with
+  // no prototype: a `Date` whose prototype was removed is one too.
+  if (
+    Array.isArray(value) ||
+    Reflect.getPrototypeOf(value) === Object.prototype
+  ) {
     return false;
   }
 

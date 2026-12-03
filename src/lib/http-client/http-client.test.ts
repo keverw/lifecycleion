@@ -13881,6 +13881,10 @@ test("a subclass cannot swap the client's adapter after construction, where it w
   expect(() => {
     client.swap(node);
   }).toThrow(TypeError);
+  // Nor redefined in its place.
+  expect(() =>
+    Object.defineProperty(client, '_adapter', { value: node }),
+  ).toThrow(TypeError);
   expect(client.adapterType).toBe('mock');
 });
 

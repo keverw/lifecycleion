@@ -404,8 +404,16 @@ export class MockAdapter implements HTTPAdapter {
     // Held to the wire syntax every transport holds them to - a name that is a token, a
     // value with no control character but a tab and no character past U+00FF, as Node's
     // `http` checks them - so a route never answers a request NodeAdapter, `fetch` or a
-    // browser would refuse before sending it.
+    // browser would refuse before sending it. Not a caller's `content-length`, nor a form
+    // body's `content-type`: the mock replaces both with its own below, as NodeAdapter
+    // replaces them, so neither is sent.
     for (const [name, value] of Object.entries(materializedHeaders)) {
+      if (
+        name === 'content-length' ||
+        (name === 'content-type' && isFormData(body))
+      ) {
+        continue;
+      }
       const part = !isHTTPToken(name)
         ? 'name'
         : /[^\t\u0020-\u007E\u0080-\u00FF]/.test(value)

@@ -4441,3 +4441,21 @@ test.each([
     expect(routed).toBe(0);
   },
 );
+
+test('MockAdapter does not refuse a caller Content-Length it replaces, as NodeAdapter drops it unsent', async () => {
+  const adapter = new MockAdapter();
+  const seen: unknown[] = [];
+  adapter.routes.get('/x', (request) => {
+    seen.push(request.headers['content-length']);
+    return { status: 200 };
+  });
+
+  const response = await adapter.send({
+    requestURL: 'http://api.test/x',
+    method: 'GET',
+    headers: { 'content-length': '5\u0001' },
+  });
+
+  expect(response.status).toBe(200);
+  expect(seen).toHaveLength(1);
+});

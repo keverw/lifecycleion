@@ -617,7 +617,10 @@ export class BaseHTTPClient {
       );
     }
     this._adapterType = adapterType as AdapterType;
-    Object.defineProperty(this, '_adapter', { writable: false });
+    Object.defineProperty(this, '_adapter', {
+      writable: false,
+      configurable: false,
+    });
     this._isBrowserRuntime = isBrowserEnvironment();
     assertSupportedAdapterRuntimeAndConfig(
       snapshot,

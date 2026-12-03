@@ -11078,6 +11078,17 @@ describe('NodeAdapter — crl option (normalization)', () => {
     expect(captured).toHaveLength(2);
   });
 
+  test('a CRL buffer in a list is copied by the bytes it holds, not an own byteLength it reports', async () => {
+    const buffer = Buffer.from(fixtures.crlRevoked);
+    Object.defineProperty(buffer, 'byteLength', { value: 10 });
+    const captured = (await captureCRL({ crl: [buffer] })) as unknown[];
+
+    const copied = Array.isArray(captured) ? captured[0] : captured;
+    expect(Buffer.from(copied as Uint8Array).toString('latin1')).toBe(
+      fixtures.crlRevoked,
+    );
+  });
+
   test('a Buffer holding one CRL is handed on as a copy of its bytes, which the caller cannot change before tls reads it', async () => {
     const buffer = Buffer.from(fixtures.crlRevoked);
     const captured = await captureCRL({ crl: buffer });

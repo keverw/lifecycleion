@@ -4885,8 +4885,14 @@ function ownCRLEntry(entry: string | Buffer): string | Buffer {
  * memory it does not own, and Bun's `tls` reads a view from the start of its memory.
  */
 function copyToOwnMemory(bytes: Uint8Array): Buffer {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
+  // By its plain view, so an own `byteLength` on the buffer given - a caller's - is not
+  // read as how much to copy.
+  const plain =
+    readBinaryByteLength(bytes) === 0
+      ? new Uint8Array(0)
+      : plainBytesView(bytes);
+  const copy = new Uint8Array(plain.byteLength);
+  copy.set(plain);
   return Buffer.from(copy.buffer, 0, copy.byteLength);
 }
 

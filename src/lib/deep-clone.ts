@@ -743,7 +743,14 @@ class ArrayFrame implements Frame {
       }
 
       const value = record[key];
+      // Counted against the recursion budget as a plain object is: a value reached through
+      // a named entry is filled through more calls per level than one at an index - the
+      // array's frame, its named step and the value's clone between each object and the
+      // next - so a chain of them (`{ items: [] }` whose `meta` holds the next) would
+      // otherwise reach the limit only past what a small stack holds.
+      state.depth++;
       const copy = cloneValue(value, state);
+      state.depth--;
       defineEntry(target, key, copy);
 
       if (
