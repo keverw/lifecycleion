@@ -1135,6 +1135,25 @@ test('params refuses an invalid Date and a value nested inside itself when given
   );
 });
 
+test('params writes a Date from another realm as a date, replacing the path value, and refuses an invalid one', async () => {
+  const adapter = new MockAdapter();
+  adapter.routes.get('/events', () => ({ status: 200 }));
+  const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+
+  const response = await client
+    .get('/events?since=old')
+    .params({ since: runInNewContext('new Date(0)') as Date })
+    .send();
+  expect(decodeURIComponent(response.requestURL)).toBe(
+    'http://api.test/events?since=1970-01-01T00:00:00.000Z',
+  );
+  expect(() =>
+    client
+      .get('/events')
+      .params({ since: runInNewContext('new Date(NaN)') as Date }),
+  ).toThrow('HTTPRequestBuilder params.since is not a valid Date');
+});
+
 test('params checks nested values without running a getter, which qs alone reads at send', async () => {
   const client = new HTTPClient({ adapter: new MockAdapter() });
   let reads = 0;

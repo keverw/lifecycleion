@@ -134,6 +134,24 @@ describe('buildURL', () => {
   );
 
   test.each([
+    [
+      'https://a.test/x?q=old&a=1',
+      { '': { q: 'new' } },
+      'https://a.test/x?%5Bq%5D=new&a=1',
+    ],
+    [
+      'https://a.test/x?0=old&a=1',
+      { '[]': ['new'] },
+      'https://a.test/x?%5B%5D%5B0%5D=new&a=1',
+    ],
+  ])(
+    'a params key with no name of its own replaces the path pairs under the names its value writes: %s',
+    (path, params, expected) => {
+      expect(buildURL(undefined, path, params)).toBe(expected);
+    },
+  );
+
+  test.each([
     '/\\evil.test/x',
     '\\evil.test/x',
     '\\\\evil.test',

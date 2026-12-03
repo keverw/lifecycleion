@@ -124,7 +124,7 @@ function checkParamValue(
     return 0;
   }
 
-  if (value instanceof Date) {
+  if (isParamDate(value)) {
     try {
       Date.prototype.toISOString.call(value);
     } catch {
@@ -398,6 +398,24 @@ function reportedParamPath(path: readonly string[]): string {
 }
 
 /** Whether `value` is a `Buffer`, which `qs` sends as its text rather than walking it. */
+/**
+ * Whether a `.params()` value is written as a date: one `instanceof Date` reports, as `qs`
+ * tells one, or a `Date` of any realm - from an iframe or a `vm` context - told by its
+ * internal slot, which `qs` would write as an empty object instead.
+ */
+export function isParamDate(value: object): boolean {
+  if (value instanceof Date) {
+    return true;
+  }
+
+  try {
+    Date.prototype.getTime.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isNodeBuffer(value: object): boolean {
   return typeof Buffer === 'function' && Buffer.isBuffer(value);
 }

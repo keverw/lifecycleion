@@ -3649,6 +3649,66 @@ describe('NodeAdapter.send() — unit branches without server', () => {
     },
   );
 
+  test.each(['write', 'end'] as const)(
+    'a sink whose %s returns a value whose then getter throws fails the download as stream_write_error with that error',
+    async (failing) => {
+      const req = new MockClientRequest();
+      const res = new MockIncomingMessage(200, {
+        'content-type': 'application/octet-stream',
+      });
+      const failure = new Error('then unreadable');
+      const unreadable = {
+        get then(): never {
+          throw failure;
+        },
+      };
+      const sink = Object.assign(new EventEmitter(), {
+        write(_chunk: Uint8Array, cb?: (err?: Error | null) => void) {
+          cb?.();
+          return failing === 'write' ? unreadable : true;
+        },
+        end(cb?: (err?: Error | null) => void) {
+          cb?.();
+          return failing === 'end' ? unreadable : undefined;
+        },
+        destroy() {},
+      });
+      const requestSpy = spyOn(http, 'request').mockImplementation(
+        (_options, callback) => {
+          const cb = callback as
+            ((res: http.IncomingMessage) => void) | undefined;
+          res.on('newListener', (event) => {
+            if (event === 'data') {
+              setTimeout(() => {
+                res.emit('data', Buffer.from('chunk'));
+                setTimeout(() => res.emit('end'), 5);
+              }, 0);
+            }
+          });
+          queueMicrotask(() => {
+            cb?.(res as unknown as http.IncomingMessage);
+          });
+          return req as unknown as http.ClientRequest;
+        },
+      );
+
+      try {
+        const result = await new NodeAdapter().send({
+          requestURL: 'http://example.test/data',
+          method: 'GET',
+          headers: {},
+          streamResponse: () => sink,
+        });
+
+        expect(result.isStreamError).toBe(true);
+        expect(result.streamErrorCode).toBe('stream_write_error');
+        expect(result.errorCause).toBe(failure);
+      } finally {
+        requestSpy.mockRestore();
+      }
+    },
+  );
+
   const sendToAsyncSink = async (
     sink: object,
     onDownloadProgress?: (event: { loaded: number }) => void,

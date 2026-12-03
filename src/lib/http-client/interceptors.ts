@@ -10,6 +10,7 @@ import { describeValue } from '../internal/describe-value';
 import { adoptPromise } from '../internal/adopt-promise';
 import {
   isUnreadJSONBodyCopy,
+  isScalarJSONBodyCopy,
   readJSONBodyData,
 } from './internal/request-body-copy';
 import {
@@ -126,10 +127,14 @@ async function runInterceptors(
     prepareRequest,
   }: InterceptorChainOptions,
 ): Promise<InterceptedRequest | InterceptorCancel> {
+  // A copy standing for a primitive body holds no keys of the body sent (see
+  // `isScalarJSONBodyCopy`).
   const readBodyContents = (
     body: Record<string, unknown>,
   ): Record<string, unknown> =>
-    readJSONBodyData(body) as Record<string, unknown>;
+    isScalarJSONBodyCopy(body)
+      ? {}
+      : (readJSONBodyData(body) as Record<string, unknown>);
   let current = request;
   /** Whether `current` is an interceptor's result, not yet copied. */
   let isCurrentUncopied = isInterceptorResult;

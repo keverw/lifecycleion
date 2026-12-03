@@ -5235,6 +5235,38 @@ describe('jar limits', () => {
     expect(names(jar)).toHaveLength(3000);
   });
 
+  test.each(['getCookieHeaderString', 'getCookieFor'] as const)(
+    'a cookie read by %s after the clock stepped back counts as unused from that earlier time',
+    (read) => {
+      const jar = new CookieJar();
+
+      for (let site = 0; site < 33; site++) {
+        fill(jar, 100, { domain: `site${site}.test` });
+      }
+
+      // Read 40 days in the past, then 31 days pass: unused for 31 days by its own time.
+      passDays(-40);
+      if (read === 'getCookieHeaderString') {
+        jar.getCookieHeaderString('https://site0.test/');
+      } else {
+        expect(jar.getCookieFor('c0', 'https://site0.test/')).toBeDefined();
+      }
+      passDays(31);
+      fill(jar, 1, { prefix: 'new', domain: 'last.test' });
+
+      // Only what was read then has gone 30 days unused, so only that is evicted.
+      const site0 = jar
+        .getStoredDomains()
+        .find(({ domain }) => domain === 'site0.test');
+      expect(site0?.count).toBe(
+        read === 'getCookieHeaderString' ? undefined : 99,
+      );
+      expect(names(jar)).toHaveLength(
+        read === 'getCookieHeaderString' ? 3201 : 3300,
+      );
+    },
+  );
+
   test('the jar-wide limit evicts only as many unused cookies as it has', () => {
     const jar = new CookieJar();
 

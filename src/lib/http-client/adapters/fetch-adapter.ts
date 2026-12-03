@@ -799,46 +799,63 @@ async function readWholeBody(
       throw makeAbortError();
     }
 
-    const buffer = read.value;
-
-    // A polyfill may hand over a buffer that can change size, which a view would track,
-    // or shared memory another thread writes: measured once, refused before anything is
-    // copied where it is over the limit, and otherwise copied to the bytes measured, as
-    // XHRAdapter copies one, so the bytes checked against the limit are the bytes returned.
-    // A view in place of a buffer - a Node `Buffer`, say - is read by its bytes, whatever
-    // its element size, and always copied: its buffer may be a pool others' bytes share.
-    const isView = ArrayBuffer.isView(buffer);
-    if (
-      !isView &&
-      (typeof buffer !== 'object' ||
-        buffer === null ||
-        !isArrayBufferLike(buffer))
-    ) {
-      throw new TypeError(
-        'Response arrayBuffer() resolved to neither an ArrayBuffer nor a view of one',
-      );
+    try {
+      return wholeBodyBytes(read.value, maxResponseBytes);
+    } catch (error) {
+      // A read that handed over something unusable is let go of, as a failed one is: a
+      // polyfill may resolve before its producer has finished.
+      cancelBodyQuietly(body);
+      throw error;
     }
-
-    // A typed array past the end of a resizable buffer that shrank would read as empty: it
-    // throws instead, as a `DataView`'s own getters do for one.
-    if (isView && typedArrayNameOf(buffer) !== undefined) {
-      assertTypedArrayInBounds(buffer);
-    }
-
-    const bytes = isView
-      ? plainBytesView(buffer)
-      : new Uint8Array(buffer as ArrayBufferLike);
-    const measured = bytes.length;
-    if (measured > maxResponseBytes) {
-      return RESPONSE_TOO_LARGE;
-    }
-
-    return isView || fixedUnsharedByteLength(bytes.buffer) === null
-      ? bytes.slice(0, measured)
-      : bytes;
   } finally {
     stopWatching();
   }
+}
+
+/**
+ * The bytes `arrayBuffer()` resolved to, checked and copied as {@link readWholeBody}
+ * returns them, or {@link RESPONSE_TOO_LARGE}. Throws a `TypeError` for anything that is
+ * no buffer or view of one, or a view past the end of a buffer that shrank.
+ */
+function wholeBodyBytes(
+  buffer: unknown,
+  maxResponseBytes: number,
+): Uint8Array | typeof RESPONSE_TOO_LARGE {
+  // A polyfill may hand over a buffer that can change size, which a view would track,
+  // or shared memory another thread writes: measured once, refused before anything is
+  // copied where it is over the limit, and otherwise copied to the bytes measured, as
+  // XHRAdapter copies one, so the bytes checked against the limit are the bytes returned.
+  // A view in place of a buffer - a Node `Buffer`, say - is read by its bytes, whatever
+  // its element size, and always copied: its buffer may be a pool others' bytes share.
+  const isView = ArrayBuffer.isView(buffer);
+  if (
+    !isView &&
+    (typeof buffer !== 'object' ||
+      buffer === null ||
+      !isArrayBufferLike(buffer))
+  ) {
+    throw new TypeError(
+      'Response arrayBuffer() resolved to neither an ArrayBuffer nor a view of one',
+    );
+  }
+
+  // A typed array past the end of a resizable buffer that shrank would read as empty: it
+  // throws instead, as a `DataView`'s own getters do for one.
+  if (isView && typedArrayNameOf(buffer) !== undefined) {
+    assertTypedArrayInBounds(buffer);
+  }
+
+  const bytes = isView
+    ? plainBytesView(buffer)
+    : new Uint8Array(buffer as ArrayBufferLike);
+  const measured = bytes.length;
+  if (measured > maxResponseBytes) {
+    return RESPONSE_TOO_LARGE;
+  }
+
+  return isView || fixedUnsharedByteLength(bytes.buffer) === null
+    ? bytes.slice(0, measured)
+    : bytes;
 }
 
 /**

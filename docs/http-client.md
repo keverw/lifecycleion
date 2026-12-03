@@ -304,7 +304,7 @@ const response = await client
 - A `BigInt` or a circular reference: a `TypeError`.
 - A body of an unsupported type, such as a `URLSearchParams`, or a `Proxy` over a `Uint8Array` or a form: a `TypeError`.
 
-Request interceptors are handed the copy unserialized, and it is serialized when each attempt is dispatched.
+A JSON body is serialized once, when it is handed to the setter, and every attempt sends that text. Your getters and `toJSON()` run then, and not again. Request interceptors are handed the copy, and a body an interceptor replaces it with is serialized once the chain ends.
 
 **Encode non-JSON data yourself.** Since interceptors are handed the copy, an interceptor cannot encode data JSON cannot hold - a `BigInt` through its own replacer, a `Map`, msgpack. `.json({ amount: 10n })` throws from the setter, and a `Map` member reaches the interceptor as `{}`, as `JSON.stringify` would send it. Encode such a body before handing it over, as a string or bytes with its own `Content-Type`:
 
@@ -377,14 +377,15 @@ client.get('/search?page=2&sort=new').params({ page: 3 }).send();
 
 - A value of `undefined`, or an object holding only `undefined`, does not count, so the path's pairs stay: `.params({ page: options.page })` with no page keeps `?page=2`.
 - An empty array or object does count, and clears the path's pairs for its key. So does any other value that writes nothing as `{}` does: a function, or a class instance that keeps its state on its prototype or in private fields (see below).
-- A path pair whose key starts with a bare `[]` (`?[]=1`) is always kept, as `qs` numbers it by the pairs around it - unless an index follows (`?[][1]=a`, which `qs` reads as key `1`), when it is that key.
+- A path pair whose key starts with a bare `[]` (`?[]=1`) is always kept, as `qs` numbers it by the pairs around it - unless an index follows (`?[][1]=a`, which `qs` reads as key `1`), when it is that key. Up to three more empty brackets may come before the index (`?[][][1]=a` is key `1` too), and the index must read back as the same digits, so `?[][01]=a` and `?[][9007199254740993]=a` are kept.
+- A `.params()` key with no name of its own, `''` or one that starts with `[]`, replaces the path's pairs under the names its value writes: `.params({ '': { q: 'new' } })` writes `[q]=new`, which `qs` reads as `q`, so it replaces `?q=old`.
 
 **What `.params()` takes.** A plain object. `null` or `undefined` clears the params set so far, and a `URLSearchParams`, `Map` or string throws a `TypeError`. The top-level entries, and any array values, are copied when you call it (the same goes for `params` in the request options), so changing them afterwards does not change the request. Nested objects are read when the request is sent, so a change made to one before `send()` is included.
 
 **Values that are refused.** A value `qs` cannot write correctly is refused with a `TypeError` naming its key:
 
 - a `Map`, `Set`, `WeakMap`, `WeakSet`, `URLSearchParams`, `Headers`, `FormData`, `Blob` (or `File`) or `URL`, at any depth: `qs` would send nothing for it, so `{ ids: new Set(ids) }` would send no `ids` at all. Pass an array (`[...ids]`), a plain object (`Object.fromEntries(map)`) or the URL's `href` instead;
-- an invalid `Date` (`new Date('nope')`);
+- an invalid `Date` (`new Date('nope')`), from any realm. A valid one from another realm (an iframe, a `vm` context) is written as a date, as one from this realm is;
 - an object nested inside itself;
 - a value nested more than 1000 levels deep.
 

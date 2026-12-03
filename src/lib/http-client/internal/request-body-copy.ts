@@ -73,7 +73,7 @@ export function copyRequestBody(body: unknown): unknown {
 
     // A top-level `toJSON` that answers `undefined` serializes to nothing.
     if (typeof serialized !== 'string') {
-      return recordedCopy({ toJSON: () => undefined }, undefined);
+      return scalarCopy(recordedCopy({ toJSON: () => undefined }, undefined));
     }
 
     // `JSON.stringify` writes no whitespace before a value, so the first character tells
@@ -86,11 +86,32 @@ export function copyRequestBody(body: unknown): unknown {
     }
 
     const value = exactJSONData(serialized);
-    return recordedCopy({ toJSON: () => value }, serialized);
+    return scalarCopy(recordedCopy({ toJSON: () => value }, serialized));
   }
 
   // Refused as `params()` refuses a query it cannot copy: by type, when it is handed over.
   throw new TypeError(unsupportedRequestBodyMessage(body));
+}
+
+/**
+ * The JSON body copies that stand for no object or array - a body whose top-level
+ * `toJSON` answers a primitive, or `undefined` - each a frozen `{ toJSON }` of the
+ * client's own, whose one key is no key of the body sent.
+ */
+const scalarCopies = new WeakSet<object>();
+
+function scalarCopy(copy: object): object {
+  scalarCopies.add(copy);
+  return copy;
+}
+
+/**
+ * Whether `body` is a JSON body copy that stands for a primitive or for nothing (see
+ * `scalarCopies`): its `toJSON` key is the client's, so a `bodyContainsKeys` filter reads
+ * it as holding no keys, as the body sent holds none.
+ */
+export function isScalarJSONBodyCopy(body: unknown): boolean {
+  return typeof body === 'object' && body !== null && scalarCopies.has(body);
 }
 
 /** `copy`, frozen and recorded as the JSON body copy that serializes to `text`. */

@@ -22,6 +22,7 @@ import {
   MAX_PARAM_ENTRIES,
   PARAM_ENTRIES_EXCEEDED_MESSAGE,
   exceedsParamDepth,
+  isParamDate,
   PARAM_DEPTH_EXCEEDED_MESSAGE,
   unreadableCollectionRefusal,
   type CollectionLookup,
@@ -157,8 +158,9 @@ function snapshotParamValue(
     return value;
   }
 
-  // As `qs` writes a `Date` by default, and throws for an invalid one.
-  if (value instanceof Date) {
+  // As `qs` writes a `Date` by default, and throws for an invalid one: another realm's
+  // too (see `isParamDate`).
+  if (isParamDate(value)) {
     return Date.prototype.toISOString.call(value);
   }
 
@@ -490,28 +492,6 @@ export function buildURL(
       // not given, so it leaves the path's pairs alone: `.params({ page: options.page })`
       // with no page keeps `?page=2`. An empty array or object is given, and clears them.
       const paramKeys = Object.keys(snapshot);
-      // Each `.params()` key under its top-level key, grouped once in the caller's order,
-      // so the walk below looks a group up rather than scanning every key for it.
-      const groups = new Map<string, string[]>();
-      const topKeys = new Map<string, string | undefined>();
-      const overridden = new Set<string>();
-      for (const key of paramKeys) {
-        const top = topLevelKeyOf(wellFormedParamKey(key));
-        topKeys.set(key, top);
-        if (top === undefined) {
-          continue;
-        }
-
-        const group = groups.get(top);
-        if (group === undefined) {
-          groups.set(top, [key]);
-        } else {
-          group.push(key);
-        }
-        if (isGivenParam(snapshot[key])) {
-          overridden.add(top);
-        }
-      }
       // Each group in the order the caller listed its keys, as the snapshot keeps them.
       const stringifyParams = (keys: readonly string[]): string => {
         const group: Record<string, unknown> = {};
@@ -521,11 +501,45 @@ export function buildURL(
 
         return qs.stringify(inKeyOrder(group, keys), QS_STRINGIFY_DEPTH);
       };
+      // Each `.params()` key under every top-level key it sets: its name's, and that of
+      // each pair it writes, as `qs` reads the pair back - a key with no name of its own
+      // (`''`, `[]`) sets the names its value brings (`{ '': { q } }` writes `[q]=`, read
+      // as `q`). Grouped once in the caller's order, so the walk below looks a group up
+      // rather than scanning every key for it.
+      const groups = new Map<string, string[]>();
+      const overridden = new Set<string>();
+      for (const key of paramKeys) {
+        const tops = new Set<string>();
+        const named = topLevelKeyOf(wellFormedParamKey(key));
+        if (named !== undefined) {
+          tops.add(named);
+        }
+        const written = stringifyParams([key]);
+        for (const pair of written === '' ? [] : written.split('&')) {
+          const top = topLevelQueryKey(pair);
+          if (top !== undefined) {
+            tops.add(top);
+          }
+        }
+
+        const isGiven = isGivenParam(snapshot[key]);
+        for (const top of tops) {
+          const group = groups.get(top);
+          if (group === undefined) {
+            groups.set(top, [key]);
+          } else {
+            group.push(key);
+          }
+          if (isGiven) {
+            overridden.add(top);
+          }
+        }
+      }
       // Every field the path wrote, empty ones (`?a=1&&b=2`) included, so those kept stay
       // as written; an empty query (`/x?`) has none. A key `.params()` replaces takes the
       // place of the first of the path's pairs it replaces, as `URLSearchParams.set()`
-      // does, every `.params()` key under the same top-level key with it; the rest are
-      // added after the path's.
+      // does, every `.params()` key under the same top-level key with it, each written
+      // once; the rest are added after the path's.
       const pairs = existingQuery === '' ? [] : existingQuery.split('&');
       const fields: string[] = [];
       const placed = new Set<string>();
@@ -540,9 +554,14 @@ export function buildURL(
         }
 
         hasRemoved = true;
-        if (!placed.has(key)) {
-          placed.add(key);
-          const replacement = stringifyParams(groups.get(key) ?? []);
+        const unplaced = (groups.get(key) ?? []).filter(
+          (paramKey) => !placed.has(paramKey),
+        );
+        if (unplaced.length > 0) {
+          for (const paramKey of unplaced) {
+            placed.add(paramKey);
+          }
+          const replacement = stringifyParams(unplaced);
           if (replacement !== '') {
             fields.push(replacement);
             hasAdded = true;
@@ -551,10 +570,7 @@ export function buildURL(
       }
 
       const rest = stringifyParams(
-        paramKeys.filter((paramKey) => {
-          const key = topKeys.get(paramKey);
-          return key === undefined || !placed.has(key);
-        }),
+        paramKeys.filter((paramKey) => !placed.has(paramKey)),
       );
       if (rest !== '') {
         fields.push(rest);

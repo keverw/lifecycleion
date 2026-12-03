@@ -976,6 +976,41 @@ describe('JSON body copies read by interceptors', () => {
     },
   );
 
+  test.each([
+    ['a primitive', 42, '42'],
+    ['nothing', undefined, undefined],
+  ])(
+    'a bodyContainsKeys filter does not match the toJSON of a body whose top-level toJSON answers %s',
+    async (_label, answer, expected) => {
+      const sent: unknown[] = [];
+      const client = new HTTPClient({
+        adapter: {
+          getType: () => 'mock',
+          send: (request) => {
+            sent.push(request.body);
+            return Promise.resolve({ status: 200, headers: {}, body: null });
+          },
+        },
+      });
+      let calls = 0;
+      client.addRequestInterceptor(
+        (request) => {
+          calls++;
+          return request;
+        },
+        { bodyContainsKeys: ['toJSON'] },
+      );
+
+      await client
+        .put('https://api.example.com/x')
+        .json({ toJSON: () => answer })
+        .send();
+
+      expect(calls).toBe(0);
+      expect(sent).toEqual([expected ?? null]);
+    },
+  );
+
   test('a bodyContainsKeys filter and the interceptors are handed the body as its data, in every phase', async () => {
     let attempts = 0;
     const client = new HTTPClient({

@@ -3850,7 +3850,9 @@ async function streamResponseBody(
 
     /**
      * Whether `returned` is a promise the adapter now waits on. `onFulfilled` runs when it
-     * fulfils, before the adapter moves on.
+     * fulfils, before the adapter moves on. One whose `then` cannot be read fails the
+     * download as a rejection would, with the error reading it threw, as `await` rejects
+     * with it: it is no plain value the sink returned.
      */
     const observeSinkReturn = (
       returned: unknown,
@@ -3858,8 +3860,12 @@ async function streamResponseBody(
       onFulfilled: () => void = noop,
     ): boolean => {
       const pending = adoptResult(returned);
-      if (pending === undefined || pending instanceof UnreadableReturn) {
+      if (pending === undefined) {
         return false;
+      }
+      if (pending instanceof UnreadableReturn) {
+        failSinkReturn(pending.cause);
+        return true;
       }
 
       pendingSinkReturns++;

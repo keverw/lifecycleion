@@ -1731,6 +1731,32 @@ describe('FetchAdapter', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   });
 
+  test('a whole-body read that resolves to no buffer lets the body go', async () => {
+    let cancels = 0;
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        body: {
+          cancel: () => {
+            cancels++;
+            return Promise.resolve();
+          },
+        },
+        arrayBuffer: () => Promise.resolve('not a buffer'),
+      } as unknown as Response);
+
+    const result = await new FetchAdapter().send({
+      requestURL: 'https://local.test/whole',
+      method: 'GET',
+      headers: {},
+      maxResponseBytes: Infinity,
+    });
+
+    expect(result.isStreamError).toBe(true);
+    expect(cancels).toBe(1);
+  });
+
   test('304 responses skip reading the body', async () => {
     let isArrayBufferCalled = false;
 

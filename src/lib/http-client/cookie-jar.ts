@@ -665,6 +665,11 @@ export class CookieJar {
 
     first.lastAccess = ++this.accessClock;
     first.lastAccessTime = Date.now();
+    // Lowered too when the clock has stepped back, so it stays a lower bound.
+    this.earliestAccessTime = Math.min(
+      this.earliestAccessTime,
+      first.lastAccessTime,
+    );
 
     return copyCookie(first.cookie);
   }
@@ -1528,6 +1533,10 @@ export class CookieJar {
     for (const stored of cookies) {
       stored.lastAccess = access;
       stored.lastAccessTime = accessTime;
+    }
+    // Lowered too when the clock has stepped back, so it stays a lower bound.
+    if (cookies.length > 0) {
+      this.earliestAccessTime = Math.min(this.earliestAccessTime, accessTime);
     }
 
     return cookies;
