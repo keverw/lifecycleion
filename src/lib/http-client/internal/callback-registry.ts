@@ -121,6 +121,8 @@ interface FilterFields {
  */
 function filterFieldsOf(filter: object): FilterFields {
   const names = new Set<string>();
+  // Every name met, a method's included, so a farther property of it is passed over.
+  const visited = new Set<string>();
   let current: object | null = filter;
   for (
     let depth = 0;
@@ -134,6 +136,12 @@ function filterFieldsOf(filter: object): FilterFields {
     }
 
     for (const name of Object.getOwnPropertyNames(current)) {
+      // The nearest property of a name is the one a read finds, so one a closer object
+      // shadows - a base prototype's `constructor` under a derived class's - is not read.
+      if (visited.has(name)) {
+        continue;
+      }
+      visited.add(name);
       const descriptor = Object.getOwnPropertyDescriptor(current, name);
       // An inherited method - a class's `constructor` among them - is no field. Any other
       // property is, its own or inherited, and is refused as any field it does not take.

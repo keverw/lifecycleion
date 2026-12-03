@@ -89,6 +89,23 @@ test.each([
       assert.equal(node.lastIndex, 0);
     `,
   ],
+  [
+    'patterns each holding in lastIndex an object that holds the next',
+    250,
+    `
+      let original = 0;
+      for (let level = 0; level < 1500; level++) {
+        const pattern = /a/y;
+        pattern.lastIndex = { next: original };
+        original = pattern;
+      }
+      let node = deepClone(original);
+      for (let level = 0; level < 1500; level++) {
+        node = node.lastIndex.next;
+      }
+      assert.equal(node, 0);
+    `,
+  ],
 ])(
   'Node clones %s on a small call stack',
   async (_label, stackSize, body) => {
@@ -109,16 +126,14 @@ test.each([
         join(directory, 'deep-clone.cjs'),
         await build.outputs[0].text(),
       );
-      const fixture = join(directory, 'fixture.cjs');
-      await writeFile(
-        fixture,
-        `
+      // Run from stdin, which starts deeper in the stack than a file does, so less of it
+      // is left for the clone.
+      const child = spawnSync('node', [`--stack-size=${stackSize}`, '-'], {
+        input: `
         const assert = require('node:assert/strict');
-        const { deepClone } = require('./deep-clone.cjs');
+        const { deepClone } = require(${JSON.stringify(join(directory, 'deep-clone.cjs'))});
         ${body}
       `,
-      );
-      const child = spawnSync('node', [`--stack-size=${stackSize}`, fixture], {
         encoding: 'utf8',
         timeout: 5000,
       });

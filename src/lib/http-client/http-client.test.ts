@@ -13937,6 +13937,19 @@ test.each([
   },
 );
 
+test('a class filter whose constructor shadows a base prototype constructor data field is not refused', () => {
+  class Base {}
+  Object.defineProperty(Base.prototype, 'constructor', { value: null });
+  class Filter extends Base {
+    public methods = ['GET'];
+  }
+  const client = new HTTPClient({});
+
+  expect(() =>
+    client.addResponseObserver(() => {}, new Filter() as never),
+  ).not.toThrow();
+});
+
 test('a callback filter that is a class instance is not refused for its inherited constructor', () => {
   class Filter {
     public methods = ['GET'];
@@ -13984,10 +13997,20 @@ test('a numeric set-cookie line does not type-check, from a custom adapter or a 
     // @ts-expect-error A set-cookie line is a string.
     headers: { 'set-cookie': [1] },
   };
+  const capitalized: HTTPAdapterResponse = {
+    status: 200,
+    // @ts-expect-error A set-cookie line is a string, however the name is spelled.
+    headers: { 'Set-Cookie': 42 },
+  };
+  const uppercase: MockResponse = {
+    status: 200,
+    // @ts-expect-error A set-cookie line is a string, however the name is spelled.
+    headers: { 'SET-COOKIE': [1] },
+  };
   const lines: MockResponse = {
     status: 200,
-    headers: { 'set-cookie': ['a=1', 'b=2'], 'content-length': 2 },
+    headers: { 'Set-Cookie': ['a=1', 'b=2'], 'content-length': 2 },
   };
 
-  expect([custom, mocked, lines]).toHaveLength(3);
+  expect([custom, mocked, capitalized, uppercase, lines]).toHaveLength(5);
 });

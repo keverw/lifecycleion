@@ -604,7 +604,12 @@ class LastIndexFrame implements Frame {
 
     this.isDone = true;
     const depth = state.frames.length;
+    // Counted against the recursion budget, as an array frame is: a plain object it holds
+    // is filled by recursion inside this call, so a chain of objects each held in a
+    // pattern's `lastIndex` would add calls the budget does not see.
+    state.depth++;
     this.target.lastIndex = cloneValue(this.source, state) as unknown as number;
+    state.depth--;
     return state.frames.length !== depth;
   }
 }

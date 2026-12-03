@@ -5,6 +5,7 @@ import type {
   AdapterRequest,
   AdapterResponse,
   HTTPAdapterResponse,
+  AdapterResponseHeaders,
   AdapterType,
   AdapterProgressEvent,
   HTTPMethod,
@@ -19,10 +20,12 @@ import { MockAdapter } from '../http-client-mock';
 import type {
   HTTPAdapter as MockBarrelHTTPAdapter,
   AdapterRequest as MockBarrelAdapterRequest,
+  AdapterResponseHeaders as MockBarrelAdapterResponseHeaders,
 } from '../http-client-mock';
 import type {
   HTTPAdapter as XHRBarrelHTTPAdapter,
   AdapterRequest as XHRBarrelAdapterRequest,
+  AdapterResponseHeaders as XHRBarrelAdapterResponseHeaders,
 } from '../http-client-xhr';
 
 // The point of the re-exports: drive an adapter directly, importing every type
@@ -102,7 +105,12 @@ describe('adapter barrels re-export the adapter contract types', () => {
     const xhrRequest: XHRBarrelAdapterRequest = mockRequest;
     const xhrAdapter: XHRBarrelHTTPAdapter = adapter;
 
+    const headers: AdapterResponseHeaders = { 'content-length': 2 };
+    const mockHeaders: MockBarrelAdapterResponseHeaders = headers;
+    const xhrHeaders: XHRBarrelAdapterResponseHeaders = mockHeaders;
+
     // Same underlying types, so values cross barrels without conversion.
+    expect(xhrHeaders).toBe(headers);
     expect(adapter.getType()).toBe('mock');
     expect(xhrAdapter).toBe(adapter);
     expect(xhrRequest).toBe(mockRequest);
