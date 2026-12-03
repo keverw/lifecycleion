@@ -699,8 +699,9 @@ class ArrayFrame implements Frame {
   private stepNamed(state: CloneState): boolean {
     if (this.named === undefined) {
       // Told by the clone's first entry, not read again from the source: a string clones
-      // as itself.
+      // as itself. Its own, so an index put on `Array.prototype` is not read through a hole.
       this.isMatchResult =
+        Object.hasOwn(this.target, 0) &&
         typeof this.target[0] === 'string' &&
         Object.hasOwn(this.source, 'index');
       this.named = this.isMatchResult
@@ -721,8 +722,9 @@ class ArrayFrame implements Frame {
       this.indicesGroups = undefined;
 
       // Copied already by the indices array's own walk, when `arrayKeys` names `groups`:
-      // read once, as every value is.
-      if (Object.hasOwn(copy, 'groups')) {
+      // read once, as every value is. Nor copied when the indices no longer hold it as
+      // their own: a getter among them, read meanwhile, may have deleted it.
+      if (Object.hasOwn(copy, 'groups') || !Object.hasOwn(value, 'groups')) {
         return true;
       }
 

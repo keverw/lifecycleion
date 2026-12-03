@@ -9560,19 +9560,26 @@ test('a combining mark that maps to a letter is read in the URL parser order', (
   );
 });
 
-test('MockAdapter groups request header names in ASCII case only', async () => {
+test('MockAdapter refuses a header name spelled with a non-ASCII letter, which is no token and no transport sends', async () => {
   const adapter = new MockAdapter();
   const seen: unknown[] = [];
   adapter.routes.get('/h', (request) => {
     seen.push(request.headers['x-key']);
     return { status: 200, body: 'ok' };
   });
-  await adapter.send({
-    requestURL: 'http://api.test/h',
-    method: 'GET',
-    headers: { 'x-key': 'a', 'x-Key': 'b' },
-  });
-  expect(seen).toEqual(['a']);
+  let refusal: unknown;
+  try {
+    // The second name's K is the Kelvin sign (U+212A).
+    await adapter.send({
+      requestURL: 'http://api.test/h',
+      method: 'GET',
+      headers: { 'x-key': 'a', 'x-\u212Aey': 'b' },
+    });
+  } catch (error) {
+    refusal = error;
+  }
+  expect((refusal as Error).message).toBe('MockAdapter refused a header name');
+  expect(seen).toEqual([]);
 });
 
 test('a cookie domain whose trailing dot only IDNA mapping exposes is stored as the URL parser reads it', () => {

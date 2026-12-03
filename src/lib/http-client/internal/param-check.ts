@@ -408,6 +408,16 @@ export function isParamDate(value: object): boolean {
     return true;
   }
 
+  // The values a query is mostly made of - arrays and plain records of this realm - are
+  // told apart without the throw the slot check costs each time it says no.
+  if (Array.isArray(value)) {
+    return false;
+  }
+  const prototype: unknown = Reflect.getPrototypeOf(value);
+  if (prototype === Object.prototype || prototype === null) {
+    return false;
+  }
+
   try {
     Date.prototype.getTime.call(value);
     return true;

@@ -4715,20 +4715,9 @@ function normalizeCRL(
   const given = snapshotCRLInput(crl);
   const last = lastParsedCRLs.get(owner);
   if (last !== undefined && isSameCRLInput(last.input, given)) {
-    // A buffer that normalized to itself is passed on as itself again - the one now
-    // given, which holds the same bytes - rather than as the copy kept here. Only when it
-    // starts at the start of its memory, as normalizing it would have required: one at
-    // an offset (a `subarray`) is copied there, since Bun's `tls` reads a view from the
-    // start of its memory - and the copy kept here is that copy. The offset is the one
-    // its internal slot holds, which is where `tls` reads from, not the one it reports.
-    // Told a Buffer by its own prototype, not `instanceof`, which would run a `Proxy`
-    // prototype's trap - caller code that could rewrite the bytes just compared. Bytes over
-    // shared or resizable memory are never given here: `snapshotCRLInput` copied them.
-    return last.isPassedThrough &&
-      isPlainBuffer(given) &&
-      readTypedArrayByteOffset(given) === 0
-      ? given
-      : last.normalized;
+    // The copy kept here, which this adapter owns, not the buffer now given: the caller
+    // could change that before `tls` reads it, after it was compared.
+    return last.normalized;
   }
 
   const normalized = Array.isArray(given)
@@ -4759,7 +4748,9 @@ function normalizeCRL(
       : ownCRLEntry(normalized);
   lastParsedCRLs.set(owner, { input, normalized: owned, isPassedThrough });
 
-  return normalized;
+  // The owned copy, so the bytes `tls` reads are the ones validated here: the caller's own
+  // buffer could change before the context is built.
+  return owned;
 }
 
 /**

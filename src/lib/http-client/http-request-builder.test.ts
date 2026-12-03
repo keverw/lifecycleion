@@ -1154,6 +1154,28 @@ test('params writes a Date from another realm as a date, replacing the path valu
   ).toThrow('HTTPRequestBuilder params.since is not a valid Date');
 });
 
+test('params tells plain records and arrays from dates without a slot check that throws for each', async () => {
+  const adapter = new MockAdapter();
+  adapter.routes.get('/events', () => ({ status: 200 }));
+  const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+  const getTime = Object.getOwnPropertyDescriptor(Date.prototype, 'getTime')
+    ?.value as (this: Date) => number;
+  let slotChecks = 0;
+  Date.prototype.getTime = function (this: Date): number {
+    slotChecks++;
+    return Reflect.apply(getTime, this, []);
+  };
+  try {
+    await client
+      .get('/events')
+      .params({ items: [{ id: 1 }, { id: 2 }], filter: { a: [1] } })
+      .send();
+  } finally {
+    Date.prototype.getTime = getTime;
+  }
+  expect(slotChecks).toBe(0);
+});
+
 test('params checks nested values without running a getter, which qs alone reads at send', async () => {
   const client = new HTTPClient({ adapter: new MockAdapter() });
   let reads = 0;

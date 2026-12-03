@@ -10715,7 +10715,8 @@ describe('NodeAdapter — crl option (normalization)', () => {
       first.fill(0x41);
       await adapter.send(request);
 
-      expect(captured.at(-1)).toBe(second);
+      // A copy of its bytes, which reusing `second` cannot change.
+      expect(captured.at(-1)).not.toBe(second);
       expect((captured.at(-1) as Buffer).toString('latin1')).toBe(
         fixtures.crlRevoked,
       );
@@ -10800,7 +10801,8 @@ describe('NodeAdapter — crl option (normalization)', () => {
 
       expect(captured).toHaveLength(4);
       expect(captured.map(ownsItsMemory)).toEqual([true, true, true, true]);
-      expect(captured[2]).toBe(atStart);
+      expect(captured[2]).not.toBe(atStart);
+      expect((captured[2] as Buffer).equals(atStart)).toBe(true);
     } finally {
       fromSpy.mockRestore();
       requestSpy.mockRestore();
@@ -10852,7 +10854,8 @@ describe('NodeAdapter — crl option (normalization)', () => {
         headers: {},
       };
       await adapter.send(request);
-      expect(captured.at(-1)).toBe(buffer);
+      expect(captured.at(-1)).not.toBe(buffer);
+      expect((captured.at(-1) as Buffer).equals(buffer)).toBe(true);
 
       // Only the bytes past the reported size change: no longer a CRL and whitespace, so
       // the value is validated afresh and refused, not answered from the cache.
@@ -10915,7 +10918,8 @@ describe('NodeAdapter — crl option (normalization)', () => {
       expect(captured).toHaveLength(5);
       expect(isCopyFromStart(captured[0], atOffset)).toBe(true);
       expect(isCopyFromStart(captured[1], atOffset)).toBe(true);
-      expect(captured[3]).toBe(atStart);
+      expect(captured[3]).not.toBe(atStart);
+      expect((captured[3] as Buffer).equals(atStart)).toBe(true);
       expect(isCopyFromStart(captured[4], atOffset)).toBe(true);
     } finally {
       spy.mockRestore();
@@ -11074,13 +11078,12 @@ describe('NodeAdapter — crl option (normalization)', () => {
     expect(captured).toHaveLength(2);
   });
 
-  test('a Buffer holding one CRL is handed back unchanged', async () => {
-    // Nothing to split, so return what the caller gave rather than a
-    // re-encoded copy.
+  test('a Buffer holding one CRL is handed on as a copy of its bytes, which the caller cannot change before tls reads it', async () => {
     const buffer = Buffer.from(fixtures.crlRevoked);
     const captured = await captureCRL({ crl: buffer });
 
-    expect(captured).toBe(buffer);
+    expect(captured).not.toBe(buffer);
+    expect((captured as Buffer).equals(buffer)).toBe(true);
   });
 
   test('a CRL given as any binary view is read, and passed on as a Buffer', async () => {
@@ -11168,7 +11171,8 @@ describe('NodeAdapter — crl option (normalization)', () => {
       config.crl = shared;
       await adapter.send(request);
 
-      expect(captured[0]).toBe(own);
+      expect(captured[0]).not.toBe(own);
+      expect((captured[0] as Buffer).equals(own)).toBe(true);
       expect(Buffer.isBuffer(captured[1])).toBe(true);
       expect((captured[1] as Buffer).equals(own)).toBe(true);
       expect(

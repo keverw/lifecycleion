@@ -323,7 +323,7 @@ export class LRUCache<K, V> {
 
     if (entry) {
       // Check if entry has expired
-      if (entry.expires && Date.now() > entry.expires) {
+      if (entry.expires !== undefined && Date.now() > entry.expires) {
         const changeEvents = this.createLocalChangeQueue();
         this.removeEntry(key, 'expired', changeEvents);
         this.flushLocalChangeQueue(changeEvents);
@@ -345,7 +345,7 @@ export class LRUCache<K, V> {
       const now = Date.now();
 
       // Check if entry has expired
-      if (entry.expires && now > entry.expires) {
+      if (entry.expires !== undefined && now > entry.expires) {
         const changeEvents = this.createLocalChangeQueue();
         this.removeEntry(key, 'expired', changeEvents);
         this.flushLocalChangeQueue(changeEvents);

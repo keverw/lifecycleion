@@ -2224,3 +2224,21 @@ test('the default size of a buffer or view is its byte length, read from its int
     expect(bounded.has('a')).toBe(false);
   }
 });
+
+test('an entry that expires at the epoch itself is expired once the clock passes it', () => {
+  const originalNow = Date.now;
+  let now = -5;
+  Date.now = () => now;
+  try {
+    const cache = new LRUCache<string, number>(10);
+    cache.set('a', 1, 5);
+    now = 1;
+
+    expect(cache.has('a')).toBe(false);
+    cache.set('b', 2, 5);
+    now = 7;
+    expect(cache.get('b')).toBeUndefined();
+  } finally {
+    Date.now = originalNow;
+  }
+});

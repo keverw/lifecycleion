@@ -13865,3 +13865,34 @@ test('a sink with async write and end methods is a WritableLike', () => {
 
   expect(typeof sink.write).toBe('function');
 });
+
+test("a subclass cannot swap the client's adapter after construction, where it would dispatch under the first adapter's type", () => {
+  class Swapping extends HTTPClient {
+    public swap(adapter: HTTPAdapter): void {
+      (this as unknown as { _adapter: HTTPAdapter })._adapter = adapter;
+    }
+  }
+  const client = new Swapping({ adapter: new MockAdapter() });
+  const node: HTTPAdapter = {
+    getType: () => 'node',
+    send: () => Promise.resolve({ status: 200, headers: {}, body: null }),
+  };
+
+  expect(() => {
+    client.swap(node);
+  }).toThrow(TypeError);
+  expect(client.adapterType).toBe('mock');
+});
+
+test.each([
+  'https://api.test\u0000',
+  'https://api.test/api\u0001',
+  'https://api.test\u001F',
+])(
+  'a baseURL ending in a control character the URL parser trims is refused, as one ending in whitespace is: %j',
+  (baseURL) => {
+    expect(() => new HTTPClient({ baseURL })).toThrow(
+      'HTTPClient baseURL must be an absolute http(s) URL',
+    );
+  },
+);

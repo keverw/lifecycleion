@@ -1628,6 +1628,41 @@ describe('deepClone', () => {
       expect(cloned.indices?.groups).toEqual({ x: [0, 1] });
     });
 
+    test("a match result's indices.groups that a getter among the indices deletes is not copied", () => {
+      const matched = /(?<x>a)/d.exec('a') as RegExpExecArray;
+      const indices = matched.indices as RegExpIndicesArray;
+      const first = indices[0];
+      Object.defineProperty(indices, 0, {
+        enumerable: true,
+        get: () => {
+          delete (indices as { groups?: unknown }).groups;
+          return first;
+        },
+      });
+
+      const cloned = deepClone(matched);
+
+      expect(Object.hasOwn(cloned.indices as object, 'groups')).toBe(false);
+    });
+
+    test('an empty array with an own index and input is no match result when Array.prototype holds a string at 0', () => {
+      Object.defineProperty(Array.prototype, 0, {
+        value: 'polluted',
+        writable: true,
+        configurable: true,
+      });
+      try {
+        const array = Object.assign([], { index: 0, input: 'x' });
+
+        const cloned = deepClone(array);
+
+        expect(Object.hasOwn(cloned, 'index')).toBe(false);
+        expect(Object.hasOwn(cloned, 'input')).toBe(false);
+      } finally {
+        delete (Array.prototype as unknown as Record<number, unknown>)[0];
+      }
+    });
+
     test("a RegExp's own Symbol.match is not read", () => {
       const pattern = /a/g;
       Object.defineProperty(pattern, Symbol.match, {

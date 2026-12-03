@@ -531,7 +531,13 @@ export class BaseHTTPClient {
   > &
     HTTPClientConfig & { timeout: number; maxResponseBytes: number };
 
-  protected _adapter: NonNullable<HTTPClientConfig['adapter']>;
+  /**
+   * The adapter, fixed when the client is built, as its type is (`_adapterType`): the
+   * config was checked against that type, and every request reads it. Read-only, and
+   * not writable at run time either, so a subclass that assigns another fails at once
+   * rather than dispatching through it under the first one's type.
+   */
+  protected readonly _adapter: NonNullable<HTTPClientConfig['adapter']>;
   /**
    * The adapter's `getType()`, read once, when the client is built: the type the config
    * was checked against is the one every request reads, and `adapterType` reports. A
@@ -611,6 +617,7 @@ export class BaseHTTPClient {
       );
     }
     this._adapterType = adapterType as AdapterType;
+    Object.defineProperty(this, '_adapter', { writable: false });
     this._isBrowserRuntime = isBrowserEnvironment();
     assertSupportedAdapterRuntimeAndConfig(
       snapshot,

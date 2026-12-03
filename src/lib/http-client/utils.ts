@@ -1897,15 +1897,17 @@ export function derivedRedirectFields(
 }
 
 /**
- * A `baseURL` is written `http://` or `https://`, with no whitespace at its end, and
- * parses as one: the parser alone also reads a host from `http:a.test` and
- * ` https://a.test`, which a request path is not read as a URL for (see
- * {@link buildURL}), and trims `https://a.test `, whose space a joined path would keep.
+ * A `baseURL` is written `http://` or `https://`, with no whitespace or control character
+ * at its end, and parses as one: the parser alone also reads a host from `http:a.test`
+ * and ` https://a.test`, which a request path is not read as a URL for (see
+ * {@link buildURL}), and trims `https://a.test ` and `https://a.test\u0000`, whose last
+ * character a joined path would keep - inside the host, or the path (`/api%01/users`).
  */
 function assertValidBaseURL(baseURL: string): void {
   if (
     !/^https?:\/\//i.test(baseURL) ||
     /\s$/.test(baseURL) ||
+    baseURL.charCodeAt(baseURL.length - 1) <= 0x20 ||
     !isAbsoluteWebURL(baseURL)
   ) {
     throw new Error(

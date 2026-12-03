@@ -4408,3 +4408,36 @@ test.each([
     expect(register).toThrow(new TypeError(message));
   },
 );
+
+test.each([
+  ['a name that is not a token', { 'X Example': '1' }, 'a header name'],
+  [
+    'a value with a control character',
+    { 'x-a': 'a\u0001b' },
+    "the value of header 'x-a'",
+  ],
+  ['a value past U+00FF', { 'x-a': 'cafĀ' }, "the value of header 'x-a'"],
+])(
+  'MockAdapter refuses %s before the route runs, as a real transport refuses it',
+  async (_label, headers, part) => {
+    const adapter = new MockAdapter();
+    let routed = 0;
+    adapter.routes.get('/x', () => {
+      routed++;
+      return { status: 200 };
+    });
+
+    let refusal: unknown;
+    try {
+      await adapter.send({
+        requestURL: 'http://api.test/x',
+        method: 'GET',
+        headers,
+      });
+    } catch (error) {
+      refusal = error;
+    }
+    expect((refusal as Error).message).toBe(`MockAdapter refused ${part}`);
+    expect(routed).toBe(0);
+  },
+);

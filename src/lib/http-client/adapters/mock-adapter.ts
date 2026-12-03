@@ -37,6 +37,7 @@ import {
   nonRetryableRefusal,
   unsendableBodyRefusal,
 } from '../internal/adapter-error';
+import { isHTTPToken } from '../internal/http-token';
 import {
   isSignalAborted,
   isSignalAbortedQuietly,
@@ -400,6 +401,24 @@ export class MockAdapter implements HTTPAdapter {
     const materializedHeaders = materializeRequestHeaders(headers, {
       isLowercasingNames: true,
     });
+    // Held to the wire syntax every transport holds them to - a name that is a token, a
+    // value with no control character but a tab and no character past U+00FF, as Node's
+    // `http` checks them - so a route never answers a request NodeAdapter, `fetch` or a
+    // browser would refuse before sending it.
+    for (const [name, value] of Object.entries(materializedHeaders)) {
+      const part = !isHTTPToken(name)
+        ? 'name'
+        : /[^\t\u0020-\u007E\u0080-\u00FF]/.test(value)
+          ? 'value'
+          : undefined;
+      if (part !== undefined) {
+        throw nonRetryableAdapterErrorFrom(
+          new TypeError(
+            `MockAdapter refused ${describeRefusedHeader(name, part)}`,
+          ),
+        );
+      }
+    }
     // Headers every real server receives and the client does not set itself: `host`, a
     // FormData body's multipart `content-type` (the boundary is the mock's own), and the
     // body's `content-length`. The URL is read once, by `parseMockURL`: a path-only one is
