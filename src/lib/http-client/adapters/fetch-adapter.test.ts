@@ -1784,12 +1784,30 @@ describe('FetchAdapter', () => {
   });
 
   test.each([
-    ['past the limit', () => Promise.resolve(new ArrayBuffer(8))],
-    ['unusable', () => Promise.resolve('not a buffer')],
+    ['past the limit', () => Promise.resolve(new ArrayBuffer(8)), false],
+    ['unusable', () => Promise.resolve('not a buffer'), false],
+    ['as a rejection', () => Promise.reject(new Error('read failed')), false],
+    [
+      'as a throw',
+      () => {
+        throw new Error('read failed');
+      },
+      false,
+    ],
+    [
+      'past the limit, on a signal that refuses to remove its listener',
+      () => Promise.resolve(new ArrayBuffer(8)),
+      true,
+    ],
   ])(
     'a body arrayBuffer() hands over %s is let go of once, even when its cancel aborts the request',
-    async (_label, arrayBuffer) => {
+    async (_label, arrayBuffer, isRemovalRefused) => {
       const controller = new AbortController();
+      if (isRemovalRefused) {
+        controller.signal.removeEventListener = () => {
+          throw new Error('refused');
+        };
+      }
       let cancels = 0;
       (globalThis as any).fetch = () =>
         Promise.resolve({

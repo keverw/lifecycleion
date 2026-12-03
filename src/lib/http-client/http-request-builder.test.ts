@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import qs from 'qs';
 import { runInNewContext } from 'node:vm';
 import {
   createRequestBuilder,
@@ -2089,4 +2090,40 @@ test('a JSON body copy reads its own data, not a data field polluted onto Object
   }
 
   expect(seen).toEqual({ real: 1 });
+});
+
+describe('a buffer-like array given to params()', () => {
+  class Fruit extends Array<string | undefined> {
+    public static isBuffer(): boolean {
+      return true;
+    }
+  }
+
+  test.each([
+    [
+      'an Array subclass whose class says it is a buffer',
+      () => Fruit.from(['apples', 'oranges']),
+    ],
+    [
+      'an array marked a buffer by its own constructor, with trailing holes',
+      () => {
+        const list: unknown[] = ['first'];
+        list.length = 3;
+        return Object.assign(list, { constructor: { isBuffer: () => true } });
+      },
+    ],
+  ])('is sent as the text qs writes for it: %s', async (_label, make) => {
+    const adapter = new MockAdapter();
+    let query: unknown;
+    adapter.routes.get('/x', (request) => {
+      query = request.query;
+      return { status: 200 };
+    });
+    const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+
+    await client.get('/x').params({ item: make() }).send();
+
+    expect(query).toEqual(qs.parse(qs.stringify({ item: make() })));
+    expect(typeof (query as { item: unknown }).item).toBe('string');
+  });
 });

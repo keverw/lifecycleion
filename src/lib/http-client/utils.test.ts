@@ -2323,6 +2323,19 @@ test.each([
       }),
   ],
   [
+    'an empty Buffer whose Symbol.toPrimitive answers differently on each read',
+    () => {
+      let reads = 0;
+      return Object.defineProperty(Buffer.alloc(0), Symbol.toPrimitive, {
+        get() {
+          reads += 1;
+          const text = `read${String(reads)}`;
+          return () => text;
+        },
+      });
+    },
+  ],
+  [
     'a valueOf to a primitive',
     () =>
       Object.assign(Object.create(null) as object, {
@@ -2340,3 +2353,25 @@ test.each([
     );
   },
 );
+
+test('a buffer-like array a nested getter answers is bounded by the params depth limit', () => {
+  class Deep extends Array {
+    public static isBuffer(): boolean {
+      return true;
+    }
+  }
+  let nested: unknown[] = [];
+  for (let level = 0; level < 1100; level++) {
+    nested = [nested];
+  }
+  const value = Deep.from(nested);
+  const params = {
+    get item() {
+      return value;
+    },
+  };
+
+  expect(() => buildURL(undefined, 'https://a.test/x', params)).toThrow(
+    RangeError,
+  );
+});

@@ -16,6 +16,7 @@ import { describeValue } from '../internal/describe-value';
 import { assertHeaderRecord, isPlainRecord } from './internal/plain-record';
 import { copyArrayValue } from '../internal/array-copy';
 import { inKeyOrder } from './internal/param-array-copy';
+import { NOT_READ, readParamBuffer } from './internal/param-buffer';
 import { isFormData, isMethodlessFormData } from './internal/form-entries';
 import {
   MAX_PARAM_DEPTH,
@@ -122,7 +123,7 @@ function isGivenParam(value: unknown): boolean {
  * record, which `qs` writes as it would the original, its keys in the order the original
  * lists them (a `Proxy`'s `ownKeys` order included). A value that is not an object is
  * kept as it is, and a `Date` and a value `qs` writes as a buffer (see
- * {@link qsBufferRead}) are written as the text `qs` would write for them. A cycle, and
+ * `readParamBuffer`) are written as the text `qs` would write for them. A cycle, and
  * an entry deeper than `MAX_PARAM_DEPTH`, are refused as `qs` refuses them, with its
  * `RangeError`; a collection `qs` would write nothing for (a `Set` a getter answers, say)
  * as `.params()` refuses one, with a `TypeError` naming its key (see
@@ -180,9 +181,9 @@ function snapshotParamValue(
   // its `isBuffer` with it, read once too. `qs` does not ask a function.
   const constructor: unknown =
     typeof value === 'object' ? member('constructor') : NOT_READ;
-  const buffer = qsBufferRead(value, constructor);
-  if (buffer.text !== undefined) {
-    return buffer.text;
+  const buffer = readParamBuffer(value, constructor, depth, walk);
+  if (buffer.capture !== undefined) {
+    return buffer.capture;
   }
   if (constructor === value) {
     ownIsBuffer = buffer.isBuffer;
@@ -231,119 +232,6 @@ function snapshotParamValue(
 
   walk.ancestors.delete(value);
   return inKeyOrder(copy, keys);
-}
-
-/**
- * A member not read: a function's `constructor`, which `qs` does not ask whether it is a
- * buffer, or the `isBuffer` of a falsy `constructor`, which `qs` does not read.
- */
-const NOT_READ: unique symbol = Symbol('not read');
-
-/**
- * Whether `qs` takes `value` for a buffer - an object whose `constructor`, read once by
- * the caller, has an `isBuffer` that answers truthy for it: a `Buffer`, or a polyfill's
- * where there is no global one - and if so the text `qs` writes for it, by `String`, as
- * `qs` does. `isBuffer` is the member read off `constructor` ({@link NOT_READ} when none
- * was), so a copy of `constructor` does not read it again.
- */
-function qsBufferRead(
-  value: object,
-  constructor: unknown,
-): { text: string | undefined; isBuffer: unknown } {
-  if (constructor === NOT_READ || !constructor) {
-    return { text: undefined, isBuffer: NOT_READ };
-  }
-
-  const isBuffer: unknown = (constructor as { isBuffer?: unknown }).isBuffer;
-  const text =
-    typeof isBuffer === 'function' &&
-    Reflect.apply(isBuffer, constructor, [value])
-      ? qsBufferText(value)
-      : undefined;
-  return { text, isBuffer };
-}
-
-/**
- * The text `qs`'s encoder writes for a buffer: `String` of the value its `toCoercible`
- * makes of it (see {@link qsCoercible}), so one with no way to be a string - on a null
- * prototype, say - is written as `qs` writes it rather than thrown for.
- */
-function qsBufferText(value: object): string {
-  return String(qsCoercible(value, undefined));
-}
-
-/**
- * `value` as the installed `qs` (6.17) coerces it before `String`, in its order and with
- * its reads: any primitive as it is, an object with a `Symbol.toPrimitive` or a
- * `toString` as it is, an array that joins as arrays do with each element coerced (one
- * met again inside itself as `''`), else the primitive its `valueOf` answers, as text,
- * else its `Object.prototype.toString` tag (`[object Object]`).
- */
-function qsCoercible(
-  value: unknown,
-  joining: Set<object> | undefined,
-): unknown {
-  if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-    return value;
-  }
-
-  const object = value as {
-    toString?: unknown;
-    valueOf?: unknown;
-    join?: unknown;
-    [Symbol.toPrimitive]?: unknown;
-  };
-  // Read once, as `qs` reads it: `String` reads it again to call it.
-  const toPrimitive = object[Symbol.toPrimitive];
-  if (toPrimitive !== undefined && toPrimitive !== null) {
-    return value;
-  }
-
-  if (
-    Array.isArray(value) &&
-    object.toString === Array.prototype.toString &&
-    object.join === Array.prototype.join
-  ) {
-    const ancestors = joining ?? new Set<object>();
-    if (ancestors.has(value)) {
-      return '';
-    }
-    ancestors.add(value);
-    const items = value as unknown[];
-    let copy: unknown[] | undefined;
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      const coerced = qsCoercible(item, ancestors);
-      if (!copy && coerced !== item) {
-        copy = [];
-        for (let earlier = 0; earlier < index; earlier += 1) {
-          copy[earlier] = items[earlier];
-        }
-      }
-      if (copy) {
-        copy[index] = coerced;
-      }
-    }
-    ancestors.delete(value);
-    return copy ?? value;
-  }
-
-  if (typeof object.toString === 'function') {
-    return value;
-  }
-
-  const valueOf = object.valueOf;
-  if (typeof valueOf === 'function') {
-    const primitive: unknown = Reflect.apply(valueOf, value, []);
-    if (
-      !primitive ||
-      (typeof primitive !== 'object' && typeof primitive !== 'function')
-    ) {
-      return String(primitive);
-    }
-  }
-
-  return Object.prototype.toString.call(value);
 }
 
 interface ParamSnapshotWalk extends CollectionLookup {

@@ -750,8 +750,17 @@ async function readWholeBody(
   // rejects with it) rather than this one's.
   let wakeOnAbort: (() => void) | undefined;
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  // Let go of once, whichever path gets there first: a `cancel()` that aborts the request
+  // would otherwise reach the abort's own let-go too, and a signal may refuse to remove it.
+  let isReleased = false;
+  const release = (): void => {
+    if (!isReleased) {
+      isReleased = true;
+      cancelBodyQuietly(body);
+    }
+  };
   const stopWatching = letGoOnAbort(signal, () => {
-    cancelBodyQuietly(body);
+    release();
     wakeOnAbort?.();
   });
 
@@ -767,10 +776,7 @@ async function readWholeBody(
     const read = await new Promise<{ value: unknown } | typeof ABORTED_READ>(
       (resolve, reject) => {
         const fail = (error: unknown): void => {
-          // An abort has let go of it already (see `letGoOnAbort`).
-          if (!isSignalAbortedQuietly(signal)) {
-            cancelBodyQuietly(body);
-          }
+          release();
           // The read's own error, whatever it is, as awaiting it would throw.
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
           reject(error);
@@ -800,20 +806,16 @@ async function readWholeBody(
     }
 
     // A read that handed over something unusable, or more than the limit, is let go of,
-    // as a failed one is: a polyfill may resolve before its producer has finished. Once
-    // only: the abort watch is stopped first, so a `cancel()` that aborts the request does
-    // not let go of it a second time.
+    // as a failed one is: a polyfill may resolve before its producer has finished.
     let bytes: Uint8Array | typeof RESPONSE_TOO_LARGE;
     try {
       bytes = wholeBodyBytes(read.value, maxResponseBytes);
     } catch (error) {
-      stopWatching();
-      cancelBodyQuietly(body);
+      release();
       throw error;
     }
     if (bytes === RESPONSE_TOO_LARGE) {
-      stopWatching();
-      cancelBodyQuietly(body);
+      release();
     }
     return bytes;
   } finally {
