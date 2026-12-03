@@ -800,15 +800,19 @@ async function readWholeBody(
     }
 
     // A read that handed over something unusable, or more than the limit, is let go of,
-    // as a failed one is: a polyfill may resolve before its producer has finished.
+    // as a failed one is: a polyfill may resolve before its producer has finished. Once
+    // only: the abort watch is stopped first, so a `cancel()` that aborts the request does
+    // not let go of it a second time.
     let bytes: Uint8Array | typeof RESPONSE_TOO_LARGE;
     try {
       bytes = wholeBodyBytes(read.value, maxResponseBytes);
     } catch (error) {
+      stopWatching();
       cancelBodyQuietly(body);
       throw error;
     }
     if (bytes === RESPONSE_TOO_LARGE) {
+      stopWatching();
       cancelBodyQuietly(body);
     }
     return bytes;

@@ -2291,6 +2291,38 @@ test.each([
       }),
   ],
   [
+    'a Symbol.toPrimitive beside a throwing toString getter',
+    () => {
+      let reads = 0;
+      return Object.defineProperties(
+        {},
+        {
+          constructor: { value: { isBuffer: () => true }, enumerable: true },
+          toString: {
+            get() {
+              throw new Error('not read');
+            },
+          },
+          [Symbol.toPrimitive]: {
+            get() {
+              reads += 1;
+              // A third read would answer differently, so reading it more than `qs`
+              // does changes the text.
+              return reads % 2 === 1 ? () => 'hook' : () => 'other';
+            },
+          },
+        },
+      );
+    },
+  ],
+  [
+    'an array holding a null-prototype record',
+    () =>
+      Object.assign([Object.create(null) as object], {
+        constructor: { isBuffer: () => true },
+      }),
+  ],
+  [
     'a valueOf to a primitive',
     () =>
       Object.assign(Object.create(null) as object, {
@@ -2299,7 +2331,7 @@ test.each([
       }),
   ],
 ])(
-  'a buffer-like param value with no toString, on %s, is written as qs writes it',
+  'a buffer-like param value on %s is written as qs writes it',
   (_label, make) => {
     const expected = qs.stringify({ item: make() });
 

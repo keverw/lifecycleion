@@ -217,74 +217,69 @@ export class HTTPRequestBuilder<T = unknown> {
   // --- Fluent builder methods ---
 
   public headers(headers: RequestHeadersInput | null | undefined): this {
-    this._assertNotSent('headers');
-    // A nullish argument stays a no-op. Anything else must be a plain record: a
-    // `Headers` or `Map` would otherwise send the request with every header dropped,
-    // which an interceptor returning one is refused for too.
-    assertOptionalHeaderRecord(headers, 'HTTPRequestBuilder headers');
-    if (isNullish(headers)) {
-      return this;
-    }
-    // Own keys, not `Object.assign`: a `__proto__` header would set the record's
-    // prototype (an array value) or vanish (a string). Lowercased, as the request sends
-    // them, so a later call replaces an earlier one whatever either's capitalization -
-    // and within one record a later key replaces an earlier one that differs only by
-    // case, as everywhere request headers are merged (see `mergeHeaders`).
-    // An array value copied (see `copyArrayValue`), so an item added to the caller's
-    // afterwards is not sent. Every value is copied before any is applied, so a call
-    // whose value throws - an array's index getter, say - changes no header.
-    const staged = this._read(() =>
-      Object.entries(headers).map(
+    return this._set('headers', () => {
+      // A nullish argument stays a no-op. Anything else must be a plain record: a
+      // `Headers` or `Map` would otherwise send the request with every header dropped,
+      // which an interceptor returning one is refused for too.
+      assertOptionalHeaderRecord(headers, 'HTTPRequestBuilder headers');
+      if (isNullish(headers)) {
+        return;
+      }
+      // Own keys, not `Object.assign`: a `__proto__` header would set the record's
+      // prototype (an array value) or vanish (a string). Lowercased, as the request sends
+      // them, so a later call replaces an earlier one whatever either's capitalization -
+      // and within one record a later key replaces an earlier one that differs only by
+      // case, as everywhere request headers are merged (see `mergeHeaders`).
+      // An array value copied (see `copyArrayValue`), so an item added to the caller's
+      // afterwards is not sent. Every value is copied before any is applied, so a call
+      // whose value throws - an array's index getter, say - changes no header.
+      const staged = Object.entries(headers).map(
         ([key, value]) =>
           [
             lowerCaseHeaderName(key),
             copyArrayValue(value, HEADER_VALUE_LABEL),
           ] as const,
-      ),
-    );
-    for (const [name, value] of staged) {
-      defineEntry(this._headers, name, value);
-    }
-    return this;
+      );
+      for (const [name, value] of staged) {
+        defineEntry(this._headers, name, value);
+      }
+    });
   }
 
   public params(params: Record<string, unknown> | null | undefined): this {
-    this._assertNotSent('params');
-    // A nullish argument clears them - `.params(options.query)` with no query set.
-    if (isNullish(params)) {
-      this._params = undefined;
-      return this;
-    }
-    // A plain object, as for headers: a `URLSearchParams` or `Map` keeps its entries off
-    // its own properties, so it would be sent as no query at all, and a string as
-    // `0=a&1=b`.
-    if (!isPlainRecord(params)) {
-      throw new TypeError(
-        'HTTPRequestBuilder params must be a plain object of query names to values (not a URLSearchParams, Map or string)',
-      );
-    }
-    // Copied now, as `headers()` copies, so a change to the caller's object after this
-    // call does not reach the request: each own entry read once, an array value copied
-    // one level as `qs` reads it (see `copyParamArrayValue`) and any other value kept as
-    // it is - a nested object is still the caller's. Own keys, so a `__proto__` name stays
-    // a query name rather than a prototype. Listed in the order the caller's record lists
-    // them (see `inKeyOrder`), so a `Proxy` that puts `2` after `mode` is sent so.
-    // Read by `Object.entries`, which skips a key an earlier getter has deleted.
-    const { entries, copied } = this._read(() => {
-      const read = Object.entries(params);
-      const record: Record<string, unknown> = {};
-      for (const [key, value] of read) {
-        defineEntry(record, key, copyParamArrayValue(value));
+    return this._set('params', () => {
+      // A nullish argument clears them - `.params(options.query)` with no query set.
+      if (isNullish(params)) {
+        this._params = undefined;
+        return;
       }
-      return { entries: read, copied: record };
+      // A plain object, as for headers: a `URLSearchParams` or `Map` keeps its entries off
+      // its own properties, so it would be sent as no query at all, and a string as
+      // `0=a&1=b`.
+      if (!isPlainRecord(params)) {
+        throw new TypeError(
+          'HTTPRequestBuilder params must be a plain object of query names to values (not a URLSearchParams, Map or string)',
+        );
+      }
+      // Copied now, as `headers()` copies, so a change to the caller's object after this
+      // call does not reach the request: each own entry read once, an array value copied
+      // one level as `qs` reads it (see `copyParamArrayValue`) and any other value kept as
+      // it is - a nested object is still the caller's. Own keys, so a `__proto__` name stays
+      // a query name rather than a prototype. Listed in the order the caller's record lists
+      // them (see `inKeyOrder`), so a `Proxy` that puts `2` after `mode` is sent so.
+      // Read by `Object.entries`, which skips a key an earlier getter has deleted.
+      const entries = Object.entries(params);
+      const copied: Record<string, unknown> = {};
+      for (const [key, value] of entries) {
+        defineEntry(copied, key, copyParamArrayValue(value));
+      }
+      const ordered = inKeyOrder(
+        copied,
+        entries.map(([key]) => key),
+      );
+      assertSerializableParams(ordered);
+      this._params = ordered;
     });
-    const ordered = inKeyOrder(
-      copied,
-      entries.map(([key]) => key),
-    );
-    assertSerializableParams(ordered);
-    this._params = ordered;
-    return this;
   }
 
   /**
@@ -293,9 +288,9 @@ export class HTTPRequestBuilder<T = unknown> {
    * is refused - see the Body Types table in the docs for sending a JSON primitive.
    */
   public json(data: unknown): this {
-    this._assertNotSent('json');
-    this._body = this._read(() => copyRequestBody(data));
-    return this;
+    return this._set('json', () => {
+      this._body = copyRequestBody(data);
+    });
   }
 
   /**
@@ -303,22 +298,22 @@ export class HTTPRequestBuilder<T = unknown> {
    * fields among them - is refused.
    */
   public formData(data: FormData | null | undefined): this {
-    this._assertNotSent('formData');
-    // Refused by type rather than sent as what it is: a plain object of fields given here
-    // would go out as JSON, to a server reading multipart. A React Native form is refused
-    // as the body is, in words that name the adapters that send one.
-    const candidate: unknown = data;
-    if (
-      !isNullish(candidate) &&
-      !isFormData(candidate) &&
-      !isMethodlessFormData(candidate)
-    ) {
-      throw new TypeError(
-        `HTTPRequestBuilder formData must be a FormData (got ${describeValue(candidate)})`,
-      );
-    }
-    this._body = this._read(() => copyRequestBody(data));
-    return this;
+    return this._set('formData', () => {
+      // Refused by type rather than sent as what it is: a plain object of fields given here
+      // would go out as JSON, to a server reading multipart. A React Native form is refused
+      // as the body is, in words that name the adapters that send one.
+      const candidate: unknown = data;
+      if (
+        !isNullish(candidate) &&
+        !isFormData(candidate) &&
+        !isMethodlessFormData(candidate)
+      ) {
+        throw new TypeError(
+          `HTTPRequestBuilder formData must be a FormData (got ${describeValue(candidate)})`,
+        );
+      }
+      this._body = copyRequestBody(data);
+    });
   }
 
   /**
@@ -326,16 +321,16 @@ export class HTTPRequestBuilder<T = unknown> {
    * is refused.
    */
   public text(data: string | null | undefined): this {
-    this._assertNotSent('text');
-    const candidate: unknown = data;
-    // As `formData()` is: an object given here would go out as JSON.
-    if (!isNullish(candidate) && typeof candidate !== 'string') {
-      throw new TypeError(
-        `HTTPRequestBuilder text must be a string (got ${describeValue(candidate)})`,
-      );
-    }
-    this._body = this._read(() => copyRequestBody(data));
-    return this;
+    return this._set('text', () => {
+      const candidate: unknown = data;
+      // As `formData()` is: an object given here would go out as JSON.
+      if (!isNullish(candidate) && typeof candidate !== 'string') {
+        throw new TypeError(
+          `HTTPRequestBuilder text must be a string (got ${describeValue(candidate)})`,
+        );
+      }
+      this._body = copyRequestBody(data);
+    });
   }
 
   /**
@@ -347,9 +342,9 @@ export class HTTPRequestBuilder<T = unknown> {
    * whose copy throws - a getter or `toJSON`, a `BigInt` or a circular reference.
    */
   public body(data: unknown): this {
-    this._assertNotSent('body');
-    this._body = this._read(() => copyRequestBody(data));
-    return this;
+    return this._set('body', () => {
+      this._body = copyRequestBody(data);
+    });
   }
 
   public timeout(ms: number | null): this {
@@ -376,31 +371,31 @@ export class HTTPRequestBuilder<T = unknown> {
   }
 
   public signal(abortSignal: AbortSignal | null | undefined): this {
-    this._assertNotSent('signal');
-    // Nullish clears it, as the `signal` request option reads one, `headers()` reads
-    // nullish, and `timeout(null)` and `maxResponseBytes(null)` inherit.
-    if (isNullish(abortSignal)) {
-      this._signal = undefined;
-      return this;
-    }
-    // Refused now when it plainly is not one: it is composed with the client's own signal,
-    // which needs an `AbortSignal`. Checked by its built-in tag rather than `instanceof`
-    // alone, so another realm's (an iframe's) signal and a polyfill's are accepted, as
-    // composing them accepts them - and a subclass with a tag of its own (a browser's
-    // `TaskSignal`) by the `AbortSignal` prototype in its chain. A value that only claims
-    // the tag rejects `send()` instead, at setup.
-    const candidate: unknown = abortSignal;
-    if (
-      typeof candidate !== 'object' ||
-      candidate === null ||
-      !this._read(() => isAbortSignal(candidate))
-    ) {
-      throw new TypeError(
-        `HTTPRequestBuilder signal must be an AbortSignal (got ${describeValue(candidate)})`,
-      );
-    }
-    this._signal = abortSignal;
-    return this;
+    return this._set('signal', () => {
+      // Nullish clears it, as the `signal` request option reads one, `headers()` reads
+      // nullish, and `timeout(null)` and `maxResponseBytes(null)` inherit.
+      if (isNullish(abortSignal)) {
+        this._signal = undefined;
+        return;
+      }
+      // Refused now when it plainly is not one: it is composed with the client's own signal,
+      // which needs an `AbortSignal`. Checked by its built-in tag rather than `instanceof`
+      // alone, so another realm's (an iframe's) signal and a polyfill's are accepted, as
+      // composing them accepts them - and a subclass with a tag of its own (a browser's
+      // `TaskSignal`) by the `AbortSignal` prototype in its chain. A value that only claims
+      // the tag rejects `send()` instead, at setup.
+      const candidate: unknown = abortSignal;
+      if (
+        typeof candidate !== 'object' ||
+        candidate === null ||
+        !isAbortSignal(candidate)
+      ) {
+        throw new TypeError(
+          `HTTPRequestBuilder signal must be an AbortSignal (got ${describeValue(candidate)})`,
+        );
+      }
+      this._signal = abortSignal;
+    });
   }
 
   public label(label: string): this {
@@ -424,13 +419,11 @@ export class HTTPRequestBuilder<T = unknown> {
   }
 
   public retryPolicy(options: HTTPRetryPolicyOptions | null | undefined): this {
-    this._assertNotSent('retryPolicy');
-    this._retryPolicy = isNullish(options)
-      ? options
-      : this._read(() =>
-          snapshotRetryPolicyOptions(options, 'HTTPRequestBuilder retryPolicy'),
-        );
-    return this;
+    return this._set('retryPolicy', () => {
+      this._retryPolicy = isNullish(options)
+        ? options
+        : snapshotRetryPolicyOptions(options, 'HTTPRequestBuilder retryPolicy');
+    });
   }
 
   /**
@@ -817,14 +810,19 @@ export class HTTPRequestBuilder<T = unknown> {
     }
   }
 
-  /** `read()`'s result, with `send()` refused while it runs (see `_readingCount`). */
-  private _read<R>(read: () => R): R {
+  /**
+   * A setter's work - checking and copying the caller's value, which can run its getters,
+   * `toJSON` and `Proxy` traps - with `send()` refused while it runs (see `_readingCount`).
+   */
+  private _set(method: string, apply: () => void): this {
+    this._assertNotSent(method);
     this._readingCount++;
     try {
-      return read();
+      apply();
     } finally {
       this._readingCount--;
     }
+    return this;
   }
 
   private _assertNotSent(method: string): void {

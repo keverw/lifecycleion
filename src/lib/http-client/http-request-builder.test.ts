@@ -1973,6 +1973,76 @@ describe('send() while a setter reads its value', () => {
     expect(received).toEqual({ name: 'kept' });
   });
 
+  test.each([
+    [
+      'a headers record whose getPrototypeOf trap sends',
+      (builder: { headers: (v: never) => unknown }, send: () => void) =>
+        builder.headers(
+          new Proxy(
+            {},
+            {
+              getPrototypeOf() {
+                send();
+                return Object.prototype;
+              },
+            },
+          ) as never,
+        ),
+    ],
+    [
+      'a params record whose getPrototypeOf trap sends',
+      (builder: { params: (v: never) => unknown }, send: () => void) =>
+        builder.params(
+          new Proxy(
+            {},
+            {
+              getPrototypeOf() {
+                send();
+                return Object.prototype;
+              },
+            },
+          ) as never,
+        ),
+    ],
+    [
+      'a nested params value whose ownKeys trap sends',
+      (builder: { params: (v: never) => unknown }, send: () => void) =>
+        builder.params({
+          filter: new Proxy(
+            { a: '1' },
+            {
+              ownKeys(target) {
+                send();
+                return Reflect.ownKeys(target);
+              },
+            },
+          ),
+        } as never),
+    ],
+  ])(
+    'a send() made from %s while it is checked is refused',
+    async (_label, set) => {
+      const client = new HTTPClient({ adapter: new MockAdapter() });
+      const builder = client.get('http://api.test/x');
+      const early: Array<Promise<unknown>> = [];
+
+      set(builder, () => {
+        early.push(builder.send());
+      });
+
+      expect(early.length).toBeGreaterThan(0);
+      for (const sent of early) {
+        let error: unknown;
+        try {
+          await sent;
+        } catch (error_) {
+          error = error_;
+        }
+        expect(String(error)).toContain('still reading its value');
+      }
+    },
+  );
+
   test('a send() made from a params or headers getter is refused too', async () => {
     const client = new HTTPClient({ adapter: new MockAdapter() });
     for (const set of ['params', 'headers'] as const) {

@@ -264,27 +264,75 @@ function qsBufferRead(
 }
 
 /**
- * The text `qs`'s encoder writes for a buffer: `String` of it where it has a `toString`
- * or `Symbol.toPrimitive` to reach, else of the primitive its `valueOf` answers, else its
- * `Object.prototype.toString` tag (`[object Object]`), so one with no way to be a string -
- * on a null prototype, say - is still written rather than thrown for.
+ * The text `qs`'s encoder writes for a buffer: `String` of the value its `toCoercible`
+ * makes of it (see {@link qsCoercible}), so one with no way to be a string - on a null
+ * prototype, say - is written as `qs` writes it rather than thrown for.
  */
 function qsBufferText(value: object): string {
-  const candidate = value as {
-    toString?: unknown;
-    valueOf?: unknown;
-    [Symbol.toPrimitive]?: unknown;
-  };
-  if (
-    typeof candidate.toString === 'function' ||
-    (candidate[Symbol.toPrimitive] !== undefined &&
-      candidate[Symbol.toPrimitive] !== null)
-  ) {
-    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- a buffer's own `toString`, reached by `String` as `qs` reaches it
-    return String(value);
+  return String(qsCoercible(value, undefined));
+}
+
+/**
+ * `value` as the installed `qs` (6.17) coerces it before `String`, in its order and with
+ * its reads: any primitive as it is, an object with a `Symbol.toPrimitive` or a
+ * `toString` as it is, an array that joins as arrays do with each element coerced (one
+ * met again inside itself as `''`), else the primitive its `valueOf` answers, as text,
+ * else its `Object.prototype.toString` tag (`[object Object]`).
+ */
+function qsCoercible(
+  value: unknown,
+  joining: Set<object> | undefined,
+): unknown {
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
+    return value;
   }
 
-  const valueOf = candidate.valueOf;
+  const object = value as {
+    toString?: unknown;
+    valueOf?: unknown;
+    join?: unknown;
+    [Symbol.toPrimitive]?: unknown;
+  };
+  // Read once, as `qs` reads it: `String` reads it again to call it.
+  const toPrimitive = object[Symbol.toPrimitive];
+  if (toPrimitive !== undefined && toPrimitive !== null) {
+    return value;
+  }
+
+  if (
+    Array.isArray(value) &&
+    object.toString === Array.prototype.toString &&
+    object.join === Array.prototype.join
+  ) {
+    const ancestors = joining ?? new Set<object>();
+    if (ancestors.has(value)) {
+      return '';
+    }
+    ancestors.add(value);
+    const items = value as unknown[];
+    let copy: unknown[] | undefined;
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      const coerced = qsCoercible(item, ancestors);
+      if (!copy && coerced !== item) {
+        copy = [];
+        for (let earlier = 0; earlier < index; earlier += 1) {
+          copy[earlier] = items[earlier];
+        }
+      }
+      if (copy) {
+        copy[index] = coerced;
+      }
+    }
+    ancestors.delete(value);
+    return copy ?? value;
+  }
+
+  if (typeof object.toString === 'function') {
+    return value;
+  }
+
+  const valueOf = object.valueOf;
   if (typeof valueOf === 'function') {
     const primitive: unknown = Reflect.apply(valueOf, value, []);
     if (

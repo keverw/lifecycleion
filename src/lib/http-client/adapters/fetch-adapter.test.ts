@@ -1783,6 +1783,46 @@ describe('FetchAdapter', () => {
     expect(cancels).toBe(1);
   });
 
+  test.each([
+    ['past the limit', () => Promise.resolve(new ArrayBuffer(8))],
+    ['unusable', () => Promise.resolve('not a buffer')],
+  ])(
+    'a body arrayBuffer() hands over %s is let go of once, even when its cancel aborts the request',
+    async (_label, arrayBuffer) => {
+      const controller = new AbortController();
+      let cancels = 0;
+      (globalThis as any).fetch = () =>
+        Promise.resolve({
+          status: 200,
+          headers: new Headers(),
+          body: {
+            cancel: () => {
+              cancels++;
+              controller.abort();
+              return Promise.resolve();
+            },
+          },
+          arrayBuffer,
+        } as unknown as Response);
+
+      // The cancel aborts the request, so the send may end as that abort: either way the
+      // body is let go of once.
+      try {
+        await new FetchAdapter().send({
+          requestURL: 'https://local.test/whole',
+          method: 'GET',
+          headers: {},
+          maxResponseBytes: 4,
+          signal: controller.signal,
+        });
+      } catch {
+        // An abort, which is not what this counts.
+      }
+
+      expect(cancels).toBe(1);
+    },
+  );
+
   test('304 responses skip reading the body', async () => {
     let isArrayBufferCalled = false;
 

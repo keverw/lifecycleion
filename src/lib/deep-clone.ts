@@ -988,8 +988,9 @@ function hasForeignErrorPrototype(value: object): boolean {
  */
 function cloneError(source: Error, state: CloneState): Error {
   let base: Error;
+  const isDOMException = isDOMExceptionInstance(source);
 
-  if (isDOMExceptionInstance(source)) {
+  if (isDOMException) {
     const DOMExceptionType = globalConstructor('DOMException') as unknown as {
       new (message: string, name: string): Error;
       readonly prototype: object;
@@ -1006,7 +1007,7 @@ function cloneError(source: Error, state: CloneState): Error {
     Reflect.deleteProperty(base, key);
   }
 
-  Reflect.setPrototypeOf(base, errorPrototype(source));
+  Reflect.setPrototypeOf(base, errorPrototype(source, isDOMException));
   const cloned = remember<Error>(state.seen, source, base);
   state.frames.push(new ErrorFrame(source, cloned));
 
@@ -1035,7 +1036,7 @@ const ERROR_TYPES: readonly string[] = [
  * after a built-in too (`class TypeError extends TypeError`), as
  * {@link isBuiltInErrorPrototype} tells it by its place in the chain.
  */
-function errorPrototype(source: Error): object | null {
+function errorPrototype(source: Error, isDOMException: boolean): object | null {
   const prototype = Reflect.getPrototypeOf(source);
 
   if (prototype === null || prototype instanceof Object) {
@@ -1047,7 +1048,7 @@ function errorPrototype(source: Error): object | null {
   if (
     name === undefined ||
     !ERROR_TYPES.includes(name) ||
-    !isBuiltInErrorPrototype(prototype, name)
+    !isBuiltInErrorPrototype(prototype, name, isDOMException)
   ) {
     return prototype;
   }
@@ -1059,15 +1060,20 @@ function errorPrototype(source: Error): object | null {
 /**
  * Whether `prototype`, the own prototype of a constructor named `name` (see
  * {@link basePrototypeName}), is a realm's built-in error prototype of that name: its
- * constructor is native code, not a class (`DOMException` aside), and it sits where a
+ * constructor is native code, not a class (a branded `DOMException` aside), and it sits where a
  * realm puts that prototype - `Error`'s on the realm's root, every other directly on that
  * realm's `Error.prototype`. A subclass named after a built-in is a class, and one of a
  * built-in other than `Error` also sits one link further down.
  */
-function isBuiltInErrorPrototype(prototype: object, name: string): boolean {
-  // Node defines `DOMException` in script, as a class, so it is told by its place alone.
+function isBuiltInErrorPrototype(
+  prototype: object,
+  name: string,
+  isDOMException: boolean,
+): boolean {
+  // Node defines `DOMException` in script, as a class: one the error's own brand says is
+  // a `DOMException` is told by its place alone, and a class only named so is not one.
   if (
-    name !== 'DOMException' &&
+    !(name === 'DOMException' && isDOMException) &&
     !isNativeFunction(
       Reflect.getOwnPropertyDescriptor(prototype, 'constructor')?.value,
     )
