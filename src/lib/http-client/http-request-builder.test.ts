@@ -1154,10 +1154,7 @@ test('params writes a Date from another realm as a date, replacing the path valu
   ).toThrow('HTTPRequestBuilder params.since is not a valid Date');
 });
 
-test.each([
-  ['removed', null],
-  ['moved onto Object.prototype', Object.prototype],
-])(
+test.each([['removed', null]])(
   'params writes a Date whose prototype was %s as a date, replacing the path value',
   async (_label, prototype) => {
     const adapter = new MockAdapter();
@@ -1175,26 +1172,46 @@ test.each([
   },
 );
 
-test('params reads no Symbol.toStringTag getter of a record, and writes a Date that has a tag of its own as a date', async () => {
+test('params reads no Symbol.toStringTag of a record, a Proxy trap included, and writes a Date with a tag of its own as a date', async () => {
   const adapter = new MockAdapter();
-  adapter.routes.get('/events', () => ({ status: 200 }));
+  const seen: unknown[] = [];
+  adapter.routes.get('/events', (request) => {
+    seen.push(request.query);
+    return { status: 200 };
+  });
   const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+  let tagReads = 0;
   const filter = { a: 1 };
   Object.defineProperty(filter, Symbol.toStringTag, {
     get: () => {
+      tagReads++;
       throw new Error('tag read');
     },
   });
-  const since = Object.setPrototypeOf(new Date(0), Object.prototype) as Date;
+  const state = new Proxy(
+    { open: 'yes' },
+    {
+      get: (target, key, receiver) => {
+        if (key === Symbol.toStringTag) {
+          tagReads++;
+          return 'Date';
+        }
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    },
+  );
+  const since = new Date(0);
   Object.defineProperty(since, Symbol.toStringTag, { value: 'Custom' });
 
   const response = await client
     .get('/events?since=old')
-    .params({ filter, since })
+    .params({ filter, state, since })
     .send();
   expect(decodeURIComponent(response.requestURL)).toBe(
-    'http://api.test/events?since=1970-01-01T00:00:00.000Z&filter[a]=1',
+    'http://api.test/events?since=1970-01-01T00:00:00.000Z&filter[a]=1&state[open]=yes',
   );
+  expect(tagReads).toBe(0);
+  expect(seen).toHaveLength(1);
 });
 
 test('params tells plain records and arrays from dates without a slot check that throws for each', async () => {

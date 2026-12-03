@@ -409,19 +409,16 @@ export function isParamDate(value: object): boolean {
   }
 
   // The values a query is mostly made of - arrays and plain records of this realm - are
-  // told apart without the throw the slot check costs each time it says no. A record with
-  // no tag of its own is told by its built-in tag, which names a `Date` whatever its
-  // prototype - so one moved onto `Object.prototype` is one - and is read without running
-  // any getter of the caller's. One with a tag of its own, or with no prototype (a `Date`
-  // whose prototype was removed is one), is asked by the slot check below.
-  if (Array.isArray(value)) {
-    return false;
-  }
+  // told apart without the throw the slot check costs each time it says no, and without
+  // reading anything of theirs: not even `Symbol.toStringTag`, which a `Proxy`'s `get`
+  // trap could answer, or throw from. So a `Date` moved onto `Object.prototype` is read as
+  // the plain record it presents itself as, as `qs` reads it. One with no prototype (a
+  // `Date` whose prototype was removed is one) is asked by the slot check below.
   if (
-    Reflect.getPrototypeOf(value) === Object.prototype &&
-    !Object.hasOwn(value, Symbol.toStringTag)
+    Array.isArray(value) ||
+    Reflect.getPrototypeOf(value) === Object.prototype
   ) {
-    return Object.prototype.toString.call(value) === '[object Date]';
+    return false;
   }
 
   try {
