@@ -4,6 +4,7 @@ import {
   asciiUppercase,
   isBlankText,
   trimEndWhere,
+  trimHTTPWhitespace,
 } from '../internal/ascii-text';
 import { isSignalAbortedQuietly } from './internal/request-fields';
 import { isAbortError } from './internal/adapter-error';
@@ -4017,9 +4018,13 @@ export class BaseHTTPClient {
         // resolve one by (`reportedRedirectTarget`): no userinfo on a target of another
         // origin than the URL it answered, nor that URL's own userinfo. Anything but a
         // string - a `URL` object from a plain-JS adapter - is dropped rather than handed
-        // on unchecked; the target is then derived from `Location`, as for an adapter
-        // that names none.
-        if (typeof adapterResponse.detectedRedirectURL === 'string') {
+        // on unchecked, as is an empty one or one of HTTP whitespace alone, which names
+        // no target; the target is then derived from `Location`, as for an adapter that
+        // names none.
+        if (
+          typeof adapterResponse.detectedRedirectURL === 'string' &&
+          trimHTTPWhitespace(adapterResponse.detectedRedirectURL) !== ''
+        ) {
           adapterResponse.detectedRedirectURL = reportedRedirectTarget(
             adapterResponse.detectedRedirectURL,
             sentRequest.requestURL,

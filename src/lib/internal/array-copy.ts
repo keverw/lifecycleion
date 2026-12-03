@@ -1,4 +1,4 @@
-import { forEachOwnIndex, SPARSE_RUN } from './array-indices';
+import { forEachOwnIndex, isIndexKey, SPARSE_RUN } from './array-indices';
 
 /**
  * The most entries an array handed over to be copied may say it holds - a header value, a
@@ -73,9 +73,12 @@ function refusal(error: TypeError): TypeError {
  * By index, each item read once, so nothing of the caller's array is consulted: not its
  * own `constructor`, which `slice` builds the copy through, nor a `Symbol.iterator`, which
  * a spread runs. A hole stays a hole - one an Array subclass's or other prototype fills
- * included, as only its own entries are read; this realm's `Array.prototype` and
- * `Object.prototype` are taken as filling none (see {@link forEachOwnIndex}) - so a check
- * that reads every index reads it as the `undefined` it is.
+ * included, as only its own entries are read (see {@link forEachOwnIndex}) - so a check
+ * that reads every index reads it as the `undefined` it is. One that an index put on
+ * `Array.prototype` or `Object.prototype` fills (prototype pollution) is written as an
+ * own `undefined` instead (see {@link coverInheritedHoles}), since the copy, a plain
+ * array, inherits from them too, and `map`, `some`, `filter` and a `for...of` would read
+ * that index through the hole.
  * Past enough holes the rest are read by its own keys (see {@link forEachOwnIndex}), and a
  * copy longer than {@link SPARSE_RUN} holds only the entries it was given (see
  * {@link newArrayCopy}), so one entry in a list at the copy cap does not cost 128 MiB.
@@ -90,12 +93,55 @@ export function copyArrayValue<V>(value: V, label = 'A list'): V {
   const source: unknown[] = value;
   const length = readArrayLength(source, label, MAX_COPIED_ARRAY_LENGTH);
   const copy = newArrayCopy(length);
+  let entries = 0;
   forEachOwnIndex(source, length, (index) => {
     copy[index] = source[index];
+    entries++;
   });
   lengthenArrayCopy(copy, length);
 
+  if (entries < length) {
+    coverInheritedHoles(copy);
+  }
+
   return copy as V;
+}
+
+/**
+ * Writes an own `undefined` at each hole of `copy` that an index on this realm's
+ * `Array.prototype` or `Object.prototype` fills, so the copy reads as it would were
+ * neither polluted. Only those prototypes' own index keys are listed, not the copy's
+ * holes, so a sparse copy is not walked.
+ */
+function coverInheritedHoles(copy: unknown[]): void {
+  for (const prototype of [Array.prototype, Object.prototype]) {
+    for (const key of Reflect.ownKeys(prototype)) {
+      if (
+        isIndexKey(key) &&
+        Number(key) < copy.length &&
+        !Object.hasOwn(copy, key)
+      ) {
+        copy[Number(key)] = undefined;
+      }
+    }
+  }
+}
+
+/**
+ * The entries `list` holds as its own, in order, its holes passed over - those any
+ * prototype fills included (see {@link forEachOwnIndex}) - as a dense array with none,
+ * which no index put on a shared prototype later reaches into either. For a list whose
+ * holes mean nothing, such as an allowlist. Its length is refused as
+ * {@link copyArrayValue} refuses one.
+ */
+export function copyOwnEntries(list: unknown[], label = 'A list'): unknown[] {
+  const length = readArrayLength(list, label, MAX_COPIED_ARRAY_LENGTH);
+  const entries: unknown[] = [];
+  forEachOwnIndex(list, length, (index) => {
+    entries.push(list[index]);
+  });
+
+  return entries;
 }
 
 /**

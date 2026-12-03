@@ -12738,6 +12738,8 @@ test('a 3xx with Location the client follows is reported to redirect-phase obser
 test.each([
   ['names no target', undefined],
   ['names its target as a URL object', new URL('https://example.test/next')],
+  ['names as an empty string', ''],
+  ['names as HTTP whitespace alone', ' \t'],
 ])(
   'a 3xx the adapter says it detected but whose target it %s reports the Location target the client follows',
   async (_label, target) => {

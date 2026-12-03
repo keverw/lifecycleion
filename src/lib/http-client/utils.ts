@@ -341,15 +341,17 @@ function topLevelKeyOf(key: string): string | undefined {
   // A key that opens with a bracket (`[x]=1`) is read by `qs` as the name inside it, up
   // to the bracket that closes it, brackets nested inside counted: `[item[id]old]` is
   // `item[id]old`. One never closed is the whole key, as `qs` keeps it. One that opens
-  // with `[]` and whose next bracket holds an index written as `qs` writes one - digits
-  // that `parseInt` reads back as the same text, so no leading zero and no more than a
-  // number holds exactly - is that index: `qs` reads `[][1]=a`, and `[]x[1]=a`, as key
-  // `1`. Any other that opens with `[]` has no name: `qs` numbers it by the pairs around
-  // it (`[]=1&[]=2` is `0` and `1`, `[][a]=1&[]=2` both `0`, `[][01]=1` and
-  // `[][9007199254740993]=1` `0`), so it matches no `.params()` key, and no other key
-  // matches it - not even `[[]]`, whose name is `[]`.
+  // with `[]` and whose first bracket that is not empty holds an index written as `qs`
+  // writes one - digits that `parseInt` reads back as the same text, so no leading zero
+  // and no more than a number holds exactly - is that index, while that bracket is among
+  // the five `qs` splits a key into: `qs` reads `[][1]=a`, `[]x[1]=a` and `[][][1]=a` as
+  // key `1`, the text between brackets, a stray `]` included, dropped. Any other that
+  // opens with `[]` has no name: `qs` numbers it by the pairs around it (`[]=1&[]=2` is `0`
+  // and `1`, `[][a]=1&[]=2` both `0`, `[][01]=1`, `[][9007199254740993]=1` and
+  // `[][][][][][1]=1` `0`), so it matches no `.params()` key, and no other key matches it -
+  // not even `[[]]`, whose name is `[]`.
   if (key.startsWith('[]')) {
-    const digits = /^\[\][^[\]]*\[(\d+)\]/.exec(key)?.[1];
+    const digits = /^\[\](?:[^[]*\[\]){0,3}[^[]*\[(\d+)\]/.exec(key)?.[1];
     return digits !== undefined && String(parseInt(digits, 10)) === digits
       ? digits
       : undefined;
@@ -1439,23 +1441,34 @@ function isEmptyHeaderValue(value: string): boolean {
 }
 
 /**
+ * An `Expires` attribute whose one comma is the one after the weekday of a date as
+ * servers write one: `Wed, 21 Oct 2015 07:28:00 GMT`, or `Wednesday, 21-Oct-15 07:28:00
+ * GMT`. A weekday, day, month, year, time and `GMT` each held to their shape, so nothing
+ * after the comma can be another cookie's name and attributes.
+ */
+const EXPIRES_DATE_ATTRIBUTE =
+  /^[ \t]*expires[ \t]*=[ \t]*(?:mon|tue|wed|thu|fri|sat|sun)[a-z]{0,6},[ \t]*\d{1,2}[ -](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[ -]\d{2,4}[ \t]+\d{1,2}:\d{2}:\d{2}[ \t]+gmt[ \t]*$/i;
+
+/**
  * Whether a `Set-Cookie` line may hold several cookies a runtime joined with commas: any
- * comma but the one after the weekday that opens an `Expires` date (`Wed, 21 Oct ...`).
- * Such a comma may be a cookie boundary - before another `name=value`, or before a
- * nameless cookie (`flag`), which is stored too - a valid part of a `Path` or extension
- * attribute, or an invalid cookie-value octet a permissive server sent, so the line cannot
- * be read safely: splitting it can invent cookies or broaden their scope, and keeping it
- * whole can apply one cookie's attributes to another, or hide its `Secure` inside an
- * attribute no one reads.
+ * comma but the one in an `Expires` date as servers write one (see
+ * {@link EXPIRES_DATE_ATTRIBUTE}). Such a comma may be a cookie boundary - before another
+ * `name=value`, or before a nameless cookie (`flag`), which is stored too - a valid part
+ * of a `Path` or extension attribute, or an invalid cookie-value octet a permissive server
+ * sent, so the line cannot be read safely: splitting it can invent cookies or broaden
+ * their scope, and keeping it whole can apply one cookie's attributes to another, or hide
+ * its `Secure` inside an attribute no one reads. A line that is one cookie with such a
+ * date reads the same as one joined from a cookie ending `Expires=Wed` and a nameless
+ * cookie whose value is the rest of the date - a server that sends those two, and so
+ * scopes its own cookies, is the one line the check cannot tell.
  */
 export function isAmbiguousSetCookieLine(line: string): boolean {
   return line
     .split(';')
-    .some((piece, index) =>
-      (index === 0
-        ? piece
-        : piece.replace(/^\s*expires\s*=\s*[a-z]+,(?=\s*\d)/i, '')
-      ).includes(','),
+    .some(
+      (piece, index) =>
+        piece.includes(',') &&
+        (index === 0 || !EXPIRES_DATE_ATTRIBUTE.test(piece)),
     );
 }
 

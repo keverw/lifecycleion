@@ -29,7 +29,7 @@ import {
 } from './helpers';
 import { describeValue } from '../internal/describe-value';
 import { isNullish } from '../internal/is-nullish';
-import { copyArrayValue } from '../internal/array-copy';
+import { copyOwnEntries } from '../internal/array-copy';
 import {
   checkedHostFor,
   endsInNumericLabel,
@@ -83,13 +83,15 @@ function assertEntryListIsArray(
 /**
  * An allowlist's entries, each read once into a copy the matcher reads from then on, with
  * one that is not a string refused as {@link assertEntryListIsArray} refuses the list: a
- * number in it would fail with the engine's own error. Copied by {@link copyArrayValue},
- * so nothing of the caller's array is consulted; a sparse list's holes stay holes, which
- * `some` and the matchers' `map` skip, rather than becoming `undefined` entries.
+ * number in it would fail with the engine's own error. Copied by {@link copyOwnEntries},
+ * so nothing of the caller's array is consulted, and a sparse list's holes are dropped
+ * rather than kept, so neither they nor an index put on `Array.prototype` or
+ * `Object.prototype` - which the matchers' `some` and `map` would read through a hole -
+ * become entries.
  */
 function copyEntryList(list: unknown, fn: string, argument: string): string[] {
   assertEntryListIsArray(list, fn, argument);
-  const copy = copyArrayValue(list, `${fn}: ${argument}`);
+  const copy = copyOwnEntries(list, `${fn}: ${argument}`);
 
   if (copy.some((entry) => typeof entry !== 'string')) {
     throw new TypeError(

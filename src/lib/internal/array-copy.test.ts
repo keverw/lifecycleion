@@ -120,7 +120,7 @@ describe('copyArrayValue', () => {
     ['Array.prototype', Array.prototype],
     ['Object.prototype', Object.prototype],
   ])(
-    'keeps a hole as a hole when an index is put on %s',
+    'reads a hole as undefined, not as an index put on %s',
     (_label, prototype) => {
       Object.defineProperty(prototype, 1, {
         value: 'polluted',
@@ -133,8 +133,11 @@ describe('copyArrayValue', () => {
         list[2] = 'c';
 
         const copy = copyArrayValue(list);
-        expect(Object.hasOwn(copy, 1)).toBe(false);
-        expect(Object.keys(copy)).toEqual(['0', '2']);
+        // An own undefined, so no read of the copy reaches the polluted index.
+        expect(Object.getOwnPropertyDescriptor(copy, 1)?.value).toBeUndefined();
+        expect(Object.hasOwn(copy, 1)).toBe(true);
+        expect(copy.map(String)).toEqual(['a', 'undefined', 'c']);
+        expect([...copy]).toEqual(['a', undefined, 'c']);
       } finally {
         delete (prototype as Record<number, unknown>)[1];
       }

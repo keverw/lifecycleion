@@ -4444,6 +4444,51 @@ describe('a value that is not a string', () => {
     expect(matchesDomainList('a.test', [, 'a.test'] as never)).toBe(true);
   });
 
+  it.each([
+    ['Array.prototype', Array.prototype],
+    ['Object.prototype', Object.prototype],
+  ])(
+    'reads no origin an index put on %s fills into a hole, nor keeps one compiled after it is gone',
+    (_label, prototype) => {
+      const credentials: string[] = ['https://a.test'];
+      credentials.length = 3;
+      credentials[2] = 'https://b.test';
+      const origins: string[] = ['https://a.test'];
+      origins.length = 3;
+      origins[2] = 'https://*.b.test';
+      const domains: string[] = ['a.test'];
+      domains.length = 3;
+      domains[2] = 'b.test';
+      const check = (): boolean[] => [
+        matchesCORSCredentialsList('https://evil.test', credentials),
+        matchesOriginList('https://evil.test', origins),
+        matchesDomainList('evil.test', domains),
+      ];
+
+      Object.defineProperty(prototype, 1, {
+        value: 'https://evil.test',
+        writable: true,
+        configurable: true,
+      });
+      try {
+        expect(check()).toEqual([false, false, false]);
+        Object.defineProperty(prototype, 1, {
+          value: 'evil.test',
+          writable: true,
+          configurable: true,
+        });
+        expect(matchesDomainList('evil.test', domains)).toBe(false);
+      } finally {
+        delete (prototype as Record<number, unknown>)[1];
+      }
+      // Compiled while the index was there, and read again after it is gone.
+      expect(check()).toEqual([false, false, false]);
+      expect(matchesCORSCredentialsList('https://b.test', credentials)).toBe(
+        true,
+      );
+    },
+  );
+
   it("reads an origin list's entries once a call, not again to check its cache", () => {
     let reads = 0;
     const list = new Proxy(['https://*.a.test'], {

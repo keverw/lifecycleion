@@ -116,6 +116,15 @@ describe('buildURL', () => {
       { '9007199254740992': 'new' },
       'https://a.test/x?9007199254740992=new',
     ],
+    // Empty brackets, and text with a stray ], before the index are passed over.
+    ['https://a.test/x?[][][2]=old', { 2: 'new' }, 'https://a.test/x?2=new'],
+    ['https://a.test/x?[]]x[][2]=old', { 2: 'new' }, 'https://a.test/x?2=new'],
+    // Past the five brackets qs splits a key into, the index is no longer one.
+    [
+      'https://a.test/x?[][][][][][2]=old',
+      { 2: 'new' },
+      'https://a.test/x?[][][][][][2]=old&2=new',
+    ],
     ['https://a.test/x?[]=old', { 0: 'new' }, 'https://a.test/x?[]=old&0=new'],
   ])(
     'a path key that opens with [] and then an index is that index, as qs reads it: %s',
@@ -2198,6 +2207,11 @@ describe('redirect Location helpers', () => {
     ['a=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT, flag; Path=/', true],
     ['a=1; Secure; Expires=Wed, flag; Path=/', true],
     ['a=x,y', true],
+    // Only a date as servers write one is passed over.
+    ['a=1; Secure; Expires=Wed, 1x=2; Path=/', true],
+    ['a=1; Secure; Expires=Abc, 1x=2; Path=/', true],
+    ['a=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT 1x=2; Path=/', true],
+    ['a=1; expires=sun, 06 nov 1994 08:49:37 gmt', false],
   ])('isAmbiguousSetCookieLine(%j) is %p', (line, isAmbiguous) => {
     expect(isAmbiguousSetCookieLine(line)).toBe(isAmbiguous);
   });
