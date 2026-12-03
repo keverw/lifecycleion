@@ -162,6 +162,26 @@ describe('buildURL', () => {
     },
   );
 
+  test('a large params group replacing a path key is appended pair by pair, not spread into one call', () => {
+    const items = Array.from({ length: 5000 }, (_, index) => index);
+    const push = Array.prototype.push;
+    // A spread hands every pair to one call, which a small stack cannot hold.
+    Array.prototype.push = function (this: unknown[], ...values: unknown[]) {
+      if (values.length > 1000) {
+        throw new RangeError('spread into one call');
+      }
+      return Reflect.apply(push, this, values);
+    };
+    let url: string;
+    try {
+      url = buildURL(undefined, '/x?items=old&keep=1', { items });
+    } finally {
+      Array.prototype.push = push;
+    }
+    expect(url.startsWith('/x?items%5B0%5D=0&')).toBe(true);
+    expect(url.endsWith('&items%5B4999%5D=4999&keep=1')).toBe(true);
+  });
+
   test.each([
     '/\\evil.test/x',
     '\\evil.test/x',

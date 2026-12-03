@@ -1066,9 +1066,12 @@ export class CookieJar {
    * Entries are applied in payload order, as one `setCookie` after another: of entries
    * with the same name, domain, path and host-only flag, the last replaces the others,
    * or deletes the cookie when it has expired, however recently each was used. The jar's
-   * limits then apply as the cookies are stored least recently used first, so a payload
-   * past them comes back short of its stalest cookies, wherever they sit in it (see
-   * {@link CookieJar}).
+   * limits then apply once to all that is left, wherever it sits in the payload: each
+   * site to its own, then the jar to its, each in the jar's eviction order - cookies that
+   * are not `Secure` first, then `Secure` ones, each least recently used first - so a
+   * newer ordinary cookie can go before an older `Secure` one (see {@link CookieJar}). A
+   * payload saved before the limits existed can hold more than a site's limit, and is
+   * trimmed so.
    *
    * Entries are stored as they were saved, not offered to `setCookie`: a subclass that
    * overrides it to refuse some cookies overrides this as well to refuse them here.

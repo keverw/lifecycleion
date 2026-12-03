@@ -551,9 +551,12 @@ export function buildURL(
         hasRemoved = true;
         if (!placed.has(key)) {
           placed.add(key);
-          const under = byTop.get(key) ?? [];
-          fields.push(...under);
-          hasAdded ||= under.length > 0;
+          // One at a time, not spread: a group can hold up to the params limit, past what
+          // a call's arguments can on a small stack.
+          for (const written of byTop.get(key) ?? []) {
+            fields.push(written);
+            hasAdded = true;
+          }
         }
       }
 
