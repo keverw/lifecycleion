@@ -5640,9 +5640,41 @@ describe('jar limits', () => {
       createdAt: Date.now(),
     }));
 
-    expect(jar.fromJSON({ cookies })).toBe(169);
+    // Trimmed once, over the whole site: 200 down to 150.
+    expect(jar.fromJSON({ cookies })).toBe(150);
     expect(names(jar)).toContain('c199');
-    expect(names(jar)).not.toContain('c0');
+    expect(names(jar)).not.toContain('c49');
+    expect(names(jar)).toContain('c50');
+  });
+
+  test("fromJSON applies a crowded site's eviction order to all its cookies, not those filed so far", () => {
+    // As a 0.1.0 jar, which had no limit, saves 181 older Secure cookies and one newer
+    // ordinary one: the ordinary one goes first, then the stalest Secure ones.
+    const now = Date.now();
+    const secure = Array.from({ length: 181 }, (_, index) => ({
+      name: `s${index}`,
+      value: 'v',
+      domain: 'example.com',
+      path: '/',
+      secure: true,
+      createdAt: now - 10 * DAY_MS,
+      lastAccessedAt: now - 10 * DAY_MS + index,
+    }));
+    const ordinary = {
+      name: 'plain',
+      value: 'v',
+      domain: 'example.com',
+      path: '/',
+      createdAt: now - DAY_MS,
+      lastAccessedAt: now - DAY_MS,
+    };
+    const jar = new CookieJar();
+
+    expect(jar.fromJSON({ cookies: [...secure, ordinary] })).toBe(150);
+    const kept = names(jar);
+    expect(kept).not.toContain('plain');
+    expect(kept).not.toContain('s30');
+    expect(kept).toContain('s31');
   });
 
   test("fromJSON trims a crowded site before the jar's own limit can take others' cookies", () => {

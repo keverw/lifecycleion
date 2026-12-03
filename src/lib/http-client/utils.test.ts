@@ -144,6 +144,17 @@ describe('buildURL', () => {
       { '[]': ['new'] },
       'https://a.test/x?%5B%5D%5B0%5D=new&a=1',
     ],
+    // Each pair it writes takes the place of its own key's first pair.
+    [
+      'https://a.test/x?a=old&keep=1&b=old',
+      { '': { a: 'newA', b: 'newB' } },
+      'https://a.test/x?%5Ba%5D=newA&keep=1&%5Bb%5D=newB',
+    ],
+    [
+      'https://a.test/x?b=old&keep=1&a=old',
+      { a: 'direct', '': { a: 'nested', b: 'newB' } },
+      'https://a.test/x?%5Bb%5D=newB&keep=1&a=direct&%5Ba%5D=nested',
+    ],
   ])(
     'a params key with no name of its own replaces the path pairs under the names its value writes: %s',
     (path, params, expected) => {

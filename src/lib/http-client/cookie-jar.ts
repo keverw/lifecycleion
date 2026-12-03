@@ -1221,13 +1221,17 @@ export class CookieJar {
       this.storeCookie(cookie, undefined, firstOrder + index + 1);
     }
 
-    // Then stored again least recently used first, each site held to its own limit as its
-    // cookies are filed, so its eviction passes see its stalest cookies first, as the
-    // saved jar's would; then the jar to its limit once, over every site at once, as the
-    // jar's next store would hold it - a crowded site's own trim is not preempted by the
-    // jar-wide pass, which would take that site's cookies, and others' `Secure` ones,
-    // that the trim leaves no need to. Cookies used at one time keep payload order: the
-    // access clock counted them in it.
+    // Then stored again least recently used first, so the access clock orders them as the
+    // saved jar's did, and only then each site held to its own limit, once, over all of
+    // its cookies: its eviction order - those that are not `Secure` first, then the rest,
+    // each least recently used first - is applied to the whole site, which a pass run
+    // while it was still being filed would apply only to the cookies filed so far (a
+    // payload saved by 0.1.0, which had no limit, or a site a public suffix override no
+    // longer splits, can hold more than one site's limit). Then the jar to its limit once,
+    // over every site at once, as the jar's next store would hold it - a crowded site's
+    // own trim is not preempted by the jar-wide pass, which would take that site's
+    // cookies, and others' `Secure` ones, that the trim leaves no need to. Cookies used at
+    // one time keep payload order: the access clock counted them in it.
     const survivors: Array<{
       site: string;
       key: string;
@@ -1247,6 +1251,8 @@ export class CookieJar {
 
     for (const { site, key, stored } of survivors) {
       this.fileStored(site, key, stored);
+    }
+    for (const site of [...this.buckets.keys()]) {
       this.enforceSiteLimit(site);
     }
     this.enforceJarLimit();

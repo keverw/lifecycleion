@@ -492,56 +492,51 @@ export function buildURL(
       // not given, so it leaves the path's pairs alone: `.params({ page: options.page })`
       // with no page keeps `?page=2`. An empty array or object is given, and clears them.
       const paramKeys = Object.keys(snapshot);
-      // Each group in the order the caller listed its keys, as the snapshot keeps them.
-      const stringifyParams = (keys: readonly string[]): string => {
-        const group: Record<string, unknown> = {};
-        for (const key of keys) {
-          defineEntry(group, key, snapshot[key]);
-        }
-
-        return qs.stringify(inKeyOrder(group, keys), QS_STRINGIFY_DEPTH);
-      };
-      // Each `.params()` key under every top-level key it sets: its name's, and that of
-      // each pair it writes, as `qs` reads the pair back - a key with no name of its own
-      // (`''`, `[]`) sets the names its value brings (`{ '': { q } }` writes `[q]=`, read
-      // as `q`). Grouped once in the caller's order, so the walk below looks a group up
-      // rather than scanning every key for it.
-      const groups = new Map<string, string[]>();
+      // Each `.params()` key written alone, pair by pair, each pair under the top-level
+      // key `qs` reads it back by - a key with no name of its own (`''`, `[]`) writes the
+      // names its value brings (`{ '': { q } }` writes `[q]=`, read as `q`). `qs` writes
+      // each key's pairs apart from the others', so these are the pairs the whole object
+      // writes, in its order.
+      const written: Array<{ pair: string; top: string | undefined }> = [];
       const overridden = new Set<string>();
       for (const key of paramKeys) {
-        const tops = new Set<string>();
-        const named = topLevelKeyOf(wellFormedParamKey(key));
-        if (named !== undefined) {
-          tops.add(named);
-        }
-        const written = stringifyParams([key]);
-        for (const pair of written === '' ? [] : written.split('&')) {
-          const top = topLevelQueryKey(pair);
-          if (top !== undefined) {
-            tops.add(top);
-          }
-        }
-
+        const group: Record<string, unknown> = {};
+        defineEntry(group, key, snapshot[key]);
+        const text = qs.stringify(group, QS_STRINGIFY_DEPTH);
         const isGiven = isGivenParam(snapshot[key]);
-        for (const top of tops) {
-          const group = groups.get(top);
-          if (group === undefined) {
-            groups.set(top, [key]);
-          } else {
-            group.push(key);
-          }
-          if (isGiven) {
+        // Its name's top-level key too, so an empty array or object, which writes
+        // nothing, still clears the path's pairs for it.
+        const named = topLevelKeyOf(wellFormedParamKey(key));
+        if (isGiven && named !== undefined) {
+          overridden.add(named);
+        }
+        for (const pair of text === '' ? [] : text.split('&')) {
+          const top = topLevelQueryKey(pair);
+          written.push({ pair, top });
+          if (isGiven && top !== undefined) {
             overridden.add(top);
           }
         }
       }
       // Every field the path wrote, empty ones (`?a=1&&b=2`) included, so those kept stay
-      // as written; an empty query (`/x?`) has none. A key `.params()` replaces takes the
-      // place of the first of the path's pairs it replaces, as `URLSearchParams.set()`
-      // does, every `.params()` key under the same top-level key with it, each written
-      // once; the rest are added after the path's.
+      // as written; an empty query (`/x?`) has none. The pairs `.params()` writes under a
+      // key the path has take the place of the first of the path's pairs under it, as
+      // `URLSearchParams.set()` does, each pair at its own key's place; the rest are added
+      // after the path's.
       const pairs = existingQuery === '' ? [] : existingQuery.split('&');
       const fields: string[] = [];
+      // The written pairs under each top-level key, in order, so a key's are found at once.
+      const byTop = new Map<string, string[]>();
+      for (const { pair, top } of written) {
+        if (top !== undefined) {
+          const under = byTop.get(top);
+          if (under === undefined) {
+            byTop.set(top, [pair]);
+          } else {
+            under.push(pair);
+          }
+        }
+      }
       const placed = new Set<string>();
       let hasRemoved = false;
       let hasAdded = false;
@@ -554,27 +549,19 @@ export function buildURL(
         }
 
         hasRemoved = true;
-        const unplaced = (groups.get(key) ?? []).filter(
-          (paramKey) => !placed.has(paramKey),
-        );
-        if (unplaced.length > 0) {
-          for (const paramKey of unplaced) {
-            placed.add(paramKey);
-          }
-          const replacement = stringifyParams(unplaced);
-          if (replacement !== '') {
-            fields.push(replacement);
-            hasAdded = true;
-          }
+        if (!placed.has(key)) {
+          placed.add(key);
+          const under = byTop.get(key) ?? [];
+          fields.push(...under);
+          hasAdded ||= under.length > 0;
         }
       }
 
-      const rest = stringifyParams(
-        paramKeys.filter((paramKey) => !placed.has(paramKey)),
-      );
-      if (rest !== '') {
-        fields.push(rest);
-        hasAdded = true;
+      for (const { pair, top } of written) {
+        if (top === undefined || !placed.has(top)) {
+          fields.push(pair);
+          hasAdded = true;
+        }
       }
 
       // Params that add nothing and replace no pair of the path's - each unset, or given
