@@ -835,6 +835,8 @@ class SniffingInflate extends InnerDecoderTransform<
   private fedBytes = 0;
   /** A lone first byte, held until a second tells zlib from raw deflate (`isZlibHeader`). */
   private pendingHead: Buffer | undefined;
+  /** Whether `_flush` has begun, and reports trailing bytes itself. */
+  private isFlushing = false;
 
   public override _transform(
     chunk: Buffer,
@@ -861,7 +863,8 @@ class SniffingInflate extends InnerDecoderTransform<
     // Input after the deflate stream has ended: trailing bytes. Reached once the inner
     // inflater's `'end'` has landed, which zlib emits after the first write holding bytes
     // past the stream's end rather than waiting for `_flush`. Trailing bytes fed before
-    // that, in one chunk or several, are caught by `_flush`'s count (`hasLeftover`).
+    // that, in one chunk or several, are caught by count (`hasLeftover`) when the inner
+    // inflater ends (see `startInner`), or by `_flush`'s.
     if (this.hasInnerEnded) {
       callback(trailingBytesError());
       return;
@@ -872,6 +875,7 @@ class SniffingInflate extends InnerDecoderTransform<
   }
 
   public override _flush(callback: TransformCallback): void {
+    this.isFlushing = true;
     // No bytes at all from the coding outside it: no deflate stream is empty, so this
     // layer ends before its compressed stream does, as an empty inner gzip, brotli or zstd
     // layer does.
@@ -898,9 +902,21 @@ class SniffingInflate extends InnerDecoderTransform<
     });
   }
 
-  /** The inner inflater, zlib or raw by the first bytes it will be given. */
+  /**
+   * The inner inflater, zlib or raw by the first bytes it will be given. Trailing bytes are
+   * told as soon as it ends, as `attachDecoders` tells a bare inflater's, so a response
+   * that never ends still fails - unless this stream is flushing, whose own count reports
+   * them.
+   */
   private startInner(head: Buffer): zlib.Inflate | zlib.InflateRaw {
-    return this.attachInner(createInflater(head));
+    const inner = this.attachInner(createInflater(head));
+    inner.once('end', () => {
+      if (!this.isFlushing && this.hasLeftover()) {
+        this.destroy(trailingBytesError());
+      }
+    });
+
+    return inner;
   }
 
   /**

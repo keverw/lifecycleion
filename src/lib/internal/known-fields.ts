@@ -139,13 +139,24 @@ export function assertKnownFields(
       continue;
     }
 
-    const field = readsAsOptionName(key, fields)
-      ? `${JSON.stringify(key)} field`
-      : 'field by that name';
     throw new TypeError(
-      `${label} has no ${field} (it takes ${fields.join(', ')})`,
+      `${label} has no ${describeFieldName(key, fields)} (it takes ${fields.join(', ')})`,
     );
   }
+}
+
+/**
+ * `key` as a refusal names it: `"timout" field` when it reads as an option's name, or a
+ * typo of one of `fields` (see `readsAsOptionName`), else `field by that name`, so a
+ * value pasted in as a key (`'Bearer …'`, a token) is not written into the message.
+ */
+export function describeFieldName(
+  key: string,
+  fields: readonly string[],
+): string {
+  return readsAsOptionName(key, fields)
+    ? `${JSON.stringify(key)} field`
+    : 'field by that name';
 }
 
 /**

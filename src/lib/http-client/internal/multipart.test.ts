@@ -1790,6 +1790,24 @@ describe('caller values the writer cannot use are refused as non-retryable', () 
     expect(error.message).toBe('Request body source could not be read');
   });
 
+  test('a form whose total size is past an exact byte count', async () => {
+    class HugeFile extends File {
+      public override get size(): number {
+        return Number.MAX_SAFE_INTEGER;
+      }
+    }
+
+    const { error, written } = await failureOf(
+      formWith(new HugeFile([new Uint8Array(4)], 'a.bin')),
+    );
+
+    expect(written).toBe(0);
+    expect(error.message).toBe('Request body source could not be read');
+    expect((error.cause as Error).message).toBe(
+      'Request body is too large to measure exactly',
+    );
+  });
+
   test('a form its entries cannot be read from: a Proxy over one', async () => {
     const { error, written } = await failureOf(new Proxy(new FormData(), {}));
 

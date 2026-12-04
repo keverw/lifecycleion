@@ -73,18 +73,26 @@ export interface HTTPAdapter {
 /**
  * Response headers an adapter, or a mock route, hands the client: as
  * {@link AdapterResponse.headers}, a value also a finite number (a `content-length` of
- * `2`), or a list of them, which the client reads as its text. A `set-cookie` line must be
- * a string: the type holds the name to strings in its usual spellings (`set-cookie`,
+ * `2`), or a list of them, which the client reads as its text. A `null` or `undefined`
+ * value, or list item, is no header and is left out. A `set-cookie` line must be a
+ * string: the type holds the name to strings in its usual spellings (`set-cookie`,
  * `Set-Cookie`, `SET-COOKIE`), and the client refuses a number under any spelling.
  */
 export type AdapterResponseHeaders = Record<
   string,
-  string | number | Array<string | number>
+  AdapterResponseHeaderValue | AdapterResponseHeaderValue[]
 > & {
-  'set-cookie'?: string | string[];
-  'Set-Cookie'?: string | string[];
-  'SET-COOKIE'?: string | string[];
+  'set-cookie'?: SetCookieHeaderValue;
+  'Set-Cookie'?: SetCookieHeaderValue;
+  'SET-COOKIE'?: SetCookieHeaderValue;
 };
+
+/** One {@link AdapterResponseHeaders} value, or one item of a list. */
+type AdapterResponseHeaderValue = string | number | null | undefined;
+
+/** The `set-cookie` lines of {@link AdapterResponseHeaders}. */
+type SetCookieHeaderValue =
+  string | Array<string | null | undefined> | null | undefined;
 
 /**
  * What an adapter's `send()` may resolve: an {@link AdapterResponse} whose body may also

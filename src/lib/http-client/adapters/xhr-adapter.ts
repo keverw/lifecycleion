@@ -1891,11 +1891,14 @@ function parseXHRResponseHeaders(
       }
 
       // Defined, not assigned, as every other adapter does: a `__proto__` header
-      // would otherwise hit the prototype setter and vanish.
+      // would otherwise hit the prototype setter and vanish. `Cookie` lines join with
+      // `; `, as the shared normalizer joins them (see `normalizeAdapterResponseHeaders`).
       defineEntry(
         result,
         key,
-        existing === undefined ? value : `${existing as string}, ${value}`,
+        existing === undefined
+          ? value
+          : `${existing as string}${key === 'cookie' ? '; ' : ', '}${value}`,
       );
     }
   }

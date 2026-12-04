@@ -4135,7 +4135,8 @@ describe("MockAdapter - a route's header value that no response carries", () => 
         'x-gone': undefined,
         'x-some': ['a', null, 'b'],
         'content-length': 0,
-      } as unknown as Record<string, string>,
+        'set-cookie': ['a=1', null, undefined],
+      },
     }));
 
     const response = await adapter.send(
@@ -4146,6 +4147,7 @@ describe("MockAdapter - a route's header value that no response carries", () => 
     expect(response.headers['x-gone']).toBeUndefined();
     expect(response.headers['x-some']).toBe('a, b');
     expect(response.headers['content-length']).toBe('0');
+    expect(response.headers['set-cookie']).toEqual(['a=1']);
   });
 });
 

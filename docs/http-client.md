@@ -475,7 +475,7 @@ The response `Content-Type` header determines how the body is parsed. Only its m
 | `application/json`, `text/json`, or ends with `+json` | `'json'` | Parsed via `JSON.parse()` |
 | Starts with `text/` | `'text'` | UTF-8 decoded string |
 | `application/x-www-form-urlencoded` | `'text'` | UTF-8 decoded string |
-| Absent or anything else (`application/jsonl`) | `'binary'` | Raw `Uint8Array` |
+| Absent, not a `type/subtype` pair of HTTP tokens (`invalid+json`, `text/`), or anything else (`application/jsonl`) | `'binary'` | Raw `Uint8Array` |
 
 `isText` mirrors `contentType === 'text'`. `isJSON` is `true` only when JSON parsing actually succeeded, and it stays `false` on a parse failure. `isParseError` is `true` when the server sent a JSON `Content-Type` but the body could not be parsed. In that case `contentType` is still `'json'`, `isJSON` is `false`, and `body` falls back to the raw string. An empty body is no body, whatever the `Content-Type` and the adapter: `body` is `null` and `isParseError` is `false`. So is a JSON or text body that is a byte-order mark alone, which is empty once the mark is dropped. A JSON or text body is decoded as UTF-8 with the runtime's global `TextDecoder`, a leading byte order mark dropped (including from a custom adapter's string body). A runtime without `TextDecoder` needs a polyfill for it.
 
@@ -691,7 +691,7 @@ If copying fails, the best-effort snapshot for error observers may read those va
 - `NodeAdapter`, and `FetchAdapter` driven directly: the URL, then the body type, then a header refused by name, then the method and the `GET`/`HEAD` body. For `FetchAdapter`, a port the Fetch Standard blocks is part of the URL - see [FetchAdapter](#fetchadapter-default).
 - The client: the same order, but it refuses a header by name only in a browser, and a blocked port on no runtime. It leaves `FetchAdapter`'s port refusal everywhere, and outside a browser the header refusals of `FetchAdapter` and `NodeAdapter`, to the adapter, which refuses them once the initial interceptors and `onRequestStart` have run, as a non-retryable `adapter_error`.
 - `XHRAdapter` driven directly refuses no header by name: it refuses the URL, the body type, the method and the `GET`/`HEAD` body, in that order.
-- `MockAdapter` refuses a body first, and routes a URL that does not parse as written.
+- `MockAdapter` refuses a body first, and answers a URL that does not parse with a `404` that no route sees.
 - A malformed header is left to the transport, which refuses it (`new Request`, `setRequestHeader`) after those checks.
 - Any adapter reads each header value, and fails on one whose `toString` throws, before all of these.
 
@@ -1093,7 +1093,7 @@ Cookie domains are canonicalized through IDNA to lowercase ASCII: for example, `
 - An IPv4 address with a trailing dot is no cookie domain. The URL parser reads `127.0.0.1.` as `127.0.0.1`, so cookies set from it are that address's, and `domain: '127.0.0.1.'` or `Domain=127.0.0.1.` is refused (and `clear('127.0.0.1.', ...)` clears nothing).
 - `setCookie()`, `fromJSON()`, `clear()` and `getStoredDomains()` keep the two forms apart as well: a restored `domain: 'example.com.'` is sent only to `example.com.` and its subdomains, and `clear('example.com', 'domain')` leaves it.
 
-The jar is bounded as Chromium bounds its store: 180 cookies per site, and 3300 in the jar among cookies not used in the last 30 days.
+The jar is bounded as Chromium bounds its store: 180 cookies per site, and 3300 in the jar, where only cookies not used in the last 30 days are removed to make room.
 
 - **Per site:** past 180 cookies in a site (a registrable domain, subdomains included), expired cookies are removed and then the least recently used, non-`Secure` before `Secure`, down to 150.
 - **Jar-wide:** past 3300 in the jar, the same down to 3000, but only among cookies not used in the last 30 days, as Chromium's limit does. So a flood of cookies from other sites cannot push out a session in use, and while more than 3000 cookies have been used inside 30 days the jar holds them all, bounded only by each site's 180.

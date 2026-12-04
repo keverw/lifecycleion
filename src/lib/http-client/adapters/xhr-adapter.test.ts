@@ -2360,6 +2360,23 @@ describe('XHRAdapter', () => {
     expect(response.headers['x-note']).toBe('a, b');
   });
 
+  test('a response Cookie on lines of its own is joined with "; ", as the shared normalizer joins one', async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/echo',
+      method: 'GET',
+      headers: {},
+    });
+
+    lastXHR.status = 200;
+    lastXHR.responseURL = 'https://api.test/echo';
+    lastXHR.getAllResponseHeadersResult = 'cookie: a=1\r\nCookie: b=2\r\n';
+    lastXHR.response = textBody('');
+    lastXHR.simulateLoad();
+    const response = await promise;
+
+    expect(response.headers.cookie).toBe('a=1; b=2');
+  });
+
   test('a Location on lines of its own keeps its first line whole, as no XHR joined it', async () => {
     const promise = new XHRAdapter().send({
       requestURL: 'https://api.test/start',

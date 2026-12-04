@@ -157,5 +157,11 @@ export function measureMultipartEntries(
 
   // Final terminating boundary line — note the extra trailing `--`.
   size += utf8ByteLength(`--${boundary}--\r\n`);
+  // Each part a byte count, but the sum past one: a rounded total would go out as the
+  // `Content-Length`.
+  if (!Number.isSafeInteger(size)) {
+    throw new RangeError('Request body is too large to measure exactly');
+  }
+
   return { totalSize: size, partSizes, partHeads };
 }

@@ -1544,6 +1544,32 @@ test('a filter field that kind of callback cannot use is refused when registered
   ).toThrow('HTTPClient response observer filter has no "phase" field');
 });
 
+test('a filter key that is no field name is not written into its refusal', () => {
+  const client = new HTTPClient({ adapter: new RecordingAdapter(200) });
+  const key = 'https://api.test/x?token=s3cr3t';
+  const messages: string[] = [];
+  for (const filter of [
+    { [key]: true },
+    Object.defineProperty({}, key, {
+      enumerable: true,
+      get(): never {
+        throw new Error('boom');
+      },
+    }),
+  ]) {
+    try {
+      client.addRequestInterceptor((request) => request, filter);
+    } catch (error) {
+      messages.push((error as Error).message);
+    }
+  }
+
+  expect(messages).toEqual([
+    'HTTPClient request interceptor filter has no field by that name (it takes methods, phases, hosts, schemes, bodyContainsKeys)',
+    'HTTPClient request interceptor filter field by that name could not be read',
+  ]);
+});
+
 test("a callback cannot change the request's redirect history", async () => {
   const adapter = new MockAdapter();
   let hits = 0;
@@ -3334,6 +3360,18 @@ test('parseContentType reads the media type, not a substring of the header', () 
   expect(parseContentType('application/x-www-form-urlencoded')).toBe('text');
 });
 
+test('parseContentType reads a header that is no type/subtype as no content type', () => {
+  for (const header of [
+    'invalid+json',
+    'text/',
+    '/json',
+    'te xt/plain',
+    'a/b/+json',
+  ]) {
+    expect(parseContentType(header)).toBe('binary');
+  }
+});
+
 test('MockAdapter hands a constructor or __proto__ request header through as sent', async () => {
   const adapter = new MockAdapter();
   let seen: Record<string, string> | undefined;
@@ -3528,6 +3566,28 @@ describe('a URL whose bracketed host is no IPv6 address', () => {
       expect((rejection as Error).message).toContain(message);
     },
   );
+});
+
+test('MockAdapter driven directly routes a URL that does not parse as written, never by a path read out of it', async () => {
+  const adapter = new MockAdapter();
+  const hits: string[] = [];
+  adapter.routes.get('/sample', (request) => {
+    hits.push(request.path);
+    return { status: 200 };
+  });
+
+  // Bun's URL parser would read the first as `http://[::1]/sample`.
+  for (const requestURL of ['http://[::1:]/sample', 'http://[/sample']) {
+    const response = await adapter.send({
+      requestURL,
+      method: 'GET',
+      headers: {},
+    });
+
+    expect(response.status).toBe(404);
+  }
+
+  expect(hits).toEqual([]);
 });
 
 test.each([
@@ -12360,6 +12420,44 @@ test('a raw deflate body whose first chunk is one byte is still read as raw', as
       expect(response.body).toBe('hello');
     },
   );
+});
+
+test('a deflate body whose first chunk is one byte fails on trailing bytes in a response that never ends', async () => {
+  const junk = Buffer.alloc(1000, 'j');
+  const bodies: Record<string, Buffer> = {
+    deflate: Buffer.concat([zlib.deflateSync('hello'), junk]),
+    raw: Buffer.concat([zlib.deflateRawSync('hello'), junk]),
+  };
+  const server = http.createServer((req, res) => {
+    const body = bodies[(req.url ?? '/').slice(1)] ?? Buffer.from('x');
+    res.writeHead(200, {
+      'content-type': 'text/plain',
+      'content-encoding': 'deflate',
+    });
+    res.flushHeaders();
+    res.write(body.subarray(0, 1));
+    setTimeout(() => {
+      // The rest, junk included, and no end: only a stream error settles it quickly.
+      res.write(body.subarray(1));
+    }, 30);
+  });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const client = new HTTPClient({
+      adapter: new NodeAdapter(),
+      baseURL,
+      timeout: 2000,
+    });
+    for (const kind of Object.keys(bodies)) {
+      const response = await client.get(`/${kind}`).send();
+      expect(response.isTimeout).toBe(false);
+      expect(response.isStreamError).toBe(true);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test('FetchAdapter sends a standard method uppercase, as every adapter does', async () => {

@@ -518,7 +518,9 @@ export class MockAdapter implements HTTPAdapter {
     // Strip host so routes match on path only — same behavior regardless of
     // whether the client passed an absolute URL (https://api.test/users) or a
     // path-only URL (/users). A URL that does not parse even against the mock's base
-    // (`http://[`) is split by hand, and matches no route a URL could name.
+    // (`http://[`) is split by hand, and matches no route a URL could name: the router is
+    // never handed one that is no path, which it would read a host off (as Bun reads
+    // `http://[::1:]/x` as `[::1]`) and route by the path after it.
     let path: string;
     let queryString: string;
 
@@ -549,9 +551,10 @@ export class MockAdapter implements HTTPAdapter {
     const isMalformedPath = !isDecodablePath(path);
     // The router's own method type is a fixed list; a method it does not know finds no
     // route, as an unregistered path does.
-    const match = isMalformedPath
-      ? null
-      : this.router.find(routeMethod as RouterHTTPMethod, path);
+    const match =
+      isMalformedPath || !path.startsWith('/')
+        ? null
+        : this.router.find(routeMethod as RouterHTTPMethod, path);
     // --- 4. Build MockRequest & invoke handler ---
     // A malformed path → default 400 (see `isMalformedPath`).
     // No registered route → default 404.

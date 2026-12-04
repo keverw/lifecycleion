@@ -902,6 +902,37 @@ describe('deepClone', () => {
       expect(cloned.buffer.tag).toBe('z');
     });
 
+    test("a subclass whose whole chain is named as the built-in's is copied as the subclass it is", () => {
+      const NamedBytes = (() => {
+        class TypedArray extends globalThis.Uint8Array {}
+        class Uint8Array extends TypedArray {
+          public tag(): string {
+            return 'x';
+          }
+        }
+        return Uint8Array;
+      })();
+      const NamedBuffer = (() => {
+        class Object extends globalThis.ArrayBuffer {}
+        class ArrayBuffer extends Object {
+          public tag(): string {
+            return 'y';
+          }
+        }
+        return ArrayBuffer;
+      })();
+      const cloned = deepClone({
+        bytes: new NamedBytes([5, 6]),
+        buffer: new NamedBuffer(2),
+      });
+
+      expect(cloned.bytes).toBeInstanceOf(NamedBytes);
+      expect(cloned.bytes.tag()).toBe('x');
+      expect([...cloned.bytes]).toEqual([5, 6]);
+      expect(cloned.buffer).toBeInstanceOf(NamedBuffer);
+      expect(cloned.buffer.tag()).toBe('y');
+    });
+
     test('a resizable buffer stays resizable', () => {
       const resizable = new (
         ArrayBuffer as unknown as new (

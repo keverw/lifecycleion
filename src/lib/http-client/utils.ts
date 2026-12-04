@@ -1203,7 +1203,10 @@ export function parseContentType(
     // standard's: `application/json`, `text/json`, and any subtype ending in `+json`.
     const lower = normalizeMimeType(contentTypeHeader);
 
-    if (
+    // A header with no type and subtype names no media type, as no header names one.
+    if (!isMediaType(lower)) {
+      return 'binary';
+    } else if (
       lower === 'application/json' ||
       lower === 'text/json' ||
       lower.endsWith('+json')
@@ -2051,6 +2054,16 @@ function hasNestedKey(obj: Record<string, unknown>, path: string): boolean {
 // The first media type of a header fetch or XHR joined from repeats
 // (`application/json, application/json`), without its parameters, trimmed of HTTP
 // whitespace and lowercased in ASCII only, as the Fetch standard parses a MIME type.
+/** Whether `essence`, a normalized media type, is `type/subtype` with a token for each. */
+function isMediaType(essence: string): boolean {
+  const slashIndex = essence.indexOf('/');
+  return (
+    slashIndex !== -1 &&
+    isHTTPToken(essence.slice(0, slashIndex)) &&
+    isHTTPToken(essence.slice(slashIndex + 1))
+  );
+}
+
 function normalizeMimeType(value: string): string {
   return asciiLowercase(
     trimHTTPWhitespace(value.split(',', 1)[0].split(';', 1)[0]),
@@ -2071,18 +2084,13 @@ function matchesContentTypePattern(
   if (expected === '*/*' || expected.endsWith('/*')) {
     // A wildcard matches only a media type with both of its parts: `text/` has none of
     // its own, and is no `text/*`.
-    const slashIndex = actual.indexOf('/');
-    if (
-      slashIndex === -1 ||
-      !isHTTPToken(actual.slice(0, slashIndex)) ||
-      !isHTTPToken(actual.slice(slashIndex + 1))
-    ) {
+    if (!isMediaType(actual)) {
       return false;
     }
 
     return (
       expected === '*/*' ||
-      actual.slice(0, slashIndex) === expected.slice(0, -2)
+      actual.slice(0, actual.indexOf('/')) === expected.slice(0, -2)
     );
   }
 

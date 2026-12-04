@@ -1,4 +1,5 @@
 import { isNullish } from '../../internal/is-nullish';
+import { describeFieldName } from '../../internal/known-fields';
 import { describeValue } from '../../internal/describe-value';
 import {
   MAX_COPIED_ARRAY_LENGTH,
@@ -56,6 +57,15 @@ const FILTER_LISTS: Record<
     check: describeUnmatchableMediaTypePattern,
   },
 };
+
+/**
+ * Every field a filter of any kind takes: a key that is none of them, nor a typo of one,
+ * is not written into a refusal (see `describeFieldName`).
+ */
+const FILTER_FIELD_NAMES: readonly string[] = [
+  'methods',
+  ...Object.keys(FILTER_LISTS),
+];
 
 /** A media-type pattern is `type/subtype`, `type/*` or `*\/*`; anything else matches nothing. */
 function describeUnmatchableMediaTypePattern(
@@ -237,7 +247,7 @@ function fieldReadError(
   error: unknown,
 ): TypeError {
   return new TypeError(
-    `${label} filter ${JSON.stringify(field)} field could not be read`,
+    `${label} filter ${describeFieldName(field, FILTER_FIELD_NAMES)} could not be read`,
     { cause: error },
   );
 }
@@ -268,7 +278,7 @@ function copyFilterLists(
       !isNullish(readFilterField(filter, field, label))
     ) {
       throw new TypeError(
-        `${label} filter has no ${JSON.stringify(field)} field (it takes ${['methods', ...kind.fields].join(', ')})`,
+        `${label} filter has no ${describeFieldName(field, FILTER_FIELD_NAMES)} (it takes ${['methods', ...kind.fields].join(', ')})`,
       );
     }
   }

@@ -9,6 +9,7 @@
  * detected, and each reaches the one clone of what it pointed at.
  */
 
+import { MAX_PROTOTYPE_DEPTH } from './internal/prototype-depth';
 import { defineEntry } from './internal/define-entry';
 import {
   holdsOwnIndex,
@@ -1642,12 +1643,18 @@ function isSubclass(
     return false;
   }
 
+  // This realm's built-in farther up the chain: a subclass of it, however its classes
+  // are named (`Uint8Array` over a class named `TypedArray`).
+  if (hasAncestor(prototype, Base.prototype)) {
+    return true;
+  }
+
   // Some realm's built-in only where the prototype is named as the built-in's is and its
   // parent is the kind's own parent - `TypedArray`'s prototype for a typed array,
-  // `Object`'s for a buffer - so a class given the built-in's name (`class Uint8Array
-  // extends Uint8Array`, or one over a class between) is told as the subclass it is. A
-  // chain named exactly as the built-in's (`Uint8Array` over a class named `TypedArray`)
-  // is read as the built-in: no test of names can tell it from another realm's.
+  // `Object`'s for a buffer - so another realm's class given the built-in's name (`class
+  // Uint8Array extends Uint8Array`, or one over a class between) is told as the subclass
+  // it is. Another realm's chain named exactly as the built-in's is read as the built-in:
+  // no test of names can tell the two apart.
   const parentName =
     baseName === 'ArrayBuffer' || baseName === 'SharedArrayBuffer'
       ? 'Object'
@@ -1656,6 +1663,26 @@ function isSubclass(
     isBasePrototype(prototype, baseName) &&
     isBasePrototype(Reflect.getPrototypeOf(prototype) ?? {}, parentName)
   );
+}
+
+/**
+ * Whether `ancestor` is on `prototype`'s chain above it, walked at most
+ * `MAX_PROTOTYPE_DEPTH` prototypes up.
+ */
+function hasAncestor(prototype: object, ancestor: object): boolean {
+  let current = Reflect.getPrototypeOf(prototype);
+  for (
+    let depth = 0;
+    current !== null && depth < MAX_PROTOTYPE_DEPTH;
+    depth++
+  ) {
+    if (current === ancestor) {
+      return true;
+    }
+    current = Reflect.getPrototypeOf(current);
+  }
+
+  return false;
 }
 
 /** Whether `prototype` is some realm's own prototype of the built-in type `name`. */
