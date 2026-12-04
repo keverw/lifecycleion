@@ -1698,7 +1698,13 @@ export class BaseHTTPClient {
             }),
           );
 
-          const { adapterResponse, wasCancelled, wasTimeout } = attemptResult;
+          const { wasCancelled, wasTimeout } = attemptResult;
+          // Its own fields as well: a stream error's answer the attempt runner synthesizes
+          // sets no `isTransportError`, which would otherwise be read from
+          // `Object.prototype` and keep a cut `3xx` from ending as the redirect it is.
+          const adapterResponse =
+            attemptResult.adapterResponse &&
+            ownFields(attemptResult.adapterResponse);
           lastAttemptNumber = attemptResult.attemptCount;
           isRetriesExhausted = attemptResult.isRetriesExhausted;
           completedAttemptCount = attemptResult.attemptCount;

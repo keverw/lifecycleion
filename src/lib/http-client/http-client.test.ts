@@ -7056,6 +7056,21 @@ describe('HTTPClient — redirect', () => {
       followRedirects: true,
       maxRedirects: 1,
     });
+    // A body cut after a `302`'s headers: the client synthesizes the stream error's
+    // answer, and with redirects off the redirect is still the outcome.
+    const cutUnfollowing = new HTTPClient({
+      adapter: {
+        getType: () => 'node',
+        send: (): Promise<AdapterResponse> =>
+          Promise.reject(
+            markResponseStreamAbort(new Error('cut'), 302, {
+              location: '/next',
+            }),
+          ),
+      },
+      baseURL: 'https://example.com',
+      followRedirects: false,
+    });
     const inherited: Record<string, unknown> = {
       isStreamError: true,
       isStreamed: true,
@@ -7073,6 +7088,7 @@ describe('HTTPClient — redirect', () => {
       for (const [client, code] of [
         [unfollowing, 'redirect_disabled'],
         [limited, 'redirect_loop'],
+        [cutUnfollowing, 'redirect_disabled'],
       ] as const) {
         const builder = client.get('/start');
         const response = await builder.send();
