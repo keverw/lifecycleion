@@ -6430,6 +6430,37 @@ test('a name longer than any domain is normalized but not kept', () => {
 });
 
 describe('a subclass that overrides a public method', () => {
+  test('its getAllCookies decides which cookies toJSON saves, with their metadata', () => {
+    class PersistentOnlyJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        return super
+          .getAllCookies()
+          .filter((c) => c.maxAge !== undefined || c.expires !== undefined);
+      }
+    }
+
+    const jar = new PersistentOnlyJar();
+    jar.setCookie({ name: 'session', value: 's', domain: 'example.com' });
+    jar.setCookie({
+      name: 'kept',
+      value: 'k',
+      domain: 'example.com',
+      maxAge: 3600,
+    });
+    // A host-only cookie of the same name, domain and path is another cookie, which the
+    // override leaves out too.
+    jar.setCookie({
+      name: 'kept',
+      value: 'h',
+      domain: 'example.com',
+      hostOnly: true,
+    });
+
+    const saved = jar.toJSON().cookies;
+    expect(saved.map((c) => [c.name, c.value])).toEqual([['kept', 'k']]);
+    expect(typeof saved[0]?.lastAccessedAt).toBe('number');
+  });
+
   test("its getCookiesFor decides the Cookie header and getCookieFor's answer", () => {
     class FilteringJar extends CookieJar {
       public override getCookiesFor(url: string): Cookie[] {

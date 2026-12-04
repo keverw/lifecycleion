@@ -3459,9 +3459,10 @@ export class BaseHTTPClient {
         // cross-origin safelist, and a token interceptor registered for
         // `['initial', 'retry']` with no `hosts` filter would otherwise hand its token to
         // whatever host the server redirected to, the moment that host answers `503`. A
-        // header the hop already carried keeps the value the interceptor gives it: a
-        // redirect-phase interceptor added it for a target it trusts, and refreshing it
-        // is that interceptor's business. Nor may they put one anywhere else that reaches
+        // header the hop already carried keeps the hop's value, unless it is on the
+        // safelist: a redirect-phase interceptor added it for a target it trusts, and an
+        // unfiltered one here would write its own origin's token over it. They may remove
+        // it. Nor may they put one anywhere else that reaches
         // that host: the hop goes out with its own URL - an `?access_token=` added to it
         // would otherwise go along; only an upgrade to `https:` is kept - and its own
         // body, a field added to a `307`/`308` replay included. A host the interceptor
@@ -3730,12 +3731,16 @@ export class BaseHTTPClient {
         isBuiltInNodeSend = this._adapterType === 'node' && isBuiltInSend;
         isBuiltInAdapterSend = isBuiltInSend;
         // The built-in FetchAdapter and XHRAdapter send a body's real length whatever a
-        // caller set (`fetch` and XHR frame it themselves), so a caller's `Content-Length`
-        // is neither handed to them nor shown to observers as sent. A custom adapter is
-        // handed it as the caller set it.
+        // caller set (`fetch` and XHR frame it themselves), and every built-in adapter
+        // drops a caller's from a request with no body (browsers refuse to send one,
+        // `NodeAdapter` takes it off), so then it is neither handed to them nor shown to
+        // observers as sent. A custom adapter is handed it as the caller set it.
         if (
           isBuiltInSend &&
-          (this._adapterType === 'fetch' || this._adapterType === 'xhr')
+          (this._adapterType === 'fetch' ||
+            this._adapterType === 'xhr' ||
+            sentBody === undefined ||
+            sentBody === null)
         ) {
           delete sentRequest.headers['content-length'];
         }
@@ -4000,14 +4005,34 @@ export class BaseHTTPClient {
           'effectiveRequestHeaders',
           readUnknownMember(rawAdapterResponse, 'effectiveRequestHeaders'),
         );
-        // Copy enumerable fields with their original receiver, excluding the three
-        // fields already read. A spread would invoke the upload getter twice. Without a
+        // The status and headers before any other field: an answer whose other fields
+        // cannot be read - a `body` getter that throws - is still reported with the
+        // status and headers it carried. Read through the receiver, as the other answer
+        // fields are (see the loop below), and refused as the adapter's malformed answer -
+        // the answered request's non-retryable adapter_error - rather than delivered as a
+        // success with no real status.
+        const candidateStatus: unknown = answerFieldOf(
+          rawAdapterResponse,
+          'status',
+          Reflect.get(rawAdapterResponse, 'status'),
+        );
+        if (!isAdapterStatus(candidateStatus)) {
+          throw new TypeError(
+            `HTTPClient adapter answered with an invalid status (got ${describeNumberOrType(candidateStatus)})`,
+          );
+        }
+        answeredStatus = candidateStatus;
+        const normalizedHeaders = normalizeAdapterResponseHeaders(headers);
+        answeredHeaders = normalizedHeaders;
+        // Copy enumerable fields with their original receiver, excluding the fields
+        // already read. A spread would invoke the upload getter twice. Without a
         // prototype, so a field the answer lacks reads as unset here rather than as one
         // added to `Object.prototype` (see the loop below).
         const adapterResponse = {
           // eslint-disable-next-line @typescript-eslint/naming-convention
           __proto__: null,
-          headers,
+          status: candidateStatus,
+          headers: normalizedHeaders,
           ...(effectiveRequestHeaders !== undefined
             ? { effectiveRequestHeaders }
             : {}),
@@ -4018,6 +4043,7 @@ export class BaseHTTPClient {
         for (const key of Reflect.ownKeys(rawAdapterResponse)) {
           if (
             key === 'requestBodySettled' ||
+            key === 'status' ||
             key === 'headers' ||
             key === 'effectiveRequestHeaders'
           ) {
@@ -4052,15 +4078,6 @@ export class BaseHTTPClient {
             }
           }
         }
-        // Refused as the adapter's malformed answer - the answered request's non-retryable
-        // adapter_error - rather than delivered as a success with no real status.
-        const candidateStatus: unknown = adapterResponse.status;
-        if (!isAdapterStatus(candidateStatus)) {
-          throw new TypeError(
-            `HTTPClient adapter answered with an invalid status (got ${describeNumberOrType(candidateStatus)})`,
-          );
-        }
-        answeredStatus = candidateStatus;
         // The answer's flags are booleans, and read as booleans from here on: anything
         // else from a plain-JS adapter - a `'false'` string, a `1` - is dropped as unset
         // rather than read by truthiness, where
@@ -4096,8 +4113,6 @@ export class BaseHTTPClient {
         if (didCallStreamFactory && adapterResponse.isStreamError === true) {
           adapterResponse.isStreamed = true;
         }
-        adapterResponse.headers = normalizeAdapterResponseHeaders(headers);
-        answeredHeaders = adapterResponse.headers;
         // A custom adapter that does not say it detected a redirect has its answer read as
         // the built-in adapters read theirs, from the status and `Location`, so a `3xx` is
         // reported as detected whether or not it is followed: the same reading the client
@@ -4115,7 +4130,11 @@ export class BaseHTTPClient {
             adapterResponse.headers,
           );
           adapterResponse.wasRedirectDetected ||= derived.wasRedirectDetected;
-          adapterResponse.detectedRedirectURL = ownRedirectTarget(derived);
+          // Only where the adapter named none: one it named beside an unset flag is its
+          // word on the target, as it is beside a flag it set.
+          if (adapterResponse.detectedRedirectURL === undefined) {
+            adapterResponse.detectedRedirectURL = ownRedirectTarget(derived);
+          }
         }
         // A target belongs to a detected redirect only: one named beside an answer that
         // is none - a `200`, or a flag the adapter set `false` - is dropped rather than
@@ -5893,12 +5912,6 @@ export class BaseHTTPClient {
     } else if (contentType && headers['content-type'] === undefined) {
       // Preserve an explicit content-type for every other body; otherwise infer it.
       headers['content-type'] = contentType;
-    }
-
-    // No body, no `Content-Length`: every adapter drops a caller's then (browsers refuse to
-    // send one, `NodeAdapter` takes it off), so it is not reported to observers as sent.
-    if (sentBody === undefined || sentBody === null) {
-      delete headers['content-length'];
     }
 
     // When a jar is present it is authoritative for outbound cookies on every
@@ -7935,9 +7948,9 @@ function dropsBodyHeaders(
  * A retry-phase interceptor's request for a cross-origin redirect hop, without anything
  * the interceptor added that could carry a credential to the hop's host: every header
  * named neither on the request the chain was handed (`inputHeaderNames`, taken before it
- * ran) nor on the cross-origin safelist, and every change to the body and to the URL but
- * an upgrade to `https:`. A header the hop already carried keeps the value the
- * interceptor gave it.
+ * ran) nor on the cross-origin safelist, every change to a header the hop already carried
+ * that is not on the safelist (one the interceptor removed stays removed), and every
+ * change to the body and to the URL but an upgrade to `https:`.
  *
  * The URL is the hop's own (`hopRequest`): its path, query, fragment, port and userinfo
  * alike, since a token travels in a query string as readily as in a header and none of
@@ -7985,8 +7998,21 @@ function withoutAddedCrossOriginCredentials(
       continue;
     }
 
-    if (inputHeaderNames.has(name) || CROSS_ORIGIN_SAFE_HEADERS.has(name)) {
+    if (CROSS_ORIGIN_SAFE_HEADERS.has(name)) {
       defineEntry(headers, name, value);
+    } else if (inputHeaderNames.has(name)) {
+      // The hop's own value, not the interceptor's: the chain cannot tell an
+      // interceptor that refreshes the hop's credential from one that writes its own
+      // origin's token over it, so it may only remove one. A name the hop does not
+      // carry - a request-ID or attempt header, set again as the attempt is built -
+      // keeps the value it was given.
+      defineEntry(
+        headers,
+        name,
+        Object.hasOwn(hopRequest.headers, name)
+          ? hopRequest.headers[name]
+          : value,
+      );
     }
   }
 

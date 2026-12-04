@@ -14728,7 +14728,7 @@ test("a parent client's retry interceptor does not send its credentials to a cro
   }
 });
 
-test('a credential a redirect interceptor gave a trusted target survives a retry there, and can be refreshed', async () => {
+test('a credential a redirect interceptor gave a trusted target survives a retry there, and no retry interceptor replaces it', async () => {
   const { adapter, sentToTarget } = crossOriginRetryAdapter(
     'https://trusted.example/next',
   );
@@ -14761,9 +14761,11 @@ test('a credential a redirect interceptor gave a trusted target survives a retry
   const response = await client.get('https://api.example/start').send();
 
   expect(response.status).toBe(200);
+  // The retry interceptor runs for every host, so it cannot tell this target's
+  // credential from one of its own: the hop's value stands.
   expect(sentToTarget.map((sent) => sent.headers['x-trusted-token'])).toEqual([
     'T1',
-    'T2',
+    'T1',
   ]);
   expect(sentToTarget[1]?.headers).not.toHaveProperty('x-new');
 });
@@ -17348,6 +17350,54 @@ test('a retry interceptor on a cross-origin hop keeps a __proto__ header the hop
         Object.getOwnPropertyDescriptor(sent.headers, '__proto__')?.value,
       ).toEqual(value);
     }
+  }
+});
+
+test('a retry interceptor on a cross-origin hop cannot replace a credential the hop carried, only remove it', async () => {
+  for (const retryValue of ['Bearer service', undefined]) {
+    const { adapter, sentToTarget } = crossOriginReplayAdapter(
+      'https://partner.example/next',
+    );
+    const client = new HTTPClient({
+      adapter,
+      followRedirects: true,
+      retryPolicy: crossOriginRetryPolicy,
+    });
+    // The redirect phase gives the hop the partner's own credential.
+    client.addRequestInterceptor(
+      (request) => ({
+        ...request,
+        headers: { ...request.headers, authorization: 'Bearer partner' },
+      }),
+      { phases: ['redirect'] },
+    );
+    // An unfiltered retry interceptor that writes the service's own token, or removes
+    // the header, and changes a safelisted header.
+    client.addRequestInterceptor(
+      (request) => {
+        const headers: Record<string, string | string[]> = {
+          ...request.headers,
+          accept: 'text/plain',
+        };
+        if (retryValue === undefined) {
+          delete headers.authorization;
+        } else {
+          headers.authorization = retryValue;
+        }
+        return { ...request, headers };
+      },
+      { phases: ['retry'] },
+    );
+
+    const response = await client.get('https://api.example/start').send();
+
+    expect(response.status).toBe(200);
+    expect(sentToTarget).toHaveLength(2);
+    expect(sentToTarget[0].headers.authorization).toBe('Bearer partner');
+    expect(sentToTarget[1].headers.authorization as unknown).toBe(
+      retryValue === undefined ? undefined : 'Bearer partner',
+    );
+    expect(sentToTarget[1].headers.accept).toBe('text/plain');
   }
 });
 

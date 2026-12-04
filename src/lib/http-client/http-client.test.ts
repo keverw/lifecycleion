@@ -7150,6 +7150,88 @@ describe('HTTPClient — redirect', () => {
     expect(Object.hasOwn(response, 'requestBodySettled')).toBe(false);
   });
 
+  test('an answer whose body getter throws keeps its status and headers', async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> => {
+        const answer = {
+          status: 206,
+          headers: { 'content-range': 'bytes 0-1/10' },
+        };
+        Object.defineProperty(answer, 'body', {
+          enumerable: true,
+          get(): never {
+            throw new Error('body unreadable');
+          },
+        });
+        return Promise.resolve(answer as unknown as AdapterResponse);
+      },
+    };
+    const client = new HTTPClient({ adapter, baseURL: 'https://example.com' });
+
+    const builder = client.get('/range');
+    const response = await builder.send();
+
+    expect(builder.error?.code).toBe('adapter_error');
+    expect(response.status).toBe(206);
+    expect(response.headers['content-range']).toBe('bytes 0-1/10');
+  });
+
+  test("a custom adapter's own redirect target is kept when it leaves the flag unset", async () => {
+    const answers: AdapterResponse[] = [
+      // No `Location`: the target is the adapter's alone.
+      {
+        status: 302,
+        headers: {},
+        body: null,
+        detectedRedirectURL: 'https://example.com/elsewhere',
+      },
+      // A `Location` naming another target: the adapter's word stands.
+      {
+        status: 302,
+        headers: { location: '/from-header' },
+        body: null,
+        detectedRedirectURL: 'https://example.com/elsewhere',
+      },
+    ];
+    for (const answer of answers) {
+      const client = new HTTPClient({
+        adapter: {
+          getType: () => 'node',
+          send: () => Promise.resolve({ ...answer }),
+        },
+        baseURL: 'https://example.com',
+        followRedirects: false,
+      });
+
+      const response = await client.get('/start').send();
+
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.detectedRedirectURL).toBe(
+        'https://example.com/elsewhere',
+      );
+    }
+  });
+
+  test("a custom adapter is handed a bodiless request's Content-Length as the caller set it", async () => {
+    const sent: AdapterRequest[] = [];
+    const client = new HTTPClient({
+      adapter: {
+        getType: () => 'node',
+        send: (request) => {
+          sent.push(request);
+          return Promise.resolve({ status: 200, headers: {}, body: null });
+        },
+      },
+      baseURL: 'https://example.com',
+    });
+
+    await client.post('/empty').headers({ 'content-length': '0' }).send();
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].headers['content-length']).toBe('0');
+  });
+
   test('the response builder reads none of its options through their prototype', () => {
     const client = new HTTPClient({ adapter: new MockAdapter() });
     let getterReads = 0;

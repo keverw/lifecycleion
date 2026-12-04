@@ -193,6 +193,11 @@ export class LRUCache<K, V> {
   private maxSize?: number; // Optional maximum size in bytes
   private defaultTtl?: number; // Optional default TTL in milliseconds
   private lastCleanup = Date.now();
+  /**
+   * Set only while the periodic cleanup a read starts runs `cleanupExpired()`: the time
+   * that read checked its entry against, which the cleanup expires entries by.
+   */
+  private periodicCleanupTime: number | undefined;
   private cleanupInterval = 60 * 1000; // Run cleanup once per minute at most
   private currentSize = 0; // Track current total size in bytes
   private expirableEntryCount = 0; // Track how many entries currently have expirations
@@ -514,7 +519,10 @@ export class LRUCache<K, V> {
 
   public cleanupExpired(): number {
     const changeEvents = this.createLocalChangeQueue();
-    const removed = this.reclaimExpired(changeEvents);
+    // The time a read checked its entry against, when that read started this cleanup.
+    const now = this.periodicCleanupTime ?? Date.now();
+    this.periodicCleanupTime = undefined;
+    const removed = this.reclaimExpired(changeEvents, now);
 
     // Flush this operation's queued events after expired entries have been removed.
     this.flushLocalChangeQueue(changeEvents);
@@ -902,9 +910,15 @@ export class LRUCache<K, V> {
       now - this.lastCleanup > this.cleanupInterval &&
       this.expirableEntryCount > 0
     ) {
-      const changeEvents = this.createLocalChangeQueue();
-      this.reclaimExpired(changeEvents, now);
-      this.flushLocalChangeQueue(changeEvents);
+      // Through the public method, so a subclass that overrides it sees the periodic
+      // cleanup too, at the time the read checked its entry against, so the entry it
+      // returns is not removed as expired by its own cleanup.
+      this.periodicCleanupTime = now;
+      try {
+        this.cleanupExpired();
+      } finally {
+        this.periodicCleanupTime = undefined;
+      }
     }
   }
 

@@ -993,12 +993,43 @@ export class CookieJar {
    * keeps the cookies used in the last 30 days safe from its jar-wide limit, and only
    * those, and evicts the least recently used first - during the restore too, which
    * stores them least recently used first.
+   *
+   * The cookies saved are the ones {@link getAllCookies} lists, so a subclass that
+   * overrides it - to keep session cookies out of storage, say - decides what is saved.
+   * Each is saved as stored, with its stored metadata: a listed cookie is matched to the
+   * stored one of the same name, domain, path and host-only flag, and one that matches
+   * none is left out.
    */
   public toJSON(): CookieJarJSON {
+    const listed = new Set<string>();
+
+    for (const cookie of this.getAllCookies()) {
+      if (
+        typeof cookie === 'object' &&
+        cookie !== null &&
+        typeof cookie.name === 'string' &&
+        typeof cookie.domain === 'string' &&
+        typeof cookie.path === 'string'
+      ) {
+        listed.add(
+          this.cookieKey(
+            cookie.name,
+            cookie.domain,
+            cookie.path,
+            cookie.hostOnly === true,
+          ),
+        );
+      }
+    }
+
     const stored: StoredCookie[] = [];
 
     for (const bucket of this.buckets.values()) {
-      stored.push(...bucket.values());
+      for (const [key, entry] of bucket) {
+        if (listed.has(key)) {
+          stored.push(entry);
+        }
+      }
     }
 
     stored.sort(byCreation);

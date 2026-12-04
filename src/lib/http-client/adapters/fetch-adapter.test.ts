@@ -3233,6 +3233,80 @@ describe('FetchAdapter - body chunk types and sizes', () => {
     expect(response.body?.length).toBe(0);
   });
 
+  test('an abort during the yield to timers ends the read without waiting on the timer', async () => {
+    const controller = new AbortController();
+    const realSetTimeout = globalThis.setTimeout;
+    const heldTimers: ReturnType<typeof setTimeout>[] = [];
+    let reads = 0;
+
+    (globalThis as any).fetch = () => {
+      const response = new Response('', { status: 200 });
+      Object.defineProperty(response, 'body', {
+        value: {
+          getReader: () => ({
+            read: () => {
+              reads++;
+              return Promise.resolve({
+                done: false,
+                value: new Uint8Array(0),
+              });
+            },
+            cancel: () => Promise.resolve(),
+          }),
+        },
+      });
+      return Promise.resolve(response);
+    };
+
+    // The yield's zero-delay timer never fires (a background tab can hold one for a
+    // second or more), and the abort arrives while the reader waits on it.
+    globalThis.setTimeout = ((
+      handler: (...args: unknown[]) => void,
+      delay?: number,
+      ...rest: unknown[]
+    ) => {
+      if (delay === 0 && reads > 0) {
+        queueMicrotask(() => controller.abort());
+        const held = realSetTimeout(() => {}, 60_000);
+        heldTimers.push(held);
+        return held;
+      }
+      return realSetTimeout(handler, delay, ...rest);
+    }) as typeof setTimeout;
+
+    let outcome: unknown;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    try {
+      outcome = await Promise.race([
+        new FetchAdapter()
+          .send({
+            requestURL: 'https://local.test/data',
+            method: 'GET',
+            headers: {},
+            maxResponseBytes: 10,
+            signal: controller.signal,
+          })
+          .then(
+            () => 'resolved',
+            (error: unknown) => error,
+          ),
+        new Promise((resolve) => {
+          guard = realSetTimeout(() => resolve('still pending'), 1_000);
+        }),
+      ]);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      clearTimeout(guard);
+      for (const held of heldTimers) {
+        clearTimeout(held);
+      }
+    }
+
+    expect(heldTimers).toHaveLength(1);
+    expect(outcome).not.toBe('still pending');
+    expect((outcome as Error).name).toBe('AbortError');
+  });
+
   test('empty chunks yield to timers once every so many, not after each one', async () => {
     const emptyChunks = 640;
     let reads = 0;

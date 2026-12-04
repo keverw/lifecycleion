@@ -1159,9 +1159,20 @@ async function readBodyWithin(
       }
 
       if (outcome === YIELD_DUE) {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 0);
-        });
+        // Woken by an abort as a read is, so a cancel is not held until the timer runs,
+        // which a background tab can delay by a second or more. The check at the top of
+        // the loop then ends the read.
+        try {
+          await new Promise<void>((resolve) => {
+            const id = setTimeout(resolve, 0);
+            wakeOnAbort = () => {
+              clearTimeout(id);
+              resolve();
+            };
+          });
+        } finally {
+          wakeOnAbort = undefined;
+        }
       }
     }
 
