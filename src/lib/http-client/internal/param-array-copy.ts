@@ -41,7 +41,13 @@ export function copyParamArrayValue<V>(value: V): V {
   }
   const constructor = Reflect.getOwnPropertyDescriptor(source, 'constructor');
   if (constructor !== undefined && constructor.enumerable !== true) {
-    Object.defineProperty(copy, 'constructor', constructor);
+    // Its own fields on no prototype, so no `get` or `set` on `Object.prototype` is read
+    // as part of it.
+    Object.defineProperty(copy, 'constructor', {
+      // eslint-disable-next-line @typescript-eslint/naming-convention
+      __proto__: null,
+      ...constructor,
+    } as PropertyDescriptor);
   }
   Reflect.setPrototypeOf(copy, Reflect.getPrototypeOf(source));
 
@@ -64,8 +70,15 @@ export function inKeyOrder<T extends object>(
     return copy;
   }
 
-  // An array's `length`, which it holds as its own and cannot let go, must be listed too;
-  // it is not enumerable, so `qs` still writes no entry for it.
-  const ownKeys = Array.isArray(copy) ? [...keys, 'length'] : keys;
+  // Its other own keys - an array's `length`, and a `constructor` a copy keeps - must be
+  // listed too, as a `Proxy` must list a property it cannot let go. They are not
+  // enumerable, so `qs` still writes no entry for them.
+  const listedKeys = new Set(keys);
+  const ownKeys = [
+    ...keys,
+    ...Reflect.ownKeys(copy).filter(
+      (key) => typeof key !== 'string' || !listedKeys.has(key),
+    ),
+  ];
   return new Proxy(copy, { ownKeys: () => ownKeys });
 }

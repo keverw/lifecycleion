@@ -2376,6 +2376,38 @@ describe('buffer-like params and the query budget', () => {
     expect(seen()).toEqual({ nested: { data: 'test' } });
   });
 
+  test('an array Proxy listing its indices out of order, with a hidden own constructor, is copied by params()', async () => {
+    const { client, seen } = routeQuery();
+    const target = Object.defineProperty(['a', 'b'], 'constructor', {
+      value: Array,
+    });
+    const list = new Proxy(target, {
+      ownKeys: () => ['1', '0', 'length', 'constructor'],
+    });
+
+    await client.get('/x').params({ list }).send();
+
+    expect(seen()).toEqual(qs.parse(qs.stringify({ list })));
+  });
+
+  test('a hidden own constructor is copied without reading a get on Object.prototype', async () => {
+    const { client, seen } = routeQuery();
+    const list = Object.defineProperty(['a', 'b'], 'constructor', {
+      value: Array,
+    });
+
+    (Object.prototype as Record<string, unknown>).get = 1;
+    let builder;
+    try {
+      builder = client.get('/x').params({ list });
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).get;
+    }
+    await builder.send();
+
+    expect(seen()).toEqual({ list: ['a', 'b'] });
+  });
+
   test("an empty buffer's text is percent-encoded, so a # in it does not end the query", async () => {
     const { client, seen } = routeQuery();
     const empty = Object.assign(Buffer.alloc(0), { toString: () => 'C#' });
