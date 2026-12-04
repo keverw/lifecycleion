@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import qs from 'qs';
 import { runInNewContext } from 'node:vm';
 import {
@@ -2317,6 +2317,63 @@ describe('buffer-like params and the query budget', () => {
     expect(() => client.get('/x').params({ when: date })).toThrow(
       'is not a valid Date',
     );
+  });
+
+  test('an array Proxy whose get trap refuses length is copied by params() and sent as qs writes it', async () => {
+    const { client, seen } = routeQuery();
+    const list = new Proxy(['a', 'b'], {
+      get(target, key, receiver) {
+        if (key === 'length') {
+          throw new Error('no length');
+        }
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+
+    await client.get('/x').params({ list }).send();
+
+    expect(seen()).toEqual({ list: ['a', 'b'] });
+  });
+
+  test('a record whose constructor holds an isBuffer that is no function is checked by params()', () => {
+    const { client } = routeQuery();
+    const record = { constructor: { isBuffer: false }, items: new Set([1]) };
+
+    expect(() => client.get('/x').params({ record })).toThrow('Set');
+  });
+
+  test("a top-level array's own non-enumerable constructor is kept, so send() asks it once", async () => {
+    const { client, seen } = routeQuery();
+    let calls = 0;
+    const list = Object.defineProperty(['a', 'b'], 'constructor', {
+      value: {
+        isBuffer: () => {
+          calls += 1;
+          return true;
+        },
+      },
+    });
+
+    await client.get('/x').params({ list }).send();
+
+    expect(calls).toBe(1);
+    expect(seen()).toEqual({ list: 'a,b' });
+  });
+
+  test('a Buffer is told one once, at send(), not by params()', async () => {
+    const { client, seen } = routeQuery();
+    const isBuffer = spyOn(Buffer, 'isBuffer');
+    try {
+      const builder = client
+        .get('/x')
+        .params({ nested: { data: Buffer.from('test') } });
+      expect(isBuffer).not.toHaveBeenCalled();
+      await builder.send();
+    } finally {
+      isBuffer.mockRestore();
+    }
+
+    expect(seen()).toEqual({ nested: { data: 'test' } });
   });
 
   test("an empty buffer's text is percent-encoded, so a # in it does not end the query", async () => {

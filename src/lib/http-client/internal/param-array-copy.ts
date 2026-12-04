@@ -1,4 +1,5 @@
 import { defineEntry } from '../../internal/define-entry';
+import { lengthenArrayCopy } from '../../internal/array-copy';
 
 /** The longest length an array can have. */
 const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
@@ -8,7 +9,7 @@ const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
  * key, each read once - an index, or a name set on the array (`a[extra]=y`) - so the copy
  * serializes as the caller's array would have, in the order it lists them (see
  * {@link inKeyOrder}). A hole is not a key, so it stays a hole. The copy keeps the
- * array's prototype and length, so one `qs` writes as a buffer - its `constructor`'s
+ * array's prototype, length (its trailing holes unallocated) and own `constructor`, so one `qs` writes as a buffer - its `constructor`'s
  * `isBuffer` says it is one, as an `Array` subclass's may - is still one, told at `send()`
  * with the rest of the query, and joins to the same text, trailing holes included.
  */
@@ -24,15 +25,23 @@ export function copyParamArrayValue<V>(value: V): V {
     defineEntry(copy, key, source[key]);
   }
 
-  const length: unknown = source.length;
-  const copied = copy as unknown as unknown[];
+  // Its own `length` and a non-enumerable own `constructor` read by descriptor: no
+  // `get` trap runs for them, and the copy keeps what `send()` tells a buffer by, kept off
+  // the query's keys as the original keeps it.
+  const length: unknown = Reflect.getOwnPropertyDescriptor(
+    source,
+    'length',
+  )?.value;
   if (
     typeof length === 'number' &&
     Number.isInteger(length) &&
-    length > copied.length &&
     length <= MAX_ARRAY_LENGTH
   ) {
-    copied.length = length;
+    lengthenArrayCopy(copy as unknown as unknown[], length);
+  }
+  const constructor = Reflect.getOwnPropertyDescriptor(source, 'constructor');
+  if (constructor !== undefined && constructor.enumerable !== true) {
+    Object.defineProperty(copy, 'constructor', constructor);
   }
   Reflect.setPrototypeOf(copy, Reflect.getPrototypeOf(source));
 

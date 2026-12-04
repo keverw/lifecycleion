@@ -433,18 +433,14 @@ export function isParamDate(value: object): boolean {
 }
 
 /**
- * Whether `qs` may write `value` as a buffer, as its text rather than by walking it: a
- * `Buffer`, or an object whose `constructor` - read as a data property, own or inherited,
- * so no getter runs - holds an `isBuffer` member of any kind, or that holds its
- * `constructor` in a getter. Nothing of the caller's is called: such a value is told at
+ * Whether `qs` may write `value` as a buffer, as its text rather than by walking it: an
+ * object (a `Buffer` among them) whose `constructor` - read as a data property, own or
+ * inherited, so no getter runs - holds an `isBuffer` method or a getter for one, or that
+ * holds its `constructor` in a getter. Nothing of the caller's is called: such a value is told at
  * `send()`, once, where the query reads through getters, and its entries are checked
  * there if it is not one.
  */
 function mayBeQsBuffer(value: object): boolean {
-  if (typeof Buffer === 'function' && Buffer.isBuffer(value)) {
-    return true;
-  }
-
   if (typeof value !== 'object') {
     return false;
   }
@@ -458,10 +454,19 @@ function mayBeQsBuffer(value: object): boolean {
   }
 
   const holder: unknown = constructor.value;
+  if (
+    (typeof holder !== 'object' && typeof holder !== 'function') ||
+    holder === null
+  ) {
+    return false;
+  }
+
+  // A getter may answer a method at `send()`. A data `isBuffer` that is no function is
+  // never called, so the value is no buffer and is checked here.
+  const isBuffer = memberDescriptor(holder, 'isBuffer');
   return (
-    (typeof holder === 'object' || typeof holder === 'function') &&
-    holder !== null &&
-    memberDescriptor(holder, 'isBuffer') !== undefined
+    isBuffer !== undefined &&
+    (!('value' in isBuffer) || typeof isBuffer.value === 'function')
   );
 }
 
