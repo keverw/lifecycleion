@@ -423,30 +423,6 @@ describe('FetchAdapter', () => {
     expect(response.streamErrorCode).toBeUndefined();
   });
 
-  test('withholds URL userinfo on a cross-origin hop', async () => {
-    let capturedURL = '';
-
-    (globalThis as any).fetch = (url: string) => {
-      capturedURL = url;
-      return Promise.resolve(
-        new Response(null, {
-          status: 302,
-          headers: { location: '/next' },
-        }),
-      );
-    };
-
-    const response = await new FetchAdapter().send({
-      requestURL: 'https://user:hunter2@evil.test/collect',
-      initialURL: 'https://api.example.test/start',
-      method: 'GET',
-      headers: {},
-    });
-
-    expect(capturedURL).toBe('https://evil.test/collect');
-    expect(response.detectedRedirectURL).toBe('https://evil.test/next');
-  });
-
   test('a redirect of a relative request URL reports its target', async () => {
     (globalThis as any).document = { baseURI: 'https://app.test/dir/page' };
     (globalThis as any).fetch = () =>
@@ -502,8 +478,10 @@ describe('FetchAdapter', () => {
     'https://user:@api.example.test/next',
     'https://user@api.example.test/next',
     'https://:hunter2@api.example.test/next',
+    // Another origin than the initial URL's is refused too, not sent without them.
+    'https://user:hunter2@evil.test/collect',
   ])(
-    'refuses same-origin URL userinfo, as fetch does, on every runtime: %s',
+    'refuses URL userinfo, as fetch does, on every runtime, whatever origin it names: %s',
     async (requestURL) => {
       let calls = 0;
       (globalThis as any).fetch = () => {
@@ -524,13 +502,36 @@ describe('FetchAdapter', () => {
         );
 
       expect(String(refusal?.message)).toBe(
-        '[FetchAdapter] fetch does not send a URL with credentials (user:pass@). Set an Authorization header instead, or use NodeAdapter.',
+        '[FetchAdapter] fetch does not send a URL with credentials (user:pass@). Set an Authorization header instead.',
       );
       expect(refusal?.[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
       expect(errorText(refusal)).not.toContain('hunter2');
       expect(calls).toBe(0);
     },
   );
+
+  test("a URL with credentials goes to fetch without them beside the request's own Authorization", async () => {
+    const sent: Array<[string, string | null]> = [];
+    (globalThis as any).fetch = (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      sent.push([
+        String(input instanceof Request ? input.url : input),
+        new Headers(init?.headers).get('authorization'),
+      ]);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    };
+
+    const response = await new FetchAdapter().send({
+      requestURL: 'https://user:hunter2@api.example.test/next',
+      method: 'GET',
+      headers: { authorization: 'Bearer t' },
+    });
+
+    expect(response.status).toBe(204);
+    expect(sent).toEqual([['https://api.example.test/next', 'Bearer t']]);
+  });
 
   test("on Bun, refuses a path that starts with //, which Bun's fetch would send without its leading empty segments", async () => {
     const sent: string[] = [];
@@ -561,61 +562,6 @@ describe('FetchAdapter', () => {
     expect(sent).toEqual(['https://api.test/plain//x']);
   });
 
-  test('withholds userinfo from a protocol-relative cross-origin URL', async () => {
-    let capturedURL = '';
-
-    (globalThis as any).document = { baseURI: 'https://api.example.test/page' };
-    (globalThis as any).fetch = (url: string) => {
-      capturedURL = url;
-      return Promise.resolve(new Response(null, { status: 204 }));
-    };
-
-    await new FetchAdapter().send({
-      requestURL: '//user:hunter2@evil.test/collect',
-      initialURL: 'https://api.example.test/start',
-      method: 'GET',
-      headers: {},
-    });
-
-    expect(capturedURL).toBe('https://evil.test/collect');
-  });
-
-  test('userinfo is withheld from a protocol-relative URL that resolves to another origin', async () => {
-    let capturedURL = '';
-    // An `http:` page: `//u:p@api.test/x` is `http://api.test/x`, not the `https:` origin
-    // the request started on.
-    (globalThis as any).document = { baseURI: 'http://api.test/page' };
-    (globalThis as any).fetch = (url: string) => {
-      capturedURL = url;
-      return Promise.resolve(new Response(null, { status: 204 }));
-    };
-
-    const originalRequest = globalThis.Request;
-    const probedURLs: string[] = [];
-    globalThis.Request = class extends originalRequest {
-      constructor(input: RequestInfo | URL, init?: RequestInit) {
-        super(input, init);
-        probedURLs.push(this.url);
-      }
-    };
-
-    try {
-      const response = await new FetchAdapter().send({
-        requestURL: '//u:p@api.test/x',
-        initialURL: 'https://api.test/start',
-        method: 'GET',
-        headers: {},
-      });
-
-      expect(response.status).toBe(204);
-      expect(capturedURL).toBe('http://api.test/x');
-      // Checked before it was sent, as the URL that was sent.
-      expect(probedURLs).toEqual(['http://api.test/x']);
-    } finally {
-      globalThis.Request = originalRequest;
-    }
-  });
-
   test('same-origin userinfo is kept once resolved against the page, and so refused', async () => {
     let capturedURL = '';
     (globalThis as any).document = { baseURI: 'https://api.test/page' };
@@ -644,7 +590,7 @@ describe('FetchAdapter', () => {
 
       // Kept, so refused, as fetch refuses a URL with credentials.
       expect(refusal?.message).toBe(
-        '[FetchAdapter] fetch does not send a URL with credentials (user:pass@). Set an Authorization header instead, or use NodeAdapter.',
+        '[FetchAdapter] fetch does not send a URL with credentials (user:pass@). Set an Authorization header instead.',
       );
       expect(capturedURL).toBe('');
     } finally {
@@ -980,105 +926,6 @@ describe('FetchAdapter', () => {
     expect(calls).toBe(0);
   });
 
-  test('a relative initial URL is resolved against the page before credentials are judged', async () => {
-    let capturedURL = '';
-    (globalThis as any).fetch = (url: string) => {
-      capturedURL = url;
-      return Promise.resolve(new Response(null, { status: 204 }));
-    };
-
-    // Bun's `Request` takes a URL with credentials; Node's refuses one, which is not what
-    // this test is about.
-    const originalRequest = globalThis.Request;
-    delete (globalThis as { Request?: unknown }).Request;
-
-    // A URL whose userinfo is kept is refused, as fetch refuses one with credentials.
-    const sentURL = async (requestURL: string): Promise<string> => {
-      capturedURL = '';
-      return new FetchAdapter()
-        .send({
-          requestURL,
-          initialURL: '/start',
-          method: 'GET',
-          headers: {},
-        })
-        .then(
-          () => capturedURL,
-          () => 'refused',
-        );
-    };
-
-    try {
-      (globalThis as any).document = { baseURI: 'https://api.test/page' };
-      // `/start` on this page is `https://api.test/start`: same origin, kept.
-      expect(await sentURL('https://u:p@api.test/x')).toBe('refused');
-      // Another origin than the page's: withheld.
-      expect(await sentURL('https://u:p@evil.test/x')).toBe(
-        'https://evil.test/x',
-      );
-
-      // No base: the initial URL cannot be resolved, so it still fails closed.
-      delete (globalThis as any).document;
-      expect(await sentURL('https://u:p@api.test/x')).toBe(
-        'https://api.test/x',
-      );
-    } finally {
-      globalThis.Request = originalRequest;
-    }
-  });
-
-  test('an initial URL that names no origin fails closed rather than naming the page', async () => {
-    // Resolved against the page, `''`, `#top`, `?q` or `start` is the page itself: the
-    // request URL's userinfo was kept with nothing to show it belonged to that origin. A
-    // root- or protocol-relative one names an origin, and is resolved.
-    let capturedURL = '';
-    (globalThis as any).fetch = (url: string) => {
-      capturedURL = url;
-      return Promise.resolve(new Response(null, { status: 204 }));
-    };
-
-    // Bun's `Request` takes a URL with credentials; Node's refuses one, which is not what
-    // this test is about.
-    const originalRequest = globalThis.Request;
-    delete (globalThis as { Request?: unknown }).Request;
-    const previousDocument = (globalThis as any).document;
-
-    // A URL whose userinfo is kept is refused, as fetch refuses one with credentials.
-    const sentURL = async (initialURL: string): Promise<string> => {
-      capturedURL = '';
-      return new FetchAdapter()
-        .send({
-          requestURL: 'https://u:p@app.test/x',
-          initialURL,
-          method: 'GET',
-          headers: {},
-        })
-        .then(
-          () => capturedURL,
-          () => 'refused',
-        );
-    };
-
-    try {
-      (globalThis as any).document = { baseURI: 'https://app.test/page' };
-
-      for (const initialURL of ['', ' \t\n', '#top', '?q', '.', 'start']) {
-        expect(await sentURL(initialURL)).toBe('https://app.test/x');
-      }
-
-      for (const initialURL of ['/start', '//app.test/start']) {
-        expect(await sentURL(initialURL)).toBe('refused');
-      }
-    } finally {
-      if (previousDocument === undefined) {
-        delete (globalThis as any).document;
-      } else {
-        (globalThis as any).document = previousDocument;
-      }
-      globalThis.Request = originalRequest;
-    }
-  });
-
   test('a request refused before it is sent reports no upload start', async () => {
     let calls = 0;
     (globalThis as any).fetch = () => {
@@ -1189,7 +1036,7 @@ describe('FetchAdapter', () => {
       requestURL: `https://user:${secret}@api.test/x?token=${secret}`,
     });
     expect(String(credentials?.message)).toBe(
-      '[FetchAdapter] fetch does not send a URL with credentials (user:pass@). Set an Authorization header instead, or use NodeAdapter.',
+      '[FetchAdapter] fetch does not send a URL with credentials (user:pass@). Set an Authorization header instead.',
     );
     expect(errorText(credentials)).not.toContain(secret);
 

@@ -34,7 +34,12 @@ import { isUint8ArrayValue } from '../internal/binary-view';
 import {
   isAdapterRequestBody,
   nonRetryableAdapterErrorFrom,
+  nonRetryableRefusal,
 } from './internal/adapter-error';
+import {
+  hasURLCredentials,
+  urlCredentialsMessage,
+} from './internal/transport-refusal';
 import {
   describeRefusedHeader,
   lowerCaseHeaderName,
@@ -290,7 +295,9 @@ function topLevelQueryKey(wirePair: string): string | undefined {
   } catch {
     key = rawKey;
   }
-  return topLevelKeyOf(key);
+  // Each lone surrogate as U+FFFD, as the URL parser encodes one, so it is compared as
+  // the key the server receives (see `wellFormedParamKey`).
+  return topLevelKeyOf(wellFormedParamKey(key));
 }
 
 /**
@@ -625,9 +632,9 @@ export function isCrossOrigin(
 /**
  * The same URL with any `user:pass@` userinfo removed.
  *
- * Userinfo in a URL is `Authorization: Basic` by another name: `NodeAdapter` copies it
- * onto `options.auth` (`fetch` sends none of it - Node's refuses such a URL, Bun's drops
- * the credentials). A redirect target is chosen by the
+ * Userinfo in a URL is `Authorization: Basic` by another name: a custom adapter may send
+ * it, where the built-in ones refuse such a URL without an `Authorization` of the
+ * request's own. A redirect target is chosen by the
  * remote server, so a `Location` carrying credentials must not be able to authenticate
  * this client to a host the caller never named - see `_sanitizeRedirectRequest`.
  *
@@ -856,73 +863,12 @@ export function resolveBrowserRequestURL(url: string): string | undefined {
 }
 
 /**
- * A browser adapter's `initialURL`, for {@link stripCrossOriginURLCredentials} to compare
- * the request with: absent stays absent, and `null` is one that names no origin, so the
- * request's credentials are withheld. An absolute one is taken as it parses - where the
- * page reads it the same way, as the request URL is read (see
- * {@link resolveBrowserRequestURL}): `https:start` on an `https:` page is a path under it.
- *
- * Only a relative one whose first character is `/` - root-relative (`/start`) or
- * protocol-relative (`//api.test/start`) - is resolved against the page, as its request
- * URL is: it names an origin of its own - the page's, or the one written - so same-origin
- * credentials are not withheld for want of a parse. Every other relative one names no
- * origin: `''`, `#top`, `?q`, `.`, `start` and `https:start` name only the page itself,
- * and resolved they would take the page for the request's origin and keep the userinfo
- * of a request to it with nothing to show it belongs there. Other spellings a browser
- * also reads as root- or protocol-relative - `\\app.test/x`, a leading space or tab -
- * name none too, withholding same-origin credentials rather than guessing. So does a `/`
- * one with no page to resolve it against.
- */
-function resolveBrowserInitialURL(
-  initialURL: string | undefined,
-): string | null | undefined {
-  if (initialURL === undefined) {
-    return undefined;
-  }
-
-  const base = getBrowserResolutionBase();
-
-  try {
-    const alone = parseURL(initialURL).href;
-
-    if (base === undefined || isReadAloneAgainst(initialURL, base, alone)) {
-      return alone;
-    }
-  } catch {
-    // Relative: resolved below only when it names an origin.
-  }
-
-  if (!initialURL.startsWith('/') || base === undefined) {
-    return null;
-  }
-
-  try {
-    return parseURL(initialURL, base).href;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Whether `url`, read on its own as `alone`, resolves to the same URL against `base` - a
- * base that does not parse leaves it as read on its own.
- */
-function isReadAloneAgainst(url: string, base: string, alone: string): boolean {
-  try {
-    return parseURL(url, base).href === alone;
-  } catch {
-    return true;
-  }
-}
-
-/**
  * The URL a browser adapter sends `requestURL` to, or the non-retryable error it is refused
  * with - `adapterName` naming the adapter in its message. Resolved as the browser resolves
- * it (see {@link resolveBrowserRequestURL}), with credentials withheld from the resolved
- * URL, not the one written: `//u:p@host/x` on an `http:` page is an `http:` URL, another
- * origin than an `https:` initial URL. A root- or protocol-relative initial URL is resolved
- * the same way, so `/start` names the page's origin; any other relative one, or one that
- * does not resolve, fails closed (see {@link resolveBrowserInitialURL}).
+ * it (see {@link resolveBrowserRequestURL}). One that resolves to a URL with credentials
+ * (`//u:p@host/x` included) is refused, as every adapter refuses one, unless
+ * `isAuthorized` - the request sets its own `Authorization` - when it is sent without
+ * them.
  *
  * Refused as NodeAdapter refuses it, as the non-retryable `adapter_error` it is: the same
  * URL fails the same way on every attempt. A relative URL with no base to resolve it
@@ -933,8 +879,8 @@ function isReadAloneAgainst(url: string, base: string, alone: string): boolean {
  */
 export function resolveBrowserDispatchURL(
   requestURL: string,
-  initialURL: string | undefined,
   adapterName: 'FetchAdapter' | 'XHRAdapter',
+  isAuthorized: boolean,
 ): string | Error {
   const resolvedURL = resolveBrowserRequestURL(requestURL);
 
@@ -946,21 +892,21 @@ export function resolveBrowserDispatchURL(
     );
   }
 
-  const initial = resolveBrowserInitialURL(initialURL);
-  const dispatchedURL =
-    initial === null
-      ? stripURLCredentials(resolvedURL)
-      : stripCrossOriginURLCredentials(resolvedURL, initial);
-
-  if (!isAbsoluteWebURL(dispatchedURL)) {
+  if (!isAbsoluteWebURL(resolvedURL)) {
     return nonRetryableAdapterErrorFrom(
       new TypeError(
-        `${adapterName} sends http: and https: URLs only (got ${dispatchedURL.slice(0, dispatchedURL.indexOf(':') + 1)})`,
+        `${adapterName} sends http: and https: URLs only (got ${resolvedURL.slice(0, resolvedURL.indexOf(':') + 1)})`,
       ),
     );
   }
 
-  return dispatchedURL;
+  if (hasURLCredentials(parseURL(resolvedURL))) {
+    return isAuthorized
+      ? stripURLCredentials(resolvedURL)
+      : nonRetryableRefusal(TypeError, urlCredentialsMessage(adapterName));
+  }
+
+  return resolvedURL;
 }
 
 /**

@@ -3608,7 +3608,11 @@ test('MockAdapter driven directly refuses a URL NodeAdapter refuses, with no rou
     ],
     [
       'http://a%E0:b@localhost/sample',
-      'MockAdapter request URL credentials do not percent-decode',
+      'MockAdapter does not send a URL with credentials (user:pass@). Set an Authorization header instead.',
+    ],
+    [
+      'http://user:pass@localhost/sample',
+      'MockAdapter does not send a URL with credentials (user:pass@). Set an Authorization header instead.',
     ],
   ];
   for (const [requestURL, message] of cases) {
@@ -3619,9 +3623,7 @@ test('MockAdapter driven directly refuses a URL NodeAdapter refuses, with no rou
         (error: unknown) => error,
       );
 
-    expect(rejection).toBeInstanceOf(
-      message.includes('decode') ? URIError : TypeError,
-    );
+    expect(rejection).toBeInstanceOf(TypeError);
     expect((rejection as Error).message).toBe(message);
     expect(
       (rejection as Record<string, unknown>)[
@@ -12908,70 +12910,107 @@ test("a blob: URL's origin is the http(s) URL it wraps, read as the standard rea
   expect(isCrossOrigin('blob:foo', 'blob:foo')).toBe(true);
 });
 
+test('a URL with credentials needs its own Authorization, which redirects carry by the header rule', async () => {
+  const adapter = new MockAdapter();
+  const seen: string[] = [];
+  const record = (req: { headers: Record<string, string>; path: string }) => {
+    seen.push(
+      `${req.headers.host}${req.path} ${req.headers.authorization ?? '-'}`,
+    );
+  };
+  adapter.routes.get('/start', (req) => {
+    record(req);
+    return { status: 302, headers: { location: '/same' } };
+  });
+  adapter.routes.get('/same', (req) => {
+    record(req);
+    return { status: 302, headers: { location: 'http://b.test/other' } };
+  });
+  adapter.routes.get('/other', (req) => {
+    record(req);
+    return { status: 200 };
+  });
+  const client = new HTTPClient({ adapter, followRedirects: true });
+
+  // No header of its own: refused, and no route runs.
+  const refused = client.get('http://user:pass@a.test/start');
+  await refused.send();
+  expect(refused.error?.code).toBe('adapter_error');
+  expect(seen).toEqual([]);
+
+  // Its own header stands in for the URL's credentials: kept on the same-origin hop and
+  // dropped on the cross-origin one, as any `Authorization` is.
+  const response = await client
+    .get('http://user:pass@a.test/start')
+    .headers({ authorization: 'Bearer t' })
+    .send();
+
+  expect(response.status).toBe(200);
+  expect(seen).toEqual([
+    'a.test/start Bearer t',
+    'a.test/same Bearer t',
+    'b.test/other -',
+  ]);
+});
+
 test("detectedRedirectURL does not copy the request's userinfo onto a relative Location", async () => {
-  await withRawServer(
-    (res) => {
-      // Each answers a redirect to itself, so a followed one ends as `redirect_loop`.
-      res.writeHead(302, {
-        location:
-          res.req.url === '/userinfo'
-            ? `//s:t@${res.req.headers.host}/userinfo`
-            : '/x?q',
+  // A custom adapter, which may be handed a URL with credentials: the built-in ones refuse
+  // one. Each answers a redirect to itself, so a followed one ends as `redirect_loop`.
+  const baseURL = 'http://api.test';
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) => {
+      const url = new URL(request.requestURL);
+      return Promise.resolve({
+        status: 302,
+        headers: {
+          location:
+            url.pathname === '/userinfo'
+              ? `//s:t@${url.host}/userinfo`
+              : '/x?q',
+        },
+        body: null,
       });
-      res.end();
     },
-    async (baseURL) => {
-      const credentialedURL = baseURL.replace('http://', 'http://u:p@');
-      // The adapter's own report, as `redirect`-phase observers read it.
-      const adapterResponse = await new NodeAdapter().send({
-        requestURL: `${credentialedURL}/x`,
-        method: 'GET',
-        headers: {},
-      });
+  };
+  const credentialedURL = baseURL.replace('http://', 'http://u:p@');
 
-      expect(adapterResponse.detectedRedirectURL).toBe(`${baseURL}/x?q`);
+  // `redirect_disabled`, and the client loop's own `redirect_loop`.
+  for (const isFollowing of [false, true]) {
+    const client = new HTTPClient({
+      adapter,
+      followRedirects: isFollowing,
+      ...(isFollowing ? { maxRedirects: 1 } : {}),
+    });
+    const relativeBuilder = client.get(`${credentialedURL}/x`);
+    const relative = await relativeBuilder.send();
+    const serverWritten = await client
+      .get(`${credentialedURL}/userinfo`)
+      .send();
 
-      // `redirect_disabled`, and the client loop's own `redirect_loop`.
-      for (const isFollowing of [false, true]) {
-        const client = new HTTPClient({
-          adapter: new NodeAdapter(),
-          followRedirects: isFollowing,
-          ...(isFollowing ? { maxRedirects: 1 } : {}),
-        });
-        const relativeBuilder = client.get(`${credentialedURL}/x`);
-        const relative = await relativeBuilder.send();
-        const serverWritten = await client
-          .get(`${credentialedURL}/userinfo`)
-          .send();
+    expect(relativeBuilder.error?.code).toBe(
+      isFollowing ? 'redirect_loop' : 'redirect_disabled',
+    );
+    expect(relative.detectedRedirectURL).toBe(`${baseURL}/x?q`);
+    // Userinfo the server wrote itself is still reported as written - but not where
+    // the loop already followed it: the hop that ends the request was sent with
+    // `s:t`, and userinfo identical to the request URL's own is not reported.
+    expect(serverWritten.detectedRedirectURL).toBe(
+      isFollowing
+        ? `${baseURL}/userinfo`
+        : baseURL.replace('http://', 'http://s:t@') + '/userinfo',
+    );
+  }
 
-        expect(relativeBuilder.error?.code).toBe(
-          isFollowing ? 'redirect_loop' : 'redirect_disabled',
-        );
-        expect(relative.detectedRedirectURL).toBe(`${baseURL}/x?q`);
-        // Userinfo the server wrote itself is still reported as written - but not where
-        // the loop already followed it: the hop that ends the request was sent with
-        // `s:t`, and userinfo identical to the request URL's own is not reported.
-        expect(serverWritten.detectedRedirectURL).toBe(
-          isFollowing
-            ? `${baseURL}/userinfo`
-            : baseURL.replace('http://', 'http://s:t@') + '/userinfo',
-        );
-      }
+  // A hop the client loop detected and then did not follow: cancelled before it went out.
+  const cancelling = new HTTPClient({ adapter, followRedirects: true });
+  cancelling.addRequestInterceptor(() => ({ cancel: true as const }), {
+    phases: ['redirect'],
+  });
+  const cancelled = await cancelling.get(`${credentialedURL}/x`).send();
 
-      // A hop the client loop detected and then did not follow: cancelled before it went out.
-      const cancelling = new HTTPClient({
-        adapter: new NodeAdapter(),
-        followRedirects: true,
-      });
-      cancelling.addRequestInterceptor(() => ({ cancel: true as const }), {
-        phases: ['redirect'],
-      });
-      const cancelled = await cancelling.get(`${credentialedURL}/x`).send();
-
-      expect(cancelled.isCancelled).toBe(true);
-      expect(cancelled.detectedRedirectURL).toBe(`${baseURL}/x?q`);
-    },
-  );
+  expect(cancelled.isCancelled).toBe(true);
+  expect(cancelled.detectedRedirectURL).toBe(`${baseURL}/x?q`);
 });
 
 test('a Location that does not resolve reports no detectedRedirectURL', async () => {

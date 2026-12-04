@@ -66,6 +66,7 @@ import {
   forbiddenMethodMessage,
   isBodilessMethod,
   isForbiddenBrowserMethod,
+  hasAuthorizationHeader,
 } from '../internal/transport-refusal';
 import { compareResponseURL, readPageOrigin } from '../internal/response-url';
 import type {
@@ -113,7 +114,6 @@ export class XHRAdapter implements HTTPAdapter {
       guardedUploadProgress,
       guardedDownloadProgress,
       requestURL,
-      initialURL,
     } = readAdapterRequestFields(request);
     // Resolved once, as the browser resolves it - against the document's base URL, or the
     // worker's `location` - with credentials withheld for another origin than the initial
@@ -126,8 +126,8 @@ export class XHRAdapter implements HTTPAdapter {
     // URL where the runtime loads one.
     const dispatchedURL = resolveBrowserDispatchURL(
       requestURL,
-      initialURL,
       'XHRAdapter',
+      hasAuthorizationHeader(headers),
     );
     if (typeof dispatchedURL !== 'string') {
       throw dispatchedURL;

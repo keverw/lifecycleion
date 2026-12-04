@@ -6726,6 +6726,61 @@ describe('HTTPClient — redirect', () => {
     ]);
   });
 
+  test("a redirect observer is shown no custom adapter's target beside a Location that does not resolve", async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> =>
+        Promise.resolve({
+          status: 302,
+          wasRedirectDetected: true,
+          detectedRedirectURL: 'https://other.example/c',
+          headers: { location: 'http://[' },
+          body: null,
+        }),
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: true,
+    });
+    const seen: Array<[string | undefined, string | undefined]> = [];
+    client.addResponseObserver(
+      (response, _request, phase) => {
+        if (phase.type === 'redirect') {
+          seen.push([response.detectedRedirectURL, phase.to]);
+        }
+      },
+      { phases: ['redirect'] },
+    );
+
+    await client.get('/start').send();
+
+    expect(seen).toEqual([[undefined, 'http://[']]);
+  });
+
+  test("with redirects off, a custom adapter's own target is reported beside its Location", async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> =>
+        Promise.resolve({
+          status: 302,
+          wasRedirectDetected: true,
+          detectedRedirectURL: 'https://other.example/c',
+          headers: { location: '/next' },
+          body: null,
+        }),
+    };
+    const response = await new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: false,
+    })
+      .get('/start')
+      .send();
+
+    expect(response.detectedRedirectURL).toBe('https://other.example/c');
+  });
+
   test('XHR-style redirect detection keeps requestURL and exposes detectedRedirectURL', async () => {
     (globalThis as Record<string, unknown>).XMLHttpRequest = class {};
 
@@ -12162,28 +12217,21 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'Node redirect retry regenerates Host and follows URL Basic auth scope (absolute=%s)',
+  'Node redirect retry regenerates Host (absolute=%s)',
   async (isAbsolute) => {
     const { NodeAdapter } = await import('./adapters/node-adapter');
-    const received: Array<{ host: string | null; auth: string | null }> = [];
-    const observed: Array<string | string[] | undefined> = [];
+    const received: Array<string | null> = [];
     const mirror = Bun.serve({
       port: 0,
       fetch: (request) => {
-        received.push({
-          host: request.headers.get('host'),
-          auth: request.headers.get('authorization'),
-        });
+        received.push(request.headers.get('host'));
         return new Response('ok');
       },
     });
     const origin = Bun.serve({
       port: 0,
       fetch: (request) => {
-        received.push({
-          host: request.headers.get('host'),
-          auth: request.headers.get('authorization'),
-        });
+        received.push(request.headers.get('host'));
         return new URL(request.url).pathname === '/start'
           ? new Response(null, {
               status: 302,
@@ -12205,30 +12253,15 @@ test.each([false, true])(
         (request) => ({ ...request, requestURL: mirror.url.href }),
         { phases: ['retry'] },
       );
-      client.addResponseObserver(
-        (_response, request) => {
-          observed.push(request.headers.authorization);
-        },
-        { phases: ['redirect', 'retry', 'final'] },
-      );
-      const url = new URL('/start', origin.url);
-      url.username = 'user';
-      url.password = 'password';
       const response = await client
-        .get(url.href)
+        .get(new URL('/start', origin.url).href)
         .retryPolicy({ strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 })
         .send();
       expect(response.status).toBe(200);
-      const basic = `Basic ${btoa('user:password')}`;
       expect(received).toEqual([
-        { host: origin.url.host, auth: basic },
-        { host: origin.url.host, auth: isAbsolute ? null : basic },
-        { host: mirror.url.host, auth: null },
-      ]);
-      expect(observed).toEqual([
-        basic,
-        isAbsolute ? undefined : basic,
-        undefined,
+        origin.url.host,
+        origin.url.host,
+        mirror.url.host,
       ]);
     } finally {
       await origin.stop(true);

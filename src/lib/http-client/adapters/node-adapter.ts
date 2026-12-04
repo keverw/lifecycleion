@@ -1,4 +1,9 @@
-import { framingRefusedHeaderMessage } from '../internal/transport-refusal';
+import {
+  framingRefusedHeaderMessage,
+  hasAuthorizationHeader,
+  hasURLCredentials,
+  urlCredentialsMessage,
+} from '../internal/transport-refusal';
 import {
   invalidServerStatusError,
   isMalformedServerStatus,
@@ -615,7 +620,7 @@ export class NodeAdapter implements HTTPAdapter {
     }
 
     // Refused, not sent: any other scheme would go out as plaintext HTTP - a `wss://` URL
-    // to port 80, its userinfo as Basic auth. `HTTPClient` checks this first; a caller
+    // to port 80. `HTTPClient` checks this first; a caller
     // driving the adapter directly does not.
     if (parsedURL.protocol !== 'http:' && parsedURL.protocol !== 'https:') {
       throw nonRetryableAdapterErrorFrom(
@@ -635,15 +640,18 @@ export class NodeAdapter implements HTTPAdapter {
       throw optionRefusal('NodeAdapter cannot send a request to port 0');
     }
 
-    // `urlToHttpOptions` percent-decodes the userinfo, and a malformed escape
-    // (`a%E0:b@`) throws a `URIError` that reads the same on every attempt: tagged
-    // non-retryable, as the other setup throws are, rather than retried.
-    let urlOptions: ReturnType<typeof urlToHttpOptions>;
-    try {
-      urlOptions = urlToHttpOptions(parsedURL);
-    } catch (error) {
-      throw nonRetryableAdapterErrorFrom(error);
+    // Credentials go in an `Authorization` header, as every adapter takes them: Node's
+    // `http` would send `user:pass@` as Basic auth, where `fetch` refuses such a URL.
+    // Refused, unless the request sets that header, which is sent in their place.
+    if (hasURLCredentials(parsedURL)) {
+      if (!hasAuthorizationHeader(request.headers)) {
+        throw optionRefusal(urlCredentialsMessage('NodeAdapter'));
+      }
+      parsedURL.username = '';
+      parsedURL.password = '';
     }
+
+    const urlOptions = urlToHttpOptions(parsedURL);
 
     // Refused rather than dropped: anything else - an `ArrayBuffer`, a `Blob`, a plain
     // object, a `Proxy` over a `FormData` - would go out as no body at all, and the
@@ -798,20 +806,6 @@ export class NodeAdapter implements HTTPAdapter {
     const isCrossOriginHop =
       request.initialURL !== undefined &&
       isCrossOrigin(request.initialURL, parsedURL);
-
-    // `user:pass@` from the request URL, as Basic credentials on the wire.
-    //
-    // Withheld on a cross-origin hop, on the same rule as `socketPath` and the TLS
-    // identity below: it is a credential, and the origin it goes to must be one the
-    // caller named. `HTTPClient` strips userinfo from a `Location` before dispatch, so
-    // the client path never reaches this - but the adapter is public, and driven directly
-    // with an `initialURL` on one origin and a `requestURL` still carrying userinfo for
-    // another, it would otherwise present Basic auth to a host the caller never
-    // addressed. That is the same retargeting the socket and certificate guards exist
-    // for, with the secret going out in the request itself rather than in the handshake.
-    if (urlOptions.auth && !isCrossOriginHop) {
-      options.auth = urlOptions.auth;
-    }
 
     // Unix socket: the connection goes to the socket path, not the host. The URL's host
     // and port are kept all the same, so Node writes the `Host` header a virtual-hosted

@@ -1,4 +1,9 @@
-import { framingRefusedHeaderMessage } from '../internal/transport-refusal';
+import {
+  framingRefusedHeaderMessage,
+  hasAuthorizationHeader,
+  hasURLCredentials,
+  urlCredentialsMessage,
+} from '../internal/transport-refusal';
 import { asciiUppercase, trimSpacesAndTabs } from '../../internal/ascii-text';
 import { isNullish } from '../../internal/is-nullish';
 import {
@@ -38,7 +43,6 @@ import {
   unsendableBodyRefusal,
 } from '../internal/adapter-error';
 import { forEachOwnIndex } from '../../internal/array-indices';
-import { defaultAcceptEncoding } from '../internal/accept-encoding';
 import { isHTTPToken } from '../internal/http-token';
 import {
   isSignalAborted,
@@ -91,7 +95,6 @@ import {
   mergeObservedHeaders,
   normalizeAdapterResponseHeaders,
   parseContentType,
-  isCrossOrigin,
 } from '../utils';
 import type {
   HTTPAdapter,
@@ -388,7 +391,6 @@ export class MockAdapter implements HTTPAdapter {
       guardedUploadProgress,
       guardedDownloadProgress,
       requestURL,
-      initialURL,
       headers,
       body,
       signal,
@@ -407,7 +409,7 @@ export class MockAdapter implements HTTPAdapter {
     // would refuse - one that does not parse, or of a scheme other than `http:` or
     // `https:` - is refused as it refuses one, so a test driving the mock directly does
     // not pass where a server would never be reached.
-    const parsedURL = readMockURL(requestURL);
+    const parsedURL = readMockURL(requestURL, hasAuthorizationHeader(headers));
     // Names lowercased, as a Node server receives them, so a request driven straight at
     // the adapter with `Content-Type` is read like one the client sent.
     const materializedHeaders = materializeRequestHeaders(headers, {
@@ -442,19 +444,6 @@ export class MockAdapter implements HTTPAdapter {
     // body's `content-length`. A path-only URL's host is `localhost`'s.
     if (!Object.hasOwn(materializedHeaders, 'host')) {
       defineEntry(materializedHeaders, 'host', parsedURL.host);
-    }
-    // The `Accept-Encoding` NodeAdapter asks with, unless the request sets its own, so a
-    // route that picks a representation by it sees what a server would. The mock encodes
-    // nothing itself: a route answers with what it is given.
-    if (!Object.hasOwn(materializedHeaders, 'accept-encoding')) {
-      defineEntry(
-        materializedHeaders,
-        'accept-encoding',
-        defaultAcceptEncoding(
-          Object.keys(materializedHeaders),
-          parsedURL.protocol === 'https:',
-        ),
-      );
     }
     const isFormBody = isFormData(body);
     // A form's own, replacing a caller's, as NodeAdapter writes the boundary it sends: a
@@ -522,22 +511,6 @@ export class MockAdapter implements HTTPAdapter {
     // place of the caller's. A copy, taken before the route runs, so one that changes
     // `req.headers` changes what it was handed, not what was sent.
     const effectiveRequestHeaders = mergeObservedHeaders(materializedHeaders);
-    // `user:pass@` from the URL as Basic credentials, as NodeAdapter sends them: unless
-    // the request sets its own `Authorization`, and withheld on a hop to another origin
-    // than `initialURL`'s, which a caller driving the mock directly may pass. Added after
-    // the headers observers see, as Node's `http` writes NodeAdapter's from the URL
-    // without its headers showing it.
-    if (
-      !Object.hasOwn(materializedHeaders, 'authorization') &&
-      (parsedURL.username !== '' || parsedURL.password !== '') &&
-      !isCrossOriginMockHop(initialURL, parsedURL)
-    ) {
-      defineEntry(
-        materializedHeaders,
-        'authorization',
-        basicAuthorization(parsedURL),
-      );
-    }
 
     // Signal 0% upload — upload is instant for mock, but we fire the event so
     // progress listeners see the same shape they would from FetchAdapter.
@@ -1145,43 +1118,6 @@ function parseMockURL(text: string): URL {
 }
 
 /**
- * Whether `url` is a hop to another origin than `initialURL`'s, read as the mock reads a
- * URL: `false` with no `initialURL`, the request itself, and `true` for one that does not
- * parse, so credentials are withheld on a doubt, as NodeAdapter withholds them.
- */
-function isCrossOriginMockHop(
-  initialURL: string | undefined,
-  url: URL,
-): boolean {
-  if (initialURL === undefined) {
-    return false;
-  }
-
-  try {
-    return isCrossOrigin(parseMockURL(initialURL), url);
-  } catch {
-    return true;
-  }
-}
-
-/**
- * The Basic `Authorization` for `url`'s userinfo, as Node's `http` writes it: the
- * percent-decoded `user:password`, as UTF-8 bytes, in base64. `readMockURL` has checked
- * that both decode.
- */
-function basicAuthorization(url: URL): string {
-  const credentials = new TextEncoder().encode(
-    `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`,
-  );
-  let binary = '';
-  for (const byte of credentials) {
-    binary += String.fromCharCode(byte);
-  }
-
-  return `Basic ${btoa(binary)}`;
-}
-
-/**
  * A URL that names its own scheme (`http:`, `blob:`), tested on the text the URL parser
  * reads (see `urlParserText`).
  */
@@ -1195,10 +1131,11 @@ const HAS_SCHEME = /^[a-z][a-z\d+.-]*:/i;
  * that base's, and a protocol-relative one (`//api.test/users`) takes its scheme. Refused,
  * each as a non-retryable error in its own words - never the parser's, which carries the
  * whole URL, userinfo and query with it - a URL that does not parse, one whose scheme is
- * not `http:` or `https:` (`blob:`, `data:`), one for port `0`, and one whose userinfo
- * does not percent-decode (`a%E0:b@`).
+ * not `http:` or `https:` (`blob:`, `data:`), one for port `0`, and one with credentials
+ * (`user:pass@`), which every adapter refuses - unless `isAuthorized`, the request setting
+ * its own `Authorization`, when they are dropped.
  */
-function readMockURL(requestURL: string): URL {
+function readMockURL(requestURL: string, isAuthorized: boolean): URL {
   let parsedURL: URL;
   try {
     parsedURL = parseMockURL(requestURL);
@@ -1223,14 +1160,15 @@ function readMockURL(requestURL: string): URL {
     );
   }
 
-  try {
-    decodeURIComponent(parsedURL.username);
-    decodeURIComponent(parsedURL.password);
-  } catch {
-    throw nonRetryableRefusal(
-      URIError,
-      'MockAdapter request URL credentials do not percent-decode',
-    );
+  if (hasURLCredentials(parsedURL)) {
+    if (!isAuthorized) {
+      throw nonRetryableRefusal(
+        TypeError,
+        urlCredentialsMessage('MockAdapter'),
+      );
+    }
+    parsedURL.username = '';
+    parsedURL.password = '';
   }
 
   return parsedURL;

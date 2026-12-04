@@ -425,74 +425,6 @@ describe('XHRAdapter', () => {
     expect(response.detectedRedirectURL).toBe('https://api.test/resource?');
   });
 
-  test('withholds URL userinfo on a cross-origin hop', async () => {
-    const promise = new XHRAdapter().send({
-      requestURL: 'https://user:hunter2@evil.test/collect',
-      initialURL: 'https://api.example.test/start',
-      method: 'GET',
-      headers: {},
-    });
-
-    lastXHR.status = 204;
-    lastXHR.responseURL = 'https://evil.test/collect';
-    lastXHR.simulateLoad();
-    const response = await promise;
-
-    expect(lastXHR.openArgs?.url).toBe('https://evil.test/collect');
-    expect(response.wasRedirectDetected).toBe(false);
-  });
-
-  test('keeps URL userinfo when the initial and request origins match', async () => {
-    const promise = new XHRAdapter().send({
-      requestURL: 'https://user:hunter2@api.example.test/next',
-      initialURL: 'https://api.example.test/start',
-      method: 'GET',
-      headers: {},
-    });
-
-    lastXHR.status = 204;
-    lastXHR.responseURL = 'https://api.example.test/next';
-    lastXHR.simulateLoad();
-    const response = await promise;
-
-    expect(response.status).toBe(204);
-    expect(response.wasRedirectDetected).toBe(false);
-
-    expect(lastXHR.openArgs?.url).toBe(
-      'https://user:hunter2@api.example.test/next',
-    );
-  });
-
-  test('withholds userinfo from a protocol-relative cross-origin URL', async () => {
-    const originalDocument = (globalThis as Record<string, unknown>).document;
-    (globalThis as Record<string, unknown>).document = {
-      baseURI: 'https://api.example.test/start',
-    };
-
-    try {
-      const promise = new XHRAdapter().send({
-        requestURL: '//user:hunter2@evil.test/collect',
-        initialURL: 'https://api.example.test/start',
-        method: 'GET',
-        headers: {},
-      });
-
-      lastXHR.status = 204;
-      lastXHR.responseURL = 'https://evil.test/collect';
-      lastXHR.simulateLoad();
-      const response = await promise;
-
-      expect(lastXHR.openArgs?.url).toBe('https://evil.test/collect');
-      expect(response.wasRedirectDetected).toBe(false);
-    } finally {
-      if (originalDocument === undefined) {
-        delete (globalThis as Record<string, unknown>).document;
-      } else {
-        (globalThis as Record<string, unknown>).document = originalDocument;
-      }
-    }
-  });
-
   test('a status no server may send ends the send where it is first read', async () => {
     // An XHR outside a browser may report one; the other adapters answer it the same way.
     // Ended before the headers or body are read or a download reported, the XHR stopped.
@@ -4228,68 +4160,6 @@ describe('XHRAdapter', () => {
     }
   });
 
-  test('userinfo is withheld from a protocol-relative URL that resolves to another origin', async () => {
-    const originalDocument = (globalThis as Record<string, unknown>).document;
-    // An `http:` page: `//u:p@api.test/x` is `http://api.test/x`, not the `https:` origin
-    // the request started on.
-    (globalThis as Record<string, unknown>).document = {
-      baseURI: 'http://api.test/page',
-    };
-
-    try {
-      const promise = new XHRAdapter().send({
-        requestURL: '//u:p@api.test/x',
-        initialURL: 'https://api.test/start',
-        method: 'GET',
-        headers: {},
-      });
-
-      lastXHR.status = 204;
-      lastXHR.responseURL = 'http://api.test/x';
-      lastXHR.simulateLoad();
-      const response = await promise;
-
-      expect(lastXHR.openArgs?.url).toBe('http://api.test/x');
-      expect(response.wasRedirectDetected).toBe(false);
-    } finally {
-      if (originalDocument === undefined) {
-        delete (globalThis as Record<string, unknown>).document;
-      } else {
-        (globalThis as Record<string, unknown>).document = originalDocument;
-      }
-    }
-  });
-
-  test('same-origin userinfo is kept once resolved against the page', async () => {
-    const originalDocument = (globalThis as Record<string, unknown>).document;
-    (globalThis as Record<string, unknown>).document = {
-      baseURI: 'https://api.test/page',
-    };
-
-    try {
-      const promise = new XHRAdapter().send({
-        requestURL: '//u:p@api.test/x',
-        initialURL: 'https://api.test/start',
-        method: 'GET',
-        headers: {},
-      });
-
-      lastXHR.status = 204;
-      lastXHR.responseURL = 'https://api.test/x';
-      lastXHR.simulateLoad();
-      const response = await promise;
-
-      expect(lastXHR.openArgs?.url).toBe('https://u:p@api.test/x');
-      expect(response.wasRedirectDetected).toBe(false);
-    } finally {
-      if (originalDocument === undefined) {
-        delete (globalThis as Record<string, unknown>).document;
-      } else {
-        (globalThis as Record<string, unknown>).document = originalDocument;
-      }
-    }
-  });
-
   test('a root-relative request URL redirected to another host is detected', async () => {
     const originalDocument = (globalThis as Record<string, unknown>).document;
     (globalThis as Record<string, unknown>).document = {
@@ -4323,6 +4193,65 @@ describe('XHRAdapter', () => {
     }
   });
 
+  test('a URL with credentials is refused before it is opened, whatever origin it names', async () => {
+    const originalDocument = (globalThis as Record<string, unknown>).document;
+    (globalThis as Record<string, unknown>).document = {
+      baseURI: 'https://api.test/page',
+    };
+
+    try {
+      for (const [requestURL, initialURL] of [
+        ['https://user:hunter2@api.test/x', 'https://api.test/start'],
+        ['https://user@api.test/x', undefined],
+        ['https://user:hunter2@evil.test/collect', 'https://api.test/start'],
+        // Resolved against the page first.
+        ['//u:p@api.test/x', 'https://api.test/start'],
+      ] as const) {
+        FakeXHR.instances = [];
+
+        const outcome = await new XHRAdapter()
+          .send({
+            requestURL,
+            ...(initialURL !== undefined ? { initialURL } : {}),
+            method: 'GET',
+            headers: {},
+          })
+          .then(
+            () => undefined,
+            (error: unknown) => error as Record<PropertyKey, unknown>,
+          );
+
+        expect(outcome).toBeInstanceOf(TypeError);
+        expect((outcome as unknown as Error).message).toBe(
+          'XHRAdapter does not send a URL with credentials (user:pass@). Set an Authorization header instead.',
+        );
+        expect(outcome?.[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
+        expect(FakeXHR.instances[0]?.openArgs ?? null).toBeNull();
+      }
+    } finally {
+      if (originalDocument === undefined) {
+        delete (globalThis as Record<string, unknown>).document;
+      } else {
+        (globalThis as Record<string, unknown>).document = originalDocument;
+      }
+    }
+  });
+
+  test("a URL with credentials is opened without them beside the request's own Authorization", async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://user:hunter2@api.test/x',
+      method: 'GET',
+      headers: { authorization: 'Bearer t' },
+    });
+    lastXHR.status = 204;
+    lastXHR.responseURL = 'https://api.test/x';
+    lastXHR.simulateLoad();
+    const response = await promise;
+
+    expect(response.status).toBe(204);
+    expect(lastXHR.openArgs?.url).toBe('https://api.test/x');
+  });
+
   test('a URL that is not http(s) is refused as non-retryable before it is opened', async () => {
     for (const requestURL of [
       'file:///etc/hosts',
@@ -4347,52 +4276,6 @@ describe('XHRAdapter', () => {
       // Neither opened nor sent.
       expect(FakeXHR.instances[0]?.openArgs ?? null).toBeNull();
       expect(FakeXHR.instances[0]?.sentBody ?? null).toBeNull();
-    }
-  });
-
-  test('a relative initial URL is resolved against the page before credentials are judged', async () => {
-    const originalDocument = (globalThis as Record<string, unknown>).document;
-    const openedURL = async (
-      requestURL: string,
-      initialURL: string,
-    ): Promise<string | undefined> => {
-      const promise = new XHRAdapter().send({
-        requestURL,
-        initialURL,
-        method: 'GET',
-        headers: {},
-      });
-      lastXHR.status = 204;
-      lastXHR.responseURL = requestURL.replace('u:p@', '');
-      lastXHR.simulateLoad();
-      await promise;
-      return lastXHR.openArgs?.url;
-    };
-
-    try {
-      (globalThis as Record<string, unknown>).document = {
-        baseURI: 'https://api.test/page',
-      };
-      // `/start` on this page is `https://api.test/start`: same origin, kept.
-      expect(await openedURL('https://u:p@api.test/x', '/start')).toBe(
-        'https://u:p@api.test/x',
-      );
-      // Another origin than the page's: withheld.
-      expect(await openedURL('https://u:p@evil.test/x', '/start')).toBe(
-        'https://evil.test/x',
-      );
-
-      // No base: the initial URL cannot be resolved, so it still fails closed.
-      delete (globalThis as Record<string, unknown>).document;
-      expect(await openedURL('https://u:p@api.test/x', '/start')).toBe(
-        'https://api.test/x',
-      );
-    } finally {
-      if (originalDocument === undefined) {
-        delete (globalThis as Record<string, unknown>).document;
-      } else {
-        (globalThis as Record<string, unknown>).document = originalDocument;
-      }
     }
   });
 
@@ -4421,53 +4304,6 @@ describe('XHRAdapter', () => {
       };
       // As the browser's XHR resolves it, not `https://next/`.
       expect(await openedURL('https:next')).toBe('https://app.test/dir/next');
-      // `https:evil.test` is a path under the page, naming no origin: credentials for
-      // `evil.test` are withheld.
-      expect(
-        await openedURL('https://u:p@evil.test/x', 'https:evil.test'),
-      ).toBe('https://evil.test/x');
-    } finally {
-      if (originalDocument === undefined) {
-        delete (globalThis as Record<string, unknown>).document;
-      } else {
-        (globalThis as Record<string, unknown>).document = originalDocument;
-      }
-    }
-  });
-
-  test('an initial URL that names no origin fails closed rather than naming the page', async () => {
-    // Resolved against the page, `''`, `#top`, `?q` or `start` is the page itself: the
-    // request URL's userinfo was kept with nothing to show it belonged to that origin. A
-    // root- or protocol-relative one names an origin, and is resolved.
-    const originalDocument = (globalThis as Record<string, unknown>).document;
-    const openedURL = async (
-      initialURL: string,
-    ): Promise<string | undefined> => {
-      const promise = new XHRAdapter().send({
-        requestURL: 'https://u:p@app.test/x',
-        initialURL,
-        method: 'GET',
-        headers: {},
-      });
-      lastXHR.status = 204;
-      lastXHR.responseURL = 'https://app.test/x';
-      lastXHR.simulateLoad();
-      await promise;
-      return lastXHR.openArgs?.url;
-    };
-
-    try {
-      (globalThis as Record<string, unknown>).document = {
-        baseURI: 'https://app.test/page',
-      };
-
-      for (const initialURL of ['', ' \t\n', '#top', '?q', '.', 'start']) {
-        expect(await openedURL(initialURL)).toBe('https://app.test/x');
-      }
-
-      for (const initialURL of ['/start', '//app.test/start']) {
-        expect(await openedURL(initialURL)).toBe('https://u:p@app.test/x');
-      }
     } finally {
       if (originalDocument === undefined) {
         delete (globalThis as Record<string, unknown>).document;

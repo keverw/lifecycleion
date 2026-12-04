@@ -175,3 +175,44 @@ export function framingRefusedHeaderMessage(
 
   return undefined;
 }
+
+/**
+ * Whether `url` carries credentials (`user:pass@`). No adapter sends them: `fetch` refuses
+ * such a URL by the Fetch Standard, and every adapter holds the same rule, so credentials
+ * go in an `Authorization` header the caller sets. A URL with credentials is refused,
+ * unless the request sets that header (see {@link hasAuthorizationHeader}), when it is
+ * sent without them and the header goes in their place.
+ */
+export function hasURLCredentials(url: URL): boolean {
+  return url.username !== '' || url.password !== '';
+}
+
+/**
+ * Whether `headers` sets an `Authorization` that is not empty, under any spelling of the
+ * name: one that is empty, or only whitespace, sends no credentials.
+ */
+export function hasAuthorizationHeader(
+  headers: Readonly<Record<string, unknown>>,
+): boolean {
+  return Object.keys(headers).some((name) => {
+    if (asciiLowercase(name) !== 'authorization') {
+      return false;
+    }
+
+    const value = headers[name];
+    const items: unknown[] = Array.isArray(value) ? value : [value];
+    return items.some(
+      (item) => typeof item === 'string' && trimHTTPWhitespace(item) !== '',
+    );
+  });
+}
+
+/**
+ * The refusal of a URL with credentials, in `adapterName`'s words: FetchAdapter's names
+ * `fetch`, which refuses such a URL itself.
+ */
+export function urlCredentialsMessage(adapterName: string): string {
+  return adapterName === 'FetchAdapter'
+    ? '[FetchAdapter] fetch does not send a URL with credentials (user:pass@). Set an Authorization header instead.'
+    : `${adapterName} does not send a URL with credentials (user:pass@). Set an Authorization header instead.`;
+}

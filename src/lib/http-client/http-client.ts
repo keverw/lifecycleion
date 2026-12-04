@@ -1917,8 +1917,17 @@ export class BaseHTTPClient {
             // redirect-phase request interceptors that run below. They are handed the
             // response's body, so one that cannot be decoded ends the request here
             // rather than being followed.
+            // With the target this hop follows as its `detectedRedirectURL` - a custom
+            // adapter's own, beside a `Location` that says otherwise, is not the one the
+            // client is about to send to - and none for a `Location` that does not
+            // resolve, so the response and `phase.to` name one target.
+            const { detectedRedirectURL: _adapterTarget, ...answered } =
+              adapterResponse;
             const redirectResponse = this._buildAnsweredResponse<T>({
-              adapterResponse,
+              adapterResponse:
+                detectedTargetURL === undefined
+                  ? answered
+                  : { ...answered, detectedRedirectURL: detectedTargetURL },
               requestID,
               wasCancelled: false,
               wasTimeout: false,
@@ -2714,7 +2723,8 @@ export class BaseHTTPClient {
     //
     // `Location: https://admin:secret@other.host/` is the remote server's choice, not the
     // caller's, and `user:pass@` in a URL *is* an `Authorization: Basic` header by
-    // another name - `NodeAdapter` copies it onto `options.auth`. So a hop that has the
+    // another name - a custom adapter may send it, where the built-in ones refuse such a
+    // URL without an `Authorization` of the request's own. So a hop that has the
     // caller's `Authorization` header stripped for crossing origins would otherwise get
     // credentials back, from the very response that redirected it, and authenticate to a
     // host the caller never named. Fetch treats the same shape as fatal (a cross-origin
@@ -4048,27 +4058,22 @@ export class BaseHTTPClient {
         }
         adapterResponse.headers = normalizeAdapterResponseHeaders(headers);
         answeredHeaders = adapterResponse.headers;
-        // A custom adapter's answer is read as the built-in adapters read theirs, from the
-        // status and `Location`, so a `3xx` is reported as detected whether or not it is
-        // followed: the same reading the client follows it by, so a `false` beside one it
-        // follows is not reported, and nor is a target of the adapter's own beside the
-        // `Location` it follows - a redirect observer sees one target, in
-        // `detectedRedirectURL` and `phase.to` alike. With redirects off, nothing is
-        // followed, so an adapter's own target stands, as it does where there is no such
-        // `Location` (a redirect it followed itself). One that says it detected a redirect
-        // but names no target, or one dropped above, has its target read from `Location`
-        // the same way.
-        const derived = derivedRedirectFields(
-          sentRequest.requestURL,
-          adapterResponse.status,
-          adapterResponse.headers,
-        );
+        // A custom adapter that does not say it detected a redirect has its answer read as
+        // the built-in adapters read theirs, from the status and `Location`, so a `3xx` is
+        // reported as detected whether or not it is followed: the same reading the client
+        // follows it by, so a `false` beside one it follows is not reported. One that says
+        // it detected a redirect but names no target, or one dropped above, has its target
+        // read from `Location` the same way. A hop the client follows is reported to
+        // redirect observers with the target it follows (see the redirect loop).
         if (
-          (this._config.followRedirects &&
-            derived.detectedRedirectURL !== undefined) ||
           adapterResponse.wasRedirectDetected !== true ||
           adapterResponse.detectedRedirectURL === undefined
         ) {
+          const derived = derivedRedirectFields(
+            sentRequest.requestURL,
+            adapterResponse.status,
+            adapterResponse.headers,
+          );
           adapterResponse.wasRedirectDetected ||= derived.wasRedirectDetected;
           adapterResponse.detectedRedirectURL = derived.detectedRedirectURL;
         }
@@ -4511,7 +4516,7 @@ export class BaseHTTPClient {
           : undefined;
 
         // Observers retain the wire snapshot, but nothing an adapter reports it added -
-        // Node-generated Host, URL Basic auth, its own `accept-encoding` (which would
+        // Node-generated Host, its own `accept-encoding` (which would
         // stand in the way of the `identity` a later hop's `Range` asks for), or a
         // custom adapter's signature headers - becomes a caller header on the next hop:
         // the adapter will generate its own for that hop. The headers the attempt was

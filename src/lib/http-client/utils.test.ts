@@ -440,6 +440,15 @@ describe('buildURL', () => {
     }
   });
 
+  test('a path key holding a lone surrogate the URL parser replaces is replaced as the key it sends', () => {
+    expect(buildURL(undefined, '/x?k\uD800=old', { 'k\uFFFD': 'new' })).toBe(
+      '/x?k%EF%BF%BD=new',
+    );
+    expect(buildURL(undefined, '/x?k\uD800=old', { 'k\uD800': 'new' })).toBe(
+      '/x?k%EF%BF%BD=new',
+    );
+  });
+
   test('preserves hash fragments while merging query params', () => {
     expect(
       buildURL('https://example.com', '/search?existing=1#section', {

@@ -2802,7 +2802,43 @@ describe('NodeAdapter.send() — unit branches without server', () => {
     }
   });
 
-  test('URL userinfo is presented as Basic auth on a same-origin request', async () => {
+  test('a URL with credentials is refused, nothing sent, unless the request sets Authorization', async () => {
+    const requestSpy = spyOn(http, 'request');
+
+    try {
+      for (const [requestURL, headers] of [
+        ['http://user:hunter2@example.test/data', {}],
+        ['http://user@example.test/data', {}],
+        ['http://:hunter2@example.test/data', {}],
+        ['http://a%E0:b@example.test/data', {}],
+        // An empty one sends no credentials, so it does not stand in for them.
+        ['http://user:hunter2@example.test/data', { authorization: ' ' }],
+      ] as const) {
+        const rejection = await new NodeAdapter()
+          .send({ requestURL, method: 'GET', headers })
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+
+        expect(rejection).toBeInstanceOf(TypeError);
+        expect((rejection as Error).message).toBe(
+          'NodeAdapter does not send a URL with credentials (user:pass@). Set an Authorization header instead.',
+        );
+        expect(
+          (rejection as Record<string, unknown>)[
+            NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG
+          ],
+        ).toBe(true);
+      }
+
+      expect(requestSpy).not.toHaveBeenCalled();
+    } finally {
+      requestSpy.mockRestore();
+    }
+  });
+
+  test("a URL with credentials goes out without them beside the request's own Authorization", async () => {
     const req = new MockClientRequest();
     let capturedOptions: http.RequestOptions | undefined;
     const requestSpy = spyOn(http, 'request').mockImplementation(
@@ -2819,70 +2855,14 @@ describe('NodeAdapter.send() — unit branches without server', () => {
       await new NodeAdapter().send({
         requestURL: 'http://user:hunter2@example.test/data',
         method: 'GET',
-        headers: {},
-      });
-
-      expect(capturedOptions?.auth).toBe('user:hunter2');
-    } finally {
-      requestSpy.mockRestore();
-    }
-  });
-
-  test('a cross-origin redirect hop does not carry URL userinfo as Basic auth', async () => {
-    // The credential is addressed to an origin the caller named, and a `Location` is the
-    // remote server's choice - the same retargeting `socketPath` and `mtls.cert` are
-    // withheld for, except the secret rides in the request itself rather than in the
-    // handshake. `HTTPClient` strips userinfo from a `Location` before dispatch, so this
-    // is the adapter being driven directly.
-    const req = new MockClientRequest();
-    let capturedOptions: http.RequestOptions | undefined;
-    const requestSpy = spyOn(http, 'request').mockImplementation(
-      (options, _callback) => {
-        capturedOptions = options as http.RequestOptions;
-        queueMicrotask(() => {
-          req.emit('error', new Error('stop after options capture'));
-        });
-        return req as unknown as http.ClientRequest;
-      },
-    );
-
-    try {
-      await new NodeAdapter().send({
-        requestURL: 'http://user:hunter2@evil.test/collect',
-        initialURL: 'http://api.example.test/start',
-        method: 'GET',
-        headers: {},
+        headers: { Authorization: 'Bearer t' },
       });
 
       expect(capturedOptions?.auth).toBeUndefined();
-      expect(capturedOptions?.hostname).toBe('evil.test');
-    } finally {
-      requestSpy.mockRestore();
-    }
-  });
-
-  test('a same-origin redirect hop keeps URL userinfo', async () => {
-    const req = new MockClientRequest();
-    let capturedOptions: http.RequestOptions | undefined;
-    const requestSpy = spyOn(http, 'request').mockImplementation(
-      (options, _callback) => {
-        capturedOptions = options as http.RequestOptions;
-        queueMicrotask(() => {
-          req.emit('error', new Error('stop after options capture'));
-        });
-        return req as unknown as http.ClientRequest;
-      },
-    );
-
-    try {
-      await new NodeAdapter().send({
-        requestURL: 'http://user:hunter2@api.example.test/next',
-        initialURL: 'http://api.example.test/start',
-        method: 'GET',
-        headers: {},
-      });
-
-      expect(capturedOptions?.auth).toBe('user:hunter2');
+      expect(capturedOptions?.hostname).toBe('example.test');
+      expect(
+        (capturedOptions?.headers as Record<string, string>).Authorization,
+      ).toBe('Bearer t');
     } finally {
       requestSpy.mockRestore();
     }
@@ -2911,32 +2891,6 @@ describe('NodeAdapter.send() — unit branches without server', () => {
       expect(capturedOptions?.hostname).toBe('::1');
       expect(capturedOptions?.port).toBe(8080);
       expect(capturedOptions?.path).toBe('/data?x=1');
-    } finally {
-      requestSpy.mockRestore();
-    }
-  });
-
-  test('percent-encoded URL credentials are decoded before reaching http.request', async () => {
-    const req = new MockClientRequest();
-    let capturedOptions: http.RequestOptions | undefined;
-    const requestSpy = spyOn(http, 'request').mockImplementation(
-      (options, _callback) => {
-        capturedOptions = options as http.RequestOptions;
-        queueMicrotask(() => {
-          req.emit('error', new Error('stop after options capture'));
-        });
-        return req as unknown as http.ClientRequest;
-      },
-    );
-
-    try {
-      await new NodeAdapter().send({
-        requestURL: 'http://us%3Aer:p%40ss@example.test/data',
-        method: 'GET',
-        headers: {},
-      });
-
-      expect(capturedOptions?.auth).toBe('us:er:p@ss');
     } finally {
       requestSpy.mockRestore();
     }
@@ -8395,9 +8349,19 @@ describe('NodeAdapter via HTTPClient', () => {
     expect(res.body.headers.accept).toBe('application/json, text/plain');
   });
 
-  test('basic-auth credentials in the request URL become Authorization headers', async () => {
+  test('credentials in the request URL fail the request; an Authorization header is sent', async () => {
+    const port = new URL(server.url).port;
+    const builder = client.get(
+      `http://alice:secret@localhost:${port}/api/test`,
+    );
+    await builder.send();
+
+    expect(builder.error?.code).toBe('adapter_error');
+    expect(builder.attemptCount).toBe(1);
+
     const res = await client
-      .get(`http://alice:secret@localhost:${new URL(server.url).port}/api/test`)
+      .get(`http://localhost:${port}/api/test`)
+      .headers({ authorization: 'Basic YWxpY2U6c2VjcmV0' })
       .send<{ headers: Record<string, string> }>();
 
     expect(res.status).toBe(200);
