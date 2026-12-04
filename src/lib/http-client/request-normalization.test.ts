@@ -13046,6 +13046,48 @@ test.each(['redirect', 'retry'] as const)(
   },
 );
 
+test("a retry interceptor's unreadable hop URL is reported as the hop's own, not read again", async () => {
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) =>
+      Promise.resolve(
+        new URL(request.requestURL).pathname === '/start'
+          ? { status: 302, headers: { location: '/next' }, body: null }
+          : { status: 503, headers: {}, body: null },
+      ),
+  };
+  const client = new HTTPClient({ adapter, followRedirects: true });
+  let reads = 0;
+  client.addRequestInterceptor(
+    (request) => {
+      const result = { ...request };
+      // No URL for the reads that fail the attempt, then one with credentials.
+      Object.defineProperty(result, 'requestURL', {
+        enumerable: true,
+        get(): unknown {
+          reads++;
+          return reads <= 2 ? 42 : 'http://admin:secret@a.test/other';
+        },
+      });
+      return result;
+    },
+    { phases: ['retry'] },
+  );
+  const errorURLs: string[] = [];
+  client.addErrorObserver((_error, request) => {
+    errorURLs.push(request.requestURL);
+  });
+
+  const builder = client
+    .get('http://a.test/start')
+    .retryPolicy({ strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 });
+  const response = await builder.send();
+
+  expect(builder.error?.code).toBe('interceptor_error');
+  expect(response.requestURL).toBe('http://a.test/next');
+  expect(errorURLs).toEqual(['http://a.test/next']);
+});
+
 test('a redirect hop carries no URL credentials, copied from the request or written by the server', async () => {
   const adapter = new MockAdapter();
   adapter.routes.get('/start', () => ({

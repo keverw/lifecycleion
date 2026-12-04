@@ -1914,27 +1914,12 @@ export class BaseHTTPClient {
             // redirect-phase request interceptors that run below. They are handed the
             // response's body, so one that cannot be decoded ends the request here
             // rather than being followed.
-            // With the target this hop follows as its `detectedRedirectURL` - a custom
-            // adapter's own, beside a `Location` that says otherwise, is not the one the
-            // client is about to send to - and none for a `Location` that does not
-            // resolve, so the response and `phase.to` name one target.
-            // A copy on the answer's own prototype - the snapshot's null one - so no flag
-            // is read from `Object.prototype` where the answer left it out.
-            const answered = Object.assign(
-              Object.create(
-                Reflect.getPrototypeOf(adapterResponse),
-              ) as typeof adapterResponse,
-              adapterResponse,
-            );
-            // Without the server's own userinfo too, as the hop goes out (`redirectURL`).
-            if (detectedTargetURL === undefined) {
-              delete answered.detectedRedirectURL;
-            } else {
-              answered.detectedRedirectURL =
-                stripURLCredentials(detectedTargetURL);
-            }
+            // Built once, from the answer as it came: if its body cannot be decoded, the
+            // request ends on this redirect, unfollowed and seen by no redirect-phase
+            // observer, and reports the answer's own target, as any redirect the request
+            // ends on does.
             const redirectResponse = this._buildAnsweredResponse<T>({
-              adapterResponse: answered,
+              adapterResponse,
               requestID,
               wasCancelled: false,
               wasTimeout: false,
@@ -1944,26 +1929,30 @@ export class BaseHTTPClient {
             });
 
             if (redirectResponse.unreadableBody) {
-              // The request ends on this redirect, unfollowed and observed by no
-              // redirect-phase observer, so it reports the answer's own target, as any
-              // redirect the request ends on does - not the copy made for those observers.
-              response = this._buildAnsweredResponse<T>({
-                adapterResponse,
-                requestID,
-                wasCancelled: false,
-                wasTimeout: false,
-                initialURL: initialRequestURL,
-                requestURL: attemptResult.sentRequest.requestURL,
-                redirectHistory,
-              }).response;
+              response = redirectResponse.response;
               errorCode = 'adapter_error';
               adapterCause = redirectResponse.unreadableBody;
 
               break;
             }
 
+            // The observers' copy names the hop's proposed target as its
+            // `detectedRedirectURL`, as `phase.to` does: the `Location` resolved, without
+            // any userinfo - a custom adapter's own target beside it is not the one the
+            // hop goes to - and none for a `Location` that does not resolve. Copied, not
+            // decoded again.
+            const { detectedRedirectURL: _answeredTarget, ...observedFields } =
+              redirectResponse.response;
+            const observedResponse: HTTPResponse<T> =
+              detectedTargetURL === undefined
+                ? observedFields
+                : {
+                    ...observedFields,
+                    detectedRedirectURL: stripURLCredentials(detectedTargetURL),
+                  };
+
             await this._runResponseObservers(
-              redirectResponse.response,
+              observedResponse,
               attemptResult.sentRequest,
               { type: 'redirect', ...hopInfo },
               cancelSignal,
@@ -3399,12 +3388,16 @@ export class BaseHTTPClient {
               // A body that failed to copy is reported as it came, not read again; the
               // hop's own is reported built.
               retryBodyCopy.didFail && !isHeld ? 'unbuildable' : undefined,
-              // A redirect hop's without its userinfo, as one that went out is sent.
-              !isHeld && typeof failedRetryURL === 'string'
-                ? hopContext === undefined
-                  ? failedRetryURL
-                  : stripURLCredentials(failedRetryURL)
-                : undefined,
+              // A redirect hop's without its userinfo, as one that went out is sent. One
+              // that could not be read is named by the attempt's own URL, not read again:
+              // a getter answering differently a second time would name it otherwise.
+              isHeld
+                ? undefined
+                : typeof failedRetryURL !== 'string'
+                  ? baseRequest.requestURL
+                  : hopContext === undefined
+                    ? failedRetryURL
+                    : stripURLCredentials(failedRetryURL),
             );
 
             // The reads above run the interceptors' getters; a cancel made in one ends

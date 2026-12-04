@@ -6798,6 +6798,50 @@ describe('HTTPClient — redirect', () => {
     );
   });
 
+  test('a redirect body is decoded once, so a decoder that fails once still ends the request', async () => {
+    let calls = 0;
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> => {
+        calls++;
+        return Promise.resolve({
+          status: 302,
+          headers: { location: '/next', 'content-type': 'text/plain' },
+          body: new TextEncoder().encode('moved'),
+        });
+      },
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: true,
+    });
+    const Original = globalThis.TextDecoder;
+    let constructed = 0;
+
+    let builder;
+    let response;
+    try {
+      globalThis.TextDecoder = class {
+        constructor() {
+          constructed++;
+          if (constructed === 1) {
+            throw new RangeError('no decoder this time');
+          }
+          return new Original();
+        }
+      } as unknown as typeof TextDecoder;
+      builder = client.get('/start');
+      response = await builder.send();
+    } finally {
+      globalThis.TextDecoder = Original;
+    }
+
+    expect(builder.error?.code).toBe('adapter_error');
+    expect(response.isFailed).toBe(true);
+    expect(calls).toBe(1);
+  });
+
   test('a redirect observer reads no answer flag from Object.prototype', async () => {
     let callCount = 0;
     const adapter: HTTPAdapter = {
@@ -13161,59 +13205,65 @@ describe('a redirect hop the cookie jar fails before it goes out', () => {
     expect(observedURLs).toEqual(['https://c.test/x']);
   });
 
-  test("whose sanitizing fails even without the jar, is reported without another origin's userinfo", async () => {
-    // The hop's first sanitizing runs as usual; every later one throws, as a cookie jar
-    // would and then as nothing should, so the report falls back to the bare request.
-    const original = Reflect.get(
-      HTTPClient.prototype,
-      '_sanitizeRedirectRequest',
-    ) as (...args: unknown[]) => unknown;
-    let calls = 0;
-    const sanitizeSpy = spyOn(
-      HTTPClient.prototype as unknown as Record<
-        string,
-        (...args: unknown[]) => unknown
-      >,
-      '_sanitizeRedirectRequest',
-    ).mockImplementation(function (this: unknown, ...args: unknown[]) {
-      calls++;
-      if (calls === 1) {
-        return Reflect.apply(original, this, args);
-      }
-      throw new Error('sanitizing failed');
-    });
-
-    try {
-      const adapter: HTTPAdapter = {
-        getType: () => 'mock',
-        send: (): Promise<AdapterResponse> =>
-          Promise.resolve({
-            status: 302,
-            headers: { location: 'https://b.test/x' },
-            body: null,
-          }),
-      };
-      const client = new HTTPClient({ adapter, followRedirects: true });
-      client.addRequestInterceptor(
-        (request) => ({ ...request, requestURL: 'https://u:p@c.test/x' }),
-        { phases: ['redirect'] },
-      );
-      const observedURLs: string[] = [];
-      client.addErrorObserver((_error, request) => {
-        observedURLs.push(request.requestURL);
+  test.each([
+    ['another origin', 'https://u:p@c.test/x', 'https://c.test/x'],
+    ['the same origin', 'https://u:p@b.test/y', 'https://b.test/y'],
+  ])(
+    "whose sanitizing fails even without the jar, is reported without the URL's userinfo, on %s",
+    async (_label, rewritten, reported) => {
+      // The hop's first sanitizing runs as usual; every later one throws, as a cookie jar
+      // would and then as nothing should, so the report falls back to the bare request.
+      const original = Reflect.get(
+        HTTPClient.prototype,
+        '_sanitizeRedirectRequest',
+      ) as (...args: unknown[]) => unknown;
+      let calls = 0;
+      const sanitizeSpy = spyOn(
+        HTTPClient.prototype as unknown as Record<
+          string,
+          (...args: unknown[]) => unknown
+        >,
+        '_sanitizeRedirectRequest',
+      ).mockImplementation(function (this: unknown, ...args: unknown[]) {
+        calls++;
+        if (calls === 1) {
+          return Reflect.apply(original, this, args);
+        }
+        throw new Error('sanitizing failed');
       });
 
-      const builder = client.get('https://a.test/start');
-      const response = await builder.send();
+      try {
+        const adapter: HTTPAdapter = {
+          getType: () => 'mock',
+          send: (): Promise<AdapterResponse> =>
+            Promise.resolve({
+              status: 302,
+              headers: { location: 'https://b.test/x' },
+              body: null,
+            }),
+        };
+        const client = new HTTPClient({ adapter, followRedirects: true });
+        client.addRequestInterceptor(
+          (request) => ({ ...request, requestURL: rewritten }),
+          { phases: ['redirect'] },
+        );
+        const observedURLs: string[] = [];
+        client.addErrorObserver((_error, request) => {
+          observedURLs.push(request.requestURL);
+        });
 
-      expect(builder.error?.code).toBe('request_setup_error');
-      expect(calls).toBe(3);
-      expect(response.requestURL).toBe('https://c.test/x');
-      expect(observedURLs).toEqual(['https://c.test/x']);
-    } finally {
-      sanitizeSpy.mockRestore();
-    }
-  });
+        const builder = client.get('https://a.test/start');
+        const response = await builder.send();
+
+        expect(builder.error?.code).toBe('request_setup_error');
+        expect(calls).toBe(3);
+        expect(response.requestURL).toBe(reported);
+        expect(observedURLs).toEqual([reported]);
+      } finally {
+        sanitizeSpy.mockRestore();
+      }
+    },
+  );
 
   test('to the same origin, is reported without the Cookie the jar built for the previous URL', async () => {
     class FailingJar extends CookieJar {

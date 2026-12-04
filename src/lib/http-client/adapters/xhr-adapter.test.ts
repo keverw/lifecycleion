@@ -4269,6 +4269,43 @@ describe('XHRAdapter', () => {
     expect(response.detectedRedirectURL).toBe('https://api.test/next');
   });
 
+  test('a relative request URL is resolved once, for what is opened and what is reported', async () => {
+    const originalDocument = (globalThis as Record<string, unknown>).document;
+    let reads = 0;
+    (globalThis as Record<string, unknown>).document = {
+      get baseURI(): string {
+        reads++;
+        return reads === 1
+          ? 'https://api.test/v1/page'
+          : 'https://api.test/v2/page';
+      },
+    };
+
+    try {
+      const promise = new XHRAdapter().send({
+        requestURL: 'start',
+        method: 'GET',
+        headers: {},
+      });
+      lastXHR.status = 302;
+      lastXHR.responseURL = 'https://api.test/v1/start';
+      lastXHR.getAllResponseHeadersResult = 'location: next\r\n';
+      lastXHR.response = textBody('');
+      lastXHR.simulateLoad();
+      const response = await promise;
+
+      expect(lastXHR.openArgs?.url).toBe('https://api.test/v1/start');
+      expect(response.detectedRedirectURL).toBe('https://api.test/v1/next');
+      expect(reads).toBe(1);
+    } finally {
+      if (originalDocument === undefined) {
+        delete (globalThis as Record<string, unknown>).document;
+      } else {
+        (globalThis as Record<string, unknown>).document = originalDocument;
+      }
+    }
+  });
+
   test('a URL that is not http(s) is refused as non-retryable before it is opened', async () => {
     for (const requestURL of [
       'file:///etc/hosts',

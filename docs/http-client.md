@@ -1312,7 +1312,7 @@ A URL's own credentials never reach a redirect hop: the client strips them from 
 `detectedRedirectURL` follows the same rule. It reports the target, and nothing is sent to it. It is set:
 
 - on the response for a hop this client did **not** follow (`followRedirects: false`, or a redirect that ends the request)
-- on the response handed to `redirect`-phase observers for one it did: the target the hop goes out to, without any userinfo, as `phase.to` names it. Its `Location` header still carries whatever the server wrote, userinfo included
+- on the response handed to `redirect`-phase observers for one it is about to follow: the proposed target, the `Location` resolved without any userinfo, as `phase.to` names it. Those observers run before the `redirect`-phase interceptors, which may still rewrite or cancel the hop. Its `Location` header still carries whatever the server wrote, userinfo included
 
 **Userinfo in the reported URL:**
 
