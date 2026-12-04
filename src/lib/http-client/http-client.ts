@@ -80,6 +80,7 @@ import {
   resolveAbsoluteURLForRuntime,
   reportedRedirectTarget,
   derivedRedirectFields,
+  ownRedirectTarget,
   detectedRedirectTarget,
   resolveRedirectLocation,
   locationHeader,
@@ -461,9 +462,10 @@ function unfollowedRedirectAnswer(
     status: 0,
     wasRedirectDetected: true,
     detectedRedirectURL:
-      redirect.detectedRedirectURL ??
-      derivedRedirectFields(requestURL, redirect.status, redirect.headers)
-        .detectedRedirectURL,
+      ownRedirectTarget(redirect) ??
+      ownRedirectTarget(
+        derivedRedirectFields(requestURL, redirect.status, redirect.headers),
+      ),
     headers: {},
     body: null,
   };
@@ -4086,7 +4088,7 @@ export class BaseHTTPClient {
             adapterResponse.headers,
           );
           adapterResponse.wasRedirectDetected ||= derived.wasRedirectDetected;
-          adapterResponse.detectedRedirectURL = derived.detectedRedirectURL;
+          adapterResponse.detectedRedirectURL = ownRedirectTarget(derived);
         }
         // A target belongs to a detected redirect only: one named beside an answer that
         // is none - a `200`, or a flag the adapter set `false` - is dropped rather than
@@ -5383,15 +5385,11 @@ export class BaseHTTPClient {
     // resolve - is not read from `Object.prototype`.
     const wasRedirectDetected =
       wasRedirectFollowed ||
-      isRedirectDetected === true ||
+      (Object.hasOwn(params, 'wasRedirectDetected') &&
+        isRedirectDetected === true) ||
       (Object.hasOwn(redirectFields, 'wasRedirectDetected') &&
         redirectFields.wasRedirectDetected === true);
-    const detectedRedirectURL = Object.hasOwn(
-      redirectFields,
-      'detectedRedirectURL',
-    )
-      ? redirectFields.detectedRedirectURL
-      : undefined;
+    const detectedRedirectURL = ownRedirectTarget(redirectFields);
 
     // The caller's word first, on every branch below, over the adapter response's own
     // field, which is right for a single hop and wrong after a followed redirect: the

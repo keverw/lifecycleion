@@ -6764,17 +6764,68 @@ describe('HTTPClient — redirect', () => {
       writable: true,
     });
     const builder = client.get('/start');
-    let response;
     try {
-      response = await builder.send();
+      const response = await builder.send();
+
+      expect(seen).toEqual([[undefined, 'http://[', true]]);
+      // Nor on the response the request ends with, or its error - read while the
+      // inherited target is there to be found.
+      expect(builder.error?.code).toBe('request_setup_error');
+      expect(Object.hasOwn(response, 'detectedRedirectURL')).toBe(true);
+      expect(response.detectedRedirectURL).toBeUndefined();
+      expect(builder.error?.detectedRedirectURL).toBeUndefined();
     } finally {
       delete (Object.prototype as Record<string, unknown>).detectedRedirectURL;
     }
+  });
 
-    expect(seen).toEqual([[undefined, 'http://[', true]]);
-    // Nor on the response the request ends with, or its error.
-    expect(response.detectedRedirectURL).toBeUndefined();
-    expect(builder.error?.detectedRedirectURL).toBeUndefined();
+  test('a response reads no redirect target or flag from Object.prototype, followed or not', async () => {
+    const answers: Record<string, AdapterResponse> = {
+      '/malformed': {
+        status: 302,
+        headers: { location: 'http://[' },
+        body: null,
+      },
+      '/missing': { status: 302, headers: {}, body: null },
+      '/ok': { status: 200, headers: {}, body: null },
+    };
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (request): Promise<AdapterResponse> =>
+        Promise.resolve(answers[new URL(request.requestURL).pathname]),
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: false,
+    });
+
+    Object.defineProperty(Object.prototype, 'detectedRedirectURL', {
+      value: 'https://inherited.example/',
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(Object.prototype, 'wasRedirectDetected', {
+      value: true,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      for (const path of ['/malformed', '/missing']) {
+        const builder = client.get(path);
+        const response = await builder.send();
+
+        expect(response.detectedRedirectURL).toBeUndefined();
+        expect(builder.error?.detectedRedirectURL).toBeUndefined();
+      }
+
+      const ok = await client.get('/ok').send();
+      expect(ok.wasRedirectDetected).toBe(false);
+      expect(ok.detectedRedirectURL).toBeUndefined();
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).detectedRedirectURL;
+      delete (Object.prototype as Record<string, unknown>).wasRedirectDetected;
+    }
   });
 
   test('a redirect whose body cannot be decoded reports the target as the server wrote it', async () => {

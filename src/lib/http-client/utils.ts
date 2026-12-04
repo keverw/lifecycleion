@@ -1818,6 +1818,19 @@ export type AdapterRedirectFields = Pick<
 >;
 
 /**
+ * The redirect target `fields` hold as their own, or `undefined`: one they left out - no
+ * target for a `Location` that is missing or does not resolve - is not read from
+ * `Object.prototype`.
+ */
+export function ownRedirectTarget(
+  fields: AdapterRedirectFields,
+): string | undefined {
+  return Object.hasOwn(fields, 'detectedRedirectURL')
+    ? fields.detectedRedirectURL
+    : undefined;
+}
+
+/**
  * The redirect fields of an answer, derived from its status and `Location` - for an
  * adapter reporting one, and for the client rebuilding one from a stream error the
  * adapter threw with the status and headers tagged on it - so a truncated `3xx` still
