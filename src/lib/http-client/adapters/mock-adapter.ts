@@ -107,7 +107,7 @@ import {
   isTimeoutValidationError,
   resolveTimeoutMS,
 } from '../../internal/timer-limits';
-import { parseURL } from '../../domain-utils/helpers';
+import { parseURL, urlParserText } from '../../domain-utils/helpers';
 
 /**
  * A form body as a server reads it off the wire NodeAdapter and `fetch` write: field
@@ -1095,28 +1095,56 @@ export class MockAdapter implements HTTPAdapter {
 const MOCK_FORM_BOUNDARY = '----lifecycleion-mock-boundary';
 
 /**
- * `requestURL` parsed against the mock's default base, as the client reads a mock request
- * with no `baseURL`: a path-only URL is that base's, and a protocol-relative one
- * (`//api.test/users`) takes its scheme, so its host is read as a host. A URL that does
- * not parse, or whose scheme is not `http:` or `https:` (`blob:`, `data:`), is refused
- * with a non-retryable `TypeError`, as NodeAdapter refuses one - in its own words, without
- * the parser's error, which carries the whole URL, userinfo and query with it.
+ * A URL that names its own scheme (`http:`, `blob:`), tested on the text the URL parser
+ * reads (see `urlParserText`).
+ */
+const HAS_SCHEME = /^[a-z][a-z\d+.-]*:/i;
+
+/**
+ * `requestURL` as the mock reads it, refused as NodeAdapter refuses it. One that names
+ * its own scheme is parsed on its own, as NodeAdapter parses it, so `http:a.test/x` is
+ * `a.test`'s and `http:?x=1` is no URL. A relative one is read against the mock's
+ * default base, as the client reads a mock request with no `baseURL`: a path-only URL is
+ * that base's, and a protocol-relative one (`//api.test/users`) takes its scheme. Refused,
+ * each as a non-retryable error in its own words - never the parser's, which carries the
+ * whole URL, userinfo and query with it - a URL that does not parse, one whose scheme is
+ * not `http:` or `https:` (`blob:`, `data:`), one for port `0`, and one whose userinfo
+ * does not percent-decode (`a%E0:b@`).
  */
 function readMockURL(requestURL: string): URL {
   let parsedURL: URL;
   try {
-    parsedURL = parseURL(requestURL, MOCK_ADAPTER_DEFAULT_BASE_URL);
+    parsedURL = HAS_SCHEME.test(urlParserText(requestURL))
+      ? parseURL(requestURL)
+      : parseURL(requestURL, MOCK_ADAPTER_DEFAULT_BASE_URL);
   } catch {
-    throw nonRetryableAdapterErrorFrom(
-      new TypeError('MockAdapter request URL is not a valid URL'),
+    throw nonRetryableRefusal(
+      TypeError,
+      'MockAdapter request URL is not a valid URL',
     );
   }
 
   if (parsedURL.protocol !== 'http:' && parsedURL.protocol !== 'https:') {
-    throw nonRetryableAdapterErrorFrom(
-      new TypeError(
-        `MockAdapter sends http: and https: URLs only (got ${parsedURL.protocol})`,
-      ),
+    throw nonRetryableRefusal(
+      TypeError,
+      `MockAdapter sends http: and https: URLs only (got ${parsedURL.protocol})`,
+    );
+  }
+
+  if (parsedURL.port === '0') {
+    throw nonRetryableRefusal(
+      TypeError,
+      'MockAdapter cannot send a request to port 0',
+    );
+  }
+
+  try {
+    decodeURIComponent(parsedURL.username);
+    decodeURIComponent(parsedURL.password);
+  } catch {
+    throw nonRetryableRefusal(
+      URIError,
+      'MockAdapter request URL credentials do not percent-decode',
     );
   }
 

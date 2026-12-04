@@ -3596,6 +3596,20 @@ test('MockAdapter driven directly refuses a URL NodeAdapter refuses, with no rou
       'x:http://h/sample',
       'MockAdapter sends http: and https: URLs only (got x:)',
     ],
+    // A URL with its own scheme is parsed on its own, not against the mock's base.
+    ['http:?x=1', 'MockAdapter request URL is not a valid URL'],
+    [
+      'http:host.test:99999/sample',
+      'MockAdapter request URL is not a valid URL',
+    ],
+    [
+      'http://localhost:0/sample',
+      'MockAdapter cannot send a request to port 0',
+    ],
+    [
+      'http://a%E0:b@localhost/sample',
+      'MockAdapter request URL credentials do not percent-decode',
+    ],
   ];
   for (const [requestURL, message] of cases) {
     const rejection = await adapter
@@ -3605,18 +3619,34 @@ test('MockAdapter driven directly refuses a URL NodeAdapter refuses, with no rou
         (error: unknown) => error,
       );
 
+    expect(rejection).toBeInstanceOf(
+      message.includes('decode') ? URIError : TypeError,
+    );
     expect((rejection as Error).message).toBe(message);
-    expect((rejection as Error).cause).toBeInstanceOf(TypeError);
+    expect(
+      (rejection as Record<string, unknown>)[
+        NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG
+      ],
+    ).toBe(true);
   }
 
-  // A path-only URL is still `localhost`'s, as the client hands one over.
-  const response = await adapter.send({
-    requestURL: '/sample?x=1',
-    method: 'GET',
-    headers: {},
+  // A path-only URL is still `localhost`'s, as the client hands one over, and one with a
+  // scheme but no slashes is its own host's, as the URL parser reads it.
+  const seen: string[] = [];
+  adapter.routes.get('/a', (request) => {
+    seen.push(`${request.headers.host} ${request.path}`);
+    return { status: 200 };
   });
-  expect(response.status).toBe(200);
+  for (const requestURL of ['/sample?x=1', 'http:example.test/a']) {
+    const response = await adapter.send({
+      requestURL,
+      method: 'GET',
+      headers: {},
+    });
+    expect(response.status).toBe(200);
+  }
   expect(hits).toBe(1);
+  expect(seen).toEqual(['example.test /a']);
 });
 
 test.each([

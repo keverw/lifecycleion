@@ -227,7 +227,7 @@ function hasBracketedNonAddress(authority: string | undefined): boolean {
 }
 
 /** `text` as the URL parser reads it: tabs and newlines removed, C0 controls and spaces trimmed. */
-function urlParserText(text: string): string {
+export function urlParserText(text: string): string {
   return trimWhere(text.replace(/[\t\n\r]/g, ''), (code) => code <= 0x20);
 }
 
