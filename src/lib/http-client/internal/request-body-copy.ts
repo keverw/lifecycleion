@@ -37,10 +37,10 @@ const recordByCopy = new WeakMap<object, CopyRecord>();
  *   the frozen data the text parses to (see `readJSONBodyData`). A `Date` is its ISO
  *   string, a class instance a plain object, an `undefined` member dropped. A top-level
  *   `toJSON` that answers something other than an object or an array - `null`, a string,
- *   a number, nothing - reads back as that value, which is no JSON body: a string is sent
- *   as text, `null` as no body at all, and a number is refused. Such a copy is a frozen
- *   plain object whose own `toJSON` answers it, so it is still a JSON body and serializes
- *   to exactly the text the caller's does. A copy, or data read from one, is its own copy.
+ *   a number, nothing - reads back as that value. Such a copy is a frozen plain object
+ *   whose own `toJSON` answers it, so it is still a JSON body and is sent as exactly the
+ *   text the caller's serializes to (`null`, `42`, `"text"`), or as no body where it
+ *   answers nothing. A copy, or data read from one, is its own copy.
  * - Bytes are copied, into this realm; a `Buffer` as a `Buffer` (see `copyBytes`).
  * - Form data - told by `FormData`'s own methods (see `isFormData`) - is a new form with
  *   the same entries; a `Blob` or `File` entry is kept as it is, being

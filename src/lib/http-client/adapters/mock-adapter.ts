@@ -37,6 +37,7 @@ import {
   nonRetryableRefusal,
   unsendableBodyRefusal,
 } from '../internal/adapter-error';
+import { forEachOwnIndex } from '../../internal/array-indices';
 import { isHTTPToken } from '../internal/http-token';
 import {
   isSignalAborted,
@@ -960,10 +961,16 @@ export class MockAdapter implements HTTPAdapter {
         delete responseHeaders[key];
         if (Array.isArray(existing)) {
           // One at a time, not spread into `push`: a long list would pass the call's
-          // argument limit. The headers are this adapter's own copy, so iterating is safe.
-          for (const entry of existing) {
-            existingArr.push(entry);
-          }
+          // argument limit. Its own lines only, as the normalizer reads them: a hole, or a
+          // `null` or `undefined` item, is no line, so a sparse list is not made a dense
+          // one past the normalizer's limit. The headers are this adapter's own copy.
+          const list = existing as unknown[];
+          forEachOwnIndex(list, list.length, (index) => {
+            const entry = list[index];
+            if (typeof entry === 'string') {
+              existingArr.push(entry);
+            }
+          });
         } else if (existing !== undefined) {
           existingArr.push(existing);
         }
@@ -1920,6 +1927,15 @@ function assertRouteHeaderValue(name: string, value: unknown): void {
     // key (`Authorization: Bearer ...`) would otherwise write its credential here.
     throw new TypeError(
       `MockAdapter route returned ${describeRefusedHeader(lowerName, 'header')} whose value is not ${isSetCookie ? 'a string' : 'a string or finite number'}`,
+    );
+  }
+
+  // A header that is present - not `null`, `undefined` or a list of them - is named by a
+  // token, as a server can only send one: `Content Type` would otherwise pass for a
+  // header the route did not mean. The name is not written: it may be a whole line.
+  if (!isHTTPToken(name) && items.some((item) => !isNullish(item))) {
+    throw new TypeError(
+      'MockAdapter route returned a header name that is not a token',
     );
   }
 }

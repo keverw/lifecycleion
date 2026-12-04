@@ -6685,6 +6685,47 @@ describe('HTTPClient — redirect', () => {
     expect(res.redirectHistory).toEqual(['https://example.com/next']);
   });
 
+  test("a redirect observer sees the Location the client follows, not a custom adapter's other target", async () => {
+    let callCount = 0;
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> => {
+        callCount++;
+        return Promise.resolve<AdapterResponse>(
+          callCount === 1
+            ? {
+                status: 302,
+                wasRedirectDetected: true,
+                detectedRedirectURL: 'https://other.example/c',
+                headers: { location: '/next' },
+                body: null,
+              }
+            : { status: 200, headers: {}, body: null },
+        );
+      },
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: true,
+    });
+    const seen: Array<[string | undefined, string | undefined]> = [];
+    client.addResponseObserver(
+      (response, _request, phase) => {
+        if (phase.type === 'redirect') {
+          seen.push([response.detectedRedirectURL, phase.to]);
+        }
+      },
+      { phases: ['redirect'] },
+    );
+
+    await client.get('/start').send();
+
+    expect(seen).toEqual([
+      ['https://example.com/next', 'https://example.com/next'],
+    ]);
+  });
+
   test('XHR-style redirect detection keeps requestURL and exposes detectedRedirectURL', async () => {
     (globalThis as Record<string, unknown>).XMLHttpRequest = class {};
 

@@ -1324,6 +1324,30 @@ describe('XHRAdapter', () => {
     expect((await send(5)).streamErrorCode).toBe('response_too_large');
   });
 
+  test('a response or responseText getter that throws is a stream error with the real status', async () => {
+    for (const member of ['response', 'responseText']) {
+      const promise = new XHRAdapter().send({
+        requestURL: 'https://api.test/text',
+        method: 'GET',
+        headers: {},
+      });
+      lastXHR.status = 200;
+      lastXHR.getAllResponseHeadersResult = 'x-note: a\r\n';
+      lastXHR.response = undefined;
+      Object.defineProperty(lastXHR, member, {
+        get(): never {
+          throw new Error('shim boom');
+        },
+      });
+      lastXHR.simulateLoad();
+      const response = await promise;
+
+      expect(response.status).toBe(200);
+      expect(response.headers['x-note']).toBe('a');
+      expect(response.streamErrorCode).toBe('stream_response_error');
+    }
+  });
+
   test('responseText is not read where the response is null, as a browser reads none', async () => {
     const promise = new XHRAdapter().send({
       requestURL: 'https://api.test/text',

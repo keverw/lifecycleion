@@ -524,6 +524,43 @@ describe('MockAdapter via HTTPClient', () => {
     );
   });
 
+  test('a sparse Set-Cookie list merged with the cookies shorthand keeps only its lines', async () => {
+    const lines: string[] = [];
+    lines.length = 2 ** 24;
+    lines[0] = 'a=1';
+    adapter.routes.get('/sparse', () => ({
+      status: 200,
+      headers: { 'set-cookie': lines },
+      cookies: { b: '2' },
+    }));
+
+    const response = await adapter.send({
+      requestURL: '/sparse',
+      method: 'GET',
+      headers: {},
+    });
+
+    expect(response.headers['set-cookie']).toEqual(['a=1', 'b=2; Path=/']);
+  });
+
+  test('a route response header whose name is not a token is refused, unnamed', async () => {
+    adapter.routes.get('/bad-name', () => ({
+      status: 200,
+      headers: { 'Content Type': 'application/json', 'X-Gone Too': null },
+    }));
+    const rejection = (await adapter
+      .send({ requestURL: '/bad-name', method: 'GET', headers: {} })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      )) as Error & Record<string, unknown>;
+
+    expect(rejection.message).toBe(
+      'MockAdapter route returned a header name that is not a token',
+    );
+    expect(rejection[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
+  });
+
   test('MockCookieOptions sets attributes on the Set-Cookie header', async () => {
     adapter.routes.post('/login', () => ({
       status: 200,

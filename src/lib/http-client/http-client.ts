@@ -4048,22 +4048,27 @@ export class BaseHTTPClient {
         }
         adapterResponse.headers = normalizeAdapterResponseHeaders(headers);
         answeredHeaders = adapterResponse.headers;
-        // A custom adapter that does not say it detected a redirect has its answer read as
-        // the built-in adapters read theirs, from the status and `Location`, so a `3xx` is
-        // reported as detected whether or not it is followed: the same reading the client
-        // follows it by, so a `false` beside one it follows is not reported, and nor is a
-        // target of the adapter's own beside the `Location` it follows - both fields are
-        // read together. One that says it detected a redirect but names no target, or one
-        // dropped above, has its target read from `Location` the same way.
+        // A custom adapter's answer is read as the built-in adapters read theirs, from the
+        // status and `Location`, so a `3xx` is reported as detected whether or not it is
+        // followed: the same reading the client follows it by, so a `false` beside one it
+        // follows is not reported, and nor is a target of the adapter's own beside the
+        // `Location` it follows - a redirect observer sees one target, in
+        // `detectedRedirectURL` and `phase.to` alike. With redirects off, nothing is
+        // followed, so an adapter's own target stands, as it does where there is no such
+        // `Location` (a redirect it followed itself). One that says it detected a redirect
+        // but names no target, or one dropped above, has its target read from `Location`
+        // the same way.
+        const derived = derivedRedirectFields(
+          sentRequest.requestURL,
+          adapterResponse.status,
+          adapterResponse.headers,
+        );
         if (
+          (this._config.followRedirects &&
+            derived.detectedRedirectURL !== undefined) ||
           adapterResponse.wasRedirectDetected !== true ||
           adapterResponse.detectedRedirectURL === undefined
         ) {
-          const derived = derivedRedirectFields(
-            sentRequest.requestURL,
-            adapterResponse.status,
-            adapterResponse.headers,
-          );
           adapterResponse.wasRedirectDetected ||= derived.wasRedirectDetected;
           adapterResponse.detectedRedirectURL = derived.detectedRedirectURL;
         }

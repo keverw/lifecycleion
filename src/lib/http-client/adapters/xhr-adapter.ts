@@ -1725,8 +1725,15 @@ function readResponseBody(
   }
 
   // Recognized without `instanceof`, which is realm-bound: a test shim's XHR may hand
-  // back a buffer made in another realm (see `arrayBufferKindOf`).
-  const response: unknown = xhr.response;
+  // back a buffer made in another realm (see `arrayBufferKindOf`). A shim's getter that
+  // throws leaves the body unreadable, after the answer arrived, as one in no form is.
+  let read: unknown;
+  try {
+    read = xhr.response;
+  } catch {
+    return RESPONSE_UNREADABLE;
+  }
+  const response = read;
   if (typeof response === 'object' && response !== null) {
     // Which buffer it is, if one, told once through the intrinsic getters.
     const bufferKind = arrayBufferKindOf(response);
@@ -1782,7 +1789,12 @@ function readResponseBody(
   // is taken as UTF-8 bytes, as FetchAdapter takes a polyfilled body's. Only where
   // `response` is `undefined`: a browser reads it as `null` when it could not allocate the
   // buffer, and throws for `responseText` under `'arraybuffer'`.
-  const text: unknown = response === undefined ? xhr.responseText : response;
+  let text: unknown;
+  try {
+    text = response === undefined ? xhr.responseText : response;
+  } catch {
+    return RESPONSE_UNREADABLE;
+  }
   if (typeof text === 'string') {
     return isAnsweredBodyOverLimit(text, maxResponseBytes)
       ? RESPONSE_TOO_LARGE

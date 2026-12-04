@@ -272,11 +272,15 @@ function snapshotParams(
 /**
  * The key a query pair from the wire sets at the top level, as `qs` reads it: split at
  * its first `]=` when it has one, after the `]` - so `[a=b]=1` sets `a=b` - and otherwise
- * at its first `=`.
+ * at its first `=`. Read without the tabs and newlines the URL parser drops, so
+ * `fi<TAB>lter` is the `filter` it is sent as.
  */
 function topLevelQueryKey(wirePair: string): string | undefined {
   // `qs` reads an encoded bracket as a bracket before it splits or decodes a pair.
-  const pair = wirePair.replace(/%5B/gi, '[').replace(/%5D/gi, ']');
+  const pair = wirePair
+    .replace(/[\t\n\r]/g, '')
+    .replace(/%5B/gi, '[')
+    .replace(/%5D/gi, ']');
   const bracketEquals = pair.indexOf(']=');
   const end = bracketEquals === -1 ? pair.indexOf('=') : bracketEquals + 1;
   const rawKey = (end === -1 ? pair : pair.slice(0, end)).replace(/\+/g, ' ');

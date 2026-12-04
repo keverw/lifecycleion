@@ -432,6 +432,14 @@ describe('buildURL', () => {
     ).toBe('https://example.com/search?existing=2&keep=yes');
   });
 
+  test('a path key holding a tab or newline the URL parser drops is replaced as the key it sends', () => {
+    for (const base of ['https://example.com', undefined]) {
+      expect(
+        buildURL(base, '/x?fi\tlter=old&k\n=1', { filter: 'new', k: '2' }),
+      ).toBe(`${base ?? ''}/x?filter=new&k=2`);
+    }
+  });
+
   test('preserves hash fragments while merging query params', () => {
     expect(
       buildURL('https://example.com', '/search?existing=1#section', {
