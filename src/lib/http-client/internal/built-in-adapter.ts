@@ -1,4 +1,4 @@
-import { BUILT_IN_NETWORK_SEND_KEY } from '../consts';
+import { BUILT_IN_MOCK_SEND_KEY, BUILT_IN_NETWORK_SEND_KEY } from '../consts';
 import { readUnknownMember } from '../../internal/read-member';
 import { setHiddenMember } from './hidden-member';
 import type { HTTPAdapter } from '../types';
@@ -56,5 +56,30 @@ export function isBuiltInNetworkSend(adapter: object, send: unknown): boolean {
   return (
     send !== undefined &&
     readUnknownMember(adapter, BUILT_IN_NETWORK_SEND_KEY) === send
+  );
+}
+
+/**
+ * Records `adapter` as a `MockAdapter` whose `send` is `send`, its class's own, as
+ * {@link markBuiltInNetworkAdapter} records a network adapter. Kept apart from that mark:
+ * a mock is handed its bodies as any custom adapter is.
+ */
+export function markBuiltInMockAdapter(
+  adapter: HTTPAdapter,
+  send: unknown,
+): void {
+  setHiddenMember(adapter, BUILT_IN_MOCK_SEND_KEY, send);
+}
+
+/**
+ * Whether `send`, read from `adapter`, is `MockAdapter`'s own, which frames a request as
+ * the built-in network adapters do - a bodiless request's `Content-Length` dropped - so
+ * observers are shown what its routes received. Read as {@link isBuiltInNetworkSend}
+ * reads its mark.
+ */
+export function isBuiltInMockSend(adapter: object, send: unknown): boolean {
+  return (
+    send !== undefined &&
+    readUnknownMember(adapter, BUILT_IN_MOCK_SEND_KEY) === send
   );
 }

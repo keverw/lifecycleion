@@ -198,6 +198,12 @@ export class LRUCache<K, V> {
    * that read checked its entry against, which the cleanup expires entries by.
    */
   private periodicCleanupTime: number | undefined;
+  /**
+   * Whether the periodic cleanup is running: a `cleanupExpired()` override that reads the
+   * cache before calling its parent's would otherwise start it again from that read, the
+   * cleanup still due, and again from each read after.
+   */
+  private isPeriodicCleanupRunning = false;
   private cleanupInterval = 60 * 1000; // Run cleanup once per minute at most
   private currentSize = 0; // Track current total size in bytes
   private expirableEntryCount = 0; // Track how many entries currently have expirations
@@ -907,6 +913,7 @@ export class LRUCache<K, V> {
   private maybeCleanup(now: number): void {
     // Only run cleanup occasionally to avoid performance impact
     if (
+      !this.isPeriodicCleanupRunning &&
       now - this.lastCleanup > this.cleanupInterval &&
       this.expirableEntryCount > 0
     ) {
@@ -914,10 +921,12 @@ export class LRUCache<K, V> {
       // cleanup too, at the time the read checked its entry against, so the entry it
       // returns is not removed as expired by its own cleanup.
       this.periodicCleanupTime = now;
+      this.isPeriodicCleanupRunning = true;
       try {
         this.cleanupExpired();
       } finally {
         this.periodicCleanupTime = undefined;
+        this.isPeriodicCleanupRunning = false;
       }
     }
   }

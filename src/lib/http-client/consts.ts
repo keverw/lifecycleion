@@ -287,6 +287,10 @@ export const STREAM_ABORT_HEADERS_KEY = Symbol.for(
 export const BUILT_IN_NETWORK_SEND_KEY = Symbol.for(
   'lifecycleion.builtInNetworkSend.v1',
 );
+/** As {@link BUILT_IN_NETWORK_SEND_KEY}, for `MockAdapter`'s own `send`. */
+export const BUILT_IN_MOCK_SEND_KEY = Symbol.for(
+  'lifecycleion.builtInMockSend.v1',
+);
 export const UPLOAD_SOURCE_WAIT_LISTENER_KEY = Symbol.for(
   'lifecycleion.uploadSourceWaitListener.v1',
 );

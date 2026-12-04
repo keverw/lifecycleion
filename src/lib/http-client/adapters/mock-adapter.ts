@@ -1,3 +1,4 @@
+import { markBuiltInMockAdapter } from '../internal/built-in-adapter';
 import {
   framingRefusedHeaderMessage,
   hasAuthorizationHeader,
@@ -370,6 +371,7 @@ export class MockAdapter implements HTTPAdapter {
       Object.getOwnPropertyDescriptor(this.config, 'onHandlerError')?.value,
     );
     resolveTimeoutMS(this.config.defaultDelay, 0, 'MockAdapter defaultDelay');
+    markBuiltInMockAdapter(this, DEFINED_SEND);
 
     this.router = Router({
       ignoreTrailingSlash: true,
@@ -2179,3 +2181,6 @@ function decodeCookieValue(raw: string): string {
     return unquoted;
   }
 }
+
+/** `MockAdapter`'s `send` as its class defined it; see `markBuiltInMockAdapter`. */
+const DEFINED_SEND: unknown = Reflect.get(MockAdapter.prototype, 'send');

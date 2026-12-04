@@ -185,6 +185,35 @@ describe('LRUCache', () => {
       }
     });
 
+    test('a cleanupExpired() override that reads the cache does not start the periodic cleanup again', () => {
+      const originalNow = Date.now;
+
+      try {
+        Date.now = () => 1000;
+        let sweeps = 0;
+        class ReadingCache extends LRUCache<string, string> {
+          public override cleanupExpired(): number {
+            sweeps++;
+            // Capped, so a cleanup that starts itself again ends rather than overflowing.
+            if (sweeps < 50) {
+              this.get('long');
+            }
+            return super.cleanupExpired();
+          }
+        }
+        const cache = new ReadingCache(10);
+        cache.set('short', 'S', 1_000);
+        cache.set('long', 'L', 600_000);
+
+        Date.now = () => 120_000;
+        expect(cache.get('long')).toBe('L');
+        expect(sweeps).toBe(1);
+        expect(cache.size).toBe(1);
+      } finally {
+        Date.now = originalNow;
+      }
+    });
+
     test('the expiry heap rebuilt from its live nodes still reclaims entries soonest first', () => {
       const originalNow = Date.now;
       let currentTime = 1000;

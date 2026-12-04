@@ -195,7 +195,10 @@ import {
   isBodilessMethod,
   isForbiddenBrowserMethod,
 } from './internal/transport-refusal';
-import { isBuiltInNetworkSend } from './internal/built-in-adapter';
+import {
+  isBuiltInMockSend,
+  isBuiltInNetworkSend,
+} from './internal/built-in-adapter';
 import { isRespelledURL } from './internal/response-url';
 import { listenForUploadSourceWait } from './internal/upload-source-wait';
 import { markClientOwnedBody } from './internal/client-owned-body';
@@ -445,6 +448,91 @@ function adapterRedirectFields(
     ? {
         wasRedirectDetected,
         ...(detectedRedirectURL !== undefined ? { detectedRedirectURL } : {}),
+      }
+    : { wasRedirectDetected: false };
+}
+
+/** An adapter's own redirect report: the flag and target it gave, each held to its rule. */
+interface AnswerRedirectReport {
+  wasRedirectDetected?: boolean;
+  detectedRedirectURL?: string;
+}
+
+/**
+ * The redirect report an adapter's answer gives, read before its headers and body, so an
+ * answer whose headers or body cannot be read still reports it (see
+ * `resolvedRedirectReport`). Read through the receiver, as the other answer fields are,
+ * and not from the realm root prototype (see `answerFieldOf`). A flag that is not a
+ * boolean is unset. A target is held to the rule the built-in adapters resolve one by
+ * (`reportedRedirectTarget`): no userinfo on a target of another origin than the URL it
+ * answered, nor that URL's own userinfo. Anything but a string - a `URL` object from a
+ * plain-JS adapter - is unset rather than handed on unchecked, as is an empty one or one
+ * of HTTP whitespace alone, which names no target.
+ */
+function readAnswerRedirectReport(
+  answer: object,
+  requestURL: string,
+): AnswerRedirectReport {
+  const report: AnswerRedirectReport = {};
+  const flag = answerFieldOf(
+    answer,
+    'wasRedirectDetected',
+    Reflect.get(answer, 'wasRedirectDetected'),
+  );
+  if (typeof flag === 'boolean') {
+    report.wasRedirectDetected = flag;
+  }
+
+  const target = answerFieldOf(
+    answer,
+    'detectedRedirectURL',
+    Reflect.get(answer, 'detectedRedirectURL'),
+  );
+  if (typeof target === 'string' && trimHTTPWhitespace(target) !== '') {
+    report.detectedRedirectURL = reportedRedirectTarget(target, requestURL);
+  }
+
+  return report;
+}
+
+/**
+ * The redirect fields an answer is reported with: the adapter's own report, completed as
+ * the built-in adapters read theirs, from the status and `Location`. A `3xx` is reported
+ * as detected whether or not it is followed, the same reading the client follows it by,
+ * so a `false` beside one it follows is not reported. A target the adapter named stands
+ * beside a flag it set or left unset. One it named beside a `false` it stood by nothing:
+ * a redirect the status shows then takes the `Location`'s target. One that names none
+ * takes the `Location`'s too. A target belongs to a detected redirect only: one named
+ * beside an answer that is none - a `200`, or a `false` the status agrees with - is
+ * dropped. A hop the client follows is reported to redirect observers with the target it
+ * follows (see the redirect loop).
+ */
+function resolvedRedirectReport(
+  report: AnswerRedirectReport,
+  requestURL: string,
+  status: number,
+  headers: Record<string, string | string[]>,
+): AdapterRedirectFields {
+  // Its own fields only: a report that left one out - an answer whose fields could not
+  // be read - takes none from `Object.prototype`.
+  const wasReportedDetected = Object.hasOwn(report, 'wasRedirectDetected')
+    ? report.wasRedirectDetected
+    : undefined;
+  let isDetected = wasReportedDetected === true;
+  let target = ownRedirectTarget(report);
+
+  if (!isDetected || target === undefined) {
+    const derived = derivedRedirectFields(requestURL, status, headers);
+    if (target === undefined || wasReportedDetected === false) {
+      target = ownRedirectTarget(derived);
+    }
+    isDetected ||= derived.wasRedirectDetected === true;
+  }
+
+  return isDetected
+    ? {
+        wasRedirectDetected: true,
+        ...(target !== undefined ? { detectedRedirectURL: target } : {}),
       }
     : { wasRedirectDetected: false };
 }
@@ -3667,8 +3755,8 @@ export class BaseHTTPClient {
       // headers once they have been normalized.
       let answeredStatus = 0;
       let answeredHeaders: Record<string, string | string[]> = {};
-      // The adapter's own redirect fields, once its response has been copied.
-      let answeredRedirectFields: AdapterRedirectFields | undefined;
+      // The adapter's own redirect report, once read (see `readAnswerRedirectReport`).
+      let answeredRedirectReport: AnswerRedirectReport | undefined;
 
       // Dispatch counts as activity, so the settle wait's stall clock starts from the
       // moment this attempt's upload could have begun rather than from a report on some
@@ -3731,16 +3819,18 @@ export class BaseHTTPClient {
         isBuiltInNodeSend = this._adapterType === 'node' && isBuiltInSend;
         isBuiltInAdapterSend = isBuiltInSend;
         // The built-in FetchAdapter and XHRAdapter send a body's real length whatever a
-        // caller set (`fetch` and XHR frame it themselves), and every built-in adapter
-        // drops a caller's from a request with no body (browsers refuse to send one,
-        // `NodeAdapter` takes it off), so then it is neither handed to them nor shown to
-        // observers as sent. A custom adapter is handed it as the caller set it.
+        // caller set (`fetch` and XHR frame it themselves), and every built-in adapter,
+        // MockAdapter included, drops a caller's from a request with no body (browsers
+        // refuse to send one, `NodeAdapter` and the mock take it off), so then it is
+        // neither handed to them nor shown to observers as sent. A custom adapter is
+        // handed it as the caller set it.
+        const isBodiless = sentBody === undefined || sentBody === null;
         if (
-          isBuiltInSend &&
-          (this._adapterType === 'fetch' ||
-            this._adapterType === 'xhr' ||
-            sentBody === undefined ||
-            sentBody === null)
+          (isBuiltInSend &&
+            (this._adapterType === 'fetch' ||
+              this._adapterType === 'xhr' ||
+              isBodiless)) ||
+          (isBodiless && isBuiltInMockSend(adapter, send))
         ) {
           delete sentRequest.headers['content-length'];
         }
@@ -3993,6 +4083,29 @@ export class BaseHTTPClient {
             `HTTPClient adapter answered with no response object (got ${describeValue(rawAdapterResponse)})`,
           );
         }
+        // The status, then the redirect report, then the headers, before any other field:
+        // an answer whose headers or other fields cannot be read - a `headers` or `body`
+        // getter that throws, a header record refused - is still reported with what it
+        // carried before them. Read through the receiver, as the other answer fields are
+        // (see the loop below). An invalid status is refused as the adapter's malformed
+        // answer - the answered request's non-retryable adapter_error - rather than
+        // delivered as a success with no real status.
+        const candidateStatus: unknown = answerFieldOf(
+          rawAdapterResponse,
+          'status',
+          Reflect.get(rawAdapterResponse, 'status'),
+        );
+        if (!isAdapterStatus(candidateStatus)) {
+          throw new TypeError(
+            `HTTPClient adapter answered with an invalid status (got ${describeNumberOrType(candidateStatus)})`,
+          );
+        }
+        answeredStatus = candidateStatus;
+        const redirectReport = readAnswerRedirectReport(
+          rawAdapterResponse,
+          sentRequest.requestURL,
+        );
+        answeredRedirectReport = redirectReport;
         const headers = answerFieldOf(
           rawAdapterResponse,
           'headers',
@@ -4005,23 +4118,6 @@ export class BaseHTTPClient {
           'effectiveRequestHeaders',
           readUnknownMember(rawAdapterResponse, 'effectiveRequestHeaders'),
         );
-        // The status and headers before any other field: an answer whose other fields
-        // cannot be read - a `body` getter that throws - is still reported with the
-        // status and headers it carried. Read through the receiver, as the other answer
-        // fields are (see the loop below), and refused as the adapter's malformed answer -
-        // the answered request's non-retryable adapter_error - rather than delivered as a
-        // success with no real status.
-        const candidateStatus: unknown = answerFieldOf(
-          rawAdapterResponse,
-          'status',
-          Reflect.get(rawAdapterResponse, 'status'),
-        );
-        if (!isAdapterStatus(candidateStatus)) {
-          throw new TypeError(
-            `HTTPClient adapter answered with an invalid status (got ${describeNumberOrType(candidateStatus)})`,
-          );
-        }
-        answeredStatus = candidateStatus;
         const normalizedHeaders = normalizeAdapterResponseHeaders(headers);
         answeredHeaders = normalizedHeaders;
         // Copy enumerable fields with their original receiver, excluding the fields
@@ -4045,7 +4141,9 @@ export class BaseHTTPClient {
             key === 'requestBodySettled' ||
             key === 'status' ||
             key === 'headers' ||
-            key === 'effectiveRequestHeaders'
+            key === 'effectiveRequestHeaders' ||
+            key === 'wasRedirectDetected' ||
+            key === 'detectedRedirectURL'
           ) {
             continue;
           }
@@ -4067,7 +4165,11 @@ export class BaseHTTPClient {
         // of every plain-object answer - `isTransportError` failing each success, or
         // `wasDefinitelyNotSent` replaying a POST - as a retry policy's is not read.
         for (const key of ADAPTER_RESPONSE_FIELDS) {
-          if (!Object.hasOwn(adapterResponse, key)) {
+          if (
+            key !== 'wasRedirectDetected' &&
+            key !== 'detectedRedirectURL' &&
+            !Object.hasOwn(adapterResponse, key)
+          ) {
             const value: unknown = Reflect.get(rawAdapterResponse, key);
             if (answerFieldOf(rawAdapterResponse, key, value) !== undefined) {
               defineEntry(
@@ -4091,58 +4193,20 @@ export class BaseHTTPClient {
             delete adapterResponse[flag];
           }
         }
-        // An adapter's own redirect target is held to the rule the built-in adapters
-        // resolve one by (`reportedRedirectTarget`): no userinfo on a target of another
-        // origin than the URL it answered, nor that URL's own userinfo. Anything but a
-        // string - a `URL` object from a plain-JS adapter - is dropped rather than handed
-        // on unchecked, as is an empty one or one of HTTP whitespace alone, which names
-        // no target; the target is then derived from `Location`, as for an adapter that
-        // names none.
-        if (
-          typeof adapterResponse.detectedRedirectURL === 'string' &&
-          trimHTTPWhitespace(adapterResponse.detectedRedirectURL) !== ''
-        ) {
-          adapterResponse.detectedRedirectURL = reportedRedirectTarget(
-            adapterResponse.detectedRedirectURL,
-            sentRequest.requestURL,
-          );
-        } else if (adapterResponse.detectedRedirectURL !== undefined) {
-          delete adapterResponse.detectedRedirectURL;
-        }
-        answeredRedirectFields = adapterResponse;
         if (didCallStreamFactory && adapterResponse.isStreamError === true) {
           adapterResponse.isStreamed = true;
         }
-        // A custom adapter that does not say it detected a redirect has its answer read as
-        // the built-in adapters read theirs, from the status and `Location`, so a `3xx` is
-        // reported as detected whether or not it is followed: the same reading the client
-        // follows it by, so a `false` beside one it follows is not reported. One that says
-        // it detected a redirect but names no target, or one dropped above, has its target
-        // read from `Location` the same way. A hop the client follows is reported to
-        // redirect observers with the target it follows (see the redirect loop).
-        if (
-          adapterResponse.wasRedirectDetected !== true ||
-          adapterResponse.detectedRedirectURL === undefined
-        ) {
-          const derived = derivedRedirectFields(
+        // The adapter's report, completed from the status and `Location` (see
+        // `resolvedRedirectReport`).
+        Object.assign(
+          adapterResponse,
+          resolvedRedirectReport(
+            redirectReport,
             sentRequest.requestURL,
             adapterResponse.status,
             adapterResponse.headers,
-          );
-          adapterResponse.wasRedirectDetected ||= derived.wasRedirectDetected;
-          // Only where the adapter named none: one it named beside an unset flag is its
-          // word on the target, as it is beside a flag it set.
-          if (adapterResponse.detectedRedirectURL === undefined) {
-            adapterResponse.detectedRedirectURL = ownRedirectTarget(derived);
-          }
-        }
-        // A target belongs to a detected redirect only: one named beside an answer that
-        // is none - a `200`, or a flag the adapter set `false` - is dropped rather than
-        // reported against `wasRedirectDetected: false`. `adapterRedirectFields` keeps the
-        // same rule for an answer that failed before reaching here.
-        if (adapterResponse.wasRedirectDetected !== true) {
-          delete adapterResponse.detectedRedirectURL;
-        }
+          ),
+        );
 
         // Held to `maxResponseBytes` here as well as in the adapter: the built-in ones stop
         // reading at the limit, but a custom adapter may hand over a body of any size, and
@@ -5049,13 +5113,14 @@ export class BaseHTTPClient {
                   answeredResponse: {
                     status: answeredStatus,
                     headers: answeredHeaders,
-                    ...(answeredRedirectFields
-                      ? adapterRedirectFields(answeredRedirectFields)
-                      : derivedRedirectFields(
-                          sentRequest.requestURL,
-                          answeredStatus,
-                          answeredHeaders,
-                        )),
+                    // The adapter's report where it was read, completed from what of
+                    // the answer was, as a read answer's is.
+                    ...resolvedRedirectReport(
+                      answeredRedirectReport ?? {},
+                      sentRequest.requestURL,
+                      answeredStatus,
+                      answeredHeaders,
+                    ),
                   },
                 }
               : factoryAnsweredResponse

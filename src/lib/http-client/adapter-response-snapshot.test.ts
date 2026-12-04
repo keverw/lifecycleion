@@ -130,10 +130,9 @@ test.each(['missing headers', 'throwing headers', 'throwing body'] as const)(
       .put('https://example.com/')
       .text('x')
       .send();
-    // The status is read before the headers are normalized and before the answer's other
-    // fields, so it is reported when either fails; a headers getter that throws is read
-    // before it, and leaves nothing.
-    expect(response.status).toBe(mode === 'throwing headers' ? 0 : 200);
+    // The status is read before the headers and the answer's other fields, so it is
+    // reported when any of them fails.
+    expect(response.status).toBe(200);
     expect(response.isFailed).toBe(true);
     expect((await response.requestBodySettled)?.cause).toBe(uploadError);
     expect(uploadReads).toBe(1);

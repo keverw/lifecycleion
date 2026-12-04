@@ -1001,32 +1001,18 @@ export class CookieJar {
    * none is left out.
    */
   public toJSON(): CookieJarJSON {
-    const listed = new Set<string>();
-
-    for (const cookie of this.getAllCookies()) {
-      if (
-        typeof cookie === 'object' &&
-        cookie !== null &&
-        typeof cookie.name === 'string' &&
-        typeof cookie.domain === 'string' &&
-        typeof cookie.path === 'string'
-      ) {
-        listed.add(
-          this.cookieKey(
-            cookie.name,
-            cookie.domain,
-            cookie.path,
-            cookie.hostOnly === true,
-          ),
-        );
-      }
-    }
-
+    // Matched only for a jar whose `getAllCookies` is overridden: the class's own lists
+    // every stored cookie, so the rest are saved as they are.
+    const getAllCookies = this.overrideOf('getAllCookies');
+    const listed =
+      getAllCookies === undefined
+        ? undefined
+        : this.listedCookieKeys(Reflect.apply(getAllCookies, this, []));
     const stored: StoredCookie[] = [];
 
     for (const bucket of this.buckets.values()) {
       for (const [key, entry] of bucket) {
-        if (listed.has(key)) {
+        if (listed === undefined || listed.has(key)) {
           stored.push(entry);
         }
       }
@@ -1692,6 +1678,36 @@ export class CookieJar {
     });
 
     return result;
+  }
+
+  /**
+   * The storage keys of the cookies an overriding `getAllCookies` listed: each by its
+   * name, domain, path and host-only flag, as it is stored. A listed value that is not a
+   * cookie names none.
+   */
+  private listedCookieKeys(cookies: Iterable<Cookie>): Set<string> {
+    const listed = new Set<string>();
+
+    for (const cookie of cookies) {
+      if (
+        typeof cookie === 'object' &&
+        cookie !== null &&
+        typeof cookie.name === 'string' &&
+        typeof cookie.domain === 'string' &&
+        typeof cookie.path === 'string'
+      ) {
+        listed.add(
+          this.cookieKey(
+            cookie.name,
+            cookie.domain,
+            cookie.path,
+            cookie.hostOnly === true,
+          ),
+        );
+      }
+    }
+
+    return listed;
   }
 
   /**
@@ -2394,9 +2410,9 @@ export class CookieJar {
    * the function called is the one compared: a getter that answers differently each time
    * cannot pass as the class's own and then be called as another.
    */
-  private overrideOf<Name extends 'getCookiesFor' | 'setCookie'>(
-    name: Name,
-  ): this[Name] | undefined {
+  private overrideOf<
+    Name extends 'getAllCookies' | 'getCookiesFor' | 'setCookie',
+  >(name: Name): this[Name] | undefined {
     const method = this[name];
     return method === DEFINED_METHODS[name] ? undefined : method;
   }
@@ -2802,9 +2818,10 @@ export class CookieJar {
  * class's own and be bypassed.
  */
 const DEFINED_METHODS: Readonly<
-  Record<'getCookiesFor' | 'setCookie', unknown>
+  Record<'getAllCookies' | 'getCookiesFor' | 'setCookie', unknown>
 > = {
   // Kept for identity alone, never called, so read as values.
+  getAllCookies: Reflect.get(CookieJar.prototype, 'getAllCookies'),
   getCookiesFor: Reflect.get(CookieJar.prototype, 'getCookiesFor'),
   setCookie: Reflect.get(CookieJar.prototype, 'setCookie'),
 };
