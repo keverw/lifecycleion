@@ -1841,6 +1841,47 @@ describe('FetchAdapter', () => {
     },
   );
 
+  test('a body is let go of when its signal reports an abort during arrayBuffer() without an event', async () => {
+    let cancels = 0;
+    const signal = {
+      aborted: false,
+      reason: undefined,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      throwIfAborted: () => {},
+    };
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        body: {
+          cancel: () => {
+            cancels++;
+            return Promise.resolve();
+          },
+        },
+        arrayBuffer: () => {
+          signal.aborted = true;
+          return Promise.resolve(new ArrayBuffer(2));
+        },
+      } as unknown as Response);
+
+    let error: unknown;
+    try {
+      await new FetchAdapter().send({
+        requestURL: 'https://local.test/whole',
+        method: 'GET',
+        headers: {},
+        signal: signal as unknown as AbortSignal,
+      });
+    } catch (error_) {
+      error = error_;
+    }
+
+    expect((error as Error | undefined)?.name).toBe('AbortError');
+    expect(cancels).toBe(1);
+  });
+
   test('304 responses skip reading the body', async () => {
     let isArrayBufferCalled = false;
 

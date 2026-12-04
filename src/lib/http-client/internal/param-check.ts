@@ -52,8 +52,8 @@ export const PARAM_DEPTH_EXCEEDED_MESSAGE = `Input depth exceeded depth option o
  * `URLSearchParams`, `Headers`, `FormData`, `Blob` (a `File` included) or `URL`, whose
  * entries or contents are not own properties, so `qs` would write nothing for one (see
  * {@link collectionTypeOf}). Walks the own enumerable keys `qs` walks - an
- * object's, a function's and a typed array's, all but a `Buffer`'s, which `qs` sends as
- * its text - through data properties only, so no getter runs before `qs` reads it; a
+ * object's, a function's and a typed array's, all but a buffer's (see `isQsBuffer`), which
+ * `qs` sends as its text - through data properties only, so no getter runs before `qs` reads it; a
  * getter's value, and a nested object changed after this call, are still read only by
  * `qs`, at `send()`. An object reached by more than one path is walked once. A nested
  * `Proxy` is asked for its keys and descriptors here, so its `ownKeys` and
@@ -119,7 +119,7 @@ function checkParamValue(
   if (
     (typeof value !== 'object' && typeof value !== 'function') ||
     value === null ||
-    isNodeBuffer(value)
+    isQsBuffer(value)
   ) {
     return 0;
   }
@@ -397,7 +397,6 @@ function reportedParamPath(path: readonly string[]): string {
     .join('.');
 }
 
-/** Whether `value` is a `Buffer`, which `qs` sends as its text rather than walking it. */
 /**
  * Whether a `.params()` value is written as a date: one `instanceof Date` reports, as `qs`
  * tells one, or a `Date` of any realm - from an iframe or a `vm` context - told by its
@@ -429,6 +428,58 @@ export function isParamDate(value: object): boolean {
   }
 }
 
-function isNodeBuffer(value: object): boolean {
-  return typeof Buffer === 'function' && Buffer.isBuffer(value);
+/**
+ * Whether `qs` writes `value` as a buffer, as its text rather than by walking it: a
+ * `Buffer`, or an object whose `constructor` has an `isBuffer` that answers truthy for it,
+ * as `qs` tells one - both members read as data properties only, own or inherited, so no
+ * getter runs. One held by a getter is walked here, and told at `send()`, where the
+ * snapshot reads through getters.
+ */
+function isQsBuffer(value: object): boolean {
+  if (typeof Buffer === 'function' && Buffer.isBuffer(value)) {
+    return true;
+  }
+
+  if (typeof value !== 'object') {
+    return false;
+  }
+
+  const constructor = dataMember(value, 'constructor');
+  if (
+    !constructor ||
+    (typeof constructor !== 'object' && typeof constructor !== 'function')
+  ) {
+    return false;
+  }
+
+  const isBuffer = dataMember(constructor, 'isBuffer');
+  if (typeof isBuffer !== 'function') {
+    return false;
+  }
+
+  try {
+    return Boolean(Reflect.apply(isBuffer, constructor, [value]));
+  } catch {
+    // Asked again at `send()`, where its error is the request's.
+    return false;
+  }
+}
+
+/** How far up a prototype chain {@link dataMember} looks. */
+const MAX_MEMBER_CHAIN = 100;
+
+/**
+ * `holder[key]` where its own or an inherited property is a data property, else
+ * `undefined` - an accessor's getter is not run.
+ */
+function dataMember(holder: object, key: string): unknown {
+  let current: object | null = holder;
+  for (let depth = 0; current !== null && depth < MAX_MEMBER_CHAIN; depth++) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(current, key);
+    if (descriptor !== undefined) {
+      return 'value' in descriptor ? descriptor.value : undefined;
+    }
+    current = Reflect.getPrototypeOf(current);
+  }
+  return undefined;
 }

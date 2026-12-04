@@ -765,7 +765,10 @@ async function readWholeBody(
   });
 
   try {
+    // An abort a signal reports only when asked - one that sends no event - lets go of
+    // the body here, as one that does lets go of it through its listener.
     if (isSignalAbortedQuietly(signal)) {
+      release();
       throw makeAbortError();
     }
 
@@ -802,6 +805,7 @@ async function readWholeBody(
 
     // A cancel can end the read as if finished; what it read is not the whole body.
     if (read === ABORTED_READ || isSignalAbortedQuietly(signal)) {
+      release();
       throw makeAbortError();
     }
 

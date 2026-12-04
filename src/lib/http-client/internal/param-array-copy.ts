@@ -1,14 +1,25 @@
 import { defineEntry } from '../../internal/define-entry';
-import { readParamBuffer } from './param-buffer';
+import {
+  MAX_PARAM_ENTRIES,
+  PARAM_ENTRIES_EXCEEDED_MESSAGE,
+} from './param-check';
+import {
+  CapturedParamBuffer,
+  markNotBuffer,
+  readParamBuffer,
+} from './param-buffer';
 
 /**
  * A `.params()` array value copied one level deep as `qs` reads it: every own enumerable
  * key, each read once - an index, or a name set on the array (`a[extra]=y`) - so the copy
  * serializes as the caller's array would have, in the order it lists them (see
- * {@link inKeyOrder}). A hole is not a key, so it stays a hole. An array `qs` writes as a
- * buffer - its `constructor`'s `isBuffer` says it is one, as an `Array` subclass's may - is
- * captured now as the text `qs` would write for it, holes included (see
- * `readParamBuffer`), since a plain copy would no longer be one.
+ * {@link inKeyOrder}). A hole is not a key, so it stays a hole. Its `constructor` is read
+ * once, an own one copied as read: an array `qs` writes as a buffer - its `constructor`'s
+ * `isBuffer` says it is one, as an `Array` subclass's may - is captured now as the text
+ * `qs` would write for it, holes included (see `readParamBuffer`), since a plain copy
+ * would no longer be one, and any other is recorded as no buffer, so the query is not told
+ * otherwise later. A capture past `MAX_PARAM_ENTRIES` is refused with the rest of the
+ * query, at `send()`, where the entries of every key are counted together.
  */
 export function copyParamArrayValue<V>(value: V): V {
   if (!Array.isArray(value)) {
@@ -16,20 +27,32 @@ export function copyParamArrayValue<V>(value: V): V {
   }
 
   const source = value as unknown as Record<string, unknown>;
-  const buffer = readParamBuffer(source, source.constructor, 0, {
-    entries: 0,
-  });
-  if (buffer.capture !== undefined) {
-    return buffer.capture as V;
+  const constructor: unknown = source.constructor;
+  let capture: CapturedParamBuffer | undefined;
+  try {
+    capture = readParamBuffer(source, constructor, 0, { entries: 0 }).capture;
+  } catch (error) {
+    if (
+      !(error instanceof RangeError) ||
+      error.message !== PARAM_ENTRIES_EXCEEDED_MESSAGE
+    ) {
+      throw error;
+    }
+    capture = new CapturedParamBuffer('', MAX_PARAM_ENTRIES + 1);
+  }
+  if (capture !== undefined) {
+    return capture as V;
   }
 
   const keys = Object.keys(source);
   const copy = [] as unknown as Record<string, unknown>;
   for (const key of keys) {
-    defineEntry(copy, key, source[key]);
+    defineEntry(copy, key, key === 'constructor' ? constructor : source[key]);
   }
 
-  return inKeyOrder(copy, keys) as V;
+  const ordered = inKeyOrder(copy, keys);
+  markNotBuffer(ordered);
+  return ordered as V;
 }
 
 /**

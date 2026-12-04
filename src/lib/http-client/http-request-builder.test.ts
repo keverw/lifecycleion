@@ -2127,3 +2127,122 @@ describe('a buffer-like array given to params()', () => {
     expect(typeof (query as { item: unknown }).item).toBe('string');
   });
 });
+
+describe('buffer-like params and the query budget', () => {
+  class Marked extends Array<unknown> {
+    public static isBuffer(): boolean {
+      return true;
+    }
+  }
+
+  function routeQuery(): {
+    client: HTTPClient;
+    seen: () => Record<string, unknown> | undefined;
+  } {
+    const adapter = new MockAdapter();
+    let query: Record<string, unknown> | undefined;
+    adapter.routes.get('/x', (request) => {
+      query = request.query;
+      return { status: 200 };
+    });
+    return {
+      client: new HTTPClient({ adapter, baseURL: 'http://api.test' }),
+      seen: () => query,
+    };
+  }
+
+  async function rejection(promise: Promise<unknown>): Promise<unknown> {
+    try {
+      await promise;
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  test('top-level buffer-like arrays share the query entry limit, refused at send()', async () => {
+    const { client } = routeQuery();
+    const item = Marked.from({ length: 60_000 }, () => 'a');
+
+    const builder = client.get('/x').params({ a: item, b: item });
+
+    expect(String(await rejection(builder.send()))).toContain(
+      'Params hold more than',
+    );
+  });
+
+  test('one buffer-like array past the entry limit is refused at send(), not by params()', async () => {
+    const { client } = routeQuery();
+    const item = Marked.from({ length: 100_001 }, () => 'a');
+
+    const builder = client.get('/x').params({ item });
+
+    expect(String(await rejection(builder.send()))).toContain(
+      'Params hold more than',
+    );
+  });
+
+  test("an array's own constructor getter is read once, and the copy is not asked again", async () => {
+    const { client, seen } = routeQuery();
+    let reads = 0;
+    const list = Object.defineProperty(['a', 'b'], 'constructor', {
+      enumerable: true,
+      get() {
+        reads += 1;
+        if (reads > 1) {
+          throw new Error('read twice');
+        }
+        return undefined;
+      },
+    });
+
+    await client.get('/x').params({ list }).send();
+
+    expect(reads).toBe(1);
+    expect(seen()?.list).toEqual(['a', 'b']);
+  });
+
+  test('an isBuffer that changes its answer later does not turn a copied array into one', async () => {
+    const { client, seen } = routeQuery();
+    let calls = 0;
+    const list = Object.assign(['a', 'b'], {
+      constructor: {
+        isBuffer: () => {
+          calls += 1;
+          return calls > 1;
+        },
+      },
+    });
+
+    await client.get('/x').params({ list }).send();
+
+    expect(Array.isArray(seen()?.list)).toBe(true);
+  });
+
+  test('a buffer-like array holding a URL is written as its text, top-level or nested', async () => {
+    const { client, seen } = routeQuery();
+    const make = () => Marked.from([new URL('http://u.test/')]);
+
+    await client.get('/x').params({ item: make() }).send();
+    const topLevel = seen();
+    await client
+      .get('/x')
+      .params({ nested: { item: make() } })
+      .send();
+    const nested = seen();
+
+    expect(topLevel).toEqual(qs.parse(qs.stringify({ item: make() })));
+    expect(nested).toEqual(
+      qs.parse(qs.stringify({ nested: { item: make() } })),
+    );
+  });
+
+  test("an empty buffer's text is percent-encoded, so a # in it does not end the query", async () => {
+    const { client, seen } = routeQuery();
+    const empty = Object.assign(Buffer.alloc(0), { toString: () => 'C#' });
+
+    await client.get('/x').params({ item: empty, page: 2 }).send();
+
+    expect(seen()).toEqual({ item: 'C#', page: '2' });
+  });
+});

@@ -19,19 +19,19 @@ export interface ParamEntryCount {
 /** What each {@link CapturedParamBuffer} stands for, kept off the object itself. */
 const captured = new WeakMap<
   CapturedParamBuffer,
-  { text: string; isEmpty: boolean }
+  { text: string; entries: number }
 >();
 
 /**
  * A value `qs` writes as a buffer, captured as the text `qs` would write for it: `qs`
- * takes this for a buffer too, by its class's `isBuffer`, and writes it as that text, so
- * the query is the one the original would have made, read once. One whose `length` was
- * `0` is written as `qs` writes an empty buffer, its text unencoded. It holds no own keys,
- * so nothing walks into it.
+ * takes this for a buffer too, by its class's `isBuffer`, and writes it as that text,
+ * percent-encoded, so the query is the one the original would have made, read once. It
+ * holds no own keys, so nothing walks into it, and carries the entries its coercion
+ * counted, which the query's snapshot counts again (see {@link capturedEntries}).
  */
 export class CapturedParamBuffer {
-  constructor(text: string, isEmpty: boolean) {
-    captured.set(this, { text, isEmpty });
+  constructor(text: string, entries: number) {
+    captured.set(this, { text, entries });
     Object.freeze(this);
   }
 
@@ -39,14 +39,36 @@ export class CapturedParamBuffer {
     return value instanceof CapturedParamBuffer;
   }
 
-  /** What `qs`'s encoder reads first: `0` for an empty buffer, which it does not encode. */
+  /** What `qs`'s encoder reads first: never `0`, so the text is always encoded. */
   public get length(): number {
-    return captured.get(this)?.isEmpty === true ? 0 : 1;
+    return 1;
   }
 
   public toString(): string {
     return captured.get(this)?.text ?? '';
   }
+}
+
+/** The entries `capture`'s coercion counted, past the limit for one that went over it. */
+export function capturedEntries(capture: CapturedParamBuffer): number {
+  return captured.get(capture)?.entries ?? 0;
+}
+
+/**
+ * `.params()` arrays told not to be buffers when they were copied, so the query's
+ * snapshot does not ask their `constructor`'s `isBuffer` again, which could answer
+ * differently.
+ */
+const notBufferCopies = new WeakSet<object>();
+
+/** Records `copy` as an array told not to be a buffer (see `notBufferCopies`). */
+export function markNotBuffer(copy: object): void {
+  notBufferCopies.add(copy);
+}
+
+/** Whether `value` was told not to be a buffer when it was copied. */
+export function isMarkedNotBuffer(value: object): boolean {
+  return notBufferCopies.has(value);
 }
 
 /**
@@ -78,24 +100,25 @@ export function readParamBuffer(
 
 /**
  * A buffer's capture, read as the installed `qs` (6.17) encoder reads it: its `length`
- * first, and an empty one as `String` of it, which `qs` writes unencoded, else `String` of
- * the value its `toCoercible` makes of it (see {@link qsCoercible}), so one with no way to
- * be a string - on a null prototype, say - is written as `qs` writes it.
+ * first, and an empty one as `String` of it, else `String` of the value its `toCoercible`
+ * makes of it (see {@link qsCoercible}), so one with no way to be a string - on a null
+ * prototype, say - is written as `qs` writes it. Its text is encoded either way: `qs`
+ * writes an empty buffer's text unencoded, which would let a `#` or `&` in it end the
+ * query or start another pair.
  */
 function captureParamBuffer(
   value: object,
   depth: number,
   count: ParamEntryCount,
 ): CapturedParamBuffer {
+  const before = count.entries;
   if ((value as { length?: unknown }).length === 0) {
     // eslint-disable-next-line @typescript-eslint/no-base-to-string -- a buffer's own `toString`, reached by `String` as `qs` reaches it
-    return new CapturedParamBuffer(String(value), true);
+    return new CapturedParamBuffer(String(value), 0);
   }
 
-  return new CapturedParamBuffer(
-    String(qsCoercible(value, undefined, depth, count)),
-    false,
-  );
+  const text = String(qsCoercible(value, undefined, depth, count));
+  return new CapturedParamBuffer(text, count.entries - before);
 }
 
 /**
