@@ -2676,7 +2676,7 @@ export class BaseHTTPClient {
    * `Cookie`: the jar, whose failure ended the hop, decides every `Cookie` sent, and the
    * one the request holds is the jar's for the previous URL. No headers at all if even
    * that throws - reading the bodies `before` says it is built from included - and its
-   * URL's userinfo cut when it is another origin's, as sanitizing would have cut it.
+   * URL's userinfo cut, as sanitizing cuts it from every hop.
    */
   private _unsentRedirectRequest(
     request: ResolvedRequest,
@@ -5379,11 +5379,19 @@ export class BaseHTTPClient {
         : adapterResponse
           ? adapterRedirectFields(adapterResponse)
           : (answeredResponse ?? {});
+    // Its own fields only: one it left out - no target for a `Location` that does not
+    // resolve - is not read from `Object.prototype`.
     const wasRedirectDetected =
       wasRedirectFollowed ||
       isRedirectDetected === true ||
-      (redirectFields.wasRedirectDetected ?? false);
-    const detectedRedirectURL = redirectFields.detectedRedirectURL;
+      (Object.hasOwn(redirectFields, 'wasRedirectDetected') &&
+        redirectFields.wasRedirectDetected === true);
+    const detectedRedirectURL = Object.hasOwn(
+      redirectFields,
+      'detectedRedirectURL',
+    )
+      ? redirectFields.detectedRedirectURL
+      : undefined;
 
     // The caller's word first, on every branch below, over the adapter response's own
     // field, which is right for a single hop and wrong after a followed redirect: the

@@ -6763,13 +6763,18 @@ describe('HTTPClient — redirect', () => {
       configurable: true,
       writable: true,
     });
+    const builder = client.get('/start');
+    let response;
     try {
-      await client.get('/start').send();
+      response = await builder.send();
     } finally {
       delete (Object.prototype as Record<string, unknown>).detectedRedirectURL;
     }
 
     expect(seen).toEqual([[undefined, 'http://[', true]]);
+    // Nor on the response the request ends with, or its error.
+    expect(response.detectedRedirectURL).toBeUndefined();
+    expect(builder.error?.detectedRedirectURL).toBeUndefined();
   });
 
   test('a redirect whose body cannot be decoded reports the target as the server wrote it', async () => {
