@@ -1312,12 +1312,12 @@ A URL's own credentials never reach a redirect hop: the client strips them from 
 `detectedRedirectURL` follows the same rule. It reports the target, and nothing is sent to it. It is set:
 
 - on the response for a hop this client did **not** follow (`followRedirects: false`, or a redirect that ends the request)
-- on the response handed to `redirect`-phase observers for one it did, whose `Location` header still carries whatever the server wrote, userinfo included
+- on the response handed to `redirect`-phase observers for one it did: the target the hop goes out to, without any userinfo, as `phase.to` names it. Its `Location` header still carries whatever the server wrote, userinfo included
 
 **Userinfo in the reported URL:**
 
 - Where the built-in adapters and the client resolve the `Location` themselves, they do it against the request URL without its userinfo, so the caller's credentials are not copied into it: from `https://user:pass@example.com/start`, `Location: /next` reports `https://example.com/next`.
-- Userinfo the server wrote into the `Location` is kept on a reported target of the request's own origin and dropped on any other: from `https://example.com/start`, `Location: https://admin:secret@other.example/` reports `https://other.example/`. A hop the client follows goes out without it either way.
+- On a redirect the request ends on without following it, userinfo the server wrote into the `Location` is kept on a target of the request's own origin and dropped on any other: from `https://example.com/start`, `Location: https://admin:secret@other.example/` reports `https://other.example/`. A hop the client follows goes out without it, and its `redirect`-phase observers see none either.
 - Userinfo identical to the request URL's own is not reported on any target, since nothing tells it apart from the request's credentials copied in by resolving against the request URL.
 - A custom adapter's own `detectedRedirectURL` is held to the same rule against the URL it answered, so one that resolves `Location` with `new URL(location, requestURL)` does not report the caller's credentials.
 

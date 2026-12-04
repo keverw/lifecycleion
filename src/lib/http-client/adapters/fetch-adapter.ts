@@ -31,7 +31,6 @@ import {
   isBrowserEnvironment,
   reportedRedirectTarget,
   resolveBrowserDispatchURL,
-  resolveBrowserRequestURL,
 } from '../utils';
 import {
   knownBodyByteLength,
@@ -119,19 +118,20 @@ export class FetchAdapter implements HTTPAdapter {
     // non-retryable `adapter_error` it is (see `resolveBrowserDispatchURL`). Unresolved,
     // `fetch` would throw an invalid URL error retried as a network failure to no end. The
     // URL sent, and what a `Location` resolves against.
-    const dispatchedURL = resolveBrowserDispatchURL(
+    const dispatch = resolveBrowserDispatchURL(
       requestURL,
       'FetchAdapter',
       hasAuthorizationHeader(headers),
     );
 
-    if (typeof dispatchedURL !== 'string') {
-      throw dispatchedURL;
+    if (dispatch instanceof Error) {
+      throw dispatch;
     }
+    const { dispatchedURL } = dispatch;
     // The URL as resolved, the request's credentials still on it, which redirect reports
     // are read against: sent without them beside the request's own `Authorization`, a
     // `Location` that repeats them is still told for the request's own, and not reported.
-    const reportingURL = resolveBrowserRequestURL(requestURL) ?? dispatchedURL;
+    const reportingURL = dispatch.resolvedURL;
 
     // A port the Fetch Standard blocks is refused by Node's and every browser's `fetch`
     // on every attempt - a browser's as an opaque `TypeError`, retried as a network

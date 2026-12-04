@@ -20,7 +20,6 @@ import {
   locationText,
   firstNonEmptyValue,
   resolveBrowserDispatchURL,
-  resolveBrowserRequestURL,
   withUserinfoOf,
 } from '../utils';
 import {
@@ -126,18 +125,18 @@ export class XHRAdapter implements HTTPAdapter {
     // whether an answer came from where the request was sent cannot be told without an
     // absolute URL to compare `responseURL` with, and XHR would open a `file:` or `data:`
     // URL where the runtime loads one.
-    const dispatchedURL = resolveBrowserDispatchURL(
+    const dispatch = resolveBrowserDispatchURL(
       requestURL,
       'XHRAdapter',
       hasAuthorizationHeader(headers),
     );
-    if (typeof dispatchedURL !== 'string') {
-      throw dispatchedURL;
+    if (dispatch instanceof Error) {
+      throw dispatch;
     }
+    const { dispatchedURL } = dispatch;
     // The URL as resolved, the request's credentials still on it: redirect reports are
     // read against the answering URL with them given back (see `withUserinfoOf`).
-    const resolvedRequestURL =
-      resolveBrowserRequestURL(requestURL) ?? dispatchedURL;
+    const resolvedRequestURL = dispatch.resolvedURL;
 
     // Read once, for the three refusals below that hold in a browser only.
     const isBrowser = isBrowserEnvironment();

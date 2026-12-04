@@ -868,7 +868,8 @@ export function resolveBrowserRequestURL(url: string): string | undefined {
  * it (see {@link resolveBrowserRequestURL}). One that resolves to a URL with credentials
  * (`//u:p@host/x` included) is refused, as every adapter refuses one, unless
  * `isAuthorized` - the request sets its own `Authorization` - when it is sent without
- * them.
+ * them. Resolved once, so the URL sent and the one redirect reports are read against
+ * (`resolvedURL`, its credentials still on it) come from one read of the page's base.
  *
  * Refused as NodeAdapter refuses it, as the non-retryable `adapter_error` it is: the same
  * URL fails the same way on every attempt. A relative URL with no base to resolve it
@@ -881,7 +882,7 @@ export function resolveBrowserDispatchURL(
   requestURL: string,
   adapterName: 'FetchAdapter' | 'XHRAdapter',
   isAuthorized: boolean,
-): string | Error {
+): { dispatchedURL: string; resolvedURL: string } | Error {
   const resolvedURL = resolveBrowserRequestURL(requestURL);
 
   if (resolvedURL === undefined) {
@@ -902,11 +903,11 @@ export function resolveBrowserDispatchURL(
 
   if (hasURLCredentials(parseURL(resolvedURL))) {
     return isAuthorized
-      ? stripURLCredentials(resolvedURL)
+      ? { dispatchedURL: stripURLCredentials(resolvedURL), resolvedURL }
       : nonRetryableRefusal(TypeError, urlCredentialsMessage(adapterName));
   }
 
-  return resolvedURL;
+  return { dispatchedURL: resolvedURL, resolvedURL };
 }
 
 /**

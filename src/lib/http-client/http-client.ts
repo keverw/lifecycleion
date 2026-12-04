@@ -1944,7 +1944,18 @@ export class BaseHTTPClient {
             });
 
             if (redirectResponse.unreadableBody) {
-              response = redirectResponse.response;
+              // The request ends on this redirect, unfollowed and observed by no
+              // redirect-phase observer, so it reports the answer's own target, as any
+              // redirect the request ends on does - not the copy made for those observers.
+              response = this._buildAnsweredResponse<T>({
+                adapterResponse,
+                requestID,
+                wasCancelled: false,
+                wasTimeout: false,
+                initialURL: initialRequestURL,
+                requestURL: attemptResult.sentRequest.requestURL,
+                redirectHistory,
+              }).response;
               errorCode = 'adapter_error';
               adapterCause = redirectResponse.unreadableBody;
 
@@ -2170,20 +2181,15 @@ export class BaseHTTPClient {
               // as the initial phase's does; see there.
               if (!cancelSignal.aborted) {
                 // The interceptor's request may be what failed; see the initial phase.
-                // Its URL is read once, and reported with its userinfo cut when it is
-                // another origin's, as a hop that went out is recorded (see
-                // `_unsentRedirectRequest`).
-                const readFailedURL = readStringMember(
-                  failedRedirectRequest,
-                  'requestURL',
-                  redirectURL,
+                // Its URL is read once, and reported with its userinfo cut, as a hop that
+                // went out is recorded (see `_sanitizeRedirectRequest`).
+                const failedRequestURL = stripURLCredentials(
+                  readStringMember(
+                    failedRedirectRequest,
+                    'requestURL',
+                    redirectURL,
+                  ),
                 );
-                const failedRequestURL = isCrossOrigin(
-                  interceptedFromURL(readFailedURL),
-                  readFailedURL,
-                )
-                  ? stripURLCredentials(readFailedURL)
-                  : readFailedURL;
                 const failedObserverRequest =
                   this._bestEffortAttemptRequestFromPending(
                     failedRedirectRequest,
@@ -2699,11 +2705,10 @@ export class BaseHTTPClient {
       delete unsent.headers.cookie;
       return unsent;
     } catch {
+      // Without its userinfo, as `_sanitizeRedirectRequest` sends every hop.
       return {
         ...request,
-        requestURL: isCrossOrigin(fromURL, request.requestURL)
-          ? stripURLCredentials(request.requestURL)
-          : request.requestURL,
+        requestURL: stripURLCredentials(request.requestURL),
         headers: {},
       };
     }
@@ -3394,8 +3399,11 @@ export class BaseHTTPClient {
               // A body that failed to copy is reported as it came, not read again; the
               // hop's own is reported built.
               retryBodyCopy.didFail && !isHeld ? 'unbuildable' : undefined,
+              // A redirect hop's without its userinfo, as one that went out is sent.
               !isHeld && typeof failedRetryURL === 'string'
-                ? failedRetryURL
+                ? hopContext === undefined
+                  ? failedRetryURL
+                  : stripURLCredentials(failedRetryURL)
                 : undefined,
             );
 

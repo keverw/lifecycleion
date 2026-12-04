@@ -12999,6 +12999,53 @@ test('a redirect hop carries no URL credentials a redirect or retry interceptor 
   expect(response.redirectHistory).toEqual(['http://a.test/next']);
 });
 
+test.each(['redirect', 'retry'] as const)(
+  'a %s interceptor that adds URL credentials to a hop and then fails reports none of them',
+  async (phase) => {
+    let calls = 0;
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (request) => {
+        calls++;
+        const path = new URL(request.requestURL).pathname;
+        return Promise.resolve(
+          path === '/start'
+            ? { status: 302, headers: { location: '/next' }, body: null }
+            : { status: 503, headers: {}, body: null },
+        );
+      },
+    };
+    const client = new HTTPClient({ adapter, followRedirects: true });
+    client.addRequestInterceptor(
+      (request) => ({
+        ...request,
+        requestURL: request.requestURL.replace(
+          'http://',
+          'http://admin:secret@',
+        ),
+        // Refused, so the hop fails before it goes out.
+        method: 'CONNECT' as never,
+      }),
+      { phases: [phase] },
+    );
+    const errorURLs: string[] = [];
+    client.addErrorObserver((_error, request) => {
+      errorURLs.push(request.requestURL);
+    });
+
+    const response = await client
+      .get('http://a.test/start')
+      .retryPolicy({ strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 })
+      .send();
+
+    expect(response.isFailed).toBe(true);
+    expect(response.requestURL).toBe('http://a.test/next');
+    expect(response.redirectHistory).toEqual(['http://a.test/next']);
+    expect(errorURLs).toEqual(['http://a.test/next']);
+    expect(calls).toBe(phase === 'redirect' ? 1 : 2);
+  },
+);
+
 test('a redirect hop carries no URL credentials, copied from the request or written by the server', async () => {
   const adapter = new MockAdapter();
   adapter.routes.get('/start', () => ({

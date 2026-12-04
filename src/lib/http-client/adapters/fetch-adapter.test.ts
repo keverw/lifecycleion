@@ -551,6 +551,43 @@ describe('FetchAdapter', () => {
     expect(response.detectedRedirectURL).toBe('https://api.example.test/next');
   });
 
+  test('a relative request URL is resolved once, for what is sent and what is reported', async () => {
+    const originalDocument = (globalThis as Record<string, unknown>).document;
+    let reads = 0;
+    (globalThis as Record<string, unknown>).document = {
+      get baseURI(): string {
+        reads++;
+        return reads === 1
+          ? 'https://api.test/v1/page'
+          : 'https://api.test/v2/page';
+      },
+    };
+    const sent: string[] = [];
+    (globalThis as any).fetch = (input: RequestInfo | URL) => {
+      sent.push(String(input instanceof Request ? input.url : input));
+      return Promise.resolve(
+        new Response(null, { status: 302, headers: { location: 'next' } }),
+      );
+    };
+
+    try {
+      const response = await new FetchAdapter().send({
+        requestURL: 'start',
+        method: 'GET',
+        headers: {},
+      });
+
+      expect(sent).toEqual(['https://api.test/v1/start']);
+      expect(response.detectedRedirectURL).toBe('https://api.test/v1/next');
+    } finally {
+      if (originalDocument === undefined) {
+        delete (globalThis as Record<string, unknown>).document;
+      } else {
+        (globalThis as Record<string, unknown>).document = originalDocument;
+      }
+    }
+  });
+
   test("on Bun, refuses a path that starts with //, which Bun's fetch would send without its leading empty segments", async () => {
     const sent: string[] = [];
     (globalThis as any).fetch = (url: string) => {

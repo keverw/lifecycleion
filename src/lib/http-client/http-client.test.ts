@@ -6758,6 +6758,46 @@ describe('HTTPClient — redirect', () => {
     expect(seen).toEqual([[undefined, 'http://[']]);
   });
 
+  test('a redirect whose body cannot be decoded reports the target as the server wrote it', async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> =>
+        Promise.resolve({
+          status: 302,
+          headers: {
+            location: 'https://srv:pw@example.com/next',
+            'content-type': 'text/plain',
+          },
+          body: new TextEncoder().encode('moved'),
+        }),
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: true,
+    });
+    const original = globalThis.TextDecoder;
+
+    let builder;
+    try {
+      globalThis.TextDecoder = class {
+        constructor() {
+          throw new RangeError('no decoder here');
+        }
+      } as unknown as typeof TextDecoder;
+      builder = client.get('/start');
+      await builder.send();
+    } finally {
+      globalThis.TextDecoder = original;
+    }
+
+    // It ends on this redirect, unfollowed, as any redirect the request ends on reports.
+    expect(builder.error?.code).toBe('adapter_error');
+    expect(builder.error?.detectedRedirectURL).toBe(
+      'https://srv:pw@example.com/next',
+    );
+  });
+
   test('a redirect observer reads no answer flag from Object.prototype', async () => {
     let callCount = 0;
     const adapter: HTTPAdapter = {
@@ -10102,9 +10142,10 @@ describe('HTTPClient — phase-aware interceptors', () => {
     }).toEqual({ encoding: undefined, language: undefined });
   });
 
-  test("a redirect-phase interceptor's https upgrade of a hop that then fails keeps the URL's userinfo, as a followed upgrade does", async () => {
+  test("a redirect-phase interceptor's https upgrade of a hop that then fails is reported without userinfo, as a followed hop goes out", async () => {
     const start = 'http://u:p@example.com/start';
     const upgraded = 'https://u:p@example.com/target';
+    const reported = 'https://example.com/target';
 
     const adapter: HTTPAdapter = {
       getType: () => 'mock',
@@ -10132,8 +10173,8 @@ describe('HTTPClient — phase-aware interceptors', () => {
     const res = await builder.send();
 
     expect(builder.error?.code).toBe('interceptor_error');
-    expect(res.redirectHistory).toEqual([upgraded]);
-    expect(res.requestURL).toBe(upgraded);
+    expect(res.redirectHistory).toEqual([reported]);
+    expect(res.requestURL).toBe(reported);
   });
 
   test('redirect-phase interceptor cancel sets requestURL and redirectHistory to redirect target', async () => {
