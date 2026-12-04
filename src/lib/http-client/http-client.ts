@@ -412,6 +412,16 @@ interface AnsweredResponse extends AdapterRedirectFields {
 }
 
 /**
+ * `record`'s own enumerable fields, on no prototype: a field it left out reads as absent,
+ * never as one added to `Object.prototype`, and no inherited getter runs. For the
+ * client's own records - an attempt's result, a response's build options - whose optional
+ * fields are read as present or not.
+ */
+function ownFields<T extends object>(record: T): T {
+  return Object.assign(Object.create(null) as T, record);
+}
+
+/**
  * The redirect fields of a response the adapter resolved, reported as the adapter gave
  * them - as for any healthy response, and every built-in adapter resolves them - whether
  * the response was then read, could not be decoded, or failed in the cookie jar. A target
@@ -1650,38 +1660,43 @@ export class BaseHTTPClient {
         while (true) {
           // Send request through the adapter with retry support. Each hop gets
           // its own call; the shared retryPolicy tracks budget across all hops.
-          const attemptResult = await this._dispatchRequestAttempts({
-            request: currentInterceptedRequest,
-            markCancelled: (reason) => {
-              cancelEntry(trackedRequest, reason);
-            },
-            settleByStreamEnd: () => {
-              wasSettledByStreamEnd = true;
-              // The tracked request only, which is what a cancel reads: the builder turns
-              // `failed` with its response and error, as for every other outcome.
-              trackedRequest.state = 'failed';
-            },
-            sentBody,
-            latestUpload,
-            credentialScope,
-            timeout,
-            maxResponseBytes,
-            cancelSignal,
-            signalReleasers,
-            uploadActivity,
-            retryPolicy,
-            maxRetryAfterMS,
-            requestID,
-            options,
-            callbacks: trackedCallbacks,
-            initialURL: initialRequestURL,
-            startAttemptNumber: lastAttemptNumber + 1,
-            redirectHistory,
-            hopContext: currentHopInfo
-              ? { hopNumber: hopCount, redirect: currentHopInfo }
-              : undefined,
-            cookieJar: jar ?? undefined,
-          });
+          // Its own fields only (see `ownFields`): an attempt result built without one -
+          // a stream error's has no `redirectRequestHeaders` - takes none from
+          // `Object.prototype`, which would send a failed `3xx` into the redirect loop.
+          const attemptResult = ownFields(
+            await this._dispatchRequestAttempts({
+              request: currentInterceptedRequest,
+              markCancelled: (reason) => {
+                cancelEntry(trackedRequest, reason);
+              },
+              settleByStreamEnd: () => {
+                wasSettledByStreamEnd = true;
+                // The tracked request only, which is what a cancel reads: the builder turns
+                // `failed` with its response and error, as for every other outcome.
+                trackedRequest.state = 'failed';
+              },
+              sentBody,
+              latestUpload,
+              credentialScope,
+              timeout,
+              maxResponseBytes,
+              cancelSignal,
+              signalReleasers,
+              uploadActivity,
+              retryPolicy,
+              maxRetryAfterMS,
+              requestID,
+              options,
+              callbacks: trackedCallbacks,
+              initialURL: initialRequestURL,
+              startAttemptNumber: lastAttemptNumber + 1,
+              redirectHistory,
+              hopContext: currentHopInfo
+                ? { hopNumber: hopCount, redirect: currentHopInfo }
+                : undefined,
+              cookieJar: jar ?? undefined,
+            }),
+          );
 
           const { adapterResponse, wasCancelled, wasTimeout } = attemptResult;
           lastAttemptNumber = attemptResult.attemptCount;
@@ -5360,10 +5375,7 @@ export class BaseHTTPClient {
     // Its own fields only, on no prototype: an optional one a caller left out - an
     // `undispatchedRedirect`, a `wasRedirectDetected` - is absent, never read from
     // `Object.prototype`, and no inherited getter runs.
-    const ownParams = Object.assign(
-      Object.create(null) as typeof params,
-      params,
-    );
+    const ownParams = ownFields(params);
     const {
       adapterResponse,
       requestID,

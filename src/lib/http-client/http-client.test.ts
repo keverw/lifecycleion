@@ -49,6 +49,7 @@ import type {
   HTTPAdapter,
   HTTPAdapterResponse,
   HTTPClientConfig,
+  HTTPResponse,
   InterceptedRequest,
   RedirectHopInfo,
   RequestInterceptorContext,
@@ -6951,6 +6952,110 @@ describe('HTTPClient — redirect', () => {
     expect(response.isFailed).toBe(true);
     expect(calls).toBe(1);
     expect(constructed).toBe(1);
+  });
+
+  test('an attempt result reads no redirect metadata from Object.prototype', async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (request): Promise<AdapterResponse> => {
+        const path = new URL(request.requestURL).pathname;
+        if (path === '/cut') {
+          // A body cut after a `3xx`'s headers, with a `Location`: a stream error to
+          // return, not a redirect to follow.
+          return Promise.reject(
+            markResponseStreamAbort(new Error('cut'), 302, {
+              location: '/next',
+            }),
+          );
+        }
+        if (path === '/start') {
+          return Promise.resolve({
+            status: 302,
+            headers: { location: '/next' },
+            body: null,
+          });
+        }
+        return Promise.resolve({ status: 200, headers: {}, body: null });
+      },
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: true,
+    });
+    const inherited: Record<string, unknown> = {
+      redirectRequestHeaders: {},
+      isHopUndispatched: true,
+      wasRedirectDetected: true,
+    };
+    for (const [name, value] of Object.entries(inherited)) {
+      Object.defineProperty(Object.prototype, name, {
+        value,
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    try {
+      const cut = client.get('/cut');
+      const cutResponse = await cut.send();
+      expect(cut.error?.code).toBe('stream_response_error');
+      expect(cutResponse.status).toBe(302);
+      expect(cutResponse.redirectHistory).toEqual([]);
+
+      const followed = await client.get('/start').send();
+      expect(followed.status).toBe(200);
+      expect(followed.wasRedirectFollowed).toBe(true);
+      expect(followed.redirectHistory).toEqual(['https://example.com/next']);
+
+      const ok = await client.get('/ok').send();
+      expect(ok.wasRedirectDetected).toBe(false);
+    } finally {
+      for (const name of Object.keys(inherited)) {
+        delete (Object.prototype as Record<string, unknown>)[name];
+      }
+    }
+  });
+
+  test('the response builder reads none of its options through their prototype', () => {
+    const client = new HTTPClient({ adapter: new MockAdapter() });
+    let getterReads = 0;
+    const optionsPrototype = {};
+    for (const name of [
+      'wasRedirectDetected',
+      'undispatchedRedirect',
+      'answeredResponse',
+    ]) {
+      Object.defineProperty(optionsPrototype, name, {
+        get(): unknown {
+          getterReads++;
+          return name === 'wasRedirectDetected'
+            ? true
+            : { url: 'https://inherited.example/', isRecorded: true };
+        },
+      });
+    }
+    const options = Object.assign(Object.create(optionsPrototype) as object, {
+      adapterResponse: { status: 200, headers: {}, body: null },
+      requestID: 'r1',
+      wasCancelled: false,
+      wasTimeout: false,
+      initialURL: 'https://example.com/x',
+      requestURL: 'https://example.com/x',
+      redirectHistory: [],
+    });
+    const buildResponse = Reflect.get(
+      HTTPClient.prototype,
+      '_buildResponse',
+    ) as (options: object) => HTTPResponse<unknown>;
+
+    const response = Reflect.apply(buildResponse, client, [options]);
+
+    expect(response.status).toBe(200);
+    expect(response.wasRedirectDetected).toBe(false);
+    expect(response.wasRedirectFollowed).toBe(false);
+    expect(response.detectedRedirectURL).toBeUndefined();
+    expect(getterReads).toBe(0);
   });
 
   test('a redirect observer reads no answer flag from Object.prototype', async () => {
