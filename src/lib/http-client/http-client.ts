@@ -5264,7 +5264,11 @@ export class BaseHTTPClient {
     try {
       return { response: this._buildResponse<T>(params) };
     } catch (error) {
-      const { adapterResponse } = params;
+      // Read as the builder reads them (see `ownFields`): an upload outcome neither
+      // record has is absent, not one from `Object.prototype` made own on the fallback.
+      const ownParams = ownFields(params);
+      const adapterResponse =
+        ownParams.adapterResponse && ownFields(ownParams.adapterResponse);
 
       if (!adapterResponse) {
         throw error;
@@ -5272,11 +5276,11 @@ export class BaseHTTPClient {
 
       const { status, headers } = adapterResponse;
       const settled =
-        params.requestBodySettled ?? adapterResponse.requestBodySettled;
+        ownParams.requestBodySettled ?? adapterResponse.requestBodySettled;
 
       return {
         response: this._buildResponse<T>({
-          ...params,
+          ...ownParams,
           adapterResponse: null,
           wasCancelled: false,
           wasTimeout: false,
@@ -5374,10 +5378,13 @@ export class BaseHTTPClient {
   }): HTTPResponse<T> {
     // Its own fields only, on no prototype: an optional one a caller left out - an
     // `undispatchedRedirect`, a `wasRedirectDetected` - is absent, never read from
-    // `Object.prototype`, and no inherited getter runs.
+    // `Object.prototype`, and no inherited getter runs. The adapter response is read the
+    // same way: a synthetic answer the client builds (`unfollowedRedirectAnswer`) sets
+    // none of the optional flags, so `isStreamError` and the rest read as unset.
     const ownParams = ownFields(params);
+    const adapterResponse =
+      ownParams.adapterResponse && ownFields(ownParams.adapterResponse);
     const {
-      adapterResponse,
       requestID,
       wasCancelled,
       wasTimeout,

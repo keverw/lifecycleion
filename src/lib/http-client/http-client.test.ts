@@ -6968,6 +6968,10 @@ describe('HTTPClient — redirect', () => {
             }),
           );
         }
+        if (path === '/down') {
+          // No answer at all: the adapter fails before any headers arrive.
+          return Promise.reject(new Error('down'));
+        }
         if (path === '/start') {
           return Promise.resolve({
             status: 302,
@@ -6987,6 +6991,12 @@ describe('HTTPClient — redirect', () => {
       redirectRequestHeaders: {},
       isHopUndispatched: true,
       wasRedirectDetected: true,
+      answeredResponse: {
+        status: 302,
+        headers: { location: '/inherited' },
+        wasRedirectDetected: true,
+        detectedRedirectURL: 'https://inherited.example/',
+      },
     };
     for (const [name, value] of Object.entries(inherited)) {
       Object.defineProperty(Object.prototype, name, {
@@ -7010,11 +7020,118 @@ describe('HTTPClient — redirect', () => {
 
       const ok = await client.get('/ok').send();
       expect(ok.wasRedirectDetected).toBe(false);
+
+      const down = client.get('/down');
+      const downResponse = await down.send();
+      expect(down.error?.code).toBe('adapter_error');
+      expect(downResponse.status).toBe(0);
+      expect(downResponse.headers).toEqual({});
+      expect(downResponse.wasRedirectDetected).toBe(false);
+      expect(downResponse.detectedRedirectURL).toBeUndefined();
     } finally {
       for (const name of Object.keys(inherited)) {
         delete (Object.prototype as Record<string, unknown>)[name];
       }
     }
+  });
+
+  test('a request ending at an unfollowed redirect reads no stream flag from Object.prototype', async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> =>
+        Promise.resolve({
+          status: 302,
+          headers: { location: '/next' },
+          body: null,
+        }),
+    };
+    const unfollowing = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: false,
+    });
+    const limited = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: true,
+      maxRedirects: 1,
+    });
+    const inherited: Record<string, unknown> = {
+      isStreamError: true,
+      isStreamed: true,
+      isTransportError: true,
+    };
+    for (const [name, value] of Object.entries(inherited)) {
+      Object.defineProperty(Object.prototype, name, {
+        value,
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    try {
+      for (const [client, code] of [
+        [unfollowing, 'redirect_disabled'],
+        [limited, 'redirect_loop'],
+      ] as const) {
+        const builder = client.get('/start');
+        const response = await builder.send();
+        expect(builder.error?.code).toBe(code);
+        expect(response.status).toBe(0);
+        expect(Object.hasOwn(response, 'isStreamError')).toBe(true);
+        expect(response.isStreamError).toBe(false);
+        expect(response.isStreamed).toBe(false);
+        expect(response.isNetworkError).toBe(false);
+        expect(response.wasRedirectDetected).toBe(true);
+        expect(response.detectedRedirectURL).toBe('https://example.com/next');
+      }
+    } finally {
+      for (const name of Object.keys(inherited)) {
+        delete (Object.prototype as Record<string, unknown>)[name];
+      }
+    }
+  });
+
+  test('a body that fails to decode reports no upload outcome from Object.prototype', async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> =>
+        Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: new TextEncoder().encode('{}'),
+        }),
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+    });
+    const Original = globalThis.TextDecoder;
+    Object.defineProperty(Object.prototype, 'requestBodySettled', {
+      value: Promise.resolve(new Error('inherited upload')),
+      configurable: true,
+      writable: true,
+    });
+
+    let builder;
+    let response;
+    try {
+      globalThis.TextDecoder = class {
+        constructor() {
+          throw new RangeError('no decoder');
+        }
+      } as unknown as typeof TextDecoder;
+      builder = client.get('/data');
+      response = await builder.send();
+    } finally {
+      globalThis.TextDecoder = Original;
+      delete (Object.prototype as Record<string, unknown>).requestBodySettled;
+    }
+
+    expect(builder.error?.code).toBe('adapter_error');
+    expect(response.status).toBe(200);
+    // A bodiless `GET` reports no upload: the field is absent, not inherited and copied.
+    expect(Object.hasOwn(response, 'requestBodySettled')).toBe(false);
   });
 
   test('the response builder reads none of its options through their prototype', () => {
