@@ -1543,7 +1543,7 @@ export const SINGLE_VALUE_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
  *   header) is read as Node's `res.headers` reads a repeated header - the first
  *   value of a header that holds one ({@link SINGLE_VALUE_RESPONSE_HEADERS}; for
  *   `location`, the first that is not empty, as browsers follow it),
- *   the others joined with `', '`.
+ *   the others joined with `', '` (a `cookie`'s with `'; '`, as Node joins it).
  * - `set-cookie`: stored as `string[]` — each array entry is one full
  *   `Set-Cookie` header line (one cookie). A single string value becomes a
  *   one-element array. If the same header appears under keys that differ only
