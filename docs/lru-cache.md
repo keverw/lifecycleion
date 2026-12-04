@@ -4,7 +4,7 @@ TTL-aware LRU (Least Recently Used) cache with optional size-based eviction and 
 
 Expiration is lazy by design. Entries are removed when accessed with `get()` or `has()`, when `set()` performs its write-time expired-entry cleanup, during occasional internal cleanup triggered by successful `get()` calls when the cache contains expirable entries, or when you explicitly call `cleanupExpired()`. There is no background timer.
 
-That internal `get()`-triggered sweep is throttled: it runs only after a successful `get()`, only when the cache currently contains one or more entries with an expiration time, and only when more than one minute has passed since the last cleanup-timer reset. Calls to `set()`, `cleanupExpired()`, and `clear()` reset the internal cleanup timer. Every cleanup finds expired entries by their expiry time without reading the live ones, so its cost follows how many entries expired, not how many the cache holds.
+That internal `get()`-triggered sweep is throttled: it runs only after a successful `get()`, only when the cache currently contains one or more entries with an expiration time, and only when more than one minute has passed since the last cleanup-timer reset. Calls to `set()`, `cleanupExpired()`, and `clear()` reset the internal cleanup timer. Every cleanup finds expired entries by their expiry time without reading the live ones, so its cost usually follows how many entries expired, not how many the cache holds. That is an amortized cost, not a bound on each call: a cleanup also clears stale expiry records that overwritten entries left behind, even when it removes nothing, and now and then compacts those records in one pass over the ones that remain.
 
 <!-- toc -->
 

@@ -10,6 +10,7 @@ import {
 } from '../internal/ascii-text';
 import { REDIRECT_STATUS_CODES } from './consts';
 import qs from 'qs';
+import { isHTTPToken } from './internal/http-token';
 import { defineEntry } from '../internal/define-entry';
 import { isNullish } from '../internal/is-nullish';
 import { describeValue } from '../internal/describe-value';
@@ -1611,7 +1612,7 @@ export function normalizeAdapterResponseHeaders(
     } else {
       // As Node's `res.headers` reads a repeated header - an array, or keys that
       // differ only by case: the first value of one that can hold only one
-      // (`content-type`), and the rest joined. A `Location`'s first that is not empty,
+      // (`content-type`), and the rest joined - a `Cookie` by `; `, the rest by `, `. A `Location`'s first that is not empty,
       // as the built-in adapters keep it, or its first when all are.
       const existing = Object.hasOwn(result, lower) ? result[lower] : undefined;
       const all =
@@ -1623,7 +1624,7 @@ export function normalizeAdapterResponseHeaders(
           ? (firstNonEmptyValue(all) ?? all[0])
           : SINGLE_VALUE_RESPONSE_HEADERS.has(lower)
             ? all[0]
-            : all.join(', '),
+            : all.join(lower === 'cookie' ? '; ' : ', '),
       );
     }
   }
@@ -2067,19 +2068,22 @@ function matchesContentTypePattern(
     return false;
   }
 
-  if (expected === '*/*') {
-    return actual.includes('/');
-  }
-
-  if (expected.endsWith('/*')) {
-    const expectedType = expected.slice(0, -2);
+  if (expected === '*/*' || expected.endsWith('/*')) {
+    // A wildcard matches only a media type with both of its parts: `text/` has none of
+    // its own, and is no `text/*`.
     const slashIndex = actual.indexOf('/');
-
-    if (slashIndex === -1) {
+    if (
+      slashIndex === -1 ||
+      !isHTTPToken(actual.slice(0, slashIndex)) ||
+      !isHTTPToken(actual.slice(slashIndex + 1))
+    ) {
       return false;
     }
 
-    return actual.slice(0, slashIndex) === expectedType;
+    return (
+      expected === '*/*' ||
+      actual.slice(0, slashIndex) === expected.slice(0, -2)
+    );
   }
 
   return actual === expected;

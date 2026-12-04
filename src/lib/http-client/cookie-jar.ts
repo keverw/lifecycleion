@@ -20,6 +20,7 @@ import {
 import { describeValue } from '../internal/describe-value';
 import { PublicSuffixResolver } from './public-suffix';
 import type { PublicSuffixOverrides } from './public-suffix';
+import type { AdapterResponseHeaders } from './types';
 import { assertHeaderRecord } from './internal/plain-record';
 import {
   asciiLowercase,
@@ -728,14 +729,15 @@ export class CookieJar {
    * Processes all Set-Cookie headers from a response headers object: a plain object of
    * header names to values, its `set-cookie` lines read under any capitalization, in the
    * order they appear (as `HTTPClient` merges them). Only those lines are read; other
-   * headers are not this method's to check.
+   * headers are not this method's to check, so an adapter's headers, a number among
+   * them, are taken as they are.
    *
    * @throws {TypeError} When `headers` is not a plain object - a `Headers` or `Map`
    *         keeps its entries where this cannot read them, and every cookie in it would
    *         be silently dropped - or a `set-cookie` line is not a string.
    */
   public processResponseHeaders(
-    headers: Record<string, string | string[]>,
+    headers: AdapterResponseHeaders,
     url: string,
   ): void {
     assertHeaderRecord(headers, 'CookieJar processResponseHeaders headers');

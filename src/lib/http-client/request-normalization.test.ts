@@ -3236,6 +3236,30 @@ test('contentTypeHeaders */* matches any type, and an entry with no slash is ref
   }
 });
 
+test.each(['text/', '/json'])(
+  'a wildcard contentTypeHeaders pattern does not match a content-type missing a part: %s',
+  async (contentType) => {
+    const adapter = new MockAdapter();
+    adapter.routes.get('/j', () => ({
+      status: 200,
+      headers: { 'content-type': contentType },
+      body: 'x',
+    }));
+    const client = new HTTPClient({ adapter, baseURL: 'http://a.test' });
+    let calls = 0;
+    client.addResponseObserver(
+      () => {
+        calls++;
+      },
+      { contentTypeHeaders: ['*/*', 'text/*'] },
+    );
+
+    await client.get('/j').send();
+
+    expect(calls).toBe(0);
+  },
+);
+
 test('contentTypeHeaders takes a comma in a quoted parameter as part of the one media type, and refuses a comma list', async () => {
   const adapter = new MockAdapter();
   adapter.routes.get('/csv', () => ({

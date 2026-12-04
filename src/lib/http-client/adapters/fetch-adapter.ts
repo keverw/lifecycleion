@@ -480,7 +480,6 @@ export class FetchAdapter implements HTTPAdapter {
 
     try {
       status = response.status;
-      responseHeadersForBody = extractFetchHeaders(response.headers);
     } catch (error) {
       refuseUnreadable(error);
     }
@@ -499,6 +498,14 @@ export class FetchAdapter implements HTTPAdapter {
       }
 
       return malformedStatusAnswer(status);
+    }
+
+    // Read once the status is known to be one a server may send, so a malformed status is
+    // answered as one whatever its headers are.
+    try {
+      responseHeadersForBody = extractFetchHeaders(response.headers);
+    } catch (error) {
+      refuseUnreadable(error);
     }
 
     // The upload's 100% here; the download's once the body has been read and passed the

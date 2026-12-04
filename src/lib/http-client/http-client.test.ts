@@ -13986,6 +13986,33 @@ test('a numeric response header value type-checks, from a custom adapter and a m
   expect(fromMock.headers['content-length']).toBe('2');
 });
 
+test("an adapter's headers, a number among them, type-check as CookieJar response headers", () => {
+  const jar = new CookieJar();
+  const answer: HTTPAdapterResponse = {
+    status: 200,
+    headers: { 'content-length': 2, 'set-cookie': 'a=1' },
+  };
+
+  jar.processResponseHeaders(answer.headers, 'http://api.test/');
+
+  expect(jar.getCookieHeaderString('http://api.test/')).toBe('a=1');
+});
+
+test('repeated Cookie values an adapter answers with are joined by a semicolon, as Node joins them', async () => {
+  const answer: HTTPAdapterResponse = {
+    status: 200,
+    headers: { cookie: ['a=1', 'b=2'], Cookie: 'c=3' },
+    body: 'ok',
+  };
+  const client = new HTTPClient({
+    adapter: { getType: () => 'mock', send: () => Promise.resolve(answer) },
+  });
+
+  const response = await client.get('http://api.test/x').send();
+
+  expect(response.headers.cookie).toBe('a=1; b=2; c=3');
+});
+
 test('a numeric set-cookie line does not type-check, from a custom adapter or a mock route', () => {
   const custom: HTTPAdapterResponse = {
     status: 200,

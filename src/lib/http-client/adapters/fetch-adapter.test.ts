@@ -130,6 +130,28 @@ describe('FetchAdapter', () => {
     expect(body.every((byte) => byte === 7)).toBe(true);
   });
 
+  test('a malformed status is answered as one even when its headers cannot be read', async () => {
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 99,
+        get headers(): never {
+          throw new Error('unreadable headers');
+        },
+        body: null,
+      } as unknown as Response);
+
+    const answer = await new FetchAdapter().send({
+      requestURL: 'https://local.test/odd',
+      method: 'GET',
+      headers: {},
+    });
+
+    expect(answer.isTransportError).toBe(true);
+    expect(answer.errorCause?.message).toBe(
+      'Server answered with an invalid status code (got 99)',
+    );
+  });
+
   test('a status below 100 is answered as a malformed response, its body let go', async () => {
     // Bun's `fetch` hands a server's `099` on as `status: 99`, and `000` as a response
     // with `status: 0`, where Node's refuses the response. Either way it is a transport
