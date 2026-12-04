@@ -93,8 +93,8 @@ import {
   assertOptionsObject,
   fieldNames,
 } from '../../internal/known-fields';
+import { defaultAcceptEncoding } from '../internal/accept-encoding';
 import {
-  ACCEPTED_CONTENT_ENCODINGS,
   createResponseBodySource,
   isDecodeFailure,
   type ResponseBodySource,
@@ -749,19 +749,16 @@ export class NodeAdapter implements HTTPAdapter {
 
     // Asked for as `fetch` asks for it, and decoded as it decodes (see
     // `createResponseBodySource`); a caller's own `Accept-Encoding` stands - `identity`
-    // to ask for none. A `Range` request asks for `identity`, as the Fetch standard has it
-    // (undici and browsers send it): the range is of the bytes as stored, and a server
-    // that serves ranges of a precompressed file would answer with a slice of a gzip
-    // stream that cannot be decoded. `br` only over https, as undici and browsers offer it.
+    // to ask for none. Undici and browsers send `identity` for a `Range` request and offer
+    // `br` only over https too (see `defaultAcceptEncoding`).
     const headerNames = Object.keys(requestHeaders).map((name) =>
       lowerCaseHeaderName(name),
     );
     if (isDecompressing && !headerNames.includes('accept-encoding')) {
-      requestHeaders['accept-encoding'] = headerNames.includes('range')
-        ? 'identity'
-        : isHTTPS
-          ? ACCEPTED_CONTENT_ENCODINGS
-          : 'gzip, deflate';
+      requestHeaders['accept-encoding'] = defaultAcceptEncoding(
+        headerNames,
+        isHTTPS,
+      );
     }
 
     const options: http.RequestOptions = {

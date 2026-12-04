@@ -561,6 +561,101 @@ describe('MockAdapter via HTTPClient', () => {
     expect(rejection[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
   });
 
+  test('URL credentials reach the route as Basic auth, as NodeAdapter sends them', async () => {
+    const seen: Array<string | undefined> = [];
+    adapter.routes.get('/auth', (req) => {
+      seen.push(req.headers.authorization);
+      return { status: 200 };
+    });
+    const send = (
+      requestURL: string,
+      headers: Record<string, string> = {},
+      initialURL?: string,
+    ) =>
+      adapter.send({
+        requestURL,
+        method: 'GET',
+        headers,
+        ...(initialURL !== undefined ? { initialURL } : {}),
+      });
+
+    const first = await send('http://us%C3%A9r:p%40ss@mock.test/auth');
+    // Not among the headers observers see, as NodeAdapter's is not.
+    expect(first.effectiveRequestHeaders?.authorization).toBeUndefined();
+    await send('http://user@mock.test/auth');
+    // The request's own wins, and a hop to another origin carries none.
+    await send('http://user:pass@mock.test/auth', {
+      authorization: 'Bearer t',
+    });
+    await send(
+      'http://user:pass@mock.test/auth',
+      {},
+      'http://first.test/start',
+    );
+    await send('http://user:pass@mock.test/auth', {}, '/start');
+
+    expect(seen).toEqual([
+      `Basic ${Buffer.from('usér:p@ss').toString('base64')}`,
+      `Basic ${Buffer.from('user:').toString('base64')}`,
+      'Bearer t',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  test("a route sees NodeAdapter's default Accept-Encoding unless the request sets one", async () => {
+    const seen: Array<string | undefined> = [];
+    adapter.routes.get('/enc', (req) => {
+      seen.push(req.headers['accept-encoding']);
+      return { status: 200 };
+    });
+    const send = async (requestURL: string, headers = {}) => {
+      const response = await adapter.send({
+        requestURL,
+        method: 'GET',
+        headers,
+      });
+      return response.effectiveRequestHeaders?.['accept-encoding'];
+    };
+
+    const observed = [
+      await send('http://mock.test/enc'),
+      await send('https://mock.test/enc'),
+      await send('https://mock.test/enc', { range: 'bytes=0-9' }),
+      await send('https://mock.test/enc', { 'accept-encoding': 'br' }),
+    ];
+
+    const expected = ['gzip, deflate', 'gzip, deflate, br', 'identity', 'br'];
+    expect(seen).toEqual(expected);
+    expect(observed).toEqual(expected);
+  });
+
+  test('a route reads a body from its UTF-8 bytes by Content-Type, however it was given', async () => {
+    const seen: unknown[] = [];
+    adapter.routes.post('/body', (req) => {
+      seen.push(req.body);
+      return { status: 200 };
+    });
+    const send = (body: string | Uint8Array, contentType?: string) =>
+      adapter.send({
+        requestURL: '/body',
+        method: 'POST',
+        headers:
+          contentType === undefined ? {} : { 'content-type': contentType },
+        body,
+      });
+
+    await send('héllo', 'application/octet-stream');
+    await send(new TextEncoder().encode('héllo'), 'application/octet-stream');
+    await send('héllo');
+    // A lone surrogate goes out as U+FFFD, as a transport encodes it.
+    await send('a\uD800b', 'text/plain');
+    await send('{"a":"\uDC00"}', 'application/json');
+
+    const bytes = new TextEncoder().encode('héllo');
+    expect(seen).toEqual([bytes, bytes, bytes, 'a\uFFFDb', { a: '\uFFFD' }]);
+  });
+
   test('MockCookieOptions sets attributes on the Set-Cookie header', async () => {
     adapter.routes.post('/login', () => ({
       status: 200,

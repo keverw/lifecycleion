@@ -28,9 +28,6 @@ import { contentCodings } from './content-codings';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { isErrorValue } from '../../to-error';
 
-/** The encodings NodeAdapter asks for and decodes, as `fetch` asks for them. */
-export const ACCEPTED_CONTENT_ENCODINGS = 'gzip, deflate, br';
-
 /**
  * The most codings a response may stack, as undici bounds it. Each is a decoder built on
  * the first byte, and a header of a few thousand `br,` - well under Node's header limit -

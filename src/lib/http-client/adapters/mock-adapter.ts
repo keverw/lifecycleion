@@ -38,6 +38,7 @@ import {
   unsendableBodyRefusal,
 } from '../internal/adapter-error';
 import { forEachOwnIndex } from '../../internal/array-indices';
+import { defaultAcceptEncoding } from '../internal/accept-encoding';
 import { isHTTPToken } from '../internal/http-token';
 import {
   isSignalAborted,
@@ -90,6 +91,7 @@ import {
   mergeObservedHeaders,
   normalizeAdapterResponseHeaders,
   parseContentType,
+  isCrossOrigin,
 } from '../utils';
 import type {
   HTTPAdapter,
@@ -386,6 +388,7 @@ export class MockAdapter implements HTTPAdapter {
       guardedUploadProgress,
       guardedDownloadProgress,
       requestURL,
+      initialURL,
       headers,
       body,
       signal,
@@ -439,6 +442,19 @@ export class MockAdapter implements HTTPAdapter {
     // body's `content-length`. A path-only URL's host is `localhost`'s.
     if (!Object.hasOwn(materializedHeaders, 'host')) {
       defineEntry(materializedHeaders, 'host', parsedURL.host);
+    }
+    // The `Accept-Encoding` NodeAdapter asks with, unless the request sets its own, so a
+    // route that picks a representation by it sees what a server would. The mock encodes
+    // nothing itself: a route answers with what it is given.
+    if (!Object.hasOwn(materializedHeaders, 'accept-encoding')) {
+      defineEntry(
+        materializedHeaders,
+        'accept-encoding',
+        defaultAcceptEncoding(
+          Object.keys(materializedHeaders),
+          parsedURL.protocol === 'https:',
+        ),
+      );
     }
     const isFormBody = isFormData(body);
     // A form's own, replacing a caller's, as NodeAdapter writes the boundary it sends: a
@@ -506,6 +522,22 @@ export class MockAdapter implements HTTPAdapter {
     // place of the caller's. A copy, taken before the route runs, so one that changes
     // `req.headers` changes what it was handed, not what was sent.
     const effectiveRequestHeaders = mergeObservedHeaders(materializedHeaders);
+    // `user:pass@` from the URL as Basic credentials, as NodeAdapter sends them: unless
+    // the request sets its own `Authorization`, and withheld on a hop to another origin
+    // than `initialURL`'s, which a caller driving the mock directly may pass. Added after
+    // the headers observers see, as Node's `http` writes NodeAdapter's from the URL
+    // without its headers showing it.
+    if (
+      !Object.hasOwn(materializedHeaders, 'authorization') &&
+      (parsedURL.username !== '' || parsedURL.password !== '') &&
+      !isCrossOriginMockHop(initialURL, parsedURL)
+    ) {
+      defineEntry(
+        materializedHeaders,
+        'authorization',
+        basicAuthorization(parsedURL),
+      );
+    }
 
     // Signal 0% upload — upload is instant for mock, but we fire the event so
     // progress listeners see the same shape they would from FetchAdapter.
@@ -1102,6 +1134,54 @@ export class MockAdapter implements HTTPAdapter {
 const MOCK_FORM_BOUNDARY = '----lifecycleion-mock-boundary';
 
 /**
+ * `text` parsed as the mock reads a URL (see `readMockURL`): on its own when it names its
+ * scheme, else against the mock's default base. Throws the parser's error for one that
+ * does not parse.
+ */
+function parseMockURL(text: string): URL {
+  return HAS_SCHEME.test(urlParserText(text))
+    ? parseURL(text)
+    : parseURL(text, MOCK_ADAPTER_DEFAULT_BASE_URL);
+}
+
+/**
+ * Whether `url` is a hop to another origin than `initialURL`'s, read as the mock reads a
+ * URL: `false` with no `initialURL`, the request itself, and `true` for one that does not
+ * parse, so credentials are withheld on a doubt, as NodeAdapter withholds them.
+ */
+function isCrossOriginMockHop(
+  initialURL: string | undefined,
+  url: URL,
+): boolean {
+  if (initialURL === undefined) {
+    return false;
+  }
+
+  try {
+    return isCrossOrigin(parseMockURL(initialURL), url);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The Basic `Authorization` for `url`'s userinfo, as Node's `http` writes it: the
+ * percent-decoded `user:password`, as UTF-8 bytes, in base64. `readMockURL` has checked
+ * that both decode.
+ */
+function basicAuthorization(url: URL): string {
+  const credentials = new TextEncoder().encode(
+    `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`,
+  );
+  let binary = '';
+  for (const byte of credentials) {
+    binary += String.fromCharCode(byte);
+  }
+
+  return `Basic ${btoa(binary)}`;
+}
+
+/**
  * A URL that names its own scheme (`http:`, `blob:`), tested on the text the URL parser
  * reads (see `urlParserText`).
  */
@@ -1121,9 +1201,7 @@ const HAS_SCHEME = /^[a-z][a-z\d+.-]*:/i;
 function readMockURL(requestURL: string): URL {
   let parsedURL: URL;
   try {
-    parsedURL = HAS_SCHEME.test(urlParserText(requestURL))
-      ? parseURL(requestURL)
-      : parseURL(requestURL, MOCK_ADAPTER_DEFAULT_BASE_URL);
+    parsedURL = parseMockURL(requestURL);
   } catch {
     throw nonRetryableRefusal(
       TypeError,
@@ -1685,6 +1763,13 @@ function appendEntry<T>(
   }
 }
 
+/**
+ * A request body as a route receives it: read from the bytes a transport sends - a string
+ * as its UTF-8 encoding, each lone surrogate as U+FFFD, as it goes out - by its
+ * `Content-Type`, so the same bytes reach a route the same way however the caller gave
+ * them. JSON is parsed (its text when it does not parse), text decoded, and anything else
+ * handed over as the bytes.
+ */
 function parseRequestBody(
   body: string | Uint8Array | null | undefined,
   contentType: string | undefined,
@@ -1693,40 +1778,25 @@ function parseRequestBody(
     return undefined;
   }
 
+  // The send's own copy (see `sentBody`), as a server receives its own off the wire.
+  const bytes =
+    typeof body === 'string' ? new TextEncoder().encode(body) : body;
   const parsedContentType = parseContentType(contentType);
 
-  if (isRequestBodyBytes(body)) {
-    // Keep opaque bytes intact so mock handlers can inspect binary payloads
-    // like uploads or octet-stream requests without lossy text decoding.
-    if (parsedContentType === 'binary') {
-      // The send's own copy (see `sentBody`), as a server receives its own off the wire.
-      return body;
-    } else if (parsedContentType === 'json') {
-      // JSON requests arrive as bytes from the adapter layer, so decode first
-      // and then match the client response path by attempting JSON.parse().
-      const text = new TextDecoder().decode(body);
+  if (parsedContentType === 'binary') {
+    return bytes;
+  }
 
-      try {
-        return JSON.parse(text);
-      } catch {
-        return text;
-      }
-    } else if (parsedContentType === 'text') {
-      // Text-like bodies should be exposed to mock handlers as plain strings.
-      return new TextDecoder().decode(body);
-    }
-  } else if (parsedContentType === 'json') {
-    // String bodies can still declare JSON; parse when possible but preserve
-    // the original string if the payload is invalid JSON.
+  const text = new TextDecoder().decode(bytes);
+  if (parsedContentType === 'json') {
     try {
-      return JSON.parse(body);
+      return JSON.parse(text) as unknown;
     } catch {
-      return body;
+      return text;
     }
   }
 
-  // Plain strings with non-JSON content types are already in the desired form.
-  return body;
+  return text;
 }
 
 /** The fields a {@link MockResponse} takes; any other is refused as misspelled. */
