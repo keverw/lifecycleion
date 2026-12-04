@@ -42,14 +42,23 @@ test.each(['restart', 'replace'] as const)(
   'a bulk startup timeout permits %s while the abandoned start remains unresolved',
   async (operation) => {
     const logger = new Logger({ sinks: [], callProcessExit: false });
-    const manager = new LifecycleManager({ logger, startupTimeoutMS: 20 });
+    // Long enough that the bulk start reaches the component's start() before its
+    // deadline even on a slow runner: the deadline is set before the start loop, and one
+    // that passes first starts nothing.
+    const manager = new LifecycleManager({ logger, startupTimeoutMS: 200 });
     const first = Promise.withResolvers<void>();
     class Recoverable extends BaseComponent {
       public calls = 0;
       public stops = 0;
+      /** Set for the bulk start only, so no later start can be handed the held one. */
+      public isHeld = false;
       public start() {
         this.calls++;
-        return this.calls === 1 ? first.promise : Promise.resolve();
+        if (this.isHeld) {
+          this.isHeld = false;
+          return first.promise;
+        }
+        return Promise.resolve();
       }
       public stop() {
         this.stops++;
@@ -61,7 +70,11 @@ test.each(['restart', 'replace'] as const)(
       startupTimeoutMS: 0,
     });
     await manager.registerComponent(component);
+    component.isHeld = true;
     expect((await manager.startAllComponents()).timedOut).toBe(true);
+    component.isHeld = false;
+    // The bulk start reached start(), so an abandoned start is what the rest exercises.
+    expect(component.calls).toBe(1);
     await sleep(30);
     if (operation === 'restart') {
       expect((await manager.startComponent('recoverable')).success).toBe(true);
@@ -70,7 +83,6 @@ test.each(['restart', 'replace'] as const)(
         true,
       );
       const replacement = new Recoverable(logger, { name: 'recoverable' });
-      replacement.calls = 1;
       await manager.registerComponent(replacement);
       expect((await manager.startComponent('recoverable')).success).toBe(true);
     }
