@@ -6743,19 +6743,33 @@ describe('HTTPClient — redirect', () => {
       baseURL: 'https://example.com',
       followRedirects: true,
     });
-    const seen: Array<[string | undefined, string | undefined]> = [];
+    const seen: Array<[string | undefined, string | undefined, boolean]> = [];
     client.addResponseObserver(
       (response, _request, phase) => {
         if (phase.type === 'redirect') {
-          seen.push([response.detectedRedirectURL, phase.to]);
+          seen.push([
+            response.detectedRedirectURL,
+            phase.to,
+            Object.hasOwn(response, 'detectedRedirectURL'),
+          ]);
         }
       },
       { phases: ['redirect'] },
     );
 
-    await client.get('/start').send();
+    // An own field, so none is read from `Object.prototype`.
+    Object.defineProperty(Object.prototype, 'detectedRedirectURL', {
+      value: 'https://inherited.example/',
+      configurable: true,
+      writable: true,
+    });
+    try {
+      await client.get('/start').send();
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).detectedRedirectURL;
+    }
 
-    expect(seen).toEqual([[undefined, 'http://[']]);
+    expect(seen).toEqual([[undefined, 'http://[', true]]);
   });
 
   test('a redirect whose body cannot be decoded reports the target as the server wrote it', async () => {
@@ -6840,6 +6854,7 @@ describe('HTTPClient — redirect', () => {
     expect(builder.error?.code).toBe('adapter_error');
     expect(response.isFailed).toBe(true);
     expect(calls).toBe(1);
+    expect(constructed).toBe(1);
   });
 
   test('a redirect observer reads no answer flag from Object.prototype', async () => {

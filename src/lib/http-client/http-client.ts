@@ -1939,17 +1939,15 @@ export class BaseHTTPClient {
             // The observers' copy names the hop's proposed target as its
             // `detectedRedirectURL`, as `phase.to` does: the `Location` resolved, without
             // any userinfo - a custom adapter's own target beside it is not the one the
-            // hop goes to - and none for a `Location` that does not resolve. Copied, not
-            // decoded again.
-            const { detectedRedirectURL: _answeredTarget, ...observedFields } =
-              redirectResponse.response;
-            const observedResponse: HTTPResponse<T> =
-              detectedTargetURL === undefined
-                ? observedFields
-                : {
-                    ...observedFields,
-                    detectedRedirectURL: stripURLCredentials(detectedTargetURL),
-                  };
+            // hop goes to - and `undefined` for a `Location` that does not resolve, an own
+            // field either way, as every response has it. Copied, not decoded again.
+            const observedResponse: HTTPResponse<T> = {
+              ...redirectResponse.response,
+              detectedRedirectURL:
+                detectedTargetURL === undefined
+                  ? undefined
+                  : stripURLCredentials(detectedTargetURL),
+            };
 
             await this._runResponseObservers(
               observedResponse,

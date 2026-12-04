@@ -797,9 +797,14 @@ export interface HTTPResponse<T = unknown> {
    * custom adapter's own value is passed on as it gave it, but for the userinfo rule).
    * Userinfo in the target - written by the server into the `Location`, or in a custom
    * adapter's own report - is kept on a target of the request's own origin, unless it is
-   * the request URL's own userinfo, and dropped on any other, as the client drops it from
-   * a cross-origin hop it follows. For a redirect a browser followed under XHRAdapter,
-   * the URL the browser followed to (`xhr.responseURL`).
+   * the request URL's own userinfo, and dropped on any other. For a redirect a browser
+   * followed under XHRAdapter, the URL the browser followed to (`xhr.responseURL`).
+   *
+   * On the response handed to `redirect`-phase observers, for a hop the client is about to
+   * follow: the proposed target, the `Location` resolved with all userinfo removed, as the
+   * hop goes out - or `undefined` for a `Location` that does not resolve, where the phase's
+   * `to` holds the `Location` as written, its userinfo cut. Redirect interceptors, which run
+   * after those observers, may still rewrite or cancel the hop.
    */
   detectedRedirectURL?: string;
   /**
