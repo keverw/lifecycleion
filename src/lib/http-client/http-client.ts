@@ -1839,19 +1839,16 @@ export class BaseHTTPClient {
             );
             lastDetectedTargetURL = detectedTargetURL;
 
-            // Stripped here, before the hop is recorded, rather than only on the request:
-            // `hopInfo`, `redirectHistory` and every observer and error built from them
-            // carry this string, so a `Location` password left on it long enough to reach
-            // `_sanitizeRedirectRequest` would already have been handed to the caller's
-            // observers and written into the redirect history. See `stripURLCredentials`.
-            if (
-              isCrossOrigin(
-                attemptResult.sentRequest.requestURL,
-                parsedRedirectURL ?? redirectURL,
-              )
-            ) {
-              redirectURL = stripURLCredentials(redirectURL);
-            }
+            // Stripped here, on every hop, before it is recorded rather than only on the
+            // request: `hopInfo`, `redirectHistory` and every observer and error built
+            // from them carry this string, so a `Location` password left on it long enough
+            // to reach `_sanitizeRedirectRequest` would already have been handed to the
+            // caller's observers and written into the redirect history. A hop carries no
+            // URL credentials at all - the server's own, or the request's copied in by a
+            // relative `Location` - as no adapter sends them: the request's own
+            // `Authorization` carries through by the header rule. See
+            // `stripURLCredentials`.
+            redirectURL = stripURLCredentials(redirectURL);
 
             // Method rewriting per HTTP spec (matches browser/fetch behavior):
             //  - 303 (See Other) becomes GET except for GET and HEAD
@@ -1921,13 +1918,21 @@ export class BaseHTTPClient {
             // adapter's own, beside a `Location` that says otherwise, is not the one the
             // client is about to send to - and none for a `Location` that does not
             // resolve, so the response and `phase.to` name one target.
-            const { detectedRedirectURL: _adapterTarget, ...answered } =
-              adapterResponse;
+            // A copy on the answer's own prototype - the snapshot's null one - so no flag
+            // is read from `Object.prototype` where the answer left it out.
+            const answered = Object.assign(
+              Object.create(
+                Reflect.getPrototypeOf(adapterResponse),
+              ) as typeof adapterResponse,
+              adapterResponse,
+            );
+            if (detectedTargetURL === undefined) {
+              delete answered.detectedRedirectURL;
+            } else {
+              answered.detectedRedirectURL = detectedTargetURL;
+            }
             const redirectResponse = this._buildAnsweredResponse<T>({
-              adapterResponse:
-                detectedTargetURL === undefined
-                  ? answered
-                  : { ...answered, detectedRedirectURL: detectedTargetURL },
+              adapterResponse: answered,
               requestID,
               wasCancelled: false,
               wasTimeout: false,

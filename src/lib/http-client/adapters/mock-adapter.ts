@@ -1133,7 +1133,7 @@ const HAS_SCHEME = /^[a-z][a-z\d+.-]*:/i;
  * whole URL, userinfo and query with it - a URL that does not parse, one whose scheme is
  * not `http:` or `https:` (`blob:`, `data:`), one for port `0`, and one with credentials
  * (`user:pass@`), which every adapter refuses - unless `isAuthorized`, the request setting
- * its own `Authorization`, when they are dropped.
+ * its own `Authorization`, when they are not sent.
  */
 function readMockURL(requestURL: string, isAuthorized: boolean): URL {
   let parsedURL: URL;
@@ -1160,15 +1160,11 @@ function readMockURL(requestURL: string, isAuthorized: boolean): URL {
     );
   }
 
-  if (hasURLCredentials(parsedURL)) {
-    if (!isAuthorized) {
-      throw nonRetryableRefusal(
-        TypeError,
-        urlCredentialsMessage('MockAdapter'),
-      );
-    }
-    parsedURL.username = '';
-    parsedURL.password = '';
+  // Kept on the URL with the request's own `Authorization`: a route is handed only its
+  // path, query and host, none of which carry them, and a `Location` is read against the
+  // URL as sent, so the request's own userinfo copied into it is told apart.
+  if (hasURLCredentials(parsedURL) && !isAuthorized) {
+    throw nonRetryableRefusal(TypeError, urlCredentialsMessage('MockAdapter'));
   }
 
   return parsedURL;

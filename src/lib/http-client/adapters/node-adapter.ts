@@ -778,12 +778,11 @@ export class NodeAdapter implements HTTPAdapter {
 
     // Whether this attempt is a redirect hop to an origin the caller never named.
     //
-    // Three things are scoped by it: the TLS identity (`servername`, `mtls.cert` /
-    // `mtls.key`), the configured `socketPath` - a hop to another origin is refused - and
-    // Basic credentials taken from a request URL's `user:pass@`. All three are addressed to an origin the caller chose, and a
-    // `Location` header is the remote server's choice. Asked here rather than only inside
-    // the `https:` branch below, because `socketPath` and the credentials apply to plain
-    // `http:` too.
+    // Two things are scoped by it: the TLS identity (`servername`, `mtls.cert` /
+    // `mtls.key`) and the configured `socketPath` - a hop to another origin is refused.
+    // Both are addressed to an origin the caller chose, and a `Location` header is the
+    // remote server's choice. Asked here rather than only inside the `https:` branch
+    // below, because `socketPath` applies to plain `http:` too.
     //
     // `servername` and `mtls.cert` / `mtls.key` are the caller's TLS *identity*: the name
     // it meant to talk to and the certificate it authenticates with. Applied to every

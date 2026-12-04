@@ -6758,6 +6758,46 @@ describe('HTTPClient — redirect', () => {
     expect(seen).toEqual([[undefined, 'http://[']]);
   });
 
+  test('a redirect observer reads no answer flag from Object.prototype', async () => {
+    let callCount = 0;
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (): Promise<AdapterResponse> => {
+        callCount++;
+        return Promise.resolve<AdapterResponse>(
+          callCount === 1
+            ? { status: 302, headers: { location: '/next' }, body: null }
+            : { status: 200, headers: {}, body: null },
+        );
+      },
+    };
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://example.com',
+      followRedirects: true,
+    });
+    const seen: boolean[] = [];
+    client.addResponseObserver(
+      (response) => {
+        seen.push(response.isStreamError);
+      },
+      { phases: ['redirect'] },
+    );
+
+    Object.defineProperty(Object.prototype, 'isStreamError', {
+      value: true,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      await client.get('/start').send();
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).isStreamError;
+    }
+
+    expect(seen).toEqual([false]);
+  });
+
   test("with redirects off, a custom adapter's own target is reported beside its Location", async () => {
     const adapter: HTTPAdapter = {
       getType: () => 'node',
@@ -7018,9 +7058,9 @@ describe('HTTPClient — redirect', () => {
     expect(JSON.stringify(res.redirectHistory)).not.toContain('secret');
   });
 
-  test('same-origin redirect keeps userinfo in the Location URL', async () => {
-    // Same origin is the one the caller addressed, and may already have been carrying
-    // credentials; only a *cross-origin* hop has them taken away.
+  test('a same-origin redirect hop is sent without the userinfo in its Location URL', async () => {
+    // No hop carries URL credentials: the request's own `Authorization` carries through
+    // a same-origin hop by the header rule instead.
     const followUps: string[] = [];
 
     const adapter: HTTPAdapter = {
@@ -7047,7 +7087,7 @@ describe('HTTPClient — redirect', () => {
 
     await client.get('https://api.example/start').send();
 
-    expect(followUps).toEqual(['https://admin:secret@api.example/next']);
+    expect(followUps).toEqual(['https://api.example/next']);
   });
 
   test('a non-http(s) Location is a request_setup_error, not an interceptor_error', async () => {

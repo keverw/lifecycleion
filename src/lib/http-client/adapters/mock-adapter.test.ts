@@ -587,6 +587,44 @@ describe('MockAdapter via HTTPClient', () => {
     expect(seen).toEqual([bytes, bytes, bytes, 'a\uFFFDb', { a: '\uFFFD' }]);
   });
 
+  test("a redirect from a URL with credentials does not report the request's own userinfo", async () => {
+    adapter.routes.get('/start', () => ({
+      status: 302,
+      headers: { location: 'http://user:pass@a.test/next' },
+    }));
+
+    const response = await adapter.send({
+      requestURL: 'http://user:pass@a.test/start',
+      method: 'GET',
+      headers: { authorization: 'Bearer t' },
+    });
+
+    expect(response.detectedRedirectURL).toBe('http://a.test/next');
+  });
+
+  test('a route sees no Accept-Encoding the request does not set, and one it does', async () => {
+    const seen: Array<string | undefined> = [];
+    adapter.routes.get('/enc', (req) => {
+      seen.push(req.headers['accept-encoding']);
+      return { status: 200 };
+    });
+    const observed: Array<string | string[] | undefined> = [];
+    for (const headers of [{}, { 'accept-encoding': 'gzip' }] as Array<
+      Record<string, string>
+    >) {
+      const response = await adapter.send({
+        requestURL: 'https://mock.test/enc',
+        method: 'GET',
+        headers,
+      });
+      observed.push(response.effectiveRequestHeaders?.['accept-encoding']);
+    }
+
+    // The mock decodes no coding, so it asks for none a route could answer with.
+    expect(seen).toEqual([undefined, 'gzip']);
+    expect(observed).toEqual([undefined, 'gzip']);
+  });
+
   test('MockCookieOptions sets attributes on the Set-Cookie header', async () => {
     adapter.routes.post('/login', () => ({
       status: 200,

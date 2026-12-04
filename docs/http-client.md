@@ -382,6 +382,7 @@ client.get('/search?page=2&sort=new').params({ page: 3 }).send();
 - An empty array or object does count, and clears the path's pairs for its key. So does any other value that writes nothing as `{}` does: a function, or a class instance that keeps its state on its prototype or in private fields (see below).
 - A path pair whose key starts with a bare `[]` (`?[]=1`) is always kept, as `qs` numbers it by the pairs around it - unless an index follows (`?[][1]=a`, which `qs` reads as key `1`), when it is that key. Up to three more empty brackets may come before the index (`?[][][1]=a` is key `1` too), and the index must read back as the same digits, so `?[][01]=a` and `?[][9007199254740993]=a` are kept.
 - A `.params()` key with no name of its own, `''` or one that starts with `[]`, replaces the path's pairs under the names its value writes: `.params({ '': { q: 'new' } })` writes `[q]=new`, which `qs` reads as `q`, so it replaces `?q=old`.
+- A path key is compared as written, with the tabs and newlines the URL parser drops left out and a lone surrogate read as U+FFFD. Text the parser rewrites in other ways, such as a space at the very end of a relative path, may not match its `.params()` key, so both are sent. Write a key that `.params()` sets in plain form in the path, or leave it out of the path.
 
 **What `.params()` takes.** A plain object. `null` or `undefined` clears the params set so far, and a `URLSearchParams`, `Map` or string throws a `TypeError`. The top-level entries, and any array values, are copied when you call it (the same goes for `params` in the request options), so changing them afterwards does not change the request. Nested objects are read when the request is sent, so a change made to one before `send()` is included.
 
@@ -1306,7 +1307,7 @@ A `307` or `308` replays the body, a `GET`'s included, with its `Content-Type` a
 
 A URL's own credentials never reach a redirect hop: no adapter sends a URL with credentials, and one is refused unless the request sets its own `Authorization`, which is sent in their place (see [URL Credentials](#url-credentials)). That header carries through same-origin redirects and is dropped on a cross-origin one, as any `Authorization` is.
 
-**Credentials in the `Location` URL are stripped too, on the same rule.** `user:pass@` in a URL is `Authorization: Basic` by another name, which a custom adapter may send. A redirect target is the remote server's choice, so `Location: https://admin:secret@other.host/` does not authenticate this client to a host you never named. The userinfo is removed before the hop is recorded, so `redirectHistory`, the followed `requestURL`, and the observers and errors built from them do not carry it either. Same-origin userinfo is left alone. Fetch treats the same shape as fatal (a cross-origin `locationURL` that includes credentials is a network error). Stripping keeps the redirect followable and matches what this client already does to every other credential on a cross-origin hop.
+**Credentials in the `Location` URL are stripped from every hop the client follows.** `user:pass@` in a URL is `Authorization: Basic` by another name, which a custom adapter may send. A redirect target is the remote server's choice, so `Location: https://admin:secret@other.host/` does not authenticate this client to anyone, on another origin or the request's own. The userinfo is removed before the hop is recorded, so `redirectHistory`, the followed `requestURL`, and the observers and errors built from them do not carry it either. Fetch treats a cross-origin one as fatal (a cross-origin `locationURL` that includes credentials is a network error). Stripping keeps the redirect followable, and your own `Authorization` carries through a same-origin hop by the header rule.
 
 `detectedRedirectURL` follows the same rule. It reports the target, and nothing is sent to it. It is set:
 
@@ -1316,7 +1317,7 @@ A URL's own credentials never reach a redirect hop: no adapter sends a URL with 
 **Userinfo in the reported URL:**
 
 - Where the built-in adapters and the client resolve the `Location` themselves, they do it against the request URL without its userinfo, so the caller's credentials are not copied into it: from `https://user:pass@example.com/start`, `Location: /next` reports `https://example.com/next`.
-- Userinfo the server wrote into the `Location` is kept on a target of the request's own origin and dropped on any other, as on a hop the client follows: from `https://example.com/start`, `Location: https://admin:secret@other.example/` reports `https://other.example/`.
+- Userinfo the server wrote into the `Location` is kept on a reported target of the request's own origin and dropped on any other: from `https://example.com/start`, `Location: https://admin:secret@other.example/` reports `https://other.example/`. A hop the client follows goes out without it either way.
 - Userinfo identical to the request URL's own is not reported on any target, since nothing tells it apart from the request's credentials copied in by resolving against the request URL.
 - A custom adapter's own `detectedRedirectURL` is held to the same rule against the URL it answered, so one that resolves `Location` with `new URL(location, requestURL)` does not report the caller's credentials.
 
@@ -2313,7 +2314,7 @@ Method-override headers `x-http-method`, `x-http-method-override`, `x-method-ove
 
 ### URL Credentials
 
-No adapter sends credentials written into a URL (`https://user:pass@api.test/`). `fetch` refuses such a URL by the Fetch Standard, and every adapter holds the same rule, so a request authenticates the same way whichever adapter sends it: through an `Authorization` header you set.
+No built-in adapter sends credentials written into a URL (`https://user:pass@api.test/`). `fetch` refuses such a URL by the Fetch Standard, and `NodeAdapter`, `XHRAdapter` and `MockAdapter` hold the same rule, so a request authenticates the same way whichever of them sends it: through an `Authorization` header you set. The client hands a custom adapter the request URL as given, credentials included, so a custom adapter enforces this rule itself if it wants it. A redirect hop never carries them, on any adapter.
 
 - **Without your own `Authorization`:** the request is refused before anything is sent, as a non-retryable `TypeError` (an `adapter_error` through the client). A header that is empty, or only whitespace, sends no credentials and does not count.
 - **With your own `Authorization`:** the URL is sent without its credentials, and the header goes in their place.

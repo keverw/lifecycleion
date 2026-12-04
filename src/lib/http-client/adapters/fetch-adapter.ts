@@ -113,8 +113,8 @@ export class FetchAdapter implements HTTPAdapter {
       requestURL,
     } = readAdapterRequestFields(request);
     // A relative URL is resolved as `fetch` resolves it, against the document's base URL
-    // or the worker's `location`, with credentials withheld for another origin than the
-    // initial URL's; one that does not resolve, or is not http(s), is refused as the
+    // or the worker's `location`; one that does not resolve, is not http(s), or carries
+    // credentials without the request's own `Authorization` is refused as the
     // non-retryable `adapter_error` it is (see `resolveBrowserDispatchURL`). Unresolved,
     // `fetch` would throw an invalid URL error retried as a network failure to no end. The
     // URL sent, and what a `Location` resolves against.

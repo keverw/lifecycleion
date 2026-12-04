@@ -116,10 +116,10 @@ export class XHRAdapter implements HTTPAdapter {
       requestURL,
     } = readAdapterRequestFields(request);
     // Resolved once, as the browser resolves it - against the document's base URL, or the
-    // worker's `location` - with credentials withheld for another origin than the initial
-    // URL's, and that one absolute URL is what is opened, what `compareResponseURL`
-    // compares `responseURL` with, and what a `Location` resolves against. One that does
-    // not resolve, or is not http(s), is refused first, as FetchAdapter and NodeAdapter
+    // worker's `location` - and that one absolute URL is what is opened, what
+    // `compareResponseURL` compares `responseURL` with, and what a `Location` resolves
+    // against. One that does not resolve, is not http(s), or carries credentials without
+    // the request's own `Authorization` is refused first, as FetchAdapter and NodeAdapter
     // refuse it, as the non-retryable error it is (see `resolveBrowserDispatchURL`):
     // whether an answer came from where the request was sent cannot be told without an
     // absolute URL to compare `responseURL` with, and XHR would open a `file:` or `data:`

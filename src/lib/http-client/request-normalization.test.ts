@@ -12953,6 +12953,42 @@ test('a URL with credentials needs its own Authorization, which redirects carry 
   ]);
 });
 
+test('a redirect hop carries no URL credentials, copied from the request or written by the server', async () => {
+  const adapter = new MockAdapter();
+  adapter.routes.get('/start', () => ({
+    status: 302,
+    headers: { location: '/same' },
+  }));
+  adapter.routes.get('/same', () => ({
+    status: 302,
+    // The server's own, on the request's origin.
+    headers: { location: 'http://srv:pw@a.test/last' },
+  }));
+  adapter.routes.get('/last', () => ({ status: 200 }));
+  const client = new HTTPClient({ adapter, followRedirects: true });
+  const hops: string[] = [];
+  client.addResponseObserver(
+    (_response, _request, phase) => {
+      if (phase.type === 'redirect') {
+        hops.push(phase.to);
+      }
+    },
+    { phases: ['redirect'] },
+  );
+
+  const builder = client
+    .get('http://user:pass@a.test/start')
+    .headers({ authorization: 'Bearer t' });
+  const response = await builder.send();
+
+  expect(response.status).toBe(200);
+  expect(hops).toEqual(['http://a.test/same', 'http://a.test/last']);
+  expect(response.redirectHistory).toEqual([
+    'http://a.test/same',
+    'http://a.test/last',
+  ]);
+});
+
 test("detectedRedirectURL does not copy the request's userinfo onto a relative Location", async () => {
   // A custom adapter, which may be handed a URL with credentials: the built-in ones refuse
   // one. Each answers a redirect to itself, so a followed one ends as `redirect_loop`.
@@ -12992,13 +13028,11 @@ test("detectedRedirectURL does not copy the request's userinfo onto a relative L
       isFollowing ? 'redirect_loop' : 'redirect_disabled',
     );
     expect(relative.detectedRedirectURL).toBe(`${baseURL}/x?q`);
-    // Userinfo the server wrote itself is still reported as written - but not where
-    // the loop already followed it: the hop that ends the request was sent with
-    // `s:t`, and userinfo identical to the request URL's own is not reported.
+    // Userinfo the server wrote itself, on the request's own origin, is reported as
+    // written, followed or not: a hop that follows it goes out without it, so the hop
+    // that ends the request has no userinfo of its own to tell it apart from.
     expect(serverWritten.detectedRedirectURL).toBe(
-      isFollowing
-        ? `${baseURL}/userinfo`
-        : baseURL.replace('http://', 'http://s:t@') + '/userinfo',
+      baseURL.replace('http://', 'http://s:t@') + '/userinfo',
     );
   }
 
