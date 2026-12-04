@@ -691,7 +691,7 @@ If copying fails, the best-effort snapshot for error observers may read those va
 - `NodeAdapter`, and `FetchAdapter` driven directly: the URL, then the body type, then a header refused by name, then the method and the `GET`/`HEAD` body. For `FetchAdapter`, a port the Fetch Standard blocks is part of the URL - see [FetchAdapter](#fetchadapter-default).
 - The client: the same order, but it refuses a header by name only in a browser, and a blocked port on no runtime. It leaves `FetchAdapter`'s port refusal everywhere, and outside a browser the header refusals of `FetchAdapter` and `NodeAdapter`, to the adapter, which refuses them once the initial interceptors and `onRequestStart` have run, as a non-retryable `adapter_error`.
 - `XHRAdapter` driven directly refuses no header by name: it refuses the URL, the body type, the method and the `GET`/`HEAD` body, in that order.
-- `MockAdapter` refuses a body first, and answers a URL that does not parse with a `404` that no route sees.
+- `MockAdapter` refuses a body first, then the URL, then a malformed or refused header, then `CONNECT`.
 - A malformed header is left to the transport, which refuses it (`new Request`, `setRequestHeader`) after those checks.
 - Any adapter reads each header value, and fails on one whose `toString` throws, before all of these.
 
@@ -1816,7 +1816,7 @@ An XHR outside a browser may fill in `responseURL` only later, partway through t
 
 Route-based mock server for unit and integration tests. Routes match on **path only**. The domain in the URL is stripped before matching.
 
-Before a route runs it refuses, as `NodeAdapter` does, a body other than a string, `Uint8Array`, `FormData` or none, a `Transfer-Encoding`, `Upgrade`, `Expect` or `Trailer` header, and a `CONNECT`, each as a non-retryable `TypeError` in `NodeAdapter`'s words under its own name, so a test that passes against the mock does not fail against a server for one of these. A URL that does not parse is routed as written, where `NodeAdapter` refuses it. It mirrors `NodeAdapter`, not `FetchAdapter`: a `Keep-Alive` header, or a `Connection` of any value, reaches the route.
+Before a route runs it refuses, as `NodeAdapter` does, a body other than a string, `Uint8Array`, `FormData` or none, a `Transfer-Encoding`, `Upgrade`, `Expect` or `Trailer` header, and a `CONNECT`, each as a non-retryable `TypeError` in `NodeAdapter`'s words under its own name, so a test that passes against the mock does not fail against a server for one of these. It refuses a URL `NodeAdapter` refuses too: one that does not parse, or whose scheme is not `http:` or `https:` (`blob:`, `data:`), so no route sees it. A path-only URL (`/users`) is read against `http://localhost`, as the client hands one over with no `baseURL`. It mirrors `NodeAdapter`, not `FetchAdapter`: a `Keep-Alive` header, or a `Connection` of any value, reaches the route.
 
 ```typescript
 import { MockAdapter } from 'lifecycleion/http-client-mock';

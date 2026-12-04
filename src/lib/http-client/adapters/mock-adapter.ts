@@ -399,6 +399,11 @@ export class MockAdapter implements HTTPAdapter {
     if (bodyRefusal !== undefined) {
       throw bodyRefusal;
     }
+    // Read once, against the mock's default base (see `readMockURL`): a URL NodeAdapter
+    // would refuse - one that does not parse, or of a scheme other than `http:` or
+    // `https:` - is refused as it refuses one, so a test driving the mock directly does
+    // not pass where a server would never be reached.
+    const parsedURL = readMockURL(requestURL);
     // Names lowercased, as a Node server receives them, so a request driven straight at
     // the adapter with `Content-Type` is read like one the client sent.
     const materializedHeaders = materializeRequestHeaders(headers, {
@@ -430,10 +435,8 @@ export class MockAdapter implements HTTPAdapter {
     }
     // Headers every real server receives and the client does not set itself: `host`, a
     // FormData body's multipart `content-type` (the boundary is the mock's own), and the
-    // body's `content-length`. The URL is read once, by `parseMockURL`: a path-only one is
-    // `localhost`'s, and one that does not parse has no host and is routed as written.
-    const parsedURL = parseMockURL(requestURL);
-    if (!Object.hasOwn(materializedHeaders, 'host') && parsedURL !== null) {
+    // body's `content-length`. A path-only URL's host is `localhost`'s.
+    if (!Object.hasOwn(materializedHeaders, 'host')) {
       defineEntry(materializedHeaders, 'host', parsedURL.host);
     }
     const isFormBody = isFormData(body);
@@ -517,45 +520,20 @@ export class MockAdapter implements HTTPAdapter {
     // --- 2. Parse URL ---
     // Strip host so routes match on path only — same behavior regardless of
     // whether the client passed an absolute URL (https://api.test/users) or a
-    // path-only URL (/users). A URL that does not parse even against the mock's base
-    // (`http://[`, `//[::1:]/x`) is split by hand for the request's own fields, and is
-    // handed to no route: the router would read a host off it (as Bun reads `[::1:]` as
-    // `[::1]`) and route by the path after it, or a `/*` route would take it.
-    let path: string;
-    let queryString: string;
-
-    // Routed as normalized (`/a/../b` is `/b`, `/café` is `/caf%C3%A9`), as the client
-    // normalizes the URL it sends.
-    if (parsedURL !== null) {
-      path = parsedURL.pathname;
-      queryString = parsedURL.search.slice(1);
-    } else {
-      // Without its fragment, as `URL` drops it from `pathname` and `search`.
-      const hashIdx = requestURL.indexOf('#');
-      const withoutHash =
-        hashIdx >= 0 ? requestURL.slice(0, hashIdx) : requestURL;
-      const qIdx = withoutHash.indexOf('?');
-
-      if (qIdx >= 0) {
-        path = withoutHash.slice(0, qIdx);
-        queryString = withoutHash.slice(qIdx + 1);
-      } else {
-        path = withoutHash;
-        queryString = '';
-      }
-    }
+    // path-only URL (/users). Routed as normalized (`/a/../b` is `/b`, `/café` is
+    // `/caf%C3%A9`), as the client normalizes the URL it sends.
+    const path = parsedURL.pathname;
+    const queryString = parsedURL.search.slice(1);
 
     // --- 3. Route match ---
     // A path whose percent-encoding does not decode (`/%E0%A4%A`) is answered `400`, as
-    // Fastify, on the same router, answers one: not routed, so no `/*` route sees it. A
-    // URL that does not parse is routed by no path at all, so it is answered `404` first.
-    const isMalformedPath = parsedURL !== null && !isDecodablePath(path);
+    // Fastify, on the same router, answers one: not routed, so no `/*` route sees it.
+    const isMalformedPath = !isDecodablePath(path);
     // The router's own method type is a fixed list; a method it does not know finds no
     // route, as an unregistered path does.
-    const match =
-      parsedURL === null || isMalformedPath
-        ? null
-        : this.router.find(routeMethod as RouterHTTPMethod, path);
+    const match = isMalformedPath
+      ? null
+      : this.router.find(routeMethod as RouterHTTPMethod, path);
     // --- 4. Build MockRequest & invoke handler ---
     // A malformed path → default 400 (see `isMalformedPath`).
     // No registered route → default 404.
@@ -1090,7 +1068,7 @@ export class MockAdapter implements HTTPAdapter {
       // base, as the client reads a mock request with no `baseURL`: driven straight at the
       // adapter, `/start` answered with `Location: /next` reports `http://localhost/next`.
       ...derivedRedirectFields(
-        parsedURL?.href ?? requestURL,
+        parsedURL.href,
         mockResponse.status,
         normalizedResponseHeaders,
       ),
@@ -1119,15 +1097,30 @@ const MOCK_FORM_BOUNDARY = '----lifecycleion-mock-boundary';
 /**
  * `requestURL` parsed against the mock's default base, as the client reads a mock request
  * with no `baseURL`: a path-only URL is that base's, and a protocol-relative one
- * (`//api.test/users`) takes its scheme, so its host is read as a host. `null` for a URL
- * that does not parse.
+ * (`//api.test/users`) takes its scheme, so its host is read as a host. A URL that does
+ * not parse, or whose scheme is not `http:` or `https:` (`blob:`, `data:`), is refused
+ * with a non-retryable `TypeError`, as NodeAdapter refuses one - in its own words, without
+ * the parser's error, which carries the whole URL, userinfo and query with it.
  */
-function parseMockURL(requestURL: string): URL | null {
+function readMockURL(requestURL: string): URL {
+  let parsedURL: URL;
   try {
-    return parseURL(requestURL, MOCK_ADAPTER_DEFAULT_BASE_URL);
+    parsedURL = parseURL(requestURL, MOCK_ADAPTER_DEFAULT_BASE_URL);
   } catch {
-    return null;
+    throw nonRetryableAdapterErrorFrom(
+      new TypeError('MockAdapter request URL is not a valid URL'),
+    );
   }
+
+  if (parsedURL.protocol !== 'http:' && parsedURL.protocol !== 'https:') {
+    throw nonRetryableAdapterErrorFrom(
+      new TypeError(
+        `MockAdapter sends http: and https: URLs only (got ${parsedURL.protocol})`,
+      ),
+    );
+  }
+
+  return parsedURL;
 }
 
 /**

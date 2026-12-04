@@ -3568,37 +3568,55 @@ describe('a URL whose bracketed host is no IPv6 address', () => {
   );
 });
 
-test('MockAdapter driven directly answers a URL that does not parse 404, with no route run', async () => {
+test('MockAdapter driven directly refuses a URL NodeAdapter refuses, with no route run', async () => {
   const adapter = new MockAdapter();
-  const hits: string[] = [];
-  adapter.routes.get('/sample', (request) => {
-    hits.push(request.path);
+  let hits = 0;
+  adapter.routes.get('/*', () => {
+    hits++;
     return { status: 200 };
   });
-  adapter.routes.get('/*', (request) => {
-    hits.push(request.path);
-    return { status: 202 };
-  });
 
-  // Bun's URL parser would read the first as `http://[::1]/sample`.
-  for (const requestURL of [
-    'http://[::1:]/sample',
-    'http://[/sample',
-    '//[::1:]/sample',
-    '//[/sample',
-    '//host.test:99999/sample',
-    'http://[/%E0%A4%A',
-  ]) {
-    const response = await adapter.send({
-      requestURL,
-      method: 'GET',
-      headers: {},
-    });
+  const cases: Array<[string, string]> = [
+    // Bun's URL parser would read the first as `http://[::1]/sample`.
+    ['http://[::1:]/sample', 'MockAdapter request URL is not a valid URL'],
+    ['http://[/sample', 'MockAdapter request URL is not a valid URL'],
+    ['//[::1:]/sample', 'MockAdapter request URL is not a valid URL'],
+    ['//host.test:99999/sample', 'MockAdapter request URL is not a valid URL'],
+    // Parsed, but no URL a server is reached at; the router would read the path as a
+    // second URL.
+    [
+      'blob:https://example.test/sample',
+      'MockAdapter sends http: and https: URLs only (got blob:)',
+    ],
+    [
+      'data:https://example.test/sample',
+      'MockAdapter sends http: and https: URLs only (got data:)',
+    ],
+    [
+      'x:http://h/sample',
+      'MockAdapter sends http: and https: URLs only (got x:)',
+    ],
+  ];
+  for (const [requestURL, message] of cases) {
+    const rejection = await adapter
+      .send({ requestURL, method: 'GET', headers: {} })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
 
-    expect(response.status).toBe(404);
+    expect((rejection as Error).message).toBe(message);
+    expect((rejection as Error).cause).toBeInstanceOf(TypeError);
   }
 
-  expect(hits).toEqual([]);
+  // A path-only URL is still `localhost`'s, as the client hands one over.
+  const response = await adapter.send({
+    requestURL: '/sample?x=1',
+    method: 'GET',
+    headers: {},
+  });
+  expect(response.status).toBe(200);
+  expect(hits).toBe(1);
 });
 
 test.each([
