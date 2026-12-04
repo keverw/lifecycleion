@@ -9,7 +9,6 @@
  * detected, and each reaches the one clone of what it pointed at.
  */
 
-import { MAX_PROTOTYPE_DEPTH } from './internal/prototype-depth';
 import { defineEntry } from './internal/define-entry';
 import {
   holdsOwnIndex,
@@ -1623,8 +1622,9 @@ function bufferConstructor(kind: BufferKind): BufferConstructorLike {
  * private field its methods read - are set up as they are for any instance of it. Told
  * by the prototype's own constructor and its name, not by `instanceof`, which a `Buffer`
  * fails where the globals are another realm's (a jsdom test environment), and by its
- * parent: a built-in's prototype has the kind's own parent (`TypedArray`'s or `Object`'s),
- * where a class given the built-in's name has the built-in, or a class between, there.
+ * chain: a built-in's prototype has the kind's own parent (`TypedArray`'s or `Object`'s)
+ * and no class above that, where a class given the built-in's name has the built-in above
+ * it, however the classes between are named.
  */
 function isSubclass(
   original: object,
@@ -1643,46 +1643,27 @@ function isSubclass(
     return false;
   }
 
-  // This realm's built-in farther up the chain: a subclass of it, however its classes
-  // are named (`Uint8Array` over a class named `TypedArray`).
-  if (hasAncestor(prototype, Base.prototype)) {
+  // Some realm's built-in only where its chain has the built-in's shape: the prototype
+  // named as the built-in's, its parent named as the kind's own parent (`TypedArray`'s
+  // prototype for a typed array, `Object`'s for a buffer), and no class above that. A
+  // class given the built-in's name - over the built-in, a class between, or a class
+  // named as the parent - has the built-in itself above it, in this realm or another, so
+  // it is told as the subclass it is. Each prototype is read only once the one below it
+  // is named as the built-in's, so a subclass of another name reads no further.
+  if (!isBasePrototype(prototype, baseName)) {
     return true;
   }
 
-  // Some realm's built-in only where the prototype is named as the built-in's is and its
-  // parent is the kind's own parent - `TypedArray`'s prototype for a typed array,
-  // `Object`'s for a buffer - so another realm's class given the built-in's name (`class
-  // Uint8Array extends Uint8Array`, or one over a class between) is told as the subclass
-  // it is. Another realm's chain named exactly as the built-in's is read as the built-in:
-  // no test of names can tell the two apart.
   const parentName =
     baseName === 'ArrayBuffer' || baseName === 'SharedArrayBuffer'
       ? 'Object'
       : 'TypedArray';
-  return !(
-    isBasePrototype(prototype, baseName) &&
-    isBasePrototype(Reflect.getPrototypeOf(prototype) ?? {}, parentName)
-  );
-}
-
-/**
- * Whether `ancestor` is on `prototype`'s chain above it, walked at most
- * `MAX_PROTOTYPE_DEPTH` prototypes up.
- */
-function hasAncestor(prototype: object, ancestor: object): boolean {
-  let current = Reflect.getPrototypeOf(prototype);
-  for (
-    let depth = 0;
-    current !== null && depth < MAX_PROTOTYPE_DEPTH;
-    depth++
-  ) {
-    if (current === ancestor) {
-      return true;
-    }
-    current = Reflect.getPrototypeOf(current);
+  const parent = Reflect.getPrototypeOf(prototype);
+  if (parent === null || !isBasePrototype(parent, parentName)) {
+    return true;
   }
 
-  return false;
+  return !isClasslessPrototype(Reflect.getPrototypeOf(parent));
 }
 
 /** Whether `prototype` is some realm's own prototype of the built-in type `name`. */

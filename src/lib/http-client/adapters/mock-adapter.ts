@@ -518,9 +518,9 @@ export class MockAdapter implements HTTPAdapter {
     // Strip host so routes match on path only — same behavior regardless of
     // whether the client passed an absolute URL (https://api.test/users) or a
     // path-only URL (/users). A URL that does not parse even against the mock's base
-    // (`http://[`) is split by hand, and matches no route a URL could name: the router is
-    // never handed one that is no path, which it would read a host off (as Bun reads
-    // `http://[::1:]/x` as `[::1]`) and route by the path after it.
+    // (`http://[`, `//[::1:]/x`) is split by hand for the request's own fields, and is
+    // handed to no route: the router would read a host off it (as Bun reads `[::1:]` as
+    // `[::1]`) and route by the path after it, or a `/*` route would take it.
     let path: string;
     let queryString: string;
 
@@ -547,12 +547,13 @@ export class MockAdapter implements HTTPAdapter {
 
     // --- 3. Route match ---
     // A path whose percent-encoding does not decode (`/%E0%A4%A`) is answered `400`, as
-    // Fastify, on the same router, answers one: not routed, so no `/*` route sees it.
-    const isMalformedPath = !isDecodablePath(path);
+    // Fastify, on the same router, answers one: not routed, so no `/*` route sees it. A
+    // URL that does not parse is routed by no path at all, so it is answered `404` first.
+    const isMalformedPath = parsedURL !== null && !isDecodablePath(path);
     // The router's own method type is a fixed list; a method it does not know finds no
     // route, as an unregistered path does.
     const match =
-      isMalformedPath || !path.startsWith('/')
+      parsedURL === null || isMalformedPath
         ? null
         : this.router.find(routeMethod as RouterHTTPMethod, path);
     // --- 4. Build MockRequest & invoke handler ---

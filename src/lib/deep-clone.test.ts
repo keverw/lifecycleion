@@ -933,6 +933,54 @@ describe('deepClone', () => {
       expect(cloned.buffer.tag()).toBe('y');
     });
 
+    test("another realm's subclass whose whole chain is named as the built-in's is copied as the subclass it is", () => {
+      const foreign = vm.runInNewContext(`(() => {
+        class TypedArray extends Uint8Array {}
+        const Bytes = (() => {
+          class Uint8Array extends TypedArray {
+            tag() { return 'x'; }
+          }
+          return Uint8Array;
+        })();
+        class Object extends ArrayBuffer {}
+        const Buffer = (() => {
+          class ArrayBuffer extends Object {
+            tag() { return 'y'; }
+          }
+          return ArrayBuffer;
+        })();
+        return { bytes: new Bytes([7, 8]), buffer: new Buffer(2) };
+      })()`) as {
+        bytes: Uint8Array & { tag(): string };
+        buffer: ArrayBuffer & { tag(): string };
+      };
+      const cloned = deepClone(foreign);
+
+      expect(cloned.bytes.tag()).toBe('x');
+      expect([...cloned.bytes]).toEqual([7, 8]);
+      expect(cloned.buffer.tag()).toBe('y');
+    });
+
+    test('a subclass whose chain declines prototype reads above its own class is copied as it', () => {
+      class Pixel extends Uint8Array {
+        public tag(): string {
+          return 'p';
+        }
+      }
+      Object.setPrototypeOf(
+        Pixel.prototype,
+        new Proxy(Uint8Array.prototype, {
+          getPrototypeOf(): never {
+            throw new Error('declined');
+          },
+        }),
+      );
+      const cloned = deepClone(new Pixel([1]));
+
+      expect(cloned).toBeInstanceOf(Pixel);
+      expect(cloned.tag()).toBe('p');
+    });
+
     test('a resizable buffer stays resizable', () => {
       const resizable = new (
         ArrayBuffer as unknown as new (

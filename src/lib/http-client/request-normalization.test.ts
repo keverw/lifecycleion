@@ -1544,7 +1544,7 @@ test('a filter field that kind of callback cannot use is refused when registered
   ).toThrow('HTTPClient response observer filter has no "phase" field');
 });
 
-test('a filter key that is no field name is not written into its refusal', () => {
+test('a filter key that does not read as a field name is not written into its refusal', () => {
   const client = new HTTPClient({ adapter: new RecordingAdapter(200) });
   const key = 'https://api.test/x?token=s3cr3t';
   const messages: string[] = [];
@@ -3568,16 +3568,27 @@ describe('a URL whose bracketed host is no IPv6 address', () => {
   );
 });
 
-test('MockAdapter driven directly routes a URL that does not parse as written, never by a path read out of it', async () => {
+test('MockAdapter driven directly answers a URL that does not parse 404, with no route run', async () => {
   const adapter = new MockAdapter();
   const hits: string[] = [];
   adapter.routes.get('/sample', (request) => {
     hits.push(request.path);
     return { status: 200 };
   });
+  adapter.routes.get('/*', (request) => {
+    hits.push(request.path);
+    return { status: 202 };
+  });
 
   // Bun's URL parser would read the first as `http://[::1]/sample`.
-  for (const requestURL of ['http://[::1:]/sample', 'http://[/sample']) {
+  for (const requestURL of [
+    'http://[::1:]/sample',
+    'http://[/sample',
+    '//[::1:]/sample',
+    '//[/sample',
+    '//host.test:99999/sample',
+    'http://[/%E0%A4%A',
+  ]) {
     const response = await adapter.send({
       requestURL,
       method: 'GET',
