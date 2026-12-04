@@ -52,7 +52,7 @@ export const PARAM_DEPTH_EXCEEDED_MESSAGE = `Input depth exceeded depth option o
  * `URLSearchParams`, `Headers`, `FormData`, `Blob` (a `File` included) or `URL`, whose
  * entries or contents are not own properties, so `qs` would write nothing for one (see
  * {@link collectionTypeOf}). Walks the own enumerable keys `qs` walks - an
- * object's, a function's and a typed array's, all but a buffer's (see `isQsBuffer`), which
+ * object's, a function's and a typed array's, all but a buffer's (see `mayBeQsBuffer`), which
  * `qs` sends as its text - through data properties only, so no getter runs before `qs` reads it; a
  * getter's value, and a nested object changed after this call, are still read only by
  * `qs`, at `send()`. An object reached by more than one path is walked once. A nested
@@ -118,18 +118,22 @@ function checkParamValue(
   const value: unknown = descriptor.value;
   if (
     (typeof value !== 'object' && typeof value !== 'function') ||
-    value === null ||
-    isQsBuffer(value)
+    value === null
   ) {
     return 0;
   }
 
+  // Before the buffer check, as the query reads a `Date` first.
   if (isParamDate(value)) {
     try {
       Date.prototype.toISOString.call(value);
     } catch {
       throw paramRefusal(walk, 'is not a valid Date');
     }
+    return 0;
+  }
+
+  if (mayBeQsBuffer(value)) {
     return 0;
   }
 
@@ -429,13 +433,14 @@ export function isParamDate(value: object): boolean {
 }
 
 /**
- * Whether `qs` writes `value` as a buffer, as its text rather than by walking it: a
- * `Buffer`, or an object whose `constructor` has an `isBuffer` that answers truthy for it,
- * as `qs` tells one - both members read as data properties only, own or inherited, so no
- * getter runs. One held by a getter is walked here, and told at `send()`, where the
- * snapshot reads through getters.
+ * Whether `qs` may write `value` as a buffer, as its text rather than by walking it: a
+ * `Buffer`, or an object whose `constructor` - read as a data property, own or inherited,
+ * so no getter runs - holds an `isBuffer` member of any kind, or that holds its
+ * `constructor` in a getter. Nothing of the caller's is called: such a value is told at
+ * `send()`, once, where the query reads through getters, and its entries are checked
+ * there if it is not one.
  */
-function isQsBuffer(value: object): boolean {
+function mayBeQsBuffer(value: object): boolean {
   if (typeof Buffer === 'function' && Buffer.isBuffer(value)) {
     return true;
   }
@@ -444,40 +449,38 @@ function isQsBuffer(value: object): boolean {
     return false;
   }
 
-  const constructor = dataMember(value, 'constructor');
-  if (
-    !constructor ||
-    (typeof constructor !== 'object' && typeof constructor !== 'function')
-  ) {
+  const constructor = memberDescriptor(value, 'constructor');
+  if (constructor === undefined) {
     return false;
+  }
+  if (!('value' in constructor)) {
+    return true;
   }
 
-  const isBuffer = dataMember(constructor, 'isBuffer');
-  if (typeof isBuffer !== 'function') {
-    return false;
-  }
-
-  try {
-    return Boolean(Reflect.apply(isBuffer, constructor, [value]));
-  } catch {
-    // Asked again at `send()`, where its error is the request's.
-    return false;
-  }
+  const holder: unknown = constructor.value;
+  return (
+    (typeof holder === 'object' || typeof holder === 'function') &&
+    holder !== null &&
+    memberDescriptor(holder, 'isBuffer') !== undefined
+  );
 }
 
-/** How far up a prototype chain {@link dataMember} looks. */
+/** How far up a prototype chain {@link memberDescriptor} looks. */
 const MAX_MEMBER_CHAIN = 100;
 
 /**
- * `holder[key]` where its own or an inherited property is a data property, else
- * `undefined` - an accessor's getter is not run.
+ * The descriptor of `holder`'s own or nearest inherited `key`, or `undefined` for none -
+ * read by descriptor, so no getter runs.
  */
-function dataMember(holder: object, key: string): unknown {
+function memberDescriptor(
+  holder: object,
+  key: string,
+): PropertyDescriptor | undefined {
   let current: object | null = holder;
   for (let depth = 0; current !== null && depth < MAX_MEMBER_CHAIN; depth++) {
     const descriptor = Reflect.getOwnPropertyDescriptor(current, key);
     if (descriptor !== undefined) {
-      return 'value' in descriptor ? descriptor.value : undefined;
+      return descriptor;
     }
     current = Reflect.getPrototypeOf(current);
   }

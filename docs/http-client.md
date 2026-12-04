@@ -360,7 +360,7 @@ client
 
 Parameters passed via `.params()` are merged into the URL query string using the `qs` library, which supports nested objects and arrays. A lone surrogate in a key or value - text cut mid-emoji with `slice()`, say - is sent as U+FFFD (`%EF%BF%BD`), as `URLSearchParams` sends it.
 
-A value `qs` writes as a buffer, as its text rather than by its keys, is sent that way: a `Buffer`, or any object whose `constructor.isBuffer` says it is one, an array among them. Its text is percent-encoded, an empty buffer's included. An array of that kind given to `.params()` is read once there, as the text `qs` would write for it, and counts toward the same entry limit as the rest of the query, checked at `send()`.
+A value `qs` writes as a buffer, as its text rather than by its keys, is sent that way: a `Buffer`, or any object whose `constructor.isBuffer` says it is one, an array among them. Its text is percent-encoded, an empty buffer's included. Whether a value is one is asked once, at `send()`, so `.params()` calls no `isBuffer` and does not check what such a value holds. An array given to `.params()` is copied with its class and length, so one of that kind is still one at `send()`, where its entries count toward the same limit as the rest of the query.
 
 ```typescript
 client

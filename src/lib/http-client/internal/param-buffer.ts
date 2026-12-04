@@ -16,22 +16,18 @@ export interface ParamEntryCount {
   entries: number;
 }
 
-/** What each {@link CapturedParamBuffer} stands for, kept off the object itself. */
-const captured = new WeakMap<
-  CapturedParamBuffer,
-  { text: string; entries: number }
->();
+/** The text each {@link CapturedParamBuffer} stands for, kept off the object itself. */
+const capturedText = new WeakMap<CapturedParamBuffer, string>();
 
 /**
  * A value `qs` writes as a buffer, captured as the text `qs` would write for it: `qs`
  * takes this for a buffer too, by its class's `isBuffer`, and writes it as that text,
  * percent-encoded, so the query is the one the original would have made, read once. It
- * holds no own keys, so nothing walks into it, and carries the entries its coercion
- * counted, which the query's snapshot counts again (see {@link capturedEntries}).
+ * holds no own keys, so nothing walks into it.
  */
 export class CapturedParamBuffer {
-  constructor(text: string, entries: number) {
-    captured.set(this, { text, entries });
+  constructor(text: string) {
+    capturedText.set(this, text);
     Object.freeze(this);
   }
 
@@ -45,30 +41,8 @@ export class CapturedParamBuffer {
   }
 
   public toString(): string {
-    return captured.get(this)?.text ?? '';
+    return capturedText.get(this) ?? '';
   }
-}
-
-/** The entries `capture`'s coercion counted, past the limit for one that went over it. */
-export function capturedEntries(capture: CapturedParamBuffer): number {
-  return captured.get(capture)?.entries ?? 0;
-}
-
-/**
- * `.params()` arrays told not to be buffers when they were copied, so the query's
- * snapshot does not ask their `constructor`'s `isBuffer` again, which could answer
- * differently.
- */
-const notBufferCopies = new WeakSet<object>();
-
-/** Records `copy` as an array told not to be a buffer (see `notBufferCopies`). */
-export function markNotBuffer(copy: object): void {
-  notBufferCopies.add(copy);
-}
-
-/** Whether `value` was told not to be a buffer when it was copied. */
-export function isMarkedNotBuffer(value: object): boolean {
-  return notBufferCopies.has(value);
 }
 
 /**
@@ -111,14 +85,14 @@ function captureParamBuffer(
   depth: number,
   count: ParamEntryCount,
 ): CapturedParamBuffer {
-  const before = count.entries;
   if ((value as { length?: unknown }).length === 0) {
     // eslint-disable-next-line @typescript-eslint/no-base-to-string -- a buffer's own `toString`, reached by `String` as `qs` reaches it
-    return new CapturedParamBuffer(String(value), 0);
+    return new CapturedParamBuffer(String(value));
   }
 
-  const text = String(qsCoercible(value, undefined, depth, count));
-  return new CapturedParamBuffer(text, count.entries - before);
+  return new CapturedParamBuffer(
+    String(qsCoercible(value, undefined, depth, count)),
+  );
 }
 
 /**

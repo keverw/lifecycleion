@@ -2237,6 +2237,88 @@ describe('buffer-like params and the query budget', () => {
     );
   });
 
+  test('params() calls no isBuffer, top-level or nested: a value is told a buffer once, at send()', async () => {
+    const { client, seen } = routeQuery();
+    let calls = 0;
+    const marker = {
+      isBuffer: () => {
+        calls += 1;
+        return calls === 1;
+      },
+    };
+    const list = Object.assign(['a', 'b'], { constructor: marker });
+
+    const builder = client.get('/x').params({ nested: { list } });
+    expect(calls).toBe(0);
+    await builder.send();
+
+    expect(calls).toBe(1);
+    expect(seen()).toEqual({ nested: { list: 'a,b' } });
+  });
+
+  test('a buffer-like array whose constructor is a getter is not refused by params() for a URL in it', async () => {
+    const { client, seen } = routeQuery();
+    const list = Object.defineProperty(
+      [new URL('http://u.test/')],
+      'constructor',
+      {
+        get: () => ({ isBuffer: () => true }),
+      },
+    );
+
+    await client.get('/x').params({ nested: { list } }).send();
+
+    expect(seen()).toEqual({ nested: { list: 'http://u.test/' } });
+  });
+
+  test("an own constructor's isBuffer getter is read once", async () => {
+    const { client, seen } = routeQuery();
+    let reads = 0;
+    const marker = Object.defineProperty({}, 'isBuffer', {
+      enumerable: true,
+      get() {
+        reads += 1;
+        if (reads > 1) {
+          throw new Error('read twice');
+        }
+        return () => false;
+      },
+    });
+    const list = Object.assign(['a'], { constructor: marker });
+
+    await client.get('/x').params({ list }).send();
+
+    expect(reads).toBe(1);
+    expect(Array.isArray(seen()?.list as unknown[] | undefined)).toBe(true);
+  });
+
+  test("a RangeError a caller's hook throws is the one send() rejects with", async () => {
+    const { client } = routeQuery();
+    const thrown = new RangeError('Params hold more than 100000 entries');
+    const list = Object.assign(['a'], {
+      constructor: {
+        isBuffer: () => {
+          throw thrown;
+        },
+      },
+    });
+
+    const builder = client.get('/x').params({ list });
+
+    expect(await rejection(builder.send())).toBe(thrown);
+  });
+
+  test('an invalid Date whose constructor says it is a buffer is refused by params() as a date', () => {
+    const { client } = routeQuery();
+    const date = Object.assign(new Date(Number.NaN), {
+      constructor: { isBuffer: () => true },
+    });
+
+    expect(() => client.get('/x').params({ when: date })).toThrow(
+      'is not a valid Date',
+    );
+  });
+
   test("an empty buffer's text is percent-encoded, so a # in it does not end the query", async () => {
     const { client, seen } = routeQuery();
     const empty = Object.assign(Buffer.alloc(0), { toString: () => 'C#' });

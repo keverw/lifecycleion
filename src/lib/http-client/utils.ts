@@ -16,13 +16,7 @@ import { describeValue } from '../internal/describe-value';
 import { assertHeaderRecord, isPlainRecord } from './internal/plain-record';
 import { copyArrayValue } from '../internal/array-copy';
 import { inKeyOrder } from './internal/param-array-copy';
-import {
-  CapturedParamBuffer,
-  NOT_READ,
-  capturedEntries,
-  isMarkedNotBuffer,
-  readParamBuffer,
-} from './internal/param-buffer';
+import { NOT_READ, readParamBuffer } from './internal/param-buffer';
 import { isFormData, isMethodlessFormData } from './internal/form-entries';
 import {
   MAX_PARAM_DEPTH,
@@ -165,15 +159,6 @@ function snapshotParamValue(
     return value;
   }
 
-  // A buffer `.params()` captured: its entries counted with the rest of the query's.
-  if (value instanceof CapturedParamBuffer) {
-    walk.entries += capturedEntries(value);
-    if (walk.entries > MAX_PARAM_ENTRIES) {
-      throw new RangeError(PARAM_ENTRIES_EXCEEDED_MESSAGE);
-    }
-    return value;
-  }
-
   // As `qs` writes a `Date` by default, and throws for an invalid one: another realm's
   // too (see `isParamDate`).
   if (isParamDate(value)) {
@@ -196,11 +181,7 @@ function snapshotParamValue(
   // its `isBuffer` with it, read once too. `qs` does not ask a function.
   const constructor: unknown =
     typeof value === 'object' ? member('constructor') : NOT_READ;
-  // An array `.params()` copied was told then whether it is a buffer, and is not asked
-  // again.
-  const buffer = isMarkedNotBuffer(value)
-    ? { capture: undefined, isBuffer: NOT_READ }
-    : readParamBuffer(value, constructor, depth, walk);
+  const buffer = readParamBuffer(value, constructor, depth, walk);
   if (buffer.capture !== undefined) {
     return buffer.capture;
   }
