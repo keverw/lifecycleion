@@ -910,6 +910,24 @@ export function resolveBrowserDispatchURL(
 }
 
 /**
+ * `url` with `source`'s userinfo on it: the URL a browser adapter sent, without the
+ * request's credentials, given them back so a `Location` that repeats them is told apart
+ * from userinfo the server wrote (see `reportedRedirectTarget`). `url` as it is where
+ * either does not parse.
+ */
+export function withUserinfoOf(url: string, source: string): string {
+  const parsed = safeParseURL(url);
+  const from = safeParseURL(source);
+  if (!parsed || !from) {
+    return url;
+  }
+
+  parsed.username = from.username;
+  parsed.password = from.password;
+  return parsed.href;
+}
+
+/**
  * The base a browser resolves a relative request URL against, as `fetch` and XHR do: the
  * document's base URL in a window (which a `<base href>` sets), else the page's or the
  * worker's `location`. `undefined` where there is none. The one lookup both browser

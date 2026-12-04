@@ -533,6 +533,24 @@ describe('FetchAdapter', () => {
     expect(sent).toEqual([['https://api.example.test/next', 'Bearer t']]);
   });
 
+  test("a redirect from a URL with credentials does not report the request's own userinfo", async () => {
+    (globalThis as any).fetch = () =>
+      Promise.resolve(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://user:hunter2@api.example.test/next' },
+        }),
+      );
+
+    const response = await new FetchAdapter().send({
+      requestURL: 'https://user:hunter2@api.example.test/start',
+      method: 'GET',
+      headers: { authorization: 'Bearer t' },
+    });
+
+    expect(response.detectedRedirectURL).toBe('https://api.example.test/next');
+  });
+
   test("on Bun, refuses a path that starts with //, which Bun's fetch would send without its leading empty segments", async () => {
     const sent: string[] = [];
     (globalThis as any).fetch = (url: string) => {

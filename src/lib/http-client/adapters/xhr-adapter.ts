@@ -20,6 +20,8 @@ import {
   locationText,
   firstNonEmptyValue,
   resolveBrowserDispatchURL,
+  resolveBrowserRequestURL,
+  withUserinfoOf,
 } from '../utils';
 import {
   byteProgressEvent,
@@ -132,6 +134,10 @@ export class XHRAdapter implements HTTPAdapter {
     if (typeof dispatchedURL !== 'string') {
       throw dispatchedURL;
     }
+    // The URL as resolved, the request's credentials still on it: redirect reports are
+    // read against the answering URL with them given back (see `withUserinfoOf`).
+    const resolvedRequestURL =
+      resolveBrowserRequestURL(requestURL) ?? dispatchedURL;
 
     // Read once, for the three refusals below that hold in a browser only.
     const isBrowser = isBrowserEnvironment();
@@ -972,7 +978,7 @@ export class XHRAdapter implements HTTPAdapter {
         endDownloadAt(answer, () => {
           resolve(
             tooLargeAnswer(
-              answeringURL,
+              withUserinfoOf(answeringURL, resolvedRequestURL),
               answer.status,
               attributedHeaders(answer),
               maxResponseBytes,
@@ -995,7 +1001,11 @@ export class XHRAdapter implements HTTPAdapter {
           reportDownloadComplete(0);
           resolve({
             status: answer.status,
-            ...derivedRedirectFields(answeringURL, answer.status, headers),
+            ...derivedRedirectFields(
+              withUserinfoOf(answeringURL, resolvedRequestURL),
+              answer.status,
+              headers,
+            ),
             headers,
             body: null,
           });
@@ -1311,7 +1321,7 @@ export class XHRAdapter implements HTTPAdapter {
           if (body === RESPONSE_UNREADABLE) {
             resolve(
               streamErrorAnswer(
-                answeringURL,
+                withUserinfoOf(answeringURL, resolvedRequestURL),
                 status,
                 responseHeaders,
                 'stream_response_error',
@@ -1333,7 +1343,7 @@ export class XHRAdapter implements HTTPAdapter {
           ) {
             resolve(
               tooLargeAnswer(
-                answeringURL,
+                withUserinfoOf(answeringURL, resolvedRequestURL),
                 status,
                 responseHeaders,
                 maxResponseBytes,
@@ -1350,7 +1360,11 @@ export class XHRAdapter implements HTTPAdapter {
           // a real 3xx.
           resolve({
             status,
-            ...derivedRedirectFields(answeringURL, status, responseHeaders),
+            ...derivedRedirectFields(
+              withUserinfoOf(answeringURL, resolvedRequestURL),
+              status,
+              responseHeaders,
+            ),
             headers: responseHeaders,
             body,
           });
@@ -1394,7 +1408,7 @@ export class XHRAdapter implements HTTPAdapter {
 
             resolve(
               streamErrorAnswer(
-                answeringURL,
+                withUserinfoOf(answeringURL, resolvedRequestURL),
                 answeredAtHeaders.status,
                 attributedHeaders(answeredAtHeaders),
                 'stream_response_error',

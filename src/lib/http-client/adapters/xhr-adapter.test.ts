@@ -4252,6 +4252,23 @@ describe('XHRAdapter', () => {
     expect(lastXHR.openArgs?.url).toBe('https://api.test/x');
   });
 
+  test("a redirect from a URL with credentials does not report the request's own userinfo", async () => {
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://user:hunter2@api.test/start',
+      method: 'GET',
+      headers: { authorization: 'Bearer t' },
+    });
+    lastXHR.status = 302;
+    lastXHR.responseURL = 'https://api.test/start';
+    lastXHR.getAllResponseHeadersResult =
+      'location: https://user:hunter2@api.test/next\r\n';
+    lastXHR.response = textBody('');
+    lastXHR.simulateLoad();
+    const response = await promise;
+
+    expect(response.detectedRedirectURL).toBe('https://api.test/next');
+  });
+
   test('a URL that is not http(s) is refused as non-retryable before it is opened', async () => {
     for (const requestURL of [
       'file:///etc/hosts',

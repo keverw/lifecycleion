@@ -1926,10 +1926,12 @@ export class BaseHTTPClient {
               ) as typeof adapterResponse,
               adapterResponse,
             );
+            // Without the server's own userinfo too, as the hop goes out (`redirectURL`).
             if (detectedTargetURL === undefined) {
               delete answered.detectedRedirectURL;
             } else {
-              answered.detectedRedirectURL = detectedTargetURL;
+              answered.detectedRedirectURL =
+                stripURLCredentials(detectedTargetURL);
             }
             const redirectResponse = this._buildAnsweredResponse<T>({
               adapterResponse: answered,
@@ -2724,7 +2726,8 @@ export class BaseHTTPClient {
     const { fromURL, cookieJar, before } = params;
     const isCrossOriginHop = isCrossOrigin(fromURL, request.requestURL);
 
-    // Credentials in the target URL itself, stripped on the same rule `Authorization` is.
+    // Credentials in the target URL itself, stripped on every hop - the server's, or ones
+    // a redirect-phase interceptor writes back in on the same origin.
     //
     // `Location: https://admin:secret@other.host/` is the remote server's choice, not the
     // caller's, and `user:pass@` in a URL *is* an `Authorization: Basic` header by
@@ -2734,14 +2737,10 @@ export class BaseHTTPClient {
     // credentials back, from the very response that redirected it, and authenticate to a
     // host the caller never named. Fetch treats the same shape as fatal (a cross-origin
     // `locationURL` that includes credentials is a network error); stripping rather than
-    // failing the hop keeps the redirect followable and is the same answer this method
-    // already gives every other credential on a cross-origin hop.
-    //
-    // Same-origin userinfo is left alone: it is the origin the caller addressed, which is
-    // also the one that may already have been carrying it.
-    const requestURL = isCrossOriginHop
-      ? stripURLCredentials(request.requestURL)
-      : request.requestURL;
+    // failing the hop keeps the redirect followable. A same-origin hop carries none
+    // either, as no built-in adapter sends them: the request's own `Authorization`
+    // carries through by the header rule below.
+    const requestURL = stripURLCredentials(request.requestURL);
 
     let headers: Record<string, string | string[]>;
 
@@ -3478,7 +3477,15 @@ export class BaseHTTPClient {
             });
           }
         } else {
-          attemptRequest = retryEnd.request;
+          // A redirect hop carries no URL credentials, as `_sanitizeRedirectRequest`
+          // strips them, so a retry interceptor that writes some back is stripped too.
+          attemptRequest =
+            hopContext === undefined
+              ? retryEnd.request
+              : {
+                  ...retryEnd.request,
+                  requestURL: stripURLCredentials(retryEnd.request.requestURL),
+                };
         }
       }
 

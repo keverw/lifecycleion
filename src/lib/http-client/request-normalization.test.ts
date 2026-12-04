@@ -12953,6 +12953,52 @@ test('a URL with credentials needs its own Authorization, which redirects carry 
   ]);
 });
 
+test('a redirect hop carries no URL credentials a redirect or retry interceptor writes back in', async () => {
+  const sent: string[] = [];
+  let lastCalls = 0;
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) => {
+      sent.push(request.requestURL);
+      const path = new URL(request.requestURL).pathname;
+      if (path === '/start') {
+        return Promise.resolve({
+          status: 302,
+          headers: { location: '/next' },
+          body: null,
+        });
+      }
+      lastCalls++;
+      // The hop's first attempt fails, so the retry phase runs on it.
+      return Promise.resolve({
+        status: lastCalls === 1 ? 503 : 200,
+        headers: {},
+        body: null,
+      });
+    },
+  };
+  const client = new HTTPClient({ adapter, followRedirects: true });
+  const withUserinfo = (url: string) =>
+    url.replace('http://', 'http://admin:secret@');
+  client.addRequestInterceptor(
+    (request) => ({ ...request, requestURL: withUserinfo(request.requestURL) }),
+    { phases: ['redirect', 'retry'] },
+  );
+
+  const response = await client
+    .get('http://a.test/start')
+    .retryPolicy({ strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 })
+    .send();
+
+  expect(response.status).toBe(200);
+  expect(sent).toEqual([
+    'http://a.test/start',
+    'http://a.test/next',
+    'http://a.test/next',
+  ]);
+  expect(response.redirectHistory).toEqual(['http://a.test/next']);
+});
+
 test('a redirect hop carries no URL credentials, copied from the request or written by the server', async () => {
   const adapter = new MockAdapter();
   adapter.routes.get('/start', () => ({
@@ -12967,10 +13013,12 @@ test('a redirect hop carries no URL credentials, copied from the request or writ
   adapter.routes.get('/last', () => ({ status: 200 }));
   const client = new HTTPClient({ adapter, followRedirects: true });
   const hops: string[] = [];
+  const reported: Array<string | undefined> = [];
   client.addResponseObserver(
-    (_response, _request, phase) => {
+    (response, _request, phase) => {
       if (phase.type === 'redirect') {
         hops.push(phase.to);
+        reported.push(response.detectedRedirectURL);
       }
     },
     { phases: ['redirect'] },
@@ -12983,6 +13031,8 @@ test('a redirect hop carries no URL credentials, copied from the request or writ
 
   expect(response.status).toBe(200);
   expect(hops).toEqual(['http://a.test/same', 'http://a.test/last']);
+  // One target, as the hop goes out.
+  expect(reported).toEqual(hops);
   expect(response.redirectHistory).toEqual([
     'http://a.test/same',
     'http://a.test/last',

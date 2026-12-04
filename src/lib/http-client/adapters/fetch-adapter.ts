@@ -31,6 +31,7 @@ import {
   isBrowserEnvironment,
   reportedRedirectTarget,
   resolveBrowserDispatchURL,
+  resolveBrowserRequestURL,
 } from '../utils';
 import {
   knownBodyByteLength,
@@ -127,6 +128,10 @@ export class FetchAdapter implements HTTPAdapter {
     if (typeof dispatchedURL !== 'string') {
       throw dispatchedURL;
     }
+    // The URL as resolved, the request's credentials still on it, which redirect reports
+    // are read against: sent without them beside the request's own `Authorization`, a
+    // `Location` that repeats them is still told for the request's own, and not reported.
+    const reportingURL = resolveBrowserRequestURL(requestURL) ?? dispatchedURL;
 
     // A port the Fetch Standard blocks is refused by Node's and every browser's `fetch`
     // on every attempt - a browser's as an opaque `TypeError`, retried as a network
@@ -453,7 +458,7 @@ export class FetchAdapter implements HTTPAdapter {
       const detectedRedirectURL =
         followedURL === ''
           ? undefined
-          : reportedRedirectTarget(followedURL, dispatchedURL);
+          : reportedRedirectTarget(followedURL, reportingURL);
 
       return {
         status: 0,
@@ -546,7 +551,7 @@ export class FetchAdapter implements HTTPAdapter {
       // The body is only collected here, never written out, so there is no local write to
       // fail: what reaches here is a failed transfer or a chunk `readBodyWithin` refused.
       return streamErrorAnswer(
-        dispatchedURL,
+        reportingURL,
         status,
         responseHeadersForBody,
         'stream_response_error',
@@ -561,7 +566,7 @@ export class FetchAdapter implements HTTPAdapter {
     // delivery. No terminal progress, for the reason a failed read reports none.
     if (rawBody === RESPONSE_TOO_LARGE) {
       return tooLargeAnswer(
-        dispatchedURL,
+        reportingURL,
         status,
         responseHeadersForBody,
         maxResponseBytes,
@@ -574,7 +579,7 @@ export class FetchAdapter implements HTTPAdapter {
       status,
       // Server/runtime manual redirects reach this path as real 3xx responses.
       // Browser opaque redirects returned above never reach this branch.
-      ...derivedRedirectFields(dispatchedURL, status, responseHeadersForBody),
+      ...derivedRedirectFields(reportingURL, status, responseHeadersForBody),
       headers: responseHeadersForBody,
       body: rawBody,
     };
