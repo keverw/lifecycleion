@@ -6787,12 +6787,26 @@ describe('HTTPClient — redirect', () => {
         body: null,
       },
       '/missing': { status: 302, headers: {}, body: null },
+      // A `3xx` whose body failed, with no `Location`.
+      '/stream': {
+        status: 302,
+        headers: {},
+        body: null,
+        isStreamError: true,
+        streamErrorCode: 'stream_response_error',
+      },
       '/ok': { status: 200, headers: {}, body: null },
     };
     const adapter: HTTPAdapter = {
       getType: () => 'node',
-      send: (request): Promise<AdapterResponse> =>
-        Promise.resolve(answers[new URL(request.requestURL).pathname]),
+      send: (request): Promise<AdapterResponse> => {
+        const path = new URL(request.requestURL).pathname;
+        // A body cut after a `3xx`'s headers, with no `Location`: the client builds this
+        // stream error's answer itself.
+        return path === '/cut'
+          ? Promise.reject(markResponseStreamAbort(new Error('cut'), 302, {}))
+          : Promise.resolve(answers[path]);
+      },
     };
     const client = new HTTPClient({
       adapter,
@@ -6810,21 +6824,47 @@ describe('HTTPClient — redirect', () => {
       configurable: true,
       writable: true,
     });
+    Object.defineProperty(Object.prototype, 'undispatchedRedirect', {
+      value: { url: 'https://inherited.example/', isRecorded: true },
+      configurable: true,
+      writable: true,
+    });
     try {
-      for (const path of ['/malformed', '/missing']) {
-        const builder = client.get(path);
-        const response = await builder.send();
+      // Each on the path it is meant to cover, read while the inherited values are there.
+      const malformed = client.get('/malformed');
+      const malformedResponse = await malformed.send();
+      expect(malformed.error?.code).toBe('redirect_disabled');
+      expect(malformedResponse.detectedRedirectURL).toBeUndefined();
+      expect(malformed.error?.detectedRedirectURL).toBeUndefined();
 
-        expect(response.detectedRedirectURL).toBeUndefined();
-        expect(builder.error?.detectedRedirectURL).toBeUndefined();
-      }
+      const missing = client.get('/missing');
+      const missingResponse = await missing.send();
+      expect(missingResponse.status).toBe(302);
+      expect(missingResponse.wasRedirectDetected).toBe(true);
+      expect(missingResponse.detectedRedirectURL).toBeUndefined();
+
+      const stream = client.get('/stream');
+      const streamResponse = await stream.send();
+      expect(streamResponse.isStreamError).toBe(true);
+      expect(streamResponse.detectedRedirectURL).toBeUndefined();
+      expect(stream.error?.detectedRedirectURL).toBeUndefined();
+
+      const cut = client.get('/cut');
+      const cutResponse = await cut.send();
+      expect(cut.error?.code).toBe('stream_response_error');
+      expect(cutResponse.status).toBe(302);
+      expect(cutResponse.detectedRedirectURL).toBeUndefined();
+      expect(cut.error?.detectedRedirectURL).toBeUndefined();
 
       const ok = await client.get('/ok').send();
+      expect(ok.status).toBe(200);
       expect(ok.wasRedirectDetected).toBe(false);
+      expect(ok.wasRedirectFollowed).toBe(false);
       expect(ok.detectedRedirectURL).toBeUndefined();
     } finally {
       delete (Object.prototype as Record<string, unknown>).detectedRedirectURL;
       delete (Object.prototype as Record<string, unknown>).wasRedirectDetected;
+      delete (Object.prototype as Record<string, unknown>).undispatchedRedirect;
     }
   });
 

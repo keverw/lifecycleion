@@ -423,9 +423,15 @@ interface AnsweredResponse extends AdapterRedirectFields {
 function adapterRedirectFields(
   adapterFields: AdapterRedirectFields,
 ): AdapterRedirectFields {
-  const { wasRedirectDetected, detectedRedirectURL } = adapterFields;
+  // Own fields only, as `ownRedirectTarget` reads a target: a synthesized answer that
+  // left one out - a stream error on a `3xx` with no `Location` - takes none from
+  // `Object.prototype`.
+  const wasRedirectDetected =
+    Object.hasOwn(adapterFields, 'wasRedirectDetected') &&
+    adapterFields.wasRedirectDetected === true;
+  const detectedRedirectURL = ownRedirectTarget(adapterFields);
 
-  return wasRedirectDetected === true
+  return wasRedirectDetected
     ? {
         wasRedirectDetected,
         ...(detectedRedirectURL !== undefined ? { detectedRedirectURL } : {}),
@@ -5351,6 +5357,13 @@ export class BaseHTTPClient {
      */
     wasRedirectDetected?: boolean;
   }): HTTPResponse<T> {
+    // Its own fields only, on no prototype: an optional one a caller left out - an
+    // `undispatchedRedirect`, a `wasRedirectDetected` - is absent, never read from
+    // `Object.prototype`, and no inherited getter runs.
+    const ownParams = Object.assign(
+      Object.create(null) as typeof params,
+      params,
+    );
     const {
       adapterResponse,
       requestID,
@@ -5363,10 +5376,10 @@ export class BaseHTTPClient {
       answeredResponse,
       undispatchedRedirect,
       wasRedirectDetected: isRedirectDetected,
-    } = params;
+    } = ownParams;
     // Each response its own copy: the loop's history is the client's, and an observer
     // handed this response must not be able to rewrite the history of the request.
-    const redirectHistory = [...params.redirectHistory];
+    const redirectHistory = [...ownParams.redirectHistory];
 
     const wasRedirectFollowed =
       redirectHistory.length - (undispatchedRedirect?.isRecorded ? 1 : 0) > 0;
@@ -5385,8 +5398,7 @@ export class BaseHTTPClient {
     // resolve - is not read from `Object.prototype`.
     const wasRedirectDetected =
       wasRedirectFollowed ||
-      (Object.hasOwn(params, 'wasRedirectDetected') &&
-        isRedirectDetected === true) ||
+      isRedirectDetected === true ||
       (Object.hasOwn(redirectFields, 'wasRedirectDetected') &&
         redirectFields.wasRedirectDetected === true);
     const detectedRedirectURL = ownRedirectTarget(redirectFields);
