@@ -805,6 +805,12 @@ export interface HTTPResponse<T = unknown> {
    * hop goes out - or `undefined` for a `Location` that does not resolve, where the phase's
    * `to` holds the `Location` as written, its userinfo cut. Redirect interceptors, which run
    * after those observers, may still rewrite or cancel the hop.
+   *
+   * A hop whose redirect phase has begun - its observers have run - and that is then
+   * cancelled, refused or fails before it goes out ends with that same target, without
+   * any userinfo, on its final response and error. A redirect that ends the request before
+   * that phase - `redirect_disabled`, `redirect_loop`, or a cancel from `onAttemptEnd` or
+   * while the answer is read - reports the answer's own target under the first rule.
    */
   detectedRedirectURL?: string;
   /**
