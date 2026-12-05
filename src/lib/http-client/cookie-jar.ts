@@ -272,6 +272,34 @@ type ListedCookie = ReadonlyMap<string, unknown>;
 const ARRAY_ITERATOR: unknown = Array.prototype[Symbol.iterator];
 
 /**
+ * Whether `iterator`, read from the array `list`, is the iterator arrays have: this
+ * realm's, or, for an array from another realm (a `vm` context), its own realm's - the
+ * function its prototype, itself an array as every realm's `Array.prototype` is, holds
+ * as both `[Symbol.iterator]` and `values`. A prototype that cannot be read is none.
+ */
+function isArrayIteratorOf(list: unknown, iterator: unknown): boolean {
+  if (iterator === ARRAY_ITERATOR) {
+    return true;
+  }
+
+  if (!Array.isArray(list)) {
+    return false;
+  }
+
+  try {
+    const proto: unknown = Reflect.getPrototypeOf(list);
+    return (
+      Array.isArray(proto) &&
+      Reflect.getOwnPropertyDescriptor(proto, Symbol.iterator)?.value ===
+        iterator &&
+      Reflect.getOwnPropertyDescriptor(proto, 'values')?.value === iterator
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether every listing of a stored cookie (see `CookieJar.toJSON`) is that cookie unchanged:
  * the same own enumerable fields - a field made non-enumerable is one taken out, as
  * `JSON.stringify` leaves it out - each the same value, a `Date` the same time read by
@@ -1811,7 +1839,7 @@ export class CookieJar {
       ? cookies[Symbol.iterator]
       : undefined;
 
-    if (iterator === ARRAY_ITERATOR) {
+    if (isArrayIteratorOf(cookies, iterator)) {
       const entries = cookies as readonly unknown[];
       // By index, not `for-of`: the iterator reads each entry outside any guard.
       // eslint-disable-next-line unicorn/no-for-loop

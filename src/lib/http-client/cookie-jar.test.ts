@@ -6659,6 +6659,31 @@ describe('a subclass that overrides a public method', () => {
     expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['persistent']);
   });
 
+  test('an array from another realm is read entry by entry, so an entry that cannot be read leaves out only itself', () => {
+    class OtherRealmJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        const listed = vm.runInNewContext('[]') as Cookie[];
+        Object.defineProperty(listed, 0, {
+          enumerable: true,
+          configurable: true,
+          get(): never {
+            throw new Error('unreadable');
+          },
+        });
+        listed[1] = super
+          .getAllCookies()
+          .find((c) => c.name === 'kept') as Cookie;
+        return listed;
+      }
+    }
+
+    const jar = new OtherRealmJar();
+    jar.setCookie({ name: 'lost', value: 'l', domain: 'example.com' });
+    jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com' });
+
+    expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['kept']);
+  });
+
   test('a cookie listed again with a field that cannot be read is left out', () => {
     class UnreadableCopyJar extends CookieJar {
       public override getAllCookies(): Cookie[] {
