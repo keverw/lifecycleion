@@ -265,6 +265,45 @@ function copyCookie(cookie: Cookie): Cookie {
   return copy;
 }
 
+/**
+ * Whether every listing of a stored cookie (see `CookieJar.toJSON`) is that cookie unchanged:
+ * the same own fields, each the same value - a `Date` the same time. `undefined`, for a
+ * stored cookie not listed, is not.
+ */
+function isListedAsStored(
+  listings: readonly Cookie[] | undefined,
+  entry: StoredCookie,
+): boolean {
+  if (listings === undefined) {
+    return false;
+  }
+
+  const stored = entry.cookie as unknown as Record<string, unknown>;
+  const storedKeys = Object.keys(stored);
+
+  return listings.every((cookie) => {
+    const listed = cookie as unknown as Record<string, unknown>;
+    const listedKeys = Object.keys(listed);
+
+    return (
+      listedKeys.length === storedKeys.length &&
+      storedKeys.every((key) => {
+        if (!Object.hasOwn(listed, key)) {
+          return false;
+        }
+
+        const storedValue = stored[key];
+        const listedValue = listed[key];
+
+        return storedValue instanceof Date
+          ? listedValue instanceof Date &&
+              listedValue.getTime() === storedValue.getTime()
+          : Object.is(listedValue, storedValue);
+      })
+    );
+  });
+}
+
 /** RFC 6265 §5.2.2 delta-seconds: an optional `-`, then digits only. */
 const MAX_AGE_PATTERN = /^-?\d+$/;
 
@@ -998,7 +1037,9 @@ export class CookieJar {
    * overrides it - to keep session cookies out of storage, say - decides what is saved.
    * Each is saved as stored, with its stored metadata: a listed cookie is matched to the
    * stored one of the same name, domain, path and host-only flag, and one that matches
-   * none is left out.
+   * none is left out. So is one listed with any field changed from the stored cookie's -
+   * a value redacted, say - as it cannot be saved as listed with that metadata, and saved
+   * as stored it would write what the override took out.
    */
   public toJSON(): CookieJarJSON {
     // Matched only for a jar whose `getAllCookies` is overridden: the class's own lists
@@ -1007,12 +1048,12 @@ export class CookieJar {
     const listed =
       getAllCookies === CLASS_METHOD
         ? undefined
-        : this.listedCookieKeys(Reflect.apply(getAllCookies, this, []));
+        : this.listedCookies(Reflect.apply(getAllCookies, this, []));
     const stored: StoredCookie[] = [];
 
     for (const bucket of this.buckets.values()) {
       for (const [key, entry] of bucket) {
-        if (listed === undefined || listed.has(key)) {
+        if (listed === undefined || isListedAsStored(listed.get(key), entry)) {
           stored.push(entry);
         }
       }
@@ -1685,8 +1726,8 @@ export class CookieJar {
    * name, domain, path and host-only flag, as it is stored. A listed value that is not a
    * cookie names none.
    */
-  private listedCookieKeys(cookies: Iterable<Cookie>): Set<string> {
-    const listed = new Set<string>();
+  private listedCookies(cookies: Iterable<Cookie>): Map<string, Cookie[]> {
+    const listed = new Map<string, Cookie[]>();
 
     for (const cookie of cookies) {
       if (
@@ -1696,14 +1737,18 @@ export class CookieJar {
         typeof cookie.domain === 'string' &&
         typeof cookie.path === 'string'
       ) {
-        listed.add(
-          this.cookieKey(
-            cookie.name,
-            cookie.domain,
-            cookie.path,
-            cookie.hostOnly === true,
-          ),
+        const key = this.cookieKey(
+          cookie.name,
+          cookie.domain,
+          cookie.path,
+          cookie.hostOnly === true,
         );
+        const copies = listed.get(key);
+        if (copies === undefined) {
+          listed.set(key, [cookie]);
+        } else {
+          copies.push(cookie);
+        }
       }
     }
 

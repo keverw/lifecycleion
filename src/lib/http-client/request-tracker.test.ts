@@ -30,6 +30,30 @@ describe('RequestTracker', () => {
     expect(reads).toBe(1);
   });
 
+  test('a cancel the caller signal makes while it is read is the only one counted', () => {
+    const tracker = new RequestTracker();
+    let didCancelInside = false;
+    let insideCount = -1;
+    // An `aborted` getter that cancels the request through the tracker, then answers
+    // `false`: the outer cancel must see that and count nothing.
+    const callerSignal = {
+      get aborted(): boolean {
+        if (!didCancelInside) {
+          didCancelInside = true;
+          insideCount = tracker.cancel('req-1', 'inner');
+        }
+        return false;
+      },
+    } as unknown as AbortSignal;
+    const entry = makeEntry({ callerSignal });
+    tracker.add(entry);
+
+    expect(tracker.cancelAll('outer')).toBe(0);
+    expect(insideCount).toBe(1);
+    expect(entry.state).toBe('cancelled');
+    expect(entry.abortController.signal.reason).toBe('inner');
+  });
+
   describe('add / remove', () => {
     const listedIDs = (tracker: RequestTracker): string[] =>
       tracker.list().requests.map((request) => request.requestID);

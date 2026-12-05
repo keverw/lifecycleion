@@ -17,6 +17,7 @@ import { HTTPClient } from '../http-client';
 import { startTestServer, type TestServer } from '../test-helpers/test-server';
 import {
   NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
+  REFUSED_BEFORE_SEND_KEY,
   RESPONSE_STREAM_ABORT_FLAG,
   STREAM_ABORT_HEADERS_KEY,
 } from '../consts';
@@ -683,6 +684,8 @@ describe('FetchAdapter', () => {
       'could not be resolved to an absolute URL',
     );
     expect(outcome?.[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
+    // Tagged as refused before any of it was sent, for a redirect hop's report.
+    expect(outcome?.[REFUSED_BEFORE_SEND_KEY]).toBe(true);
     expect(calls).toBe(0);
   });
 

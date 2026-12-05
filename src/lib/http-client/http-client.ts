@@ -100,6 +100,7 @@ import {
   NON_RETRYABLE_HTTP_CLIENT_CALLBACK_ERROR_FLAG,
   EFFECTIVE_REQUEST_HEADERS_KEY,
   NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
+  REFUSED_BEFORE_SEND_KEY,
   REQUEST_BODY_SETTLED_KEY,
   RESPONSE_STREAM_ABORT_FLAG,
   STREAM_FACTORY_CANCEL_KEY,
@@ -469,7 +470,8 @@ interface AnswerRedirectReport {
  * (`reportedRedirectTarget`): no userinfo on a target of another origin than the URL it
  * answered, nor that URL's own userinfo. Anything but a string - a `URL` object from a
  * plain-JS adapter - is unset rather than handed on unchecked, as is an empty one or one
- * of HTTP whitespace alone, which names no target.
+ * of HTTP whitespace alone, which names no target. Beside a `false` flag the target is not
+ * read at all.
  */
 function readAnswerRedirectReport(
   answer: object,
@@ -483,6 +485,12 @@ function readAnswerRedirectReport(
   );
   if (typeof flag === 'boolean') {
     report.wasRedirectDetected = flag;
+  }
+
+  // Not read beside a `false`: such a target stands for nothing (see
+  // `resolvedRedirectReport`), so a getter that throws for it cannot fail the answer.
+  if (flag === false) {
+    return;
   }
 
   const target = answerFieldOf(
@@ -3619,13 +3627,19 @@ export class BaseHTTPClient {
       // A cancel that landed while the caller's own callbacks ran - an interceptor, a
       // redirect-phase observer - ends the request here, as the settle wait answers one
       // that landed during a backoff, rather than handing the adapter a signal it may
-      // not check before it answers.
-      if (cancelSignal.aborted) {
+      // not check before it answers. Asked again once the request is set up, where the
+      // caller's code runs too: the adapter's `send` read, the cookie jar.
+      const endCancelledBeforeDispatch = (
+        bodies?: AttemptBodies | 'unbuildable',
+      ) => {
         const signalReason = getSignalCancelReason(cancelSignal);
-        return endBeforeDispatch(reportBeforeDispatch(attemptRequest), {
+        return endBeforeDispatch(reportBeforeDispatch(attemptRequest, bodies), {
           wasCancelled: true,
           ...(signalReason !== undefined ? { cancelReason: signalReason } : {}),
         });
+      };
+      if (cancelSignal.aborted) {
+        return endCancelledBeforeDispatch();
       }
 
       // Whether this attempt handed its body to the caller's stream: a stream error after
@@ -3729,6 +3743,10 @@ export class BaseHTTPClient {
             adapterCause: normalizeError(error),
           },
         );
+      }
+
+      if (cancelSignal.aborted) {
+        return endCancelledBeforeDispatch(knownBodies);
       }
 
       // A bodied attempt's upload is the response's from here, whether or not it reports
@@ -4164,6 +4182,14 @@ export class BaseHTTPClient {
             ? { requestBodySettled: responseUploadOutcome }
             : {}),
         } as unknown as AdapterResponse;
+        // A bodiless answer (a `HEAD`, a `204`) has no body, as no adapter hands one over,
+        // so its `body` is not read at all: a custom adapter's stray one is neither
+        // delivered - and decoded - past the limit, nor, from a getter that throws, the
+        // failure of an answer that has none.
+        const isBodilessAnswer = !hasResponseBody(
+          sentRequest.method,
+          candidateStatus,
+        );
         for (const key of Reflect.ownKeys(rawAdapterResponse)) {
           if (
             key === 'requestBodySettled' ||
@@ -4171,7 +4197,8 @@ export class BaseHTTPClient {
             key === 'headers' ||
             key === 'effectiveRequestHeaders' ||
             key === 'wasRedirectDetected' ||
-            key === 'detectedRedirectURL'
+            key === 'detectedRedirectURL' ||
+            (key === 'body' && isBodilessAnswer)
           ) {
             continue;
           }
@@ -4196,6 +4223,7 @@ export class BaseHTTPClient {
           if (
             key !== 'wasRedirectDetected' &&
             key !== 'detectedRedirectURL' &&
+            !(key === 'body' && isBodilessAnswer) &&
             !Object.hasOwn(adapterResponse, key)
           ) {
             const value: unknown = Reflect.get(rawAdapterResponse, key);
@@ -4247,12 +4275,7 @@ export class BaseHTTPClient {
           locationHeader(adapterResponse.headers) !== undefined;
 
         if (adapterResponse.isStreamed !== true && !isNullish(answeredBody)) {
-          if (!hasResponseBody(sentRequest.method, adapterResponse.status)) {
-            // A bodiless answer (a `HEAD`, a `204`) has no body, as no adapter hands one
-            // over: a custom adapter's stray one there is dropped rather than delivered -
-            // and decoded - past the limit.
-            adapterResponse.body = null;
-          } else if (adapterResponse.isTransportError === true) {
+          if (adapterResponse.isTransportError === true) {
             // A transport failure's body is never delivered, so it is dropped, and the
             // answer keeps its own failure (and cause), whatever the body's size or type.
             adapterResponse.body = null;
@@ -5146,6 +5169,16 @@ export class BaseHTTPClient {
             // MockAdapter's invalid delay), not a transport failure.
             ...(isNonRetryableAdapterFailure
               ? { isNetworkErrorOverride: false }
+              : {}),
+            // A hop's first attempt the adapter refused before it sent any of it - a
+            // `NodeAdapter` refusing a redirect to port `0` - went out no more than one an
+            // interceptor refused, so its redirect is reported as detected, not followed.
+            ...(isFlaggedAdapterFailure &&
+            tags.isRefusedBeforeSend &&
+            !didAdapterResolve &&
+            factoryAnsweredResponse === undefined &&
+            attemptNumber === startAttempt
+              ? { isHopUndispatched: true }
               : {}),
             ...(didCookieJarFail
               ? { errorMessage: COOKIE_JAR_FAILURE_MESSAGE }
@@ -6962,6 +6995,8 @@ interface AdapterErrorTags {
   isClientCallbackFailure: boolean;
   isAdapterErrorCarrier: boolean;
   effectiveRequestHeaders: Record<string, string | string[]> | undefined;
+  /** Tagged as refused before any of the request was sent (see `REFUSED_BEFORE_SEND_KEY`). */
+  isRefusedBeforeSend: boolean;
 }
 
 /**
@@ -6977,6 +7012,7 @@ const ATTEMPT_TAG_KEYS: readonly PropertyKey[] = [
   STREAM_ABORT_STATUS_KEY,
   STREAM_ABORT_HEADERS_KEY,
   EFFECTIVE_REQUEST_HEADERS_KEY,
+  REFUSED_BEFORE_SEND_KEY,
 ];
 
 /**
@@ -6994,6 +7030,7 @@ const ATTEMPT_TAG_GROUPS: readonly (readonly PropertyKey[])[] = [
     STREAM_ABORT_HEADERS_KEY,
   ],
   [EFFECTIVE_REQUEST_HEADERS_KEY],
+  [REFUSED_BEFORE_SEND_KEY],
 ];
 
 /**
@@ -7105,6 +7142,7 @@ function takeAdapterErrorTags(error: unknown): AdapterErrorTags {
     ),
     isAdapterErrorCarrier:
       readUnknownMember(error, ADAPTER_ERROR_CARRIER_KEY) === true,
+    isRefusedBeforeSend: attempt[REFUSED_BEFORE_SEND_KEY] === true,
   };
 }
 

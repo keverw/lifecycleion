@@ -22,7 +22,9 @@ import {
   markResponseStreamAbort,
   nonRetryableRefusal,
   nonRetryableAdapterErrorFrom,
+  sendTaggingRefusals,
   unsendableBrowserBodyRefusal,
+  type SendDispatch,
 } from '../internal/adapter-error';
 import {
   extractFetchHeaders,
@@ -100,7 +102,18 @@ export class FetchAdapter implements HTTPAdapter {
     return 'fetch';
   }
 
-  public async send(request: AdapterRequest): Promise<AdapterResponse> {
+  public send(request: AdapterRequest): Promise<AdapterResponse> {
+    // Started as the request is handed to `fetch`: a refusal before then sent none of
+    // it (see `sendTaggingRefusals`).
+    return sendTaggingRefusals((sendState) =>
+      this.sendRequest(request, sendState),
+    );
+  }
+
+  private async sendRequest(
+    request: AdapterRequest,
+    sendState: SendDispatch,
+  ): Promise<AdapterResponse> {
     // `maxResponseBytes` is the most a buffered body may hold, as `fetch` decodes it.
     const {
       guardedUploadProgress,
@@ -297,6 +310,7 @@ export class FetchAdapter implements HTTPAdapter {
     let response: Response;
 
     try {
+      sendState.isStarted = true;
       response = await fetch(dispatchedURL, {
         method,
         headers: fetchHeaders,

@@ -275,6 +275,16 @@ export const STREAM_ABORT_HEADERS_KEY = Symbol.for(
 );
 
 /**
+ * Tags a built-in adapter's refusal of a request it sent nothing of - refused before it
+ * handed the request to the transport - so the client can tell a redirect hop the adapter
+ * refused from one that went out (see `markRefusedBeforeSend`). An attempt tag, taken off
+ * the error once read, a symbol for the reason {@link REQUEST_BODY_SETTLED_KEY} is one.
+ */
+export const REFUSED_BEFORE_SEND_KEY = Symbol.for(
+  'lifecycleion.refusedBeforeSend.v1',
+);
+
+/**
  * Marks a built-in network adapter - a `NodeAdapter`, `FetchAdapter` or `XHRAdapter` -
  * with its class's `send`; see `isBuiltInNetworkSend`. And marks the request `HTTPClient`
  * hands an adapter with the listener for the upload's source waits; see

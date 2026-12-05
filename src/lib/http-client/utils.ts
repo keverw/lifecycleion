@@ -275,15 +275,35 @@ function snapshotParams(
 }
 
 /**
+ * `text` as the URL parser writes it into an `http:` or `https:` URL's query: each
+ * character of the special-query percent-encode set - C0 controls, space, `"`, `#`, `'`,
+ * `<`, `>`, and every one past `~` - as its UTF-8 escapes, a lone surrogate as U+FFFD's.
+ * An escape already written, and a `%` that starts none, are kept as written.
+ */
+function serializedQueryText(text: string): string {
+  return text.replace(/[\0-\u0020"#'<>\u007F-\u{10FFFF}]/gu, (char) => {
+    if (char === "'") {
+      return '%27';
+    }
+
+    return char.length === 1 && char >= '\uD800' && char <= '\uDFFF'
+      ? '%EF%BF%BD'
+      : encodeURIComponent(char);
+  });
+}
+
+/**
  * The key a query pair from the wire sets at the top level, as `qs` reads it: split at
  * its first `]=` when it has one, after the `]` - so `[a=b]=1` sets `a=b` - and otherwise
  * at its first `=`. Read without the tabs and newlines the URL parser drops, so
  * `fi<TAB>lter` is the `filter` it is sent as.
  */
 function topLevelQueryKey(wirePair: string): string | undefined {
-  // `qs` reads an encoded bracket as a bracket before it splits or decodes a pair.
-  const pair = wirePair
-    .replace(/[\t\n\r]/g, '')
+  // As the URL parser writes it into the query - a relative path's pair is read before
+  // the URL is parsed - so a key that cannot be decoded (`é%`) is the text the server
+  // keeps (`%C3%A9%`). `qs` reads an encoded bracket as a bracket before it splits or
+  // decodes a pair.
+  const pair = serializedQueryText(wirePair.replace(/[\t\n\r]/g, ''))
     .replace(/%5B/gi, '[')
     .replace(/%5D/gi, ']');
   const bracketEquals = pair.indexOf(']=');

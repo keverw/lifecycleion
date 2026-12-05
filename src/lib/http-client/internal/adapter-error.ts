@@ -2,6 +2,7 @@ import { describeNonTokenMethod, normalizeStandardMethod } from './http-method';
 import {
   ADAPTER_ERROR_CARRIER_KEY,
   NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
+  REFUSED_BEFORE_SEND_KEY,
   RESPONSE_STREAM_ABORT_FLAG,
   STREAM_ABORT_HEADERS_KEY,
   STREAM_ABORT_STATUS_KEY,
@@ -241,6 +242,50 @@ export function markNonRetryableAdapterError(error: unknown): void {
   } catch {
     // Not an object, or one that refuses the property; it is retried as any untagged
     // error is.
+  }
+}
+
+/** Whether a send has handed its request on yet (see {@link sendTaggingRefusals}). */
+export interface SendDispatch {
+  isStarted: boolean;
+}
+
+/**
+ * Runs a built-in adapter's send, handing it a {@link SendDispatch} it marks started as it
+ * hands the request to its transport - or, for MockAdapter, to its route - and tags a
+ * refusal it makes before then as one that sent nothing (see
+ * {@link markRefusedBeforeSend}).
+ */
+export function sendTaggingRefusals<T>(
+  send: (dispatch: SendDispatch) => Promise<T>,
+): Promise<T> {
+  const dispatch: SendDispatch = { isStarted: false };
+  return send(dispatch).catch((error: unknown) => {
+    if (!dispatch.isStarted) {
+      markRefusedBeforeSend(error);
+    }
+    throw error;
+  });
+}
+
+/**
+ * Tag an adapter's non-retryable refusal (see {@link markNonRetryableAdapterError}) as one
+ * made before any of the request was sent, under {@link REFUSED_BEFORE_SEND_KEY}: a
+ * redirect hop it refuses is then reported as not followed. Any other error is left as it
+ * is - a caller's own, an abort's reason - as is one that refuses the property.
+ */
+export function markRefusedBeforeSend(error: unknown): void {
+  if (
+    readUnknownMember(error, NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG) !== true
+  ) {
+    return;
+  }
+
+  try {
+    // Configurable, as the other attempt tags are, so the client can take it off.
+    defineHiddenValue(error as object, REFUSED_BEFORE_SEND_KEY, true, true);
+  } catch {
+    // A frozen error: reported as any refusal is, the hop counted as followed.
   }
 }
 

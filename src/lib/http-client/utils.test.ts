@@ -449,6 +449,22 @@ describe('buildURL', () => {
     );
   });
 
+  test('a path key that cannot be decoded is replaced as the key the URL parser sends', () => {
+    // Sent as `%C3%A9%`, which no decoder reads, so the server keeps that text as the key.
+    for (const path of ['/p?\u00e9%=old&k=1', "/p?'%=old&k=1"]) {
+      const sent = new URL(path, 'https://example.com').search
+        .slice(1)
+        .split('=')[0];
+      const relative = buildURL('https://example.com', path, { [sent]: 'new' });
+      const absolute = buildURL(undefined, `https://example.com${path}`, {
+        [sent]: 'new',
+      });
+
+      expect(relative).not.toContain('old');
+      expect(new URL(relative).search).toBe(new URL(absolute).search);
+    }
+  });
+
   test('preserves hash fragments while merging query params', () => {
     expect(
       buildURL('https://example.com', '/search?existing=1#section', {

@@ -21,6 +21,7 @@ import {
   lazyWildcardHostSuffix,
   matchesCompiledWildcard,
   normalizeDomain,
+  parseURL,
   type CompiledWildcardPattern,
 } from './helpers';
 
@@ -85,8 +86,41 @@ export function readHostPattern(pattern: string): HostPattern {
     return { kind: 'wildcard', compiled };
   }
 
-  const name = readExactHostName(pattern);
+  const name = readExactHostPattern(trimHTTPWhitespace(pattern));
   return name === '' ? NO_HOST : { kind: 'exact', name };
+}
+
+/**
+ * An exact `hosts` pattern - trimmed of HTTP whitespace - read as {@link readExactHostName}
+ * reads it, or `''` for one `validateHostFilterEntry` refuses as a name no request has:
+ * one the URL parser refuses (`xn--a.com`, whose Punycode does not decode), or reads as
+ * another hostname. A refused pattern then matches nothing, as documented, rather than
+ * the same text in a hostname the URL parser never checked - a custom scheme's.
+ */
+function readExactHostPattern(pattern: string): string {
+  const name = readExactHostName(pattern);
+  if (name === '') {
+    return '';
+  }
+
+  const parsed = urlHostnameOf(pattern);
+  if (parsed === undefined) {
+    return '';
+  }
+
+  const parsedName = readExactHostName(parsed);
+  return parsedName !== '' && parsedName !== name ? '' : name;
+}
+
+/** `host` as the URL parser reads it, or `undefined` when no URL can have it. */
+export function urlHostnameOf(host: string): string | undefined {
+  const authority =
+    host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  try {
+    return parseURL(`http://${authority}/`).hostname;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -166,7 +200,18 @@ export class CheckedHost {
  */
 let lastCheckedHost: CheckedHost | undefined;
 
+/**
+ * The longest hostname kept for the next check: past any a DNS name or IP address can be,
+ * so every host a filter can match by name is kept, and an oversized one a caller passes
+ * is checked once and not held in module state after the call.
+ */
+const MAX_KEPT_HOSTNAME_LENGTH = 256;
+
 export function checkedHostFor(hostname: string): CheckedHost {
+  if (hostname.length > MAX_KEPT_HOSTNAME_LENGTH) {
+    return new CheckedHost(hostname);
+  }
+
   if (lastCheckedHost?.hostname !== hostname) {
     lastCheckedHost = new CheckedHost(hostname);
   }

@@ -6,6 +6,7 @@ import type { AdapterRequest } from '../types';
 import { materializeRequestHeaders } from '../internal/header-utils';
 import {
   NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
+  REFUSED_BEFORE_SEND_KEY,
   RESPONSE_STREAM_ABORT_FLAG,
   STREAM_ABORT_HEADERS_KEY,
   STREAM_ABORT_STATUS_KEY,
@@ -325,6 +326,39 @@ async function sendPastLimitWithoutCoding(
 // ---------------------------------------------------------------------------
 
 describe('XHRAdapter', () => {
+  test('the headers an XHR shows at load are the ones answered, the earlier ones kept if that read fails', async () => {
+    for (const atLoad of ['more', 'throws'] as const) {
+      const promise = new XHRAdapter().send({
+        requestURL: 'https://api.test/x',
+        method: 'GET',
+        headers: {},
+      });
+      const xhr = lastXHR;
+      // The URL it answered from shown, so its `Set-Cookie` is reported.
+      xhr.responseURL = 'https://api.test/x';
+
+      xhr.simulateHeadersReceived(200, 'content-type: text/plain\r\n');
+      if (atLoad === 'more') {
+        xhr.getAllResponseHeadersResult =
+          'content-type: text/plain\r\nset-cookie: a=b\r\n';
+      } else {
+        xhr.getAllResponseHeaders = () => {
+          throw new Error('headers unreadable');
+        };
+      }
+      xhr.response = textBody('ok');
+      xhr.simulateLoad();
+      const answer = await promise;
+
+      expect(answer.status).toBe(200);
+      expect(answer.headers).toEqual(
+        atLoad === 'more'
+          ? { 'content-type': 'text/plain', 'set-cookie': ['a=b'] }
+          : { 'content-type': 'text/plain' },
+      );
+    }
+  });
+
   test("a React Native form, whose FormData has no has(), is handed to the XHR as it is, its caller's Content-Type dropped", async () => {
     const originalFormData = globalThis.FormData;
     // React Native's FormData holds only append, getAll and getParts.
@@ -2688,6 +2722,8 @@ describe('XHRAdapter', () => {
       );
 
     expect(outcome?.[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
+    // Tagged as refused before any of it was sent, for a redirect hop's report.
+    expect(outcome?.[REFUSED_BEFORE_SEND_KEY]).toBe(true);
     expect(String(outcome?.message)).toContain('port 0');
     expect(lastXHR).toBeUndefined();
 

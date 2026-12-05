@@ -37,6 +37,7 @@ import {
   matchesReadHostPattern,
   readExactHostName,
   readHostPattern,
+  urlHostnameOf,
   type HostPattern,
 } from './host-filter';
 import {
@@ -1272,17 +1273,6 @@ function describeUnmatchableHostPattern(entry: string): string | undefined {
   }
 
   return undefined;
-}
-
-/** `host` as the URL parser reads it, or `undefined` when no URL can have it. */
-function urlHostnameOf(host: string): string | undefined {
-  const authority =
-    host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-  try {
-    return parseURL(`http://${authority}/`).hostname;
-  } catch {
-    return undefined;
-  }
 }
 
 function isAllowedExactHostname(normalizedHostname: string): boolean {

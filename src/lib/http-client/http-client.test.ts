@@ -2946,6 +2946,46 @@ describe('HTTPClient — cancellation', () => {
     expect(res.isFailed).toBe(true);
   });
 
+  test('a cancel while the request is set up never reaches the adapter', async () => {
+    for (const where of ['cookie jar', 'send read'] as const) {
+      let sends = 0;
+      let cancelResult: string | undefined;
+      const send = (): Promise<AdapterResponse> => {
+        sends++;
+        return Promise.resolve({ status: 200, headers: {}, body: null });
+      };
+      class CancellingJar extends CookieJar {
+        public override getCookieHeaderString(url: string): string {
+          if (where === 'cookie jar') {
+            cancelResult = builder.cancel('setup');
+          }
+          return super.getCookieHeaderString(url);
+        }
+      }
+      const adapter = {
+        getType: () => 'node' as const,
+        get send() {
+          if (where === 'send read') {
+            cancelResult = builder.cancel('setup');
+          }
+          return send;
+        },
+      };
+      const client = new HTTPClient({
+        adapter: adapter as unknown as HTTPAdapter,
+        baseURL: 'https://example.com',
+        cookieJar: new CancellingJar(),
+      });
+      const builder = client.get('/start');
+      const response = await builder.send();
+
+      expect(cancelResult).toBe('cancelled');
+      expect(sends).toBe(0);
+      expect(response.isCancelled).toBe(true);
+      expect(builder.error?.cancelReason).toBe('setup');
+    }
+  });
+
   test('client.cancelAll() cancels all in-flight requests', async () => {
     const client = makeClient();
     const builders = [client.get('/api/slow'), client.get('/api/slow')];
@@ -7279,6 +7319,79 @@ describe('HTTPClient — redirect', () => {
     expect(builder.error?.code).toBe('adapter_error');
     expect(response.wasRedirectDetected).toBe(true);
     expect(response.detectedRedirectURL).toBeUndefined();
+  });
+
+  test('the body of an answer that has none is never read', async () => {
+    class Answer {
+      public headers = {};
+      constructor(public status: number) {}
+      public get body(): never {
+        throw new Error('body unreadable');
+      }
+    }
+    for (const [method, status] of [
+      ['GET', 204],
+      ['HEAD', 200],
+    ] as const) {
+      const client = new HTTPClient({
+        adapter: {
+          getType: () => 'node',
+          send: () =>
+            Promise.resolve(new Answer(status) as unknown as AdapterResponse),
+        },
+        baseURL: 'https://example.com',
+      });
+
+      const builder =
+        method === 'GET' ? client.get('/none') : client.head('/none');
+      const response = await builder.send();
+
+      expect(builder.error).toBeNull();
+      expect(response.status).toBe(status);
+      expect(response.body).toBeNull();
+    }
+  });
+
+  test("an adapter's redirect target beside its explicit false flag is never read", async () => {
+    class Answer {
+      public status = 302;
+      public headers = { location: '/next' };
+      public body = null;
+      public wasRedirectDetected = false;
+      public get detectedRedirectURL(): string {
+        throw new Error('target unreadable');
+      }
+    }
+    const ownGetter = {
+      status: 302,
+      headers: { location: '/next' },
+      body: null,
+      wasRedirectDetected: false,
+    };
+    Object.defineProperty(ownGetter, 'detectedRedirectURL', {
+      enumerable: true,
+      get(): never {
+        throw new Error('target unreadable');
+      },
+    });
+
+    for (const answer of [new Answer(), ownGetter]) {
+      const client = new HTTPClient({
+        adapter: {
+          getType: () => 'node',
+          send: () => Promise.resolve(answer as unknown as AdapterResponse),
+        },
+        baseURL: 'https://example.com',
+        followRedirects: false,
+      });
+
+      const builder = client.get('/start');
+      const response = await builder.send();
+
+      expect(builder.error?.code).toBe('redirect_disabled');
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.detectedRedirectURL).toBe('https://example.com/next');
+    }
   });
 
   test('read-only redirect fields on Object.prototype do not refuse the adapter its own', async () => {
@@ -13049,6 +13162,94 @@ test.each([false, true])(
     expect(requests.at(-1)?.headers.host).toBeUndefined();
   },
 );
+
+test('a redirect hop NodeAdapter refuses before sending any of it is reported as one an interceptor refuses', async () => {
+  const { NodeAdapter } = await import('./adapters/node-adapter');
+  const origin = Bun.serve({
+    port: 0,
+    fetch: (request) =>
+      new Response(null, {
+        status: 302,
+        headers: {
+          location:
+            new URL(request.url).pathname === '/start'
+              ? '/mid'
+              : 'http://127.0.0.1:0/next',
+        },
+      }),
+  });
+  try {
+    const run = async (path: string, refusedBy: 'adapter' | 'interceptor') => {
+      const client = new HTTPClient({
+        adapter: new NodeAdapter(),
+        followRedirects: true,
+      });
+      if (refusedBy === 'interceptor') {
+        client.addRequestInterceptor(
+          (request) => {
+            if (request.requestURL.includes(':0/')) {
+              throw new Error('refused');
+            }
+            return request;
+          },
+          { phases: ['redirect'] },
+        );
+      }
+      const builder = client.get(new URL(path, origin.url).href);
+      const response = await builder.send();
+      return {
+        requestURL: response.requestURL,
+        redirectHistory: response.redirectHistory,
+        wasRedirectDetected: response.wasRedirectDetected,
+        wasRedirectFollowed: response.wasRedirectFollowed,
+        detectedRedirectURL: response.detectedRedirectURL,
+        errorWasRedirectFollowed: builder.error?.wasRedirectFollowed,
+        code: builder.error?.code,
+      };
+    };
+
+    // Its only hop: nothing was followed, and the target it named is kept.
+    const oneHop = await run('/mid', 'adapter');
+    expect(oneHop.code).toBe('adapter_error');
+    expect(oneHop.wasRedirectDetected).toBe(true);
+    expect(oneHop.wasRedirectFollowed).toBe(false);
+    expect(oneHop.errorWasRedirectFollowed).toBe(false);
+    expect(oneHop.detectedRedirectURL).toBe('http://127.0.0.1:0/next');
+
+    for (const path of ['/mid', '/start']) {
+      const { code: adapterCode, ...byAdapter } = await run(path, 'adapter');
+      const { code: interceptorCode, ...byInterceptor } = await run(
+        path,
+        'interceptor',
+      );
+      expect(adapterCode).toBe('adapter_error');
+      expect(interceptorCode).toBe('interceptor_error');
+      expect(byAdapter).toEqual(byInterceptor);
+    }
+  } finally {
+    await origin.stop(true);
+  }
+});
+
+test('a redirect hop MockAdapter refuses before its route runs is detected, not followed', async () => {
+  const adapter = new MockAdapter();
+  adapter.routes.get('/start', () => ({
+    status: 302,
+    headers: { location: 'https://api.test:0/next' },
+  }));
+  const client = new HTTPClient({
+    adapter,
+    baseURL: 'https://api.test',
+    followRedirects: true,
+  });
+  const builder = client.get('/start');
+  const response = await builder.send();
+
+  expect(builder.error?.code).toBe('adapter_error');
+  expect(response.wasRedirectDetected).toBe(true);
+  expect(response.wasRedirectFollowed).toBe(false);
+  expect(response.detectedRedirectURL).toBe('https://api.test:0/next');
+});
 
 test.each([false, true])(
   'Node redirect retry regenerates Host (absolute=%s)',

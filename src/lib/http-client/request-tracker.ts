@@ -196,6 +196,15 @@ export function cancelTrackedRequest(
   if (isEntryCancelled(entry)) {
     return 'already_cancelled';
   }
+  // Reading the caller's signal can run their code - an `aborted` getter that cancels this
+  // request through the client, or settles it - so the request is read again after it:
+  // the cancel that landed there is the one that cancelled it, and this one counts none.
+  if (isEntrySettled(entry)) {
+    return 'already_settled';
+  }
+  if (entry.state === 'cancelled' || entry.abortController.signal.aborted) {
+    return 'already_cancelled';
+  }
   entry.state = 'cancelled';
   entry.abortController.abort(reason);
   return 'cancelled';

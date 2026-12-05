@@ -21,6 +21,7 @@ import {
   isIPv6,
   canonicalizeBracketedIPv6Content,
 } from './domain-utils';
+import { checkedHostFor } from './host-filter';
 import {
   checkDNSLength,
   compileWildcardPattern,
@@ -3736,6 +3737,28 @@ describe('domain-utils', () => {
         hosts.filter((host) => matchesHostFilter(host, patterns)),
       );
       expect(seen).toEqual(['api.internal', 'api.hedmark.no', 'exact.test']);
+    });
+
+    test('an exact entry validateHostFilterEntry refuses matches nothing, its own text included', () => {
+      for (const entry of ['xn--a.com', 'xn--a.example.com', 'a.xn--zz']) {
+        expect(validateHostFilterEntry(entry).valid).toBe(false);
+        expect(matchesHostFilter(entry, [entry])).toBe(false);
+      }
+
+      // One it accepts still matches.
+      expect(validateHostFilterEntry('xn--bcher-kva.example').valid).toBe(true);
+      expect(
+        matchesHostFilter('xn--bcher-kva.example', ['xn--bcher-kva.example']),
+      ).toBe(true);
+    });
+
+    test('an oversized hostname is checked without being kept for the next check', () => {
+      const kept = checkedHostFor('kept.example.com');
+      const oversized = 'a'.repeat(100_000);
+
+      expect(checkedHostFor(oversized)).not.toBe(checkedHostFor(oversized));
+      expect(matchesHostFilter(oversized, ['*'])).toBe(true);
+      expect(checkedHostFor('kept.example.com')).toBe(kept);
     });
 
     test('reads a changed list afresh', () => {

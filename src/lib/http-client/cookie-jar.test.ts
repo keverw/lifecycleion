@@ -6490,6 +6490,43 @@ describe('a subclass that overrides a public method', () => {
     expect(typeof saved[0]?.lastAccessedAt).toBe('number');
   });
 
+  test('a cookie its getAllCookies lists changed is not saved, so a redacted value is not written', () => {
+    class RedactingJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        return super
+          .getAllCookies()
+          .map((c) =>
+            c.name === 'token'
+              ? { ...c, value: 'REDACTED' }
+              : c.name === 'later'
+                ? { ...c, expires: new Date(Date.now() + 1000) }
+                : { ...c },
+          );
+      }
+    }
+
+    const jar = new RedactingJar();
+    jar.setCookie({ name: 'token', value: 'secret', domain: 'example.com' });
+    jar.setCookie({
+      name: 'later',
+      value: 'l',
+      domain: 'example.com',
+      expires: new Date(Date.now() + 60_000),
+    });
+    jar.setCookie({
+      name: 'kept',
+      value: 'k',
+      domain: 'example.com',
+      expires: new Date(Date.now() + 60_000),
+    });
+
+    const json = JSON.stringify(jar);
+    expect(json).not.toContain('secret');
+    expect(jar.toJSON().cookies.map((c) => [c.name, c.value])).toEqual([
+      ['kept', 'k'],
+    ]);
+  });
+
   test("its getCookiesFor decides the Cookie header and getCookieFor's answer", () => {
     class FilteringJar extends CookieJar {
       public override getCookiesFor(url: string): Cookie[] {

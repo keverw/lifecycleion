@@ -41,7 +41,9 @@ import {
   markResponseStreamAbort,
   nonRetryableAdapterErrorFrom,
   nonRetryableRefusal,
+  sendTaggingRefusals,
   unsendableBodyRefusal,
+  type SendDispatch,
 } from '../internal/adapter-error';
 import { forEachOwnIndex } from '../../internal/array-indices';
 import { isHTTPToken } from '../internal/http-token';
@@ -386,7 +388,18 @@ export class MockAdapter implements HTTPAdapter {
     return 'mock';
   }
 
-  public async send(request: AdapterRequest): Promise<AdapterResponse> {
+  public send(request: AdapterRequest): Promise<AdapterResponse> {
+    // Started as the request is handed to its route: a refusal before then sent none of
+    // it (see `sendTaggingRefusals`).
+    return sendTaggingRefusals((sendState) =>
+      this.sendRequest(request, sendState),
+    );
+  }
+
+  private async sendRequest(
+    request: AdapterRequest,
+    sendState: SendDispatch,
+  ): Promise<AdapterResponse> {
     // Read before the route runs, so a limit refused as unusable refuses the request
     // without running it.
     const {
@@ -596,6 +609,7 @@ export class MockAdapter implements HTTPAdapter {
       };
 
       try {
+        sendState.isStarted = true;
         // Match real network semantics more closely: once the caller aborts,
         // stop waiting on an async mock handler and reject immediately.
         mockResponse = (

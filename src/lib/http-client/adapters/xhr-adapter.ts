@@ -35,7 +35,9 @@ import {
   markResponseStreamAbort,
   nonRetryableAdapterErrorFrom,
   nonRetryableRefusal,
+  sendTaggingRefusals,
   unsendableBrowserBodyRefusal,
+  type SendDispatch,
 } from '../internal/adapter-error';
 import {
   isSignalAborted,
@@ -105,7 +107,18 @@ export class XHRAdapter implements HTTPAdapter {
   // Async, so a request field that throws when read rejects rather than throwing out of
   // `send` - refused as non-retryable, as a method or header value `open` will not take
   // is: the same request fails the same way on every attempt.
-  public async send(request: AdapterRequest): Promise<AdapterResponse> {
+  public send(request: AdapterRequest): Promise<AdapterResponse> {
+    // Started as the request is handed to `xhr.send()`: a refusal before then sent none of
+    // it (see `sendTaggingRefusals`).
+    return sendTaggingRefusals((sendState) =>
+      this.sendRequest(request, sendState),
+    );
+  }
+
+  private async sendRequest(
+    request: AdapterRequest,
+    sendState: SendDispatch,
+  ): Promise<AdapterResponse> {
     const {
       method,
       maxResponseBytes,
@@ -601,17 +614,15 @@ export class XHRAdapter implements HTTPAdapter {
       };
 
       /**
-       * `answer`, with the headers the XHR shows now where it showed none when the answer
-       * was read: an XHR outside a browser may report a status as its headers arrive but
-       * its headers only by `load`. A read that throws keeps `answer` as it was.
+       * `answer`, with the headers the XHR shows at `load`, its complete set: an XHR
+       * outside a browser may report a status as its headers arrive but some of its
+       * headers, or all of them, only by `load`. A read that throws, or that shows none,
+       * keeps the headers `answer` was read with. A followed redirect's answer has none.
        */
       const withHeadersShownAtLoad = (
         answer: AnsweredHeaders,
       ): AnsweredHeaders => {
-        if (
-          answer.redirectURL !== undefined ||
-          Object.keys(answer.headers).length > 0
-        ) {
+        if (answer.redirectURL !== undefined) {
           return answer;
         }
 
@@ -1560,6 +1571,7 @@ export class XHRAdapter implements HTTPAdapter {
       // `open` is: an XHR outside a browser may quote the URL it was sending.
       try {
         didSend = true;
+        sendState.isStarted = true;
         isInsideSend = true;
         // A `string`, a `Uint8Array` (a BufferSource) and a `FormData` are all
         // `XMLHttpRequestBodyInit`: the cast is safe for the bodies the client produces.
