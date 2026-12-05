@@ -6694,6 +6694,97 @@ describe('a subclass that overrides a public method', () => {
     ]);
   });
 
+  test.each<[string, (cookie: Record<string, unknown>) => void]>([
+    [
+      'hides a later field',
+      (cookie) => {
+        Object.defineProperty(cookie, 'value', { enumerable: false });
+      },
+    ],
+    [
+      'removes a later field the prototype has a getter for',
+      (cookie) => {
+        Reflect.deleteProperty(cookie, 'secure');
+      },
+    ],
+  ])(
+    'a listed cookie whose name getter %s is left out, read as its fields are then',
+    (_, change) => {
+      class ChangingJar extends CookieJar {
+        public override getAllCookies(): Cookie[] {
+          return super.getAllCookies().map((c) => {
+            if (c.name !== 'token') {
+              return c;
+            }
+            const prototype = {
+              get secure(): never {
+                throw new Error('inherited secure read');
+              },
+            };
+            const copy = Object.create(
+              prototype,
+              Object.getOwnPropertyDescriptors(c),
+            ) as Record<string, unknown>;
+            Object.defineProperty(copy, 'name', {
+              enumerable: true,
+              get(): string {
+                change(copy);
+                return 'token';
+              },
+            });
+            return copy as unknown as Cookie;
+          });
+        }
+      }
+
+      const jar = new ChangingJar();
+      jar.setCookie({
+        name: 'token',
+        value: 'secret',
+        domain: 'example.com',
+        secure: true,
+      });
+      jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com' });
+
+      expect(JSON.stringify(jar)).not.toContain('secret');
+      expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['kept']);
+    },
+  );
+
+  test('an expiry is read as it is listed, so a Date the listing reuses for the next cookie changes nothing', () => {
+    class ReusingJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        const cookies = super.getAllCookies();
+        const shared = new Date(0);
+        // Each listed with the one `Date`, set to its expiry as it is yielded.
+        cookies[Symbol.iterator] = function* (): ArrayIterator<Cookie> {
+          for (const cookie of Array.prototype.values.call(cookies)) {
+            shared.setTime(cookie.expires?.getTime() ?? 0);
+            yield { ...cookie, expires: shared };
+          }
+        };
+        return cookies;
+      }
+    }
+
+    const jar = new ReusingJar();
+    const soon = Date.now() + 60_000;
+    jar.setCookie({
+      name: 'a',
+      value: 'a',
+      domain: 'example.com',
+      expires: new Date(soon),
+    });
+    jar.setCookie({
+      name: 'b',
+      value: 'b',
+      domain: 'example.com',
+      expires: new Date(soon + 60_000),
+    });
+
+    expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['a', 'b']);
+  });
+
   test('each listed cookie is read once', () => {
     let nameReads = 0;
     class ReadOnceJar extends CookieJar {
@@ -6725,8 +6816,9 @@ describe('a subclass that overrides a public method', () => {
     class IteratingJar extends CookieJar {
       public override getAllCookies(): Cookie[] {
         const cookies = super.getAllCookies();
-        // Every cookie at its index, but only the persistent ones iterated, also as
-        // `values`, as the standard iterator is.
+        // Every cookie at its index, but only the persistent ones iterated: the iterator
+        // of an array prototype from another realm, also its `values`, as the standard
+        // iterator is.
         const persistent = function* (): ArrayIterator<Cookie> {
           for (const cookie of Array.prototype.values.call(cookies)) {
             if (cookie.expires !== undefined) {
@@ -6734,8 +6826,10 @@ describe('a subclass that overrides a public method', () => {
             }
           }
         };
-        cookies[Symbol.iterator] = persistent;
-        cookies.values = persistent;
+        const prototype = vm.runInNewContext('[]') as Cookie[];
+        prototype[Symbol.iterator] = persistent;
+        prototype.values = persistent;
+        Object.setPrototypeOf(cookies, prototype);
         return cookies;
       }
     }

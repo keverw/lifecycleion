@@ -265,16 +265,35 @@ function copyCookie(cookie: Cookie): Cookie {
   return copy;
 }
 
-/** A listed cookie's own enumerable fields, each read once (see `CookieJar.toJSON`). */
+/**
+ * A listed cookie's own enumerable fields, each read once (see `CookieJar.toJSON`), a `Date`
+ * among them as a {@link ListedTime}.
+ */
 type ListedCookie = ReadonlyMap<string, unknown>;
+
+/** The time a listed `Date` held as it was listed. */
+class ListedTime {
+  constructor(public readonly time: number) {}
+}
+
+/**
+ * The time `value` holds as a `Date`, read by `Date.prototype.getTime`, so one from
+ * another realm (a `vm` context) is read as one of this realm's and an overridden
+ * `getTime` is not called. `undefined` for anything that is no `Date`.
+ */
+function listedTimeOf(value: unknown): ListedTime | undefined {
+  try {
+    return new ListedTime(Date.prototype.getTime.call(value));
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Whether every listing of a stored cookie (see `CookieJar.toJSON`) is that cookie unchanged:
  * the same own enumerable fields - a field made non-enumerable is one taken out, as
- * `JSON.stringify` leaves it out - each the same value, a `Date` the same time read by
- * `Date.prototype.getTime`, so one from another realm (a `vm` context) is compared as one
- * of this realm's and an overridden `getTime` is not called. `undefined`, for a stored
- * cookie not listed, is not.
+ * `JSON.stringify` leaves it out - each the same value, a `Date` the same time as it was
+ * listed (see {@link listedTimeOf}). `undefined`, for a stored cookie not listed, is not.
  */
 function isListedAsStored(
   listings: readonly ListedCookie[] | undefined,
@@ -298,18 +317,10 @@ function isListedAsStored(
         const storedValue = stored[key];
         const listedValue = listed.get(key);
 
-        if (!(storedValue instanceof Date)) {
-          return Object.is(listedValue, storedValue);
-        }
-
-        try {
-          return (
-            Date.prototype.getTime.call(listedValue) === storedValue.getTime()
-          );
-        } catch {
-          // No `Date`: not the stored expiry.
-          return false;
-        }
+        return storedValue instanceof Date
+          ? listedValue instanceof ListedTime &&
+              listedValue.time === storedValue.getTime()
+          : Object.is(listedValue, storedValue);
       }),
   );
 }
@@ -1752,9 +1763,13 @@ export class CookieJar {
       }
 
       const cookie = entry as Record<string, unknown>;
+      // Read as `Object.entries` reads them: each field still its own and enumerable as
+      // it is reached, so one an earlier getter hid or removed is left out of the snapshot,
+      // not read from what it was or what it inherits. An expiry is kept as its time, so a
+      // `Date` the override goes on to reuse for the next cookie cannot change it.
       const fields = new Map<string, unknown>();
-      for (const field of Object.keys(cookie)) {
-        fields.set(field, cookie[field]);
+      for (const [field, value] of Object.entries(cookie)) {
+        fields.set(field, listedTimeOf(value) ?? value);
       }
 
       // Its own field, read once: one made non-enumerable still names the cookie, and the

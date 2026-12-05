@@ -685,16 +685,19 @@ describe('FetchAdapter', () => {
     expect(dispatches).toEqual([true, false]);
   });
 
+  const unreadableSignal = (): AbortSignal =>
+    ({
+      aborted: false,
+      reason: undefined,
+      addEventListener() {},
+      removeEventListener() {},
+    }) as unknown as AbortSignal;
+
   test.each([
     [
       'an AbortError for a signal the runtime cannot read',
       () => ({
-        signal: {
-          aborted: false,
-          reason: undefined,
-          addEventListener() {},
-          removeEventListener() {},
-        } as unknown as AbortSignal,
+        signal: unreadableSignal(),
         error: new DOMException(
           'The polyfill aborted: AbortSignal fired',
           'AbortError',
@@ -703,7 +706,27 @@ describe('FetchAdapter', () => {
       }),
     ],
     [
-      'a failure naming AbortSignal, with a signal whose getter throws as it is probed',
+      'an AbortError carrying a dispatch refusal code',
+      () => ({
+        signal: new AbortController().signal,
+        error: Object.assign(new DOMException('aborted', 'AbortError'), {
+          cause: Object.assign(new Error('invalid'), {
+            code: 'UND_ERR_INVALID_ARG',
+          }),
+        }),
+        afterRejection: (): void => undefined,
+      }),
+    ],
+    [
+      "a polyfill's failure naming AbortSignal that is no TypeError",
+      () => ({
+        signal: unreadableSignal(),
+        error: new Error('connection closed while reading /AbortSignal'),
+        afterRejection: (): void => undefined,
+      }),
+    ],
+    [
+      'a failure naming AbortSignal, with a signal whose getter throws such a TypeError once fetch has rejected',
       () => {
         let hasRejected = false;
         let readsAfterRejection = 0;
@@ -711,7 +734,7 @@ describe('FetchAdapter', () => {
         Object.defineProperty(signal, 'aborted', {
           get(): boolean {
             if (hasRejected && readsAfterRejection++ > 0) {
-              throw new Error('aborted read again');
+              throw new TypeError('AbortSignal state is unavailable');
             }
             return false;
           },
@@ -757,6 +780,74 @@ describe('FetchAdapter', () => {
     }
 
     expect(dispatches).toEqual([true]);
+  });
+
+  test('a signal refusal from fetch and Request of another realm is reported unsent', async () => {
+    const foreignRefusal = (): Error =>
+      vm.runInNewContext(
+        "new TypeError('signal is not of type AbortSignal.')",
+      ) as Error;
+    (globalThis as any).fetch = () => Promise.reject(foreignRefusal());
+    // Another realm's `Request`, which refuses the signal with its own `TypeError`.
+    const originalRequest = globalThis.Request;
+    globalThis.Request = class extends originalRequest {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        if (
+          init?.signal !== undefined &&
+          init.signal !== null &&
+          !(init.signal instanceof AbortSignal)
+        ) {
+          throw foreignRefusal();
+        }
+        super(input, init);
+      }
+    };
+    const request: AdapterRequest = {
+      requestURL: 'https://api.test/x',
+      method: 'GET',
+      headers: {},
+      signal: unreadableSignal(),
+    };
+    const dispatches: boolean[] = [];
+    listenForSendDispatch(request, (isDispatched) => {
+      dispatches.push(isDispatched);
+    });
+
+    let outcome: Error | undefined;
+    try {
+      outcome = await new FetchAdapter().send(request).then(
+        () => undefined,
+        (error: unknown) => error as Error,
+      );
+    } finally {
+      globalThis.Request = originalRequest;
+    }
+
+    expect(dispatches).toEqual([true, false]);
+    expect(outcome?.message).toContain('refused its signal');
+  });
+
+  test("a rejection's name is read once, so an AbortError stays a cancel", async () => {
+    let nameReads = 0;
+    const abortError = new Error('aborted');
+    Object.defineProperty(abortError, 'name', {
+      get(): string {
+        if (nameReads++ > 0) {
+          throw new Error('name read again');
+        }
+        return 'AbortError';
+      },
+    });
+    (globalThis as any).fetch = () => Promise.reject(abortError);
+
+    const outcome = await new FetchAdapter()
+      .send({ requestURL: 'https://api.test/x', method: 'GET', headers: {} })
+      .then(
+        (response) => response.status,
+        (error: unknown) => error,
+      );
+
+    expect(outcome).toBe(abortError);
   });
 
   test('a rejection is read against the signal once, so an abort read then is not taken for a certificate failure', async () => {

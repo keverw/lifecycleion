@@ -320,24 +320,27 @@ export class FetchAdapter implements HTTPAdapter {
       // whatever ends the send: a cancel that lands as the runtime refuses it still sent
       // none of it. The signal's own reason is never one: `fetch` rejects a cancel with
       // that reason as given, and a caller's may be an error some other request was
-      // refused with. The signal is read once here, for both questions.
+      // refused with. Nor is an `AbortError`, whatever it carries: it is a cancel. The
+      // signal and the error's name are each read once here, for every question.
       const normalizedError = normalizeError(error);
       const isAbortedAtRejection = isSignalAbortedQuietly(signal);
-      const isOwnReason =
-        isAbortedAtRejection && readUnknownMember(signal, 'reason') === error;
+      const isAbortErrorAtRejection = isAbortError(error);
+      const isRefusalCandidate =
+        !isAbortErrorAtRejection &&
+        !(
+          isAbortedAtRejection && readUnknownMember(signal, 'reason') === error
+        );
       const isDispatchRefused =
-        !isOwnReason && isFetchDispatchRefusal(normalizedError);
-      // An `AbortError` is a cancel, never a refused signal, whatever its message says.
+        isRefusalCandidate && isFetchDispatchRefusal(normalizedError);
       const isSignalRefused =
-        !isOwnReason &&
+        isRefusalCandidate &&
         !isDispatchRefused &&
-        !isAbortError(error) &&
         isSignalRefusal(normalizedError, dispatchedURL, signal);
       if (isDispatchRefused || isSignalRefused) {
         notifySendDispatch(sendDispatchListener, false);
       }
 
-      if (isAbortError(error) || isAbortedAtRejection) {
+      if (isAbortErrorAtRejection || isAbortedAtRejection) {
         throw error; // preserve cancellation / timeout classification
       }
 
@@ -1430,9 +1433,13 @@ function isHeaderNameAccepted(name: string): boolean {
 }
 
 /**
- * Whether `error` is `fetch` refusing `signal`: it names `AbortSignal`, as Node's, Bun's and
- * browsers' refusals do, and this runtime's `Request` refuses the signal too. The name
- * alone could come from a URL quoted in some other failure.
+ * Whether `error` is `fetch` refusing `signal`: a `TypeError` naming `AbortSignal`, as
+ * Node's, Bun's and browsers' refusals are, for a signal that is not one of the runtime's
+ * own. The name alone could come from a URL quoted in some other failure. Told by the
+ * runtime's own `aborted` getter, taken from a `Request`'s signal so it is the one `fetch`
+ * reads by (not a global `AbortSignal` that jsdom, say, has replaced): it refuses any
+ * other object without running a getter the signal defines. The error's name is read,
+ * not its class, so a `TypeError` from another realm is one too.
  */
 function isSignalRefusal(
   error: Error,
@@ -1443,26 +1450,34 @@ function isSignalRefusal(
 
   if (
     signal === undefined ||
-    typeof Request !== 'function' ||
+    readUnknownMember(error, 'name') !== 'TypeError' ||
     typeof message !== 'string' ||
     !message.includes('AbortSignal')
   ) {
     return false;
   }
 
-  // Refused only when the probe is refused as `fetch` was, with a `TypeError` naming
-  // `AbortSignal`: a signal whose getter throws as the probe reads it says nothing of
-  // whether `fetch` could read it.
+  let readAborted: unknown;
   try {
-    new Request(url, { signal });
+    const probeSignal: unknown = new Request(url).signal;
+    readAborted = Reflect.getOwnPropertyDescriptor(
+      Reflect.getPrototypeOf(probeSignal as object) ?? {},
+      'aborted',
+    )?.get;
+  } catch {
+    // No `Request` to ask: nothing says the signal was refused.
     return false;
-  } catch (probeError) {
-    const probeMessage = readUnknownMember(probeError, 'message');
-    return (
-      probeError instanceof TypeError &&
-      typeof probeMessage === 'string' &&
-      probeMessage.includes('AbortSignal')
-    );
+  }
+
+  if (typeof readAborted !== 'function') {
+    return false;
+  }
+
+  try {
+    Reflect.apply(readAborted, signal, []);
+    return false;
+  } catch {
+    return true;
   }
 }
 
