@@ -317,9 +317,13 @@ export class FetchAdapter implements HTTPAdapter {
       // aborted. When abort(string) is called, fetch rejects with the string
       // itself (not an AbortError), so checking signal.aborted covers that case.
       // A dispatch refusal is told first, whatever ends the send: a cancel that lands as
-      // the runtime refuses it still sent none of it.
+      // the runtime refuses it still sent none of it. The signal's own reason is never
+      // one: `fetch` rejects a cancel with that reason as given, and a caller's may be an
+      // error some other request was refused with.
       const normalizedError = normalizeError(error);
-      const isDispatchRefused = isFetchDispatchRefusal(normalizedError);
+      const isDispatchRefused =
+        !isSignalReason(signal, error) &&
+        isFetchDispatchRefusal(normalizedError);
       if (isDispatchRefused) {
         notifySendDispatch(sendDispatchListener, false);
       }
@@ -1225,6 +1229,17 @@ function endIteratorQuietly(iterator: AsyncIterator<unknown>): void {
 function abortReasonOf(signal: AbortSignal | undefined): unknown {
   const reason = readUnknownMember(signal, 'reason');
   return reason === undefined ? makeAbortError() : reason;
+}
+
+/** Whether `error` is the reason an aborted `signal` holds, both read quietly. */
+function isSignalReason(
+  signal: AbortSignal | undefined,
+  error: unknown,
+): boolean {
+  return (
+    isSignalAbortedQuietly(signal) &&
+    readUnknownMember(signal, 'reason') === error
+  );
 }
 
 /**

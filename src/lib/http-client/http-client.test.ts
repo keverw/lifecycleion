@@ -13372,6 +13372,73 @@ test('a redirect hop whose every attempt failed before the built-in adapter sent
   }
 });
 
+test('a redirect hop whose failed attempt sent none of it is reported detected, not followed, to the retry error observer and when cancelled in the backoff', async () => {
+  const { NodeAdapter } = await import('./adapters/node-adapter');
+  const origin = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://127.0.0.1:1/next' },
+      }),
+  });
+  let isCAUnreadable = false;
+  const adapter = new NodeAdapter({
+    get ca(): undefined {
+      if (isCAUnreadable) {
+        throw new Error('ca unreadable');
+      }
+      return undefined;
+    },
+  });
+  isCAUnreadable = true;
+  try {
+    for (const isCancelledInBackoff of [false, true]) {
+      const client = new HTTPClient({ adapter, followRedirects: true });
+      const observed: Array<{
+        phase: string;
+        wasRedirectFollowed: boolean;
+        detectedRedirectURL: string | undefined;
+      }> = [];
+      client.addErrorObserver(
+        (error, _request, phase) => {
+          observed.push({
+            phase: phase.type,
+            wasRedirectFollowed: error.wasRedirectFollowed,
+            detectedRedirectURL: error.detectedRedirectURL,
+          });
+        },
+        { phases: ['retry', 'final'] },
+      );
+      const builder = client
+        .get(new URL('/start', origin.url).href)
+        .retryPolicy({ strategy: 'fixed', maxRetryAttempts: 1, delayMS: 50 });
+      if (isCancelledInBackoff) {
+        builder.onAttemptEnd((event) => {
+          if (event.willRetry) {
+            builder.cancel('stop');
+          }
+        });
+      }
+      const response = await builder.send();
+
+      expect(response.isCancelled).toBe(isCancelledInBackoff);
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.wasRedirectFollowed).toBe(false);
+      expect(response.detectedRedirectURL).toBe('https://127.0.0.1:1/next');
+      if (!isCancelledInBackoff) {
+        expect(observed[0]).toEqual({
+          phase: 'retry',
+          wasRedirectFollowed: false,
+          detectedRedirectURL: 'https://127.0.0.1:1/next',
+        });
+      }
+    }
+  } finally {
+    await origin.stop(true);
+  }
+});
+
 test('a redirect hop MockAdapter answers with its own 404 counts as followed, as a route that answers it does', async () => {
   for (const hasRoute of [false, true]) {
     const adapter = new MockAdapter({ defaultDelay: 50 });
@@ -13402,7 +13469,6 @@ test('a redirect hop MockAdapter answers with its own 404 counts as followed, as
 test("a redirect hop the runtime's fetch refuses to dispatch as it is cancelled is detected, not followed", async () => {
   const { FetchAdapter } = await import('./adapters/fetch-adapter');
   const originalFetch = globalThis.fetch;
-  // eslint-disable-next-line prefer-const -- read by the stub once the request is sent
   let builder: ReturnType<HTTPClient['get']>;
   globalThis.fetch = ((input: string | URL | Request) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -13434,6 +13500,44 @@ test("a redirect hop the runtime's fetch refuses to dispatch as it is cancelled 
     expect(response.wasRedirectDetected).toBe(true);
     expect(response.wasRedirectFollowed).toBe(false);
     expect(response.detectedRedirectURL).toBe('https://api.test/next');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a redirect hop cancelled with an error a fetch refusal carries is still followed once the runtime's fetch has it", async () => {
+  const { FetchAdapter } = await import('./adapters/fetch-adapter');
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  // The caller's reason: an error some other request was refused with.
+  const reason = new TypeError('fetch failed', {
+    cause: Object.assign(new Error('bad port'), {
+      code: 'UND_ERR_INVALID_ARG',
+    }),
+  });
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith('/start')) {
+      return Promise.resolve(
+        new Response(null, { status: 302, headers: { location: '/next' } }),
+      );
+    }
+    // Sent, then cancelled: rejected with the signal's reason as given.
+    controller.abort(reason);
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the signal's reason, as `fetch` rejects with it
+    return Promise.reject(init?.signal?.reason);
+  }) as typeof fetch;
+  try {
+    const client = new HTTPClient({
+      adapter: new FetchAdapter(),
+      baseURL: 'https://api.test',
+      followRedirects: true,
+    });
+    const builder = client.get('/start').signal(controller.signal);
+    const response = await builder.send();
+
+    expect(response.isCancelled).toBe(true);
+    expect(response.wasRedirectFollowed).toBe(true);
   } finally {
     globalThis.fetch = originalFetch;
   }

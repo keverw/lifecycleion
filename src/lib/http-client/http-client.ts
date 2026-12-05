@@ -1788,7 +1788,11 @@ export class BaseHTTPClient {
               startAttemptNumber: lastAttemptNumber + 1,
               redirectHistory,
               hopContext: currentHopInfo
-                ? { hopNumber: hopCount, redirect: currentHopInfo }
+                ? {
+                    hopNumber: hopCount,
+                    redirect: currentHopInfo,
+                    detectedTargetURL: lastDetectedTargetURL,
+                  }
                 : undefined,
               cookieJar: jar ?? undefined,
             }),
@@ -3006,8 +3010,16 @@ export class BaseHTTPClient {
     startAttemptNumber: number;
     /** Accumulated redirect history — passed to interceptor context. */
     redirectHistory: string[];
-    /** When dispatching a redirect hop, carries the hop number and redirect info for callbacks and observer phases. */
-    hopContext?: { hopNumber: number; redirect: RedirectHopInfo };
+    /**
+     * When dispatching a redirect hop, carries the hop number and redirect info for
+     * callbacks and observer phases, and the target `detectedRedirectURL` reports for a
+     * hop none of which went out.
+     */
+    hopContext?: {
+      hopNumber: number;
+      redirect: RedirectHopInfo;
+      detectedTargetURL: string | undefined;
+    };
     /**
      * If set: each adapter response updates the jar from `Set-Cookie` before retry/backoff,
      * and each outbound attempt rebuilds the `Cookie` header from the jar for its target URL.
@@ -3303,6 +3315,11 @@ export class BaseHTTPClient {
             ? { adapterCause: deadlineError }
             : {}),
           ...(signalReason !== undefined ? { cancelReason: signalReason } : {}),
+          // Given up on in the backoff after an attempt that sent none of the hop, with
+          // none before it sent either: the hop is detected, not followed.
+          ...(isHopUnsentSoFar && wasLastAttemptUnsent()
+            ? { isHopUndispatched: true }
+            : {}),
         };
       };
 
@@ -5317,6 +5334,16 @@ export class BaseHTTPClient {
               redirectHistory,
               isNetworkErrorOverride: false,
               ...(uploadOutcome ? { requestBodySettled: uploadOutcome } : {}),
+              // A redirect hop no attempt of which has gone out yet is detected, not
+              // followed, as the hop's final error reports it.
+              ...(hopContext !== undefined && isHopUnsent()
+                ? {
+                    undispatchedRedirect: {
+                      url: hopContext.detectedTargetURL,
+                      isRecorded: true,
+                    },
+                  }
+                : {}),
             });
 
             const retryError = this._makeError(

@@ -6631,6 +6631,59 @@ describe('a subclass that overrides a public method', () => {
     expect(nameReads).toBe(1);
   });
 
+  test('an array listed with an iterator of its own is read through that iterator', () => {
+    class IteratingJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        const cookies = super.getAllCookies();
+        // Every cookie at its index, but only the persistent ones iterated.
+        cookies[Symbol.iterator] = function* (): ArrayIterator<Cookie> {
+          for (const cookie of Array.prototype.values.call(cookies)) {
+            if (cookie.expires !== undefined) {
+              yield cookie;
+            }
+          }
+        };
+        return cookies;
+      }
+    }
+
+    const jar = new IteratingJar();
+    jar.setCookie({ name: 'session', value: 's', domain: 'example.com' });
+    jar.setCookie({
+      name: 'persistent',
+      value: 'p',
+      domain: 'example.com',
+      expires: new Date(Date.now() + 60_000),
+    });
+
+    expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['persistent']);
+  });
+
+  test('a cookie listed again with a field that cannot be read is left out', () => {
+    class UnreadableCopyJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        const cookies = super.getAllCookies();
+        const copy = cookies.find((c) => c.name === 'copied') as Cookie;
+        return [
+          ...cookies,
+          {
+            ...copy,
+            get value(): string {
+              throw new Error('unreadable');
+            },
+          },
+        ];
+      }
+    }
+
+    const jar = new UnreadableCopyJar();
+    jar.setCookie({ name: 'copied', value: 'secret', domain: 'example.com' });
+    jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com' });
+
+    expect(JSON.stringify(jar)).not.toContain('secret');
+    expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['kept']);
+  });
+
   test("its getCookiesFor decides the Cookie header and getCookieFor's answer", () => {
     class FilteringJar extends CookieJar {
       public override getCookiesFor(url: string): Cookie[] {

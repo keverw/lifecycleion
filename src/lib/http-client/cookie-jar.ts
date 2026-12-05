@@ -268,16 +268,20 @@ function copyCookie(cookie: Cookie): Cookie {
 /** A listed cookie's own enumerable fields, each read once (see `CookieJar.toJSON`). */
 type ListedCookie = ReadonlyMap<string, unknown>;
 
+/** The iterator every array is listed through unless it has one of its own. */
+const ARRAY_ITERATOR: unknown = Array.prototype[Symbol.iterator];
+
 /**
  * Whether every listing of a stored cookie (see `CookieJar.toJSON`) is that cookie unchanged:
  * the same own enumerable fields - a field made non-enumerable is one taken out, as
  * `JSON.stringify` leaves it out - each the same value, a `Date` the same time read by
  * `Date.prototype.getTime`, so one from another realm (a `vm` context) is compared as one
  * of this realm's and an overridden `getTime` is not called. `undefined`, for a stored
- * cookie not listed, is not.
+ * cookie not listed, is not, and neither is a listing that holds a `null` copy, one with a
+ * field that could not be read.
  */
 function isListedAsStored(
-  listings: readonly ListedCookie[] | undefined,
+  listings: readonly (ListedCookie | null)[] | undefined,
   entry: StoredCookie,
 ): boolean {
   if (listings === undefined) {
@@ -289,6 +293,7 @@ function isListedAsStored(
 
   return listings.every(
     (listed) =>
+      listed !== null &&
       listed.size === storedKeys.length &&
       storedKeys.every((key) => {
         if (!listed.has(key)) {
@@ -1735,27 +1740,44 @@ export class CookieJar {
    * The cookies an overriding `getAllCookies` listed, by the storage key each names - its
    * name, domain, path and host-only flag, as it is stored - each read once into its own
    * enumerable fields (see {@link isListedAsStored}). A listed value that is not a cookie
-   * names none, and neither does one that cannot be read - an array entry, a field or a
-   * `Proxy` trap that throws - so that cookie alone is left out and the rest are saved.
+   * names none, and neither does one whose name, domain or path cannot be read - an array
+   * entry, a field or a `Proxy` trap that throws - so that cookie alone is left out and
+   * the rest are saved. One that names a cookie but has another field that cannot be read
+   * is kept as `null`, a copy that matches nothing, so that cookie is left out too.
+   *
+   * An array that iterates as arrays do is read entry by entry, each inside its own
+   * guard. Any other listing, an array with an iterator of its own included, is read
+   * through its iterator, which decides what it lists.
    */
   private listedCookies(
     cookies: Iterable<Cookie>,
-  ): Map<string, ListedCookie[]> {
-    const listed = new Map<string, ListedCookie[]>();
+  ): Map<string, (ListedCookie | null)[]> {
+    const listed = new Map<string, (ListedCookie | null)[]>();
     const add = (read: () => unknown): void => {
-      let fields: Map<string, unknown>;
+      let cookie: object;
+      let fieldNames: string[];
       try {
-        const cookie = read();
-        if (typeof cookie !== 'object' || cookie === null) {
+        const value = read();
+        if (typeof value !== 'object' || value === null) {
           return;
         }
 
-        fields = new Map();
-        for (const field of Object.keys(cookie)) {
-          fields.set(field, (cookie as Record<string, unknown>)[field]);
-        }
+        cookie = value;
+        fieldNames = Object.keys(cookie);
       } catch {
         return;
+      }
+
+      // Each field read once, inside its own guard, so a name read before a value that
+      // throws still says which cookie this copy is.
+      const fields = new Map<string, unknown>();
+      let isReadable = true;
+      for (const field of fieldNames) {
+        try {
+          fields.set(field, (cookie as Record<string, unknown>)[field]);
+        } catch {
+          isReadable = false;
+        }
       }
 
       const name = fields.get('name');
@@ -1775,24 +1797,37 @@ export class CookieJar {
         path,
         fields.get('hostOnly') === true,
       );
+      const copy = isReadable ? fields : null;
       const copies = listed.get(key);
       if (copies === undefined) {
-        listed.set(key, [fields]);
+        listed.set(key, [copy]);
       } else {
-        copies.push(fields);
+        copies.push(copy);
       }
     };
 
-    // An array read entry by entry, each inside its own guard.
-    if (Array.isArray(cookies)) {
-      const entries: readonly unknown[] = cookies;
+    // Read once, as `for-of` reads it: the iterator an array is listed through.
+    const iterator: unknown = Array.isArray(cookies)
+      ? cookies[Symbol.iterator]
+      : undefined;
+
+    if (iterator === ARRAY_ITERATOR) {
+      const entries = cookies as readonly unknown[];
       // By index, not `for-of`: the iterator reads each entry outside any guard.
       // eslint-disable-next-line unicorn/no-for-loop
       for (let index = 0; index < entries.length; index++) {
         add(() => entries[index]);
       }
     } else {
-      for (const cookie of cookies) {
+      const iterable: Iterable<unknown> =
+        iterator === undefined
+          ? cookies
+          : {
+              [Symbol.iterator]: () =>
+                Reflect.apply(iterator as () => Iterator<unknown>, cookies, []),
+            };
+
+      for (const cookie of iterable) {
         add(() => cookie);
       }
     }
