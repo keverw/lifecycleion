@@ -1943,17 +1943,23 @@ export class BaseHTTPClient {
               redirectURL = location;
             }
 
-            // The target for `detectedRedirectURL` on the exits below that end before the
-            // hop goes out: the server's, without this request's userinfo, and without the
-            // server's own on a cross-origin target, as `redirectURL` is stripped below.
-            // `redirect_disabled` and `redirect_loop` do not use it: they report the
-            // adapter's own, or one resolved by this same rule where the adapter gave none
-            // (`unfollowedRedirectAnswer`). None for a `Location` that does not resolve.
-            // Nothing is sent to it.
-            const detectedTargetURL = detectedRedirectTarget(
+            // The target for `detectedRedirectURL` on the exits below that end, from the
+            // redirect phase on, before the hop goes out: the one the redirect-phase
+            // observers are handed, the `Location` resolved without any userinfo, as
+            // `redirectURL` is stripped below - so a cancel from those observers or the
+            // interceptors reports what they saw. `redirect_disabled` and `redirect_loop`
+            // do not use it: they report the adapter's own, or one resolved by
+            // `detectedRedirectTarget` where the adapter gave none
+            // (`unfollowedRedirectAnswer`), as a cancel before the redirect phase does.
+            // None for a `Location` that does not resolve. Nothing is sent to it.
+            const resolvedTargetURL = detectedRedirectTarget(
               location,
               attemptResult.sentRequest.requestURL,
             );
+            const detectedTargetURL =
+              resolvedTargetURL === undefined
+                ? undefined
+                : stripURLCredentials(resolvedTargetURL);
             lastDetectedTargetURL = detectedTargetURL;
 
             // Stripped here, on every hop, before it is recorded rather than only on the
@@ -2066,10 +2072,7 @@ export class BaseHTTPClient {
             // field either way, as every response has it. Copied, not decoded again.
             const observedResponse: HTTPResponse<T> = {
               ...redirectResponse.response,
-              detectedRedirectURL:
-                detectedTargetURL === undefined
-                  ? undefined
-                  : stripURLCredentials(detectedTargetURL),
+              detectedRedirectURL: detectedTargetURL,
             };
 
             await this._runResponseObservers(

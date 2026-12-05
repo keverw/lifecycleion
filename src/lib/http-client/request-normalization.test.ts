@@ -13369,9 +13369,11 @@ test('detectedRedirectURL drops server-written userinfo on another origin', asyn
   expect(cross.error?.code).toBe('interceptor_error');
   expect(crossResponse.detectedRedirectURL).toBe('https://other.test/y');
   expect(cross.error?.detectedRedirectURL).toBe('https://other.test/y');
+  // Refused from the redirect phase on, the hop reports its target as the phase saw it:
+  // without any userinfo, the request's own origin's too.
   const same = following.get('/same');
   await same.send();
-  expect(same.error?.detectedRedirectURL).toBe('https://u:p@a.test/z');
+  expect(same.error?.detectedRedirectURL).toBe('https://a.test/z');
 
   // The adapter's own report, on a redirect the client does not follow.
   const disabled = new HTTPClient({
@@ -13382,6 +13384,47 @@ test('detectedRedirectURL drops server-written userinfo on another origin', asyn
   await disabled.send();
   expect(disabled.error?.code).toBe('redirect_disabled');
   expect(disabled.error?.detectedRedirectURL).toBe('https://other.test/y');
+});
+
+test('a hop cancelled from the redirect phase reports the target its observers saw', async () => {
+  for (const where of ['observer', 'interceptor'] as const) {
+    const adapter = new MockAdapter();
+    adapter.routes.get('/same', () => ({
+      status: 302,
+      headers: { location: 'https://u:p@a.test/z' },
+    }));
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://a.test',
+      followRedirects: true,
+    });
+    const seen: (string | undefined)[] = [];
+    client.addResponseObserver(
+      (response) => {
+        seen.push(response.detectedRedirectURL);
+        if (where === 'observer') {
+          builder.cancel('stop');
+        }
+      },
+      { phases: ['redirect'] },
+    );
+    client.addRequestInterceptor(
+      (request) => {
+        if (where === 'interceptor') {
+          return { cancel: true };
+        }
+        return request;
+      },
+      { phases: ['redirect'] },
+    );
+
+    const builder = client.get('/same');
+    const response = await builder.send();
+
+    expect(response.isCancelled).toBe(true);
+    expect(seen).toEqual(['https://a.test/z']);
+    expect(response.detectedRedirectURL).toBe('https://a.test/z');
+  }
 });
 
 test("an adapter's own detectedRedirectURL drops userinfo on another origin", async () => {

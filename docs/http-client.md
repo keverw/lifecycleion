@@ -1317,7 +1317,7 @@ A URL's own credentials never reach a redirect hop: the client strips them from 
 **Userinfo in the reported URL:**
 
 - Where the built-in adapters and the client resolve the `Location` themselves, they do it against the request URL without its userinfo, so the caller's credentials are not copied into it: from `https://user:pass@example.com/start`, `Location: /next` reports `https://example.com/next`.
-- On a redirect the request ends on without following it, userinfo the server wrote into the `Location` is kept on a target of the request's own origin and dropped on any other: from `https://example.com/start`, `Location: https://admin:secret@other.example/` reports `https://other.example/`. A hop the client follows goes out without it, and its `redirect`-phase observers see none either.
+- On a redirect the request ends on without following it, userinfo the server wrote into the `Location` is kept on a target of the request's own origin and dropped on any other: from `https://example.com/start`, `Location: https://admin:secret@other.example/` reports `https://other.example/`. A hop the client follows goes out without it, and its `redirect`-phase observers see none either. Once those observers have run, a hop cancelled, refused or failed before it went out reports the target as they saw it, without any userinfo.
 - Userinfo identical to the request URL's own is not reported on any target, since nothing tells it apart from the request's credentials copied in by resolving against the request URL.
 - A custom adapter's own `detectedRedirectURL` is held to the same rule against the URL it answered, so one that resolves `Location` with `new URL(location, requestURL)` does not report the caller's credentials.
 
