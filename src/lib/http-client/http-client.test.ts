@@ -2947,7 +2947,7 @@ describe('HTTPClient — cancellation', () => {
   });
 
   test('a cancel while the request is set up never reaches the adapter', async () => {
-    for (const where of ['cookie jar', 'send read'] as const) {
+    for (const where of ['cookie jar', 'send read', 'built-in mark'] as const) {
       let sends = 0;
       let cancelResult: string | undefined;
       const send = (): Promise<AdapterResponse> => {
@@ -2969,6 +2969,13 @@ describe('HTTPClient — cancellation', () => {
             cancelResult = builder.cancel('setup');
           }
           return send;
+        },
+        // Read by the client to tell a built-in adapter's `send` from another's.
+        get [Symbol.for('lifecycleion.builtInNetworkSend.v1')]() {
+          if (where === 'built-in mark') {
+            cancelResult = builder.cancel('setup');
+          }
+          return undefined;
         },
       };
       const client = new HTTPClient({
@@ -13249,6 +13256,75 @@ test('a redirect hop MockAdapter refuses before its route runs is detected, not 
   expect(response.wasRedirectDetected).toBe(true);
   expect(response.wasRedirectFollowed).toBe(false);
   expect(response.detectedRedirectURL).toBe('https://api.test:0/next');
+});
+
+test('a redirect hop a cancel ends before the built-in adapter sends any of it is detected, not followed', async () => {
+  const adapter = new MockAdapter();
+  let targetCalls = 0;
+  adapter.routes.post('/start', () => ({
+    status: 307,
+    headers: { location: '/next' },
+  }));
+  adapter.routes.post('/next', () => {
+    targetCalls++;
+    return { status: 200 };
+  });
+  const client = new HTTPClient({
+    adapter,
+    baseURL: 'https://api.test',
+    followRedirects: true,
+  });
+  const builder = client
+    .post('/start')
+    .body('body')
+    .onUploadProgress((event) => {
+      // The hop's own first upload report, before its route runs.
+      if (event.hopNumber === 1 && event.progress === 0) {
+        builder.cancel('stop');
+      }
+    });
+  const response = await builder.send();
+
+  expect(targetCalls).toBe(0);
+  expect(response.isCancelled).toBe(true);
+  expect(response.wasRedirectDetected).toBe(true);
+  expect(response.wasRedirectFollowed).toBe(false);
+  expect(response.detectedRedirectURL).toBe('https://api.test/next');
+});
+
+test("a redirect hop the runtime's fetch refuses to dispatch is detected, not followed", async () => {
+  const { FetchAdapter } = await import('./adapters/fetch-adapter');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    return url.endsWith('/start')
+      ? Promise.resolve(
+          new Response(null, { status: 302, headers: { location: '/next' } }),
+        )
+      : Promise.reject(
+          new TypeError('fetch failed', {
+            cause: Object.assign(new Error('invalid connection header'), {
+              code: 'UND_ERR_INVALID_ARG',
+            }),
+          }),
+        );
+  }) as typeof fetch;
+  try {
+    const client = new HTTPClient({
+      adapter: new FetchAdapter(),
+      baseURL: 'https://api.test',
+      followRedirects: true,
+    });
+    const builder = client.get('/start');
+    const response = await builder.send();
+
+    expect(builder.error?.code).toBe('adapter_error');
+    expect(response.wasRedirectDetected).toBe(true);
+    expect(response.wasRedirectFollowed).toBe(false);
+    expect(response.detectedRedirectURL).toBe('https://api.test/next');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test.each([false, true])(

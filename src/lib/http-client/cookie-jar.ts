@@ -267,8 +267,11 @@ function copyCookie(cookie: Cookie): Cookie {
 
 /**
  * Whether every listing of a stored cookie (see `CookieJar.toJSON`) is that cookie unchanged:
- * the same own fields, each the same value - a `Date` the same time. `undefined`, for a
- * stored cookie not listed, is not.
+ * the same own fields, each the same value - a `Date` the same time, read by
+ * `Date.prototype.getTime`, so one from another realm (a `vm` context) is compared as one
+ * of this realm's and an overridden `getTime` is not called. A listing that cannot be
+ * read - a getter or a `Proxy` trap that throws - is not, so that cookie alone is left
+ * out. `undefined`, for a stored cookie not listed, is not either.
  */
 function isListedAsStored(
   listings: readonly Cookie[] | undefined,
@@ -283,24 +286,27 @@ function isListedAsStored(
 
   return listings.every((cookie) => {
     const listed = cookie as unknown as Record<string, unknown>;
-    const listedKeys = Object.keys(listed);
 
-    return (
-      listedKeys.length === storedKeys.length &&
-      storedKeys.every((key) => {
-        if (!Object.hasOwn(listed, key)) {
-          return false;
-        }
+    try {
+      return (
+        Object.keys(listed).length === storedKeys.length &&
+        storedKeys.every((key) => {
+          if (!Object.hasOwn(listed, key)) {
+            return false;
+          }
 
-        const storedValue = stored[key];
-        const listedValue = listed[key];
+          const storedValue = stored[key];
+          const listedValue = listed[key];
 
-        return storedValue instanceof Date
-          ? listedValue instanceof Date &&
-              listedValue.getTime() === storedValue.getTime()
-          : Object.is(listedValue, storedValue);
-      })
-    );
+          // A value that is no `Date` throws, and is no match.
+          return storedValue instanceof Date
+            ? Date.prototype.getTime.call(listedValue) === storedValue.getTime()
+            : Object.is(listedValue, storedValue);
+        })
+      );
+    } catch {
+      return false;
+    }
   });
 }
 
@@ -1730,25 +1736,33 @@ export class CookieJar {
     const listed = new Map<string, Cookie[]>();
 
     for (const cookie of cookies) {
-      if (
-        typeof cookie === 'object' &&
-        cookie !== null &&
-        typeof cookie.name === 'string' &&
-        typeof cookie.domain === 'string' &&
-        typeof cookie.path === 'string'
-      ) {
-        const key = this.cookieKey(
-          cookie.name,
-          cookie.domain,
-          cookie.path,
-          cookie.hostOnly === true,
-        );
-        const copies = listed.get(key);
-        if (copies === undefined) {
-          listed.set(key, [cookie]);
-        } else {
-          copies.push(cookie);
+      if (typeof cookie !== 'object' || cookie === null) {
+        continue;
+      }
+
+      // Each identity field read once, guarded: a listing whose field cannot be read -
+      // a getter that throws - matches no stored cookie, and the others are still saved.
+      let key: string;
+      try {
+        const { name, domain, path, hostOnly: isHostOnly } = cookie;
+        if (
+          typeof name !== 'string' ||
+          typeof domain !== 'string' ||
+          typeof path !== 'string'
+        ) {
+          continue;
         }
+
+        key = this.cookieKey(name, domain, path, isHostOnly === true);
+      } catch {
+        continue;
+      }
+
+      const copies = listed.get(key);
+      if (copies === undefined) {
+        listed.set(key, [cookie]);
+      } else {
+        copies.push(cookie);
       }
     }
 

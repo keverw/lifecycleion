@@ -1298,6 +1298,27 @@ describe('MockAdapter via HTTPClient', () => {
 // ---------------------------------------------------------------------------
 
 describe('MockAdapter.send() — low-level contract', () => {
+  test("a subclass's own helper methods are never called in place of the route", async () => {
+    class HelperAdapter extends MockAdapter {
+      // A name a subclass may well give its own helper.
+      public sendRequest(): Promise<{ status: number }> {
+        return Promise.resolve({ status: 418 });
+      }
+    }
+    const adapter = new HelperAdapter();
+    adapter.routes.get('/x', () => ({ status: 200 }));
+
+    expect(
+      (
+        await adapter.send({
+          requestURL: 'http://localhost/x',
+          method: 'GET',
+          headers: {},
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   let adapter: MockAdapter;
 
   beforeEach(() => {

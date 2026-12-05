@@ -17,7 +17,6 @@ import { HTTPClient } from '../http-client';
 import { startTestServer, type TestServer } from '../test-helpers/test-server';
 import {
   NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
-  REFUSED_BEFORE_SEND_KEY,
   RESPONSE_STREAM_ABORT_FLAG,
   STREAM_ABORT_HEADERS_KEY,
 } from '../consts';
@@ -654,6 +653,26 @@ describe('FetchAdapter', () => {
     }
   });
 
+  test('send works detached from the adapter, and calls no helper a subclass defines', async () => {
+    (globalThis as any).fetch = () =>
+      Promise.resolve(new Response(null, { status: 204 }));
+    class HelperAdapter extends FetchAdapter {
+      public sendRequest(): Promise<{ status: number }> {
+        return Promise.resolve({ status: 418 });
+      }
+    }
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called detached on purpose
+    const { send } = new HelperAdapter();
+    const request = {
+      requestURL: 'https://api.test/x',
+      method: 'GET',
+      headers: {},
+    };
+
+    expect((await new HelperAdapter().send(request)).status).toBe(204);
+    expect((await send(request)).status).toBe(204);
+  });
+
   test('a network-path URL with no base is refused, not stripped into an absolute one and sent', async () => {
     // No `document` or `location`: nothing resolves the URL against a page, so it is
     // refused as a relative URL with no base, not sent as one stripped against the initial
@@ -684,8 +703,6 @@ describe('FetchAdapter', () => {
       'could not be resolved to an absolute URL',
     );
     expect(outcome?.[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
-    // Tagged as refused before any of it was sent, for a redirect hop's report.
-    expect(outcome?.[REFUSED_BEFORE_SEND_KEY]).toBe(true);
     expect(calls).toBe(0);
   });
 

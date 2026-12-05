@@ -100,7 +100,6 @@ import {
   NON_RETRYABLE_HTTP_CLIENT_CALLBACK_ERROR_FLAG,
   EFFECTIVE_REQUEST_HEADERS_KEY,
   NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
-  REFUSED_BEFORE_SEND_KEY,
   REQUEST_BODY_SETTLED_KEY,
   RESPONSE_STREAM_ABORT_FLAG,
   STREAM_FACTORY_CANCEL_KEY,
@@ -204,6 +203,7 @@ import { isRespelledURL } from './internal/response-url';
 import { listenForUploadSourceWait } from './internal/upload-source-wait';
 import { markClientOwnedBody } from './internal/client-owned-body';
 import { listenForStreamFailureSettled } from './internal/stream-failure-settled';
+import { listenForSendDispatch } from './internal/send-dispatch';
 import { formEntries, isFormData } from './internal/form-entries';
 import {
   assertKnownFields,
@@ -3745,17 +3745,6 @@ export class BaseHTTPClient {
         );
       }
 
-      if (cancelSignal.aborted) {
-        return endCancelledBeforeDispatch(knownBodies);
-      }
-
-      // A bodied attempt's upload is the response's from here, whether or not it reports
-      // one: an upload whose fate the adapter never told is not an earlier attempt's that
-      // it did.
-      if (isBodySent) {
-        params.latestUpload.outcome = undefined;
-      }
-
       const onUploadProgress = options.onUploadProgress;
       const onDownloadProgress = options.onDownloadProgress;
 
@@ -3773,6 +3762,15 @@ export class BaseHTTPClient {
       // after the attempt's timer fired: only the timer's own `AbortError` surfacing while
       // the answer is read makes it a timeout, retried only where a timeout is.
       let didAdapterResolve = false;
+      // Whether a built-in adapter has handed the request on (see the listener set
+      // below), and `undefined` for any other adapter, whose sends are not known.
+      let wasSendDispatched: boolean | undefined;
+      // Whether the attempt is its hop's first and a built-in adapter sent none of it:
+      // ended - refused or cancelled - before it handed the request on, with no answer.
+      const isHopUnsent = (): boolean =>
+        wasSendDispatched === false &&
+        !didAdapterResolve &&
+        attemptNumber === startAttempt;
       // Set when the caller's cookie jar is what threw, so the error says so.
       let didCookieJarFail = false;
       // Set when the resolved answer's headers are handed to the cookie jar: an answer
@@ -3860,6 +3858,7 @@ export class BaseHTTPClient {
         const adapter = this._adapter;
         // Told once, for the stream factory's timeout and the body the adapter is handed.
         const isBuiltInSend = isBuiltInNetworkSend(adapter, send);
+        const isBuiltInMock = isBuiltInMockSend(adapter, send);
         isBuiltInNodeSend = this._adapterType === 'node' && isBuiltInSend;
         isBuiltInAdapterSend = isBuiltInSend;
         // The built-in FetchAdapter and XHRAdapter send a body's real length whatever a
@@ -3874,7 +3873,7 @@ export class BaseHTTPClient {
             (this._adapterType === 'fetch' ||
               this._adapterType === 'xhr' ||
               isBodiless)) ||
-          (isBodiless && isBuiltInMockSend(adapter, send))
+          (isBodiless && isBuiltInMock)
         ) {
           delete sentRequest.headers['content-length'];
         }
@@ -4040,6 +4039,30 @@ export class BaseHTTPClient {
               markStreamEndedFirst();
             }
           });
+        }
+        // Built-in adapters say when they hand the request on (see
+        // `listenForSendDispatch`), so a hop they refuse, or a cancel ends, before any of
+        // it went out is told from one that was sent. Dead once the attempt is abandoned.
+        if (isBuiltInSend || isBuiltInMock) {
+          wasSendDispatched = false;
+          listenForSendDispatch(adapterRequest, (isDispatched) => {
+            if (!isAbandoned) {
+              wasSendDispatched = isDispatched;
+            }
+          });
+        }
+        // Asked again at the last moment before the adapter is called: setting the
+        // request up ran the caller's code - the adapter's `send` and built-in marks
+        // read, the cookie jar - which may have cancelled it, and an adapter handed an
+        // aborted signal may not check it before it sends.
+        if (cancelSignal.aborted) {
+          return endCancelledBeforeDispatch(knownBodies);
+        }
+        // A bodied attempt's upload is the response's from here, whether or not it
+        // reports one: an upload whose fate the adapter never told is not an earlier
+        // attempt's that it did.
+        if (isBodySent) {
+          params.latestUpload.outcome = undefined;
         }
         const adapterPromise = adoptPromise(
           Reflect.apply(send, adapter, [adapterRequest]),
@@ -4928,6 +4951,13 @@ export class BaseHTTPClient {
             ...(signalReason !== undefined
               ? { cancelReason: signalReason }
               : {}),
+            // A cancel before the adapter sent any of the hop's first attempt - from its
+            // `0%` upload callback, say - leaves the hop as unsent as one before dispatch.
+            ...(answered === undefined &&
+            answeredRedirectReport === undefined &&
+            isHopUnsent()
+              ? { isHopUndispatched: true }
+              : {}),
           };
         };
 
@@ -5173,11 +5203,7 @@ export class BaseHTTPClient {
             // A hop's first attempt the adapter refused before it sent any of it - a
             // `NodeAdapter` refusing a redirect to port `0` - went out no more than one an
             // interceptor refused, so its redirect is reported as detected, not followed.
-            ...(isFlaggedAdapterFailure &&
-            tags.isRefusedBeforeSend &&
-            !didAdapterResolve &&
-            factoryAnsweredResponse === undefined &&
-            attemptNumber === startAttempt
+            ...(factoryAnsweredResponse === undefined && isHopUnsent()
               ? { isHopUndispatched: true }
               : {}),
             ...(didCookieJarFail
@@ -6995,8 +7021,6 @@ interface AdapterErrorTags {
   isClientCallbackFailure: boolean;
   isAdapterErrorCarrier: boolean;
   effectiveRequestHeaders: Record<string, string | string[]> | undefined;
-  /** Tagged as refused before any of the request was sent (see `REFUSED_BEFORE_SEND_KEY`). */
-  isRefusedBeforeSend: boolean;
 }
 
 /**
@@ -7012,7 +7036,6 @@ const ATTEMPT_TAG_KEYS: readonly PropertyKey[] = [
   STREAM_ABORT_STATUS_KEY,
   STREAM_ABORT_HEADERS_KEY,
   EFFECTIVE_REQUEST_HEADERS_KEY,
-  REFUSED_BEFORE_SEND_KEY,
 ];
 
 /**
@@ -7030,7 +7053,6 @@ const ATTEMPT_TAG_GROUPS: readonly (readonly PropertyKey[])[] = [
     STREAM_ABORT_HEADERS_KEY,
   ],
   [EFFECTIVE_REQUEST_HEADERS_KEY],
-  [REFUSED_BEFORE_SEND_KEY],
 ];
 
 /**
@@ -7142,7 +7164,6 @@ function takeAdapterErrorTags(error: unknown): AdapterErrorTags {
     ),
     isAdapterErrorCarrier:
       readUnknownMember(error, ADAPTER_ERROR_CARRIER_KEY) === true,
-    isRefusedBeforeSend: attempt[REFUSED_BEFORE_SEND_KEY] === true,
   };
 }
 

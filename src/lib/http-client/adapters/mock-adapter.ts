@@ -1,5 +1,9 @@
 import { markBuiltInMockAdapter } from '../internal/built-in-adapter';
 import {
+  notifySendDispatch,
+  readSendDispatchListener,
+} from '../internal/send-dispatch';
+import {
   framingRefusedHeaderMessage,
   hasAuthorizationHeader,
   hasURLCredentials,
@@ -41,9 +45,7 @@ import {
   markResponseStreamAbort,
   nonRetryableAdapterErrorFrom,
   nonRetryableRefusal,
-  sendTaggingRefusals,
   unsendableBodyRefusal,
-  type SendDispatch,
 } from '../internal/adapter-error';
 import { forEachOwnIndex } from '../../internal/array-indices';
 import { isHTTPToken } from '../internal/http-token';
@@ -388,18 +390,10 @@ export class MockAdapter implements HTTPAdapter {
     return 'mock';
   }
 
-  public send(request: AdapterRequest): Promise<AdapterResponse> {
-    // Started as the request is handed to its route: a refusal before then sent none of
-    // it (see `sendTaggingRefusals`).
-    return sendTaggingRefusals((sendState) =>
-      this.sendRequest(request, sendState),
-    );
-  }
-
-  private async sendRequest(
-    request: AdapterRequest,
-    sendState: SendDispatch,
-  ): Promise<AdapterResponse> {
+  public async send(request: AdapterRequest): Promise<AdapterResponse> {
+    // `HTTPClient`'s, when it built this request: told as the request is handed on, so a
+    // redirect hop ended before then counts as not followed (see `listenForSendDispatch`).
+    const sendDispatchListener = readSendDispatchListener(request);
     // Read before the route runs, so a limit refused as unusable refuses the request
     // without running it.
     const {
@@ -609,7 +603,7 @@ export class MockAdapter implements HTTPAdapter {
       };
 
       try {
-        sendState.isStarted = true;
+        notifySendDispatch(sendDispatchListener, true);
         // Match real network semantics more closely: once the caller aborts,
         // stop waiting on an async mock handler and reject immediately.
         mockResponse = (

@@ -11,6 +11,10 @@ import {
 import { defineEntry, defineHiddenValue } from '../../internal/define-entry';
 import { BodyBytes } from '../internal/body-bytes';
 import {
+  notifySendDispatch,
+  readSendDispatchListener,
+} from '../internal/send-dispatch';
+import {
   isSignalAborted,
   isSignalAbortedQuietly,
   readAdapterRequestFields,
@@ -22,9 +26,7 @@ import {
   markResponseStreamAbort,
   nonRetryableRefusal,
   nonRetryableAdapterErrorFrom,
-  sendTaggingRefusals,
   unsendableBrowserBodyRefusal,
-  type SendDispatch,
 } from '../internal/adapter-error';
 import {
   extractFetchHeaders,
@@ -102,18 +104,10 @@ export class FetchAdapter implements HTTPAdapter {
     return 'fetch';
   }
 
-  public send(request: AdapterRequest): Promise<AdapterResponse> {
-    // Started as the request is handed to `fetch`: a refusal before then sent none of
-    // it (see `sendTaggingRefusals`).
-    return sendTaggingRefusals((sendState) =>
-      this.sendRequest(request, sendState),
-    );
-  }
-
-  private async sendRequest(
-    request: AdapterRequest,
-    sendState: SendDispatch,
-  ): Promise<AdapterResponse> {
+  public async send(request: AdapterRequest): Promise<AdapterResponse> {
+    // `HTTPClient`'s, when it built this request: told as the request is handed on, so a
+    // redirect hop ended before then counts as not followed (see `listenForSendDispatch`).
+    const sendDispatchListener = readSendDispatchListener(request);
     // `maxResponseBytes` is the most a buffered body may hold, as `fetch` decodes it.
     const {
       guardedUploadProgress,
@@ -310,7 +304,7 @@ export class FetchAdapter implements HTTPAdapter {
     let response: Response;
 
     try {
-      sendState.isStarted = true;
+      notifySendDispatch(sendDispatchListener, true);
       response = await fetch(dispatchedURL, {
         method,
         headers: fetchHeaders,
@@ -337,6 +331,7 @@ export class FetchAdapter implements HTTPAdapter {
       // Named by undici's reason, on `cause`: its own message is `fetch failed`, which
       // reads as a network failure.
       if (isFetchDispatchRefusal(normalizedError)) {
+        notifySendDispatch(sendDispatchListener, false);
         const reason = readUnknownMember(
           readUnknownMember(normalizedError, 'cause'),
           'message',
@@ -354,6 +349,7 @@ export class FetchAdapter implements HTTPAdapter {
       // only of what `fetch` threw, so a stubbed `fetch` that takes one still gets it, and
       // a network failure with one stays a network failure.
       if (isSignalRefusal(normalizedError, dispatchedURL, signal)) {
+        notifySendDispatch(sendDispatchListener, false);
         throw nonRetryableAdapterErrorFrom(
           new TypeError(
             "FetchAdapter request could not be sent: this runtime's fetch refused its signal, which is not a native AbortSignal",

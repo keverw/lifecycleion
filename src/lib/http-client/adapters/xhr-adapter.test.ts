@@ -6,7 +6,6 @@ import type { AdapterRequest } from '../types';
 import { materializeRequestHeaders } from '../internal/header-utils';
 import {
   NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
-  REFUSED_BEFORE_SEND_KEY,
   RESPONSE_STREAM_ABORT_FLAG,
   STREAM_ABORT_HEADERS_KEY,
   STREAM_ABORT_STATUS_KEY,
@@ -2722,8 +2721,6 @@ describe('XHRAdapter', () => {
       );
 
     expect(outcome?.[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
-    // Tagged as refused before any of it was sent, for a redirect hop's report.
-    expect(outcome?.[REFUSED_BEFORE_SEND_KEY]).toBe(true);
     expect(String(outcome?.message)).toContain('port 0');
     expect(lastXHR).toBeUndefined();
 

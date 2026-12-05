@@ -35,9 +35,7 @@ import {
   markResponseStreamAbort,
   nonRetryableAdapterErrorFrom,
   nonRetryableRefusal,
-  sendTaggingRefusals,
   unsendableBrowserBodyRefusal,
-  type SendDispatch,
 } from '../internal/adapter-error';
 import {
   isSignalAborted,
@@ -79,6 +77,10 @@ import type {
   AdapterType,
 } from '../types';
 import { markBuiltInNetworkAdapter } from '../internal/built-in-adapter';
+import {
+  notifySendDispatch,
+  readSendDispatchListener,
+} from '../internal/send-dispatch';
 
 /**
  * XHR-based adapter for environments that expose `XMLHttpRequest`. Primary
@@ -107,18 +109,10 @@ export class XHRAdapter implements HTTPAdapter {
   // Async, so a request field that throws when read rejects rather than throwing out of
   // `send` - refused as non-retryable, as a method or header value `open` will not take
   // is: the same request fails the same way on every attempt.
-  public send(request: AdapterRequest): Promise<AdapterResponse> {
-    // Started as the request is handed to `xhr.send()`: a refusal before then sent none of
-    // it (see `sendTaggingRefusals`).
-    return sendTaggingRefusals((sendState) =>
-      this.sendRequest(request, sendState),
-    );
-  }
-
-  private async sendRequest(
-    request: AdapterRequest,
-    sendState: SendDispatch,
-  ): Promise<AdapterResponse> {
+  public async send(request: AdapterRequest): Promise<AdapterResponse> {
+    // `HTTPClient`'s, when it built this request: told as the request is handed on, so a
+    // redirect hop ended before then counts as not followed (see `listenForSendDispatch`).
+    const sendDispatchListener = readSendDispatchListener(request);
     const {
       method,
       maxResponseBytes,
@@ -1571,12 +1565,14 @@ export class XHRAdapter implements HTTPAdapter {
       // `open` is: an XHR outside a browser may quote the URL it was sending.
       try {
         didSend = true;
-        sendState.isStarted = true;
+        notifySendDispatch(sendDispatchListener, true);
         isInsideSend = true;
         // A `string`, a `Uint8Array` (a BufferSource) and a `FormData` are all
         // `XMLHttpRequestBodyInit`: the cast is safe for the bodies the client produces.
         xhr.send(requestBody as XMLHttpRequestBodyInit | null);
       } catch {
+        // Refused by `send()` itself: none of it went out.
+        notifySendDispatch(sendDispatchListener, false);
         if (isSignalAbortedQuietly(signal)) {
           reject(makeAbortError());
         } else {

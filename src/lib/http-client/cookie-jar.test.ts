@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import {
   describe,
   test,
@@ -6522,6 +6523,48 @@ describe('a subclass that overrides a public method', () => {
 
     const json = JSON.stringify(jar);
     expect(json).not.toContain('secret');
+    expect(jar.toJSON().cookies.map((c) => [c.name, c.value])).toEqual([
+      ['kept', 'k'],
+    ]);
+  });
+
+  test('a cookie whose listing cannot be read is left out alone, and an expiry from another realm still matches', () => {
+    const otherRealmDate = (time: number): Date =>
+      vm.runInNewContext(`new Date(${time})`) as Date;
+    class ProjectingJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        return super.getAllCookies().map((c) => {
+          if (c.name === 'broken') {
+            const copy = { ...c };
+            Object.defineProperty(copy, 'value', {
+              enumerable: true,
+              get(): never {
+                throw new Error('unreadable');
+              },
+            });
+            return copy;
+          }
+          if (c.name === 'brokenName') {
+            return {
+              ...c,
+              get name(): never {
+                throw new Error('unreadable');
+              },
+            };
+          }
+          return c.expires === undefined
+            ? c
+            : { ...c, expires: otherRealmDate(c.expires.getTime()) };
+        });
+      }
+    }
+
+    const jar = new ProjectingJar();
+    const expires = new Date(Date.now() + 60_000);
+    jar.setCookie({ name: 'broken', value: 'b', domain: 'example.com' });
+    jar.setCookie({ name: 'brokenName', value: 'n', domain: 'example.com' });
+    jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com', expires });
+
     expect(jar.toJSON().cookies.map((c) => [c.name, c.value])).toEqual([
       ['kept', 'k'],
     ]);

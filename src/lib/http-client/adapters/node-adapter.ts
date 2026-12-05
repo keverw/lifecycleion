@@ -29,9 +29,7 @@ import {
   connectRefusal,
   markNonRetryableAdapterError,
   nonRetryableAdapterErrorFrom,
-  sendTaggingRefusals,
   unsendableBodyError,
-  type SendDispatch,
 } from '../internal/adapter-error';
 import { BodyBytes } from '../internal/body-bytes';
 import { isPlainRecord } from '../internal/plain-record';
@@ -78,6 +76,10 @@ import {
 } from '../internal/multipart';
 import { writeRequestBodyChunked } from '../internal/request-body-writer';
 import { markBuiltInNetworkAdapter } from '../internal/built-in-adapter';
+import {
+  notifySendDispatch,
+  readSendDispatchListener,
+} from '../internal/send-dispatch';
 import {
   notifyUploadSourceWait,
   readUploadSourceWaitListener,
@@ -575,18 +577,7 @@ export class NodeAdapter implements HTTPAdapter {
     return 'node';
   }
 
-  public send(adapterRequest: AdapterRequest): Promise<AdapterResponse> {
-    // Started as the request is handed to `http`: a refusal before then sent none of it
-    // (see `sendTaggingRefusals`).
-    return sendTaggingRefusals((sendState) =>
-      this.sendRequest(adapterRequest, sendState),
-    );
-  }
-
-  private async sendRequest(
-    adapterRequest: AdapterRequest,
-    sendState: SendDispatch,
-  ): Promise<AdapterResponse> {
+  public async send(adapterRequest: AdapterRequest): Promise<AdapterResponse> {
     // Every member read once, here, where a getter that throws rejects this send. Read
     // later, from an emitter or `AbortSignal` callback, the same throw would be an
     // uncaught exception and the send would never settle. See `snapshotAdapterRequest`.
@@ -606,6 +597,9 @@ export class NodeAdapter implements HTTPAdapter {
     // before the factory's signal fires (see `listenForStreamFailureSettled`).
     const streamFailureSettledListener =
       readStreamFailureSettledListener(adapterRequest);
+    // `HTTPClient`'s, when it built this request: told as the request is handed on, so a
+    // redirect hop ended before then counts as not followed (see `listenForSendDispatch`).
+    const sendDispatchListener = readSendDispatchListener(adapterRequest);
     let request: AdapterRequest;
     try {
       request = snapshotAdapterRequest(adapterRequest, fields);
@@ -2091,7 +2085,7 @@ export class NodeAdapter implements HTTPAdapter {
         // The http callback is typed as (res: IncomingMessage) => void, so we
         // cannot make it async directly. Its work runs as a named task whose failure
         // `observeTaskFailure` routes back to the outer promise's reject.
-        sendState.isStarted = true;
+        notifySendDispatch(sendDispatchListener, true);
         const req = (requestForCleanup = httpModule.request(options, (res) => {
           // A `101` is a protocol switch whatever headers come with it. One without an
           // `Upgrade` header reaches here as a response rather than through `'upgrade'`
@@ -3508,6 +3502,10 @@ export class NodeAdapter implements HTTPAdapter {
       // untouched.
       if (requestForCleanup !== undefined) {
         destroyRequestQuietly(requestForCleanup);
+      } else {
+        // No request was made - `http.request` threw on its arguments, or the executor
+        // failed before calling it - so none of it went out.
+        notifySendDispatch(sendDispatchListener, false);
       }
       throw settleRequestBodyForThrow(normalizeError(error));
     });
