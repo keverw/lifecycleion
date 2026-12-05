@@ -568,8 +568,11 @@ export class MockAdapter implements HTTPAdapter {
     const waitRefusals = new WeakSet<object>();
 
     if (isMalformedPath) {
+      // Answered, as a route's answer is: the request reached the mock's server.
+      notifySendDispatch(sendDispatchListener, true);
       mockResponse = { status: 400, body: { message: 'Bad Request' } };
     } else if (match === null) {
+      notifySendDispatch(sendDispatchListener, true);
       mockResponse = { status: 404, body: { message: 'Not Found' } };
     } else {
       const { handler, pattern } = match.store as MockRouteEntry;

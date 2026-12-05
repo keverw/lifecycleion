@@ -13327,6 +13327,118 @@ test("a redirect hop the runtime's fetch refuses to dispatch is detected, not fo
   }
 });
 
+test('a redirect hop whose every attempt failed before the built-in adapter sent any of it is detected, not followed', async () => {
+  const { NodeAdapter } = await import('./adapters/node-adapter');
+  const origin = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://127.0.0.1:1/next' },
+      }),
+  });
+  let isCAUnreadable = false;
+  const config = {
+    get ca(): undefined {
+      if (isCAUnreadable) {
+        throw new Error('ca unreadable');
+      }
+      return undefined;
+    },
+  };
+  const adapter = new NodeAdapter(config);
+  isCAUnreadable = true;
+  try {
+    for (const retries of [0, 1]) {
+      const client = new HTTPClient({ adapter, followRedirects: true });
+      const builder = client.get(new URL('/start', origin.url).href);
+      if (retries > 0) {
+        builder.retryPolicy({
+          strategy: 'fixed',
+          maxRetryAttempts: retries,
+          delayMS: 1,
+        });
+      }
+      const response = await builder.send();
+
+      expect(builder.error?.code).toBe('adapter_error');
+      expect(builder.error?.cause?.message).toBe('ca unreadable');
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.wasRedirectFollowed).toBe(false);
+      expect(response.detectedRedirectURL).toBe('https://127.0.0.1:1/next');
+    }
+  } finally {
+    await origin.stop(true);
+  }
+});
+
+test('a redirect hop MockAdapter answers with its own 404 counts as followed, as a route that answers it does', async () => {
+  for (const hasRoute of [false, true]) {
+    const adapter = new MockAdapter({ defaultDelay: 50 });
+    adapter.routes.get('/start', () => ({
+      status: 302,
+      headers: { location: '/missing' },
+      delay: 0,
+    }));
+    if (hasRoute) {
+      adapter.routes.get('/missing', () => ({ status: 404 }));
+    }
+    const client = new HTTPClient({
+      adapter,
+      baseURL: 'https://api.test',
+      followRedirects: true,
+    });
+    const builder = client.get('/start');
+    const sending = builder.send();
+    // Cancelled while the hop's answer is delayed, after the mock chose it.
+    setTimeout(() => builder.cancel('stop'), 25);
+    const response = await sending;
+
+    expect(response.isCancelled).toBe(true);
+    expect(response.wasRedirectFollowed).toBe(true);
+  }
+});
+
+test("a redirect hop the runtime's fetch refuses to dispatch as it is cancelled is detected, not followed", async () => {
+  const { FetchAdapter } = await import('./adapters/fetch-adapter');
+  const originalFetch = globalThis.fetch;
+  // eslint-disable-next-line prefer-const -- read by the stub once the request is sent
+  let builder: ReturnType<HTTPClient['get']>;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith('/start')) {
+      return Promise.resolve(
+        new Response(null, { status: 302, headers: { location: '/next' } }),
+      );
+    }
+    // Cancelled in the same turn the runtime refuses to dispatch it.
+    builder.cancel('stop');
+    return Promise.reject(
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('invalid connection header'), {
+          code: 'UND_ERR_INVALID_ARG',
+        }),
+      }),
+    );
+  }) as typeof fetch;
+  try {
+    const client = new HTTPClient({
+      adapter: new FetchAdapter(),
+      baseURL: 'https://api.test',
+      followRedirects: true,
+    });
+    builder = client.get('/start');
+    const response = await builder.send();
+
+    expect(response.isCancelled).toBe(true);
+    expect(response.wasRedirectDetected).toBe(true);
+    expect(response.wasRedirectFollowed).toBe(false);
+    expect(response.detectedRedirectURL).toBe('https://api.test/next');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test.each([false, true])(
   'Node redirect retry regenerates Host (absolute=%s)',
   async (isAbsolute) => {

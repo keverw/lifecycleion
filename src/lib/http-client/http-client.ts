@@ -3106,8 +3106,16 @@ export class BaseHTTPClient {
       this._config.retryNonIdempotentMethods;
     let previousAttemptNumber = startAttempt - 1;
     let isRetriesExhausted = false;
+    // Whether every attempt of this hop so far ended with none of it sent, as a built-in
+    // adapter tells it (see `listenForSendDispatch`): its redirect is then detected, not
+    // followed, however the hop ends. Each attempt says so of itself once it ends.
+    let isHopUnsentSoFar = true;
+    let wasLastAttemptUnsent = (): boolean => true;
 
     while (true) {
+      isHopUnsentSoFar &&= wasLastAttemptUnsent();
+      // An attempt that ends before it reaches the adapter sent none of it.
+      wasLastAttemptUnsent = () => true;
       // Each attempt's own: a callback of this attempt that runs after the next has begun -
       // an adapter's progress report for a body still going out beside a retry - reports
       // the attempt it belongs to.
@@ -3363,9 +3371,7 @@ export class BaseHTTPClient {
           wasCancelled: false,
           wasTimeout: false,
           isRetriesExhausted: false,
-          ...(attemptNumber === startAttempt
-            ? { isHopUndispatched: true }
-            : {}),
+          ...(isHopUnsentSoFar ? { isHopUndispatched: true } : {}),
           ...outcome,
         };
       };
@@ -3765,12 +3771,13 @@ export class BaseHTTPClient {
       // Whether a built-in adapter has handed the request on (see the listener set
       // below), and `undefined` for any other adapter, whose sends are not known.
       let wasSendDispatched: boolean | undefined;
-      // Whether the attempt is its hop's first and a built-in adapter sent none of it:
-      // ended - refused or cancelled - before it handed the request on, with no answer.
-      const isHopUnsent = (): boolean =>
-        wasSendDispatched === false &&
-        !didAdapterResolve &&
-        attemptNumber === startAttempt;
+      // Whether a built-in adapter sent none of this attempt - it ended, refused or
+      // cancelled, before the adapter handed the request on, with no answer - and none of
+      // the hop's earlier attempts either.
+      const isAttemptUnsent = (): boolean =>
+        wasSendDispatched === false && !didAdapterResolve;
+      wasLastAttemptUnsent = isAttemptUnsent;
+      const isHopUnsent = (): boolean => isHopUnsentSoFar && isAttemptUnsent();
       // Set when the caller's cookie jar is what threw, so the error says so.
       let didCookieJarFail = false;
       // Set when the resolved answer's headers are handed to the cookie jar: an answer
@@ -5396,6 +5403,9 @@ export class BaseHTTPClient {
           isRetriesExhausted,
           errorCode: 'adapter_error',
           adapterCause: normalizeError(error),
+          // A hop no attempt of which went out - a built-in adapter that failed before it
+          // sent any of it, on every attempt - is detected, not followed.
+          ...(isHopUnsent() ? { isHopUndispatched: true } : {}),
         };
       }
     }

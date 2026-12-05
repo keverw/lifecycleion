@@ -265,16 +265,19 @@ function copyCookie(cookie: Cookie): Cookie {
   return copy;
 }
 
+/** A listed cookie's own enumerable fields, each read once (see `CookieJar.toJSON`). */
+type ListedCookie = ReadonlyMap<string, unknown>;
+
 /**
  * Whether every listing of a stored cookie (see `CookieJar.toJSON`) is that cookie unchanged:
- * the same own fields, each the same value - a `Date` the same time, read by
+ * the same own enumerable fields - a field made non-enumerable is one taken out, as
+ * `JSON.stringify` leaves it out - each the same value, a `Date` the same time read by
  * `Date.prototype.getTime`, so one from another realm (a `vm` context) is compared as one
- * of this realm's and an overridden `getTime` is not called. A listing that cannot be
- * read - a getter or a `Proxy` trap that throws - is not, so that cookie alone is left
- * out. `undefined`, for a stored cookie not listed, is not either.
+ * of this realm's and an overridden `getTime` is not called. `undefined`, for a stored
+ * cookie not listed, is not.
  */
 function isListedAsStored(
-  listings: readonly Cookie[] | undefined,
+  listings: readonly ListedCookie[] | undefined,
   entry: StoredCookie,
 ): boolean {
   if (listings === undefined) {
@@ -284,30 +287,31 @@ function isListedAsStored(
   const stored = entry.cookie as unknown as Record<string, unknown>;
   const storedKeys = Object.keys(stored);
 
-  return listings.every((cookie) => {
-    const listed = cookie as unknown as Record<string, unknown>;
+  return listings.every(
+    (listed) =>
+      listed.size === storedKeys.length &&
+      storedKeys.every((key) => {
+        if (!listed.has(key)) {
+          return false;
+        }
 
-    try {
-      return (
-        Object.keys(listed).length === storedKeys.length &&
-        storedKeys.every((key) => {
-          if (!Object.hasOwn(listed, key)) {
-            return false;
-          }
+        const storedValue = stored[key];
+        const listedValue = listed.get(key);
 
-          const storedValue = stored[key];
-          const listedValue = listed[key];
+        if (!(storedValue instanceof Date)) {
+          return Object.is(listedValue, storedValue);
+        }
 
-          // A value that is no `Date` throws, and is no match.
-          return storedValue instanceof Date
-            ? Date.prototype.getTime.call(listedValue) === storedValue.getTime()
-            : Object.is(listedValue, storedValue);
-        })
-      );
-    } catch {
-      return false;
-    }
-  });
+        try {
+          return (
+            Date.prototype.getTime.call(listedValue) === storedValue.getTime()
+          );
+        } catch {
+          // No `Date`: not the stored expiry.
+          return false;
+        }
+      }),
+  );
 }
 
 /** RFC 6265 §5.2.2 delta-seconds: an optional `-`, then digits only. */
@@ -1728,41 +1732,68 @@ export class CookieJar {
   }
 
   /**
-   * The storage keys of the cookies an overriding `getAllCookies` listed: each by its
-   * name, domain, path and host-only flag, as it is stored. A listed value that is not a
-   * cookie names none.
+   * The cookies an overriding `getAllCookies` listed, by the storage key each names - its
+   * name, domain, path and host-only flag, as it is stored - each read once into its own
+   * enumerable fields (see {@link isListedAsStored}). A listed value that is not a cookie
+   * names none, and neither does one that cannot be read - an array entry, a field or a
+   * `Proxy` trap that throws - so that cookie alone is left out and the rest are saved.
    */
-  private listedCookies(cookies: Iterable<Cookie>): Map<string, Cookie[]> {
-    const listed = new Map<string, Cookie[]>();
-
-    for (const cookie of cookies) {
-      if (typeof cookie !== 'object' || cookie === null) {
-        continue;
-      }
-
-      // Each identity field read once, guarded: a listing whose field cannot be read -
-      // a getter that throws - matches no stored cookie, and the others are still saved.
-      let key: string;
+  private listedCookies(
+    cookies: Iterable<Cookie>,
+  ): Map<string, ListedCookie[]> {
+    const listed = new Map<string, ListedCookie[]>();
+    const add = (read: () => unknown): void => {
+      let fields: Map<string, unknown>;
       try {
-        const { name, domain, path, hostOnly: isHostOnly } = cookie;
-        if (
-          typeof name !== 'string' ||
-          typeof domain !== 'string' ||
-          typeof path !== 'string'
-        ) {
-          continue;
+        const cookie = read();
+        if (typeof cookie !== 'object' || cookie === null) {
+          return;
         }
 
-        key = this.cookieKey(name, domain, path, isHostOnly === true);
+        fields = new Map();
+        for (const field of Object.keys(cookie)) {
+          fields.set(field, (cookie as Record<string, unknown>)[field]);
+        }
       } catch {
-        continue;
+        return;
       }
 
+      const name = fields.get('name');
+      const domain = fields.get('domain');
+      const path = fields.get('path');
+      if (
+        typeof name !== 'string' ||
+        typeof domain !== 'string' ||
+        typeof path !== 'string'
+      ) {
+        return;
+      }
+
+      const key = this.cookieKey(
+        name,
+        domain,
+        path,
+        fields.get('hostOnly') === true,
+      );
       const copies = listed.get(key);
       if (copies === undefined) {
-        listed.set(key, [cookie]);
+        listed.set(key, [fields]);
       } else {
-        copies.push(cookie);
+        copies.push(fields);
+      }
+    };
+
+    // An array read entry by entry, each inside its own guard.
+    if (Array.isArray(cookies)) {
+      const entries: readonly unknown[] = cookies;
+      // By index, not `for-of`: the iterator reads each entry outside any guard.
+      // eslint-disable-next-line unicorn/no-for-loop
+      for (let index = 0; index < entries.length; index++) {
+        add(() => entries[index]);
+      }
+    } else {
+      for (const cookie of cookies) {
+        add(() => cookie);
       }
     }
 

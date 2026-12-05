@@ -316,11 +316,17 @@ export class FetchAdapter implements HTTPAdapter {
       // Re-throw AbortErrors and any error thrown when the signal is already
       // aborted. When abort(string) is called, fetch rejects with the string
       // itself (not an AbortError), so checking signal.aborted covers that case.
+      // A dispatch refusal is told first, whatever ends the send: a cancel that lands as
+      // the runtime refuses it still sent none of it.
+      const normalizedError = normalizeError(error);
+      const isDispatchRefused = isFetchDispatchRefusal(normalizedError);
+      if (isDispatchRefused) {
+        notifySendDispatch(sendDispatchListener, false);
+      }
+
       if (isAbortError(error) || isSignalAbortedQuietly(signal)) {
         throw error; // preserve cancellation / timeout classification
       }
-
-      const normalizedError = normalizeError(error);
 
       // A request Node's undici refuses at dispatch rather than at `new Request` - a header
       // or a port it refuses that `fetchRefusedHeader` and `fetchBlockedPort` above do not
@@ -330,8 +336,7 @@ export class FetchAdapter implements HTTPAdapter {
       // undici's error code, not by header name, so one a later Node refuses is caught.
       // Named by undici's reason, on `cause`: its own message is `fetch failed`, which
       // reads as a network failure.
-      if (isFetchDispatchRefusal(normalizedError)) {
-        notifySendDispatch(sendDispatchListener, false);
+      if (isDispatchRefused) {
         const reason = readUnknownMember(
           readUnknownMember(normalizedError, 'cause'),
           'message',

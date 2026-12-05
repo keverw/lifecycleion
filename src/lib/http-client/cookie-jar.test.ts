@@ -6570,6 +6570,67 @@ describe('a subclass that overrides a public method', () => {
     ]);
   });
 
+  test('a cookie listed with a field hidden from JSON is not saved, so the hidden value is not written', () => {
+    class HidingJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        return super.getAllCookies().map((c) => {
+          if (c.name !== 'token') {
+            return c;
+          }
+          // As many fields as stored, `value` among them, but not enumerable.
+          const copy: Record<string, unknown> = { ...c, displayValue: '***' };
+          Object.defineProperty(copy, 'value', { enumerable: false });
+          return copy as unknown as Cookie;
+        });
+      }
+    }
+
+    const jar = new HidingJar();
+    jar.setCookie({ name: 'token', value: 'secret', domain: 'example.com' });
+    jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com' });
+
+    expect(JSON.stringify(jar)).not.toContain('secret');
+    expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['kept']);
+  });
+
+  test('each listed cookie is read once, and an entry that cannot be read leaves out only itself', () => {
+    let nameReads = 0;
+    class ReadOnceJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        const cookies = super.getAllCookies();
+        const once = cookies.find((c) => c.name === 'once') as Cookie;
+        const listed: Cookie[] = [];
+        // Index 0 cannot be read at all.
+        Object.defineProperty(listed, 0, {
+          enumerable: true,
+          configurable: true,
+          get(): never {
+            throw new Error('unreadable');
+          },
+        });
+        // The stored name on its first read, a throw on any other.
+        listed[1] = {
+          ...once,
+          get name(): string {
+            if (nameReads++ > 0) {
+              throw new Error('read twice');
+            }
+            return 'once';
+          },
+        };
+        listed[2] = cookies.find((c) => c.name === 'kept') as Cookie;
+        return listed;
+      }
+    }
+
+    const jar = new ReadOnceJar();
+    jar.setCookie({ name: 'once', value: 'o', domain: 'example.com' });
+    jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com' });
+
+    expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['once', 'kept']);
+    expect(nameReads).toBe(1);
+  });
+
   test("its getCookiesFor decides the Cookie header and getCookieFor's answer", () => {
     class FilteringJar extends CookieJar {
       public override getCookiesFor(url: string): Cookie[] {
