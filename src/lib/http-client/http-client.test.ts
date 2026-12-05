@@ -7381,50 +7381,58 @@ describe('HTTPClient — redirect', () => {
   });
 
   test('a cancel while an answered 3xx is read keeps the redirect it showed, as the answer reported it', async () => {
-    // A body getter that cancels, then throws or answers: the request is cancelled
-    // before any hop is followed either way, and reports the same target.
-    for (const doesThrow of [true, false]) {
-      for (const adapterTarget of [undefined, 'https://example.com/adapter']) {
-        // The getter runs once `send()` is under way, after `builder` is assigned.
-        const client = new HTTPClient({
-          adapter: {
-            getType: () => 'node',
-            send: () => {
-              const answer = {
-                status: 302,
-                headers: { location: '/next' },
-                ...(adapterTarget !== undefined
-                  ? {
-                      wasRedirectDetected: true,
-                      detectedRedirectURL: adapterTarget,
-                    }
-                  : {}),
-              };
-              Object.defineProperty(answer, 'body', {
-                enumerable: true,
-                get(): null {
-                  builder.cancel('stop');
-                  if (doesThrow) {
-                    throw new Error('body unreadable');
+    // A body getter that cancels, then throws or answers, with redirects followed or
+    // not: the request is cancelled before any hop is followed every way, and reports
+    // the same target.
+    const cases = [true, false].flatMap((isFollowing) =>
+      [true, false].flatMap((doesThrow) =>
+        [undefined, 'https://example.com/adapter'].map(
+          (adapterTarget) => [isFollowing, doesThrow, adapterTarget] as const,
+        ),
+      ),
+    );
+    for (const [isFollowing, doesThrow, adapterTarget] of cases) {
+      // The getter runs once `send()` is under way, after `builder` is assigned.
+      const client = new HTTPClient({
+        adapter: {
+          getType: () => 'node',
+          send: () => {
+            const answer = {
+              status: 302,
+              headers: { location: '/next' },
+              ...(adapterTarget !== undefined
+                ? {
+                    wasRedirectDetected: true,
+                    detectedRedirectURL: adapterTarget,
                   }
-                  return null;
-                },
-              });
-              return Promise.resolve(answer as unknown as AdapterResponse);
-            },
+                : {}),
+            };
+            Object.defineProperty(answer, 'body', {
+              enumerable: true,
+              get(): null {
+                builder.cancel('stop');
+                if (doesThrow) {
+                  throw new Error('body unreadable');
+                }
+                return null;
+              },
+            });
+            return Promise.resolve(answer as unknown as AdapterResponse);
           },
-          baseURL: 'https://example.com',
-        });
+        },
+        baseURL: 'https://example.com',
+        followRedirects: isFollowing,
+      });
 
-        const builder = client.get('/start');
-        const response = await builder.send();
+      const builder = client.get('/start');
+      const response = await builder.send();
 
-        expect(response.isCancelled).toBe(true);
-        expect(response.wasRedirectDetected).toBe(true);
-        expect(response.detectedRedirectURL).toBe(
-          adapterTarget ?? 'https://example.com/next',
-        );
-      }
+      expect(response.isCancelled).toBe(true);
+      expect(response.redirectHistory).toEqual([]);
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.detectedRedirectURL).toBe(
+        adapterTarget ?? 'https://example.com/next',
+      );
     }
   });
 

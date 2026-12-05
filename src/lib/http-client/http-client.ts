@@ -2001,7 +2001,8 @@ export class BaseHTTPClient {
               statusCode: adapterResponse.status,
             };
 
-            const cancelledBeforeFollowing = () =>
+            // `target`: the redirect target the cancelled response reports.
+            const cancelledBeforeFollowing = (target: string | undefined) =>
               this._buildResponse<T>({
                 adapterResponse: null,
                 requestID,
@@ -2012,15 +2013,20 @@ export class BaseHTTPClient {
                 redirectHistory,
                 // The redirect this hop answered with, detected and never followed.
                 undispatchedRedirect: {
-                  url: detectedTargetURL,
+                  url: target,
                   isRecorded: false,
                 },
               });
 
             // Nothing more runs for a request already cancelled - from this hop's
-            // `onAttemptEnd`, say: not the redirect-phase observers, nor the interceptors.
+            // `onAttemptEnd`, or a `body` getter, say: not the redirect-phase observers,
+            // nor the interceptors. Its redirect is reported as the answer reported it,
+            // as a cancel while the answer was read reports it (see `endCancelled`): no
+            // redirect phase has yet been told of the target the client would follow.
             if (cancelSignal.aborted) {
-              response = cancelledBeforeFollowing();
+              response = cancelledBeforeFollowing(
+                ownRedirectTarget(adapterResponse),
+              );
               cancelReason = getSignalCancelReason(cancelSignal);
 
               break;
@@ -2073,9 +2079,10 @@ export class BaseHTTPClient {
               cancelSignal,
             );
 
-            // Nor the interceptors, once one of those observers cancelled it.
+            // Nor the interceptors, once one of those observers cancelled it: with the
+            // target those observers were handed.
             if (cancelSignal.aborted) {
-              response = cancelledBeforeFollowing();
+              response = cancelledBeforeFollowing(detectedTargetURL);
               cancelReason = getSignalCancelReason(cancelSignal);
 
               break;
