@@ -1770,8 +1770,10 @@ export class CookieJar {
    * enumerable fields (see {@link isListedAsStored}). A listed value that is not a cookie
    * names none, and neither does one whose name, domain or path cannot be read - an array
    * entry, a field or a `Proxy` trap that throws - so that cookie alone is left out and
-   * the rest are saved. One that names a cookie but has another field that cannot be read
-   * is kept as `null`, a copy that matches nothing, so that cookie is left out too.
+   * the rest are saved. One that names a cookie but has another field that cannot be read,
+   * or fields that cannot be listed, is kept as `null`, a copy that matches nothing, so
+   * that cookie is left out too: both cookies it could be when its host-only flag is the
+   * field that cannot be read.
    *
    * An array that iterates as arrays do is read entry by entry, each inside its own
    * guard. Any other listing, an array with an iterator of its own included, is read
@@ -1782,78 +1784,112 @@ export class CookieJar {
   ): Map<string, (ListedCookie | null)[]> {
     const listed = new Map<string, (ListedCookie | null)[]>();
     const add = (read: () => unknown): void => {
-      let cookie: object;
-      let fieldNames: string[];
+      let cookie: Record<string, unknown>;
       try {
         const value = read();
         if (typeof value !== 'object' || value === null) {
           return;
         }
 
-        cookie = value;
-        fieldNames = Object.keys(cookie);
+        cookie = value as Record<string, unknown>;
       } catch {
         return;
       }
 
-      // Each field read once, inside its own guard, so a name read before a value that
-      // throws still says which cookie this copy is.
-      const fields = new Map<string, unknown>();
-      let isReadable = true;
-      for (const field of fieldNames) {
+      // Each field read once, inside its own guard: `undefined` for one that throws.
+      const readField = (field: string): { value: unknown } | undefined => {
         try {
-          fields.set(field, (cookie as Record<string, unknown>)[field]);
+          return { value: cookie[field] };
         } catch {
-          isReadable = false;
+          return undefined;
         }
-      }
+      };
 
-      const name = fields.get('name');
-      const domain = fields.get('domain');
-      const path = fields.get('path');
+      // The identity first, enumerable or not, so a copy whose other fields cannot be
+      // read or listed still names the cookie it is.
+      const name = readField('name');
+      const domain = readField('domain');
+      const path = readField('path');
       if (
-        typeof name !== 'string' ||
-        typeof domain !== 'string' ||
-        typeof path !== 'string'
+        typeof name?.value !== 'string' ||
+        typeof domain?.value !== 'string' ||
+        typeof path?.value !== 'string'
       ) {
         return;
       }
 
-      const key = this.cookieKey(
-        name,
-        domain,
-        path,
-        fields.get('hostOnly') === true,
-      );
-      const copy = isReadable ? fields : null;
-      const copies = listed.get(key);
-      if (copies === undefined) {
-        listed.set(key, [copy]);
-      } else {
-        copies.push(copy);
+      const hostOnly = readField('hostOnly');
+      const identity = new Map([
+        ['name', name],
+        ['domain', domain],
+        ['path', path],
+        ['hostOnly', hostOnly],
+      ]);
+
+      // `null` for a copy with a field that cannot be read, or fields that cannot be
+      // listed: it matches nothing, so the cookie it names is left out.
+      let copy: Map<string, unknown> | null = new Map();
+      try {
+        for (const field of Object.keys(cookie)) {
+          const fieldRead = identity.has(field)
+            ? identity.get(field)
+            : readField(field);
+          if (fieldRead === undefined) {
+            copy = null;
+            break;
+          }
+
+          copy.set(field, fieldRead.value);
+        }
+      } catch {
+        copy = null;
+      }
+
+      // A host-only flag that cannot be read could name either cookie of that name,
+      // domain and path, so the copy is held against both and neither is saved.
+      const hostOnlyFlags =
+        hostOnly === undefined ? [false, true] : [hostOnly.value === true];
+      for (const isHostOnly of hostOnlyFlags) {
+        const key = this.cookieKey(
+          name.value,
+          domain.value,
+          path.value,
+          isHostOnly,
+        );
+        const copies = listed.get(key);
+        const listedCopy = hostOnly === undefined ? null : copy;
+        if (copies === undefined) {
+          listed.set(key, [listedCopy]);
+        } else {
+          copies.push(listedCopy);
+        }
       }
     };
 
-    // Read once, as `for-of` reads it: the iterator an array is listed through.
-    const iterator: unknown = Array.isArray(cookies)
-      ? cookies[Symbol.iterator]
-      : undefined;
+    if (!Array.isArray(cookies)) {
+      for (const cookie of cookies) {
+        add(() => cookie);
+      }
+
+      return listed;
+    }
+
+    // Read once, as `for-of` reads it: the iterator the array is listed through.
+    const iterator: unknown = cookies[Symbol.iterator];
 
     if (isArrayIteratorOf(cookies, iterator)) {
-      const entries = cookies as readonly unknown[];
+      const entries: readonly unknown[] = cookies;
       // By index, not `for-of`: the iterator reads each entry outside any guard.
       // eslint-disable-next-line unicorn/no-for-loop
       for (let index = 0; index < entries.length; index++) {
         add(() => entries[index]);
       }
     } else {
-      const iterable: Iterable<unknown> =
-        iterator === undefined
-          ? cookies
-          : {
-              [Symbol.iterator]: () =>
-                Reflect.apply(iterator as () => Iterator<unknown>, cookies, []),
-            };
+      // Its own iterator, the one read above, decides what it lists.
+      const iterable: Iterable<unknown> = {
+        [Symbol.iterator]: () =>
+          Reflect.apply(iterator as () => Iterator<unknown>, cookies, []),
+      };
 
       for (const cookie of iterable) {
         add(() => cookie);

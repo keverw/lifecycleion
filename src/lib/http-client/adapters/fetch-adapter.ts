@@ -316,19 +316,26 @@ export class FetchAdapter implements HTTPAdapter {
       // Re-throw AbortErrors and any error thrown when the signal is already
       // aborted. When abort(string) is called, fetch rejects with the string
       // itself (not an AbortError), so checking signal.aborted covers that case.
-      // A dispatch refusal is told first, whatever ends the send: a cancel that lands as
-      // the runtime refuses it still sent none of it. The signal's own reason is never
-      // one: `fetch` rejects a cancel with that reason as given, and a caller's may be an
-      // error some other request was refused with.
+      // A refusal - of the request at dispatch, or of its signal - is told first,
+      // whatever ends the send: a cancel that lands as the runtime refuses it still sent
+      // none of it. The signal's own reason is never one: `fetch` rejects a cancel with
+      // that reason as given, and a caller's may be an error some other request was
+      // refused with. The signal is read once here, for both questions.
       const normalizedError = normalizeError(error);
+      const isAbortedAtRejection = isSignalAbortedQuietly(signal);
+      const isOwnReason =
+        isAbortedAtRejection && readUnknownMember(signal, 'reason') === error;
       const isDispatchRefused =
-        !isSignalReason(signal, error) &&
-        isFetchDispatchRefusal(normalizedError);
-      if (isDispatchRefused) {
+        !isOwnReason && isFetchDispatchRefusal(normalizedError);
+      const isSignalRefused =
+        !isOwnReason &&
+        !isDispatchRefused &&
+        isSignalRefusal(normalizedError, dispatchedURL, signal);
+      if (isDispatchRefused || isSignalRefused) {
         notifySendDispatch(sendDispatchListener, false);
       }
 
-      if (isAbortError(error) || isSignalAbortedQuietly(signal)) {
+      if (isAbortError(error) || isAbortedAtRejection) {
         throw error; // preserve cancellation / timeout classification
       }
 
@@ -357,8 +364,7 @@ export class FetchAdapter implements HTTPAdapter {
       // `AbortController`, which `fetch` cannot read - is refused the same way too. Asked
       // only of what `fetch` threw, so a stubbed `fetch` that takes one still gets it, and
       // a network failure with one stays a network failure.
-      if (isSignalRefusal(normalizedError, dispatchedURL, signal)) {
-        notifySendDispatch(sendDispatchListener, false);
+      if (isSignalRefused) {
         throw nonRetryableAdapterErrorFrom(
           new TypeError(
             "FetchAdapter request could not be sent: this runtime's fetch refused its signal, which is not a native AbortSignal",
@@ -1229,17 +1235,6 @@ function endIteratorQuietly(iterator: AsyncIterator<unknown>): void {
 function abortReasonOf(signal: AbortSignal | undefined): unknown {
   const reason = readUnknownMember(signal, 'reason');
   return reason === undefined ? makeAbortError() : reason;
-}
-
-/** Whether `error` is the reason an aborted `signal` holds, both read quietly. */
-function isSignalReason(
-  signal: AbortSignal | undefined,
-  error: unknown,
-): boolean {
-  return (
-    isSignalAbortedQuietly(signal) &&
-    readUnknownMember(signal, 'reason') === error
-  );
 }
 
 /**

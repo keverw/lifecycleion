@@ -6684,6 +6684,98 @@ describe('a subclass that overrides a public method', () => {
     expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['kept']);
   });
 
+  test.each([
+    [
+      'whose fields cannot be listed',
+      (copy: Cookie): Cookie =>
+        new Proxy(copy, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'value') {
+              throw new Error('unlisted');
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          },
+        }),
+    ],
+    [
+      'with its name made non-enumerable',
+      (copy: Cookie): Cookie =>
+        Object.defineProperty({ ...copy }, 'name', {
+          value: copy.name,
+          enumerable: false,
+        }),
+    ],
+  ])('a cookie listed again %s is left out', (_, relist) => {
+    class RelistingJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        const cookies = super.getAllCookies();
+        const copy = cookies.find((c) => c.name === 'copied') as Cookie;
+        return [...cookies, relist({ ...copy })];
+      }
+    }
+
+    const jar = new RelistingJar();
+    jar.setCookie({ name: 'copied', value: 'secret', domain: 'example.com' });
+    jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com' });
+
+    expect(JSON.stringify(jar)).not.toContain('secret');
+    expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['kept']);
+  });
+
+  test('a cookie listed again with a host-only flag that cannot be read leaves out both cookies it could be', () => {
+    class UnreadableFlagJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        const cookies = super.getAllCookies();
+        const hostOnly = cookies.find((c) => c.hostOnly === true) as Cookie;
+        return [
+          ...cookies,
+          {
+            ...hostOnly,
+            get hostOnly(): boolean {
+              throw new Error('unreadable');
+            },
+          },
+        ];
+      }
+    }
+
+    const jar = new UnreadableFlagJar();
+    jar.setCookie({
+      name: 'sid',
+      value: 'host-secret',
+      domain: 'example.com',
+      hostOnly: true,
+    });
+    jar.setCookie({ name: 'sid', value: 'shared', domain: 'example.com' });
+    jar.setCookie({ name: 'kept', value: 'k', domain: 'example.com' });
+
+    expect(JSON.stringify(jar)).not.toContain('host-secret');
+    expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['kept']);
+  });
+
+  test("an array's iterator is read once, and one that is not a function fails the save", () => {
+    let iteratorReads = 0;
+    class OnceIteratorJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        const cookies = super.getAllCookies();
+        Object.defineProperty(cookies, Symbol.iterator, {
+          get(): unknown {
+            return iteratorReads++ === 0
+              ? undefined
+              : Array.prototype[Symbol.iterator];
+          },
+        });
+        return cookies;
+      }
+    }
+
+    const jar = new OnceIteratorJar();
+    jar.setCookie({ name: 'session', value: 's', domain: 'example.com' });
+
+    expect(() => jar.toJSON()).toThrow(TypeError);
+    expect(iteratorReads).toBe(1);
+  });
+
   test('a cookie listed again with a field that cannot be read is left out', () => {
     class UnreadableCopyJar extends CookieJar {
       public override getAllCookies(): Cookie[] {

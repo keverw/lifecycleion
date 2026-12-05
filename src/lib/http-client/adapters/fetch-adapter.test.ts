@@ -11,6 +11,7 @@ import * as net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import vm from 'node:vm';
 import { FetchAdapter } from './fetch-adapter';
+import { listenForSendDispatch } from '../internal/send-dispatch';
 import { materializeRequestHeaders } from '../internal/header-utils';
 import { serializeError } from '../../serialize-error';
 import { HTTPClient } from '../http-client';
@@ -651,6 +652,80 @@ describe('FetchAdapter', () => {
     } finally {
       globalThis.Request = originalRequest;
     }
+  });
+
+  test('a signal the runtime refuses is reported unsent though it reads aborted by the time fetch rejects', async () => {
+    let isAborted = false;
+    const signal = {
+      get aborted(): boolean {
+        return isAborted;
+      },
+      reason: undefined,
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as AbortSignal;
+    (globalThis as any).fetch = (...args: Parameters<typeof fetch>) => {
+      // Aborted as the runtime refuses the signal.
+      isAborted = true;
+      return originalFetch(...args);
+    };
+    const request: AdapterRequest = {
+      requestURL: 'http://127.0.0.1:59999/',
+      method: 'GET',
+      headers: {},
+      signal,
+    };
+    const dispatches: boolean[] = [];
+    listenForSendDispatch(request, (isDispatched) => {
+      dispatches.push(isDispatched);
+    });
+
+    await new FetchAdapter().send(request).catch(() => undefined);
+
+    expect(dispatches).toEqual([true, false]);
+  });
+
+  test('a rejection is read against the signal once, so an abort read then is not taken for a certificate failure', async () => {
+    const certificateError = Object.assign(new Error('certificate expired'), {
+      code: 'CERT_HAS_EXPIRED',
+    });
+    let hasFetchRejected = false;
+    let readsAfterRejection = 0;
+    const controller = new AbortController();
+    const signal = new Proxy(controller.signal, {
+      get(target, key) {
+        if (key === 'aborted' && hasFetchRejected) {
+          // Aborted on the first read once fetch has rejected, and unreadable after.
+          if (readsAfterRejection++ > 0) {
+            throw new Error('aborted read twice');
+          }
+          return true;
+        }
+        if (key === 'reason' && hasFetchRejected) {
+          return certificateError;
+        }
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    (globalThis as any).fetch = () => {
+      hasFetchRejected = true;
+      return Promise.reject(certificateError);
+    };
+
+    const outcome = await new FetchAdapter()
+      .send({
+        requestURL: 'https://api.test/x',
+        method: 'GET',
+        headers: {},
+        signal,
+      })
+      .then(
+        (response) => response.status,
+        (error: unknown) => error,
+      );
+
+    expect(outcome).toBe(certificateError);
   });
 
   test('send works detached from the adapter, and calls no helper a subclass defines', async () => {
