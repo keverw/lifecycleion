@@ -268,48 +268,16 @@ function copyCookie(cookie: Cookie): Cookie {
 /** A listed cookie's own enumerable fields, each read once (see `CookieJar.toJSON`). */
 type ListedCookie = ReadonlyMap<string, unknown>;
 
-/** The iterator every array is listed through unless it has one of its own. */
-const ARRAY_ITERATOR: unknown = Array.prototype[Symbol.iterator];
-
-/**
- * Whether `iterator`, read from the array `list`, is the iterator arrays have: this
- * realm's, or, for an array from another realm (a `vm` context), its own realm's - the
- * function its prototype, itself an array as every realm's `Array.prototype` is, holds
- * as both `[Symbol.iterator]` and `values`. A prototype that cannot be read is none.
- */
-function isArrayIteratorOf(list: unknown, iterator: unknown): boolean {
-  if (iterator === ARRAY_ITERATOR) {
-    return true;
-  }
-
-  if (!Array.isArray(list)) {
-    return false;
-  }
-
-  try {
-    const proto: unknown = Reflect.getPrototypeOf(list);
-    return (
-      Array.isArray(proto) &&
-      Reflect.getOwnPropertyDescriptor(proto, Symbol.iterator)?.value ===
-        iterator &&
-      Reflect.getOwnPropertyDescriptor(proto, 'values')?.value === iterator
-    );
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Whether every listing of a stored cookie (see `CookieJar.toJSON`) is that cookie unchanged:
  * the same own enumerable fields - a field made non-enumerable is one taken out, as
  * `JSON.stringify` leaves it out - each the same value, a `Date` the same time read by
  * `Date.prototype.getTime`, so one from another realm (a `vm` context) is compared as one
  * of this realm's and an overridden `getTime` is not called. `undefined`, for a stored
- * cookie not listed, is not, and neither is a listing that holds a `null` copy, one with a
- * field that could not be read.
+ * cookie not listed, is not.
  */
 function isListedAsStored(
-  listings: readonly (ListedCookie | null)[] | undefined,
+  listings: readonly ListedCookie[] | undefined,
   entry: StoredCookie,
 ): boolean {
   if (listings === undefined) {
@@ -321,7 +289,6 @@ function isListedAsStored(
 
   return listings.every(
     (listed) =>
-      listed !== null &&
       listed.size === storedKeys.length &&
       storedKeys.every((key) => {
         if (!listed.has(key)) {
@@ -1082,7 +1049,9 @@ export class CookieJar {
    * stored one of the same name, domain, path and host-only flag, and one that matches
    * none is left out. So is one listed with any field changed from the stored cookie's -
    * a value redacted, say - as it cannot be saved as listed with that metadata, and saved
-   * as stored it would write what the override took out.
+   * as stored it would write what the override took out. A listing it cannot read - an
+   * iterator, an entry or a field that throws - throws, rather than saving cookies it
+   * might have left out.
    */
   public toJSON(): CookieJarJSON {
     // Matched only for a jar whose `getAllCookies` is overridden: the class's own lists
@@ -1766,133 +1735,58 @@ export class CookieJar {
 
   /**
    * The cookies an overriding `getAllCookies` listed, by the storage key each names - its
-   * name, domain, path and host-only flag, as it is stored - each read once into its own
-   * enumerable fields (see {@link isListedAsStored}). A listed value that is not a cookie
-   * names none, and neither does one whose name, domain or path cannot be read - an array
-   * entry, a field or a `Proxy` trap that throws - so that cookie alone is left out and
-   * the rest are saved. One that names a cookie but has another field that cannot be read,
-   * or fields that cannot be listed, is kept as `null`, a copy that matches nothing, so
-   * that cookie is left out too: both cookies it could be when its host-only flag is the
-   * field that cannot be read.
-   *
-   * An array that iterates as arrays do is read entry by entry, each inside its own
-   * guard. Any other listing, an array with an iterator of its own included, is read
-   * through its iterator, which decides what it lists.
+   * own name, domain, path and host-only flag, enumerable or not, as it is stored - each
+   * a snapshot of its own enumerable fields, read once (see {@link isListedAsStored}). A
+   * listed value that is not an object, or names no cookie, is none. A listing that
+   * cannot be read - its iterator, an entry, a field or a `Proxy` trap that throws -
+   * throws, as nothing it lists can then be told apart from what it leaves out.
    */
   private listedCookies(
     cookies: Iterable<Cookie>,
-  ): Map<string, (ListedCookie | null)[]> {
-    const listed = new Map<string, (ListedCookie | null)[]>();
-    const add = (read: () => unknown): void => {
-      let cookie: Record<string, unknown>;
-      try {
-        const value = read();
-        if (typeof value !== 'object' || value === null) {
-          return;
-        }
+  ): Map<string, ListedCookie[]> {
+    const listed = new Map<string, ListedCookie[]>();
 
-        cookie = value as Record<string, unknown>;
-      } catch {
-        return;
+    for (const entry of cookies as Iterable<unknown>) {
+      if (typeof entry !== 'object' || entry === null) {
+        continue;
       }
 
-      // Each field read once, inside its own guard: `undefined` for one that throws.
-      const readField = (field: string): { value: unknown } | undefined => {
-        try {
-          return { value: cookie[field] };
-        } catch {
-          return undefined;
-        }
-      };
+      const cookie = entry as Record<string, unknown>;
+      const fields = new Map<string, unknown>();
+      for (const field of Object.keys(cookie)) {
+        fields.set(field, cookie[field]);
+      }
 
-      // The identity first, enumerable or not, so a copy whose other fields cannot be
-      // read or listed still names the cookie it is.
-      const name = readField('name');
-      const domain = readField('domain');
-      const path = readField('path');
+      // Its own field, read once: one made non-enumerable still names the cookie, and the
+      // snapshot that leaves it out then fails the comparison. One it inherits names none.
+      const ownField = (field: string): unknown =>
+        fields.has(field)
+          ? fields.get(field)
+          : Object.hasOwn(cookie, field)
+            ? cookie[field]
+            : undefined;
+      const name = ownField('name');
+      const domain = ownField('domain');
+      const path = ownField('path');
       if (
-        typeof name?.value !== 'string' ||
-        typeof domain?.value !== 'string' ||
-        typeof path?.value !== 'string'
+        typeof name !== 'string' ||
+        typeof domain !== 'string' ||
+        typeof path !== 'string'
       ) {
-        return;
+        continue;
       }
 
-      const hostOnly = readField('hostOnly');
-      const identity = new Map([
-        ['name', name],
-        ['domain', domain],
-        ['path', path],
-        ['hostOnly', hostOnly],
-      ]);
-
-      // `null` for a copy with a field that cannot be read, or fields that cannot be
-      // listed: it matches nothing, so the cookie it names is left out.
-      let copy: Map<string, unknown> | null = new Map();
-      try {
-        for (const field of Object.keys(cookie)) {
-          const fieldRead = identity.has(field)
-            ? identity.get(field)
-            : readField(field);
-          if (fieldRead === undefined) {
-            copy = null;
-            break;
-          }
-
-          copy.set(field, fieldRead.value);
-        }
-      } catch {
-        copy = null;
-      }
-
-      // A host-only flag that cannot be read could name either cookie of that name,
-      // domain and path, so the copy is held against both and neither is saved.
-      const hostOnlyFlags =
-        hostOnly === undefined ? [false, true] : [hostOnly.value === true];
-      for (const isHostOnly of hostOnlyFlags) {
-        const key = this.cookieKey(
-          name.value,
-          domain.value,
-          path.value,
-          isHostOnly,
-        );
-        const copies = listed.get(key);
-        const listedCopy = hostOnly === undefined ? null : copy;
-        if (copies === undefined) {
-          listed.set(key, [listedCopy]);
-        } else {
-          copies.push(listedCopy);
-        }
-      }
-    };
-
-    if (!Array.isArray(cookies)) {
-      for (const cookie of cookies) {
-        add(() => cookie);
-      }
-
-      return listed;
-    }
-
-    // Read once, as `for-of` reads it: the iterator the array is listed through.
-    const iterator: unknown = cookies[Symbol.iterator];
-
-    if (isArrayIteratorOf(cookies, iterator)) {
-      const entries: readonly unknown[] = cookies;
-      // By index, not `for-of`: the iterator reads each entry outside any guard.
-      // eslint-disable-next-line unicorn/no-for-loop
-      for (let index = 0; index < entries.length; index++) {
-        add(() => entries[index]);
-      }
-    } else {
-      // Its own iterator, the one read above, decides what it lists.
-      const iterable: Iterable<unknown> = {
-        [Symbol.iterator]: () =>
-          Reflect.apply(iterator as () => Iterator<unknown>, cookies, []),
-      };
-
-      for (const cookie of iterable) {
-        add(() => cookie);
+      const key = this.cookieKey(
+        name,
+        domain,
+        path,
+        ownField('hostOnly') === true,
+      );
+      const copies = listed.get(key);
+      if (copies === undefined) {
+        listed.set(key, [fields]);
+      } else {
+        copies.push(fields);
       }
     }
 

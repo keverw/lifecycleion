@@ -327,9 +327,11 @@ export class FetchAdapter implements HTTPAdapter {
         isAbortedAtRejection && readUnknownMember(signal, 'reason') === error;
       const isDispatchRefused =
         !isOwnReason && isFetchDispatchRefusal(normalizedError);
+      // An `AbortError` is a cancel, never a refused signal, whatever its message says.
       const isSignalRefused =
         !isOwnReason &&
         !isDispatchRefused &&
+        !isAbortError(error) &&
         isSignalRefusal(normalizedError, dispatchedURL, signal);
       if (isDispatchRefused || isSignalRefused) {
         notifySendDispatch(sendDispatchListener, false);
@@ -1448,11 +1450,19 @@ function isSignalRefusal(
     return false;
   }
 
+  // Refused only when the probe is refused as `fetch` was, with a `TypeError` naming
+  // `AbortSignal`: a signal whose getter throws as the probe reads it says nothing of
+  // whether `fetch` could read it.
   try {
     new Request(url, { signal });
     return false;
-  } catch {
-    return true;
+  } catch (probeError) {
+    const probeMessage = readUnknownMember(probeError, 'message');
+    return (
+      probeError instanceof TypeError &&
+      typeof probeMessage === 'string' &&
+      probeMessage.includes('AbortSignal')
+    );
   }
 }
 

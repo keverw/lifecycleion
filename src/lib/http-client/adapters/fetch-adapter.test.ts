@@ -685,6 +685,80 @@ describe('FetchAdapter', () => {
     expect(dispatches).toEqual([true, false]);
   });
 
+  test.each([
+    [
+      'an AbortError for a signal the runtime cannot read',
+      () => ({
+        signal: {
+          aborted: false,
+          reason: undefined,
+          addEventListener() {},
+          removeEventListener() {},
+        } as unknown as AbortSignal,
+        error: new DOMException(
+          'The polyfill aborted: AbortSignal fired',
+          'AbortError',
+        ),
+        afterRejection: (): void => undefined,
+      }),
+    ],
+    [
+      'a failure naming AbortSignal, with a signal whose getter throws as it is probed',
+      () => {
+        let hasRejected = false;
+        let readsAfterRejection = 0;
+        const signal = new AbortController().signal;
+        Object.defineProperty(signal, 'aborted', {
+          get(): boolean {
+            if (hasRejected && readsAfterRejection++ > 0) {
+              throw new Error('aborted read again');
+            }
+            return false;
+          },
+        });
+        return {
+          signal,
+          error: new TypeError('fetch failed for https://api.test/AbortSignal'),
+          afterRejection: (): void => {
+            hasRejected = true;
+          },
+        };
+      },
+    ],
+  ])('a request fetch rejects with %s stays sent', async (_, makeCase) => {
+    const { signal, error, afterRejection } = makeCase();
+    (globalThis as any).fetch = () => {
+      afterRejection();
+      return Promise.reject(error);
+    };
+    // A `Request` that reads the signal's state as it is built, as Node's does.
+    const originalRequest = globalThis.Request;
+    globalThis.Request = class extends originalRequest {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        void init?.signal?.aborted;
+        super(input, init);
+      }
+    };
+    const request: AdapterRequest = {
+      requestURL: 'https://api.test/x',
+      method: 'GET',
+      headers: {},
+      signal,
+    };
+    const dispatches: boolean[] = [];
+    listenForSendDispatch(request, (isDispatched) => {
+      dispatches.push(isDispatched);
+    });
+
+    try {
+      await new FetchAdapter().send(request).catch(() => undefined);
+    } finally {
+      globalThis.Request = originalRequest;
+    }
+
+    expect(dispatches).toEqual([true]);
+  });
+
   test('a rejection is read against the signal once, so an abort read then is not taken for a certificate failure', async () => {
     const certificateError = Object.assign(new Error('certificate expired'), {
       code: 'CERT_HAS_EXPIRED',
