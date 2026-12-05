@@ -652,7 +652,7 @@ export class CookieJar {
     // As `getCookieHeaderString` does: an overriding `getCookiesFor` is asked.
     const getCookiesFor = this.overrideOf('getCookiesFor');
 
-    if (getCookiesFor !== undefined) {
+    if (getCookiesFor !== CLASS_METHOD) {
       return Reflect.apply(getCookiesFor, this, [url]).find(
         (cookie) => cookie.name === name,
       );
@@ -816,7 +816,7 @@ export class CookieJar {
     // copies: only their names and values are used.
     const getCookiesFor = this.overrideOf('getCookiesFor');
     const cookies =
-      getCookiesFor === undefined
+      getCookiesFor === CLASS_METHOD
         ? this.readCookies(url).map(({ cookie }) => cookie)
         : Reflect.apply(getCookiesFor, this, [url]);
 
@@ -1005,7 +1005,7 @@ export class CookieJar {
     // every stored cookie, so the rest are saved as they are.
     const getAllCookies = this.overrideOf('getAllCookies');
     const listed =
-      getAllCookies === undefined
+      getAllCookies === CLASS_METHOD
         ? undefined
         : this.listedCookieKeys(Reflect.apply(getAllCookies, this, []));
     const stored: StoredCookie[] = [];
@@ -2395,7 +2395,7 @@ export class CookieJar {
     // a response stores what it admits.
     const setCookie = this.overrideOf('setCookie');
 
-    if (setCookie === undefined) {
+    if (setCookie === CLASS_METHOD) {
       this.storeCookie(cookie, known);
     } else {
       Reflect.apply(setCookie, this, [cookie]);
@@ -2405,16 +2405,18 @@ export class CookieJar {
   /**
    * This jar's `name` when it is not the one the class was defined with - a subclass's
    * override, a function set on the instance, or one installed on `CookieJar.prototype` -
-   * or `undefined` when it is. The jar's own paths then call it on the jar, as they would
+   * or `CLASS_METHOD` when it is. A sentinel rather than `undefined`, so a `name` set to
+   * `undefined` on the jar is no override that reads as the class's own: calling it
+   * throws, as calling the method would. The jar's own paths then call it on the jar, as they would
    * any caller's method, rather than the private one it would have reached. Read once, so
    * the function called is the one compared: a getter that answers differently each time
    * cannot pass as the class's own and then be called as another.
    */
   private overrideOf<
     Name extends 'getAllCookies' | 'getCookiesFor' | 'setCookie',
-  >(name: Name): this[Name] | undefined {
+  >(name: Name): this[Name] | typeof CLASS_METHOD {
     const method = this[name];
-    return method === DEFINED_METHODS[name] ? undefined : method;
+    return method === DEFINED_METHODS[name] ? CLASS_METHOD : method;
   }
 
   /**
@@ -2811,6 +2813,9 @@ export class CookieJar {
     }
   }
 }
+
+/** What `overrideOf` answers for a method that is the class's own. */
+const CLASS_METHOD: unique symbol = Symbol('CookieJar.classMethod');
 
 /**
  * The methods a subclass or an application may replace, as the class defined them, read

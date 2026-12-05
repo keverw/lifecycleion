@@ -6430,6 +6430,35 @@ test('a name longer than any domain is normalized but not kept', () => {
 });
 
 describe('a subclass that overrides a public method', () => {
+  test('a method set to undefined on the jar is no override that reads as the class method', () => {
+    const cases: [
+      'getAllCookies' | 'getCookiesFor' | 'setCookie',
+      (jar: CookieJar) => unknown,
+    ][] = [
+      ['getAllCookies', (jar) => jar.toJSON()],
+      [
+        'getCookiesFor',
+        (jar) => jar.getCookieHeaderString('https://example.com/'),
+      ],
+      ['getCookiesFor', (jar) => jar.getCookieFor('a', 'https://example.com/')],
+      [
+        'setCookie',
+        (jar) =>
+          jar.processResponseHeaders(
+            { 'set-cookie': 'b=2' },
+            'https://example.com/',
+          ),
+      ],
+    ];
+    for (const [name, use] of cases) {
+      const jar = new CookieJar();
+      jar.setCookie({ name: 'a', value: '1', domain: 'example.com' });
+      Object.defineProperty(jar, name, { value: undefined });
+
+      expect(() => use(jar)).toThrow(TypeError);
+    }
+  });
+
   test('its getAllCookies decides which cookies toJSON saves, with their metadata', () => {
     class PersistentOnlyJar extends CookieJar {
       public override getAllCookies(): Cookie[] {

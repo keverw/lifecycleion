@@ -459,9 +459,11 @@ interface AnswerRedirectReport {
 }
 
 /**
- * The redirect report an adapter's answer gives, read before its headers and body, so an
- * answer whose headers or body cannot be read still reports it (see
- * `resolvedRedirectReport`). Read through the receiver, as the other answer fields are,
+ * The redirect report an adapter's answer gives, read into `report` before its headers and
+ * body, so an answer whose headers or body cannot be read still reports it (see
+ * `resolvedRedirectReport`). Each field is kept as soon as it is read: a flag stands even
+ * when reading the target then throws. `report` has no prototype, so an inherited
+ * read-only field cannot refuse a write. Read through the receiver, as the other answer fields are,
  * and not from the realm root prototype (see `answerFieldOf`). A flag that is not a
  * boolean is unset. A target is held to the rule the built-in adapters resolve one by
  * (`reportedRedirectTarget`): no userinfo on a target of another origin than the URL it
@@ -472,8 +474,8 @@ interface AnswerRedirectReport {
 function readAnswerRedirectReport(
   answer: object,
   requestURL: string,
-): AnswerRedirectReport {
-  const report: AnswerRedirectReport = {};
+  report: AnswerRedirectReport,
+): void {
   const flag = answerFieldOf(
     answer,
     'wasRedirectDetected',
@@ -491,8 +493,6 @@ function readAnswerRedirectReport(
   if (typeof target === 'string' && trimHTTPWhitespace(target) !== '') {
     report.detectedRedirectURL = reportedRedirectTarget(target, requestURL);
   }
-
-  return report;
 }
 
 /**
@@ -3755,8 +3755,24 @@ export class BaseHTTPClient {
       // headers once they have been normalized.
       let answeredStatus = 0;
       let answeredHeaders: Record<string, string | string[]> = {};
-      // The adapter's own redirect report, once read (see `readAnswerRedirectReport`).
+      // The adapter's own redirect report, as far as it was read (see
+      // `readAnswerRedirectReport`), and the report the answer is delivered with once it
+      // has been completed from the status and `Location`: a failure after that - a
+      // cookie jar that rewrote the headers before it threw - reports that one, rather
+      // than reading the headers again.
       let answeredRedirectReport: AnswerRedirectReport | undefined;
+      let resolvedAnswerRedirect: AdapterRedirectFields | undefined;
+      // The redirect fields a failure or cancel after `send()` resolved reports for the
+      // answer: the completed report, or the adapter's own as far as it was read,
+      // completed from what of the answer was.
+      const answeredRedirectFields = (): AdapterRedirectFields =>
+        resolvedAnswerRedirect ??
+        resolvedRedirectReport(
+          answeredRedirectReport ?? {},
+          sentRequest.requestURL,
+          answeredStatus,
+          answeredHeaders,
+        );
 
       // Dispatch counts as activity, so the settle wait's stall clock starts from the
       // moment this attempt's upload could have begun rather than from a report on some
@@ -4101,11 +4117,13 @@ export class BaseHTTPClient {
           );
         }
         answeredStatus = candidateStatus;
-        const redirectReport = readAnswerRedirectReport(
+        const redirectReport = Object.create(null) as AnswerRedirectReport;
+        answeredRedirectReport = redirectReport;
+        readAnswerRedirectReport(
           rawAdapterResponse,
           sentRequest.requestURL,
+          redirectReport,
         );
-        answeredRedirectReport = redirectReport;
         const headers = answerFieldOf(
           rawAdapterResponse,
           'headers',
@@ -4198,15 +4216,13 @@ export class BaseHTTPClient {
         }
         // The adapter's report, completed from the status and `Location` (see
         // `resolvedRedirectReport`).
-        Object.assign(
-          adapterResponse,
-          resolvedRedirectReport(
-            redirectReport,
-            sentRequest.requestURL,
-            adapterResponse.status,
-            adapterResponse.headers,
-          ),
+        resolvedAnswerRedirect = resolvedRedirectReport(
+          redirectReport,
+          sentRequest.requestURL,
+          adapterResponse.status,
+          adapterResponse.headers,
         );
+        Object.assign(adapterResponse, resolvedAnswerRedirect);
 
         // Held to `maxResponseBytes` here as well as in the adapter: the built-in ones stop
         // reading at the limit, but a custom adapter may hand over a body of any size, and
@@ -4822,7 +4838,8 @@ export class BaseHTTPClient {
         // resolved with, if it had, and to the caller with its reason.
         // `answered`: the answer whose headers had arrived before the cancel cut it off, which
         // the adapter carried on the error. Its status goes to `onAttemptEnd`, and the
-        // redirect it detected to the cancelled response, though none is followed; the
+        // redirect it detected to the cancelled response, though none is followed, as does
+        // the redirect of an answer `send()` resolved with that the cancel cut off; the
         // response itself reports no status or headers, as a cancel that lands after an
         // answer resolved reports none (see the late cancel in `send`).
         const endCancelled = (
@@ -4859,7 +4876,18 @@ export class BaseHTTPClient {
                     ),
                   },
                 }
-              : {}),
+              : answeredRedirectReport !== undefined
+                ? // An answer `send()` resolved with, cancelled while it was read - a
+                  // `body` getter that cancels, then throws: the redirect it showed, as
+                  // far as it was read.
+                  {
+                    answeredResponse: {
+                      status: 0,
+                      headers: {},
+                      ...answeredRedirectFields(),
+                    },
+                  }
+                : {}),
             ...(signalReason !== undefined
               ? { cancelReason: signalReason }
               : {}),
@@ -5113,14 +5141,7 @@ export class BaseHTTPClient {
                   answeredResponse: {
                     status: answeredStatus,
                     headers: answeredHeaders,
-                    // The adapter's report where it was read, completed from what of
-                    // the answer was, as a read answer's is.
-                    ...resolvedRedirectReport(
-                      answeredRedirectReport ?? {},
-                      sentRequest.requestURL,
-                      answeredStatus,
-                      answeredHeaders,
-                    ),
+                    ...answeredRedirectFields(),
                   },
                 }
               : factoryAnsweredResponse

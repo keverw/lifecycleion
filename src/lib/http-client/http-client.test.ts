@@ -7251,6 +7251,154 @@ describe('HTTPClient — redirect', () => {
     expect(response.detectedRedirectURL).toBe('https://example.com/actual');
   });
 
+  test("an answer whose redirect target cannot be read keeps the adapter's flag", async () => {
+    const answer = {
+      status: 0,
+      headers: {},
+      body: null,
+      wasRedirectDetected: true,
+    };
+    Object.defineProperty(answer, 'detectedRedirectURL', {
+      enumerable: true,
+      get(): never {
+        throw new Error('target unreadable');
+      },
+    });
+    const client = new HTTPClient({
+      adapter: {
+        getType: () => 'node',
+        send: () => Promise.resolve(answer as unknown as AdapterResponse),
+      },
+      baseURL: 'https://example.com',
+      followRedirects: false,
+    });
+
+    const builder = client.get('/start');
+    const response = await builder.send();
+
+    expect(builder.error?.code).toBe('adapter_error');
+    expect(response.wasRedirectDetected).toBe(true);
+    expect(response.detectedRedirectURL).toBeUndefined();
+  });
+
+  test('read-only redirect fields on Object.prototype do not refuse the adapter its own', async () => {
+    for (const key of ['wasRedirectDetected', 'detectedRedirectURL']) {
+      Object.defineProperty(Object.prototype, key, {
+        value: undefined,
+        writable: false,
+        configurable: true,
+      });
+    }
+    try {
+      const client = new HTTPClient({
+        adapter: {
+          getType: () => 'node',
+          send: () =>
+            Promise.resolve({
+              status: 302,
+              headers: { location: '/next' },
+              body: null,
+              wasRedirectDetected: true,
+              detectedRedirectURL: 'https://example.com/next',
+            }),
+        },
+        baseURL: 'https://example.com',
+        followRedirects: false,
+      });
+
+      const builder = client.get('/start');
+      const response = await builder.send();
+
+      expect(builder.error?.code).toBe('redirect_disabled');
+      expect(response.detectedRedirectURL).toBe('https://example.com/next');
+    } finally {
+      for (const key of ['wasRedirectDetected', 'detectedRedirectURL']) {
+        Reflect.deleteProperty(Object.prototype, key);
+      }
+    }
+  });
+
+  test('a cookie jar that rewrites a 3xx before it throws does not change the redirect reported', async () => {
+    const rewrites: ((headers: Record<string, unknown>) => void)[] = [
+      (headers) => {
+        delete headers.location;
+      },
+      (headers) => {
+        Object.defineProperty(headers, 'location', {
+          get(): never {
+            throw new Error('location unreadable');
+          },
+        });
+      },
+    ];
+    for (const rewrite of rewrites) {
+      const jar = new CookieJar();
+      const refusal = spyOn(jar, 'processResponseHeaders').mockImplementation(
+        (headers) => {
+          rewrite(headers);
+          throw new Error('jar refused');
+        },
+      );
+      try {
+        const client = new HTTPClient({
+          adapter: {
+            getType: () => 'node',
+            send: () =>
+              Promise.resolve({
+                status: 302,
+                headers: { location: '/next' },
+                body: null,
+              }),
+          },
+          baseURL: 'https://example.com',
+          cookieJar: jar,
+        });
+
+        const builder = client.get('/start');
+        const response = await builder.send();
+
+        expect(builder.error?.code).toBe('adapter_error');
+        expect(builder.error?.message).toBe(
+          'Cookie jar failed to process response headers',
+        );
+        expect(response.status).toBe(302);
+        expect(response.wasRedirectDetected).toBe(true);
+        expect(response.detectedRedirectURL).toBe('https://example.com/next');
+      } finally {
+        refusal.mockRestore();
+      }
+    }
+  });
+
+  test('a cancel while an answered 3xx is read keeps the redirect it showed', async () => {
+    // The getter runs once `send()` is under way, after `builder` is assigned.
+    const client = new HTTPClient({
+      adapter: {
+        getType: () => 'node',
+        send: () => {
+          const answer = { status: 302, headers: { location: '/next' } };
+          Object.defineProperty(answer, 'body', {
+            enumerable: true,
+            get(): never {
+              builder.cancel('stop');
+              throw new Error('body unreadable');
+            },
+          });
+          return Promise.resolve(answer as unknown as AdapterResponse);
+        },
+      },
+      baseURL: 'https://example.com',
+      followRedirects: false,
+    });
+
+    const builder = client.get('/start');
+    const response = await builder.send();
+
+    expect(response.isCancelled).toBe(true);
+    expect(response.wasRedirectDetected).toBe(true);
+    expect(response.detectedRedirectURL).toBe('https://example.com/next');
+  });
+
   test("a custom adapter's own redirect target is kept when it leaves the flag unset", async () => {
     const answers: AdapterResponse[] = [
       // No `Location`: the target is the adapter's alone.
