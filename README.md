@@ -14,6 +14,7 @@ A collection of foundational TypeScript utilities for managing application lifec
   - [Peer Dependency: `tldts`](#peer-dependency-tldts)
 - [Quick Example](#quick-example)
 - [Available Libraries](#available-libraries)
+- [Security Scope](#security-scope)
 - [Change Log](#change-log)
 - [Contributing](#contributing)
 - [License](#license)
@@ -48,24 +49,15 @@ bun add lifecycleion
 
 ### Peer Dependency: `tldts`
 
-Lifecycleion declares [`tldts`](https://github.com/remusao/tldts) as a required peer
-dependency. It carries the compiled Public Suffix List that `http-client`'s `CookieJar`
-scopes cookies with and that `domain-utils` re-exports, and it is a peer rather than a
-direct dependency for two reasons: a compatible shared installation avoids duplicate PSL snapshots, and you can refresh the list by upgrading `tldts` within its
-supported range without waiting on a Lifecycleion release.
+Lifecycleion declares [`tldts`](https://github.com/remusao/tldts) as a required peer dependency. It carries the compiled Public Suffix List that `http-client`'s `CookieJar` scopes cookies with and that `domain-utils` re-exports, and it is a peer rather than a direct dependency for two reasons: a compatible shared installation avoids duplicate PSL snapshots, and you can refresh the list by upgrading `tldts` within its supported range without waiting on a Lifecycleion release.
 
-Ensure your installation includes a version of `tldts` satisfying `^7.4.10`. If your
-package manager does not install peers automatically, or that behavior is disabled,
-install it explicitly:
+Ensure your installation includes a version of `tldts` satisfying `^7.4.10`. If your package manager does not install peers automatically, or that behavior is disabled, install it explicitly:
 
 ```bash
 npm install 'tldts@^7.4.10'
 ```
 
-`tldts` is imported at module load by `lifecycleion/http-client` and
-`lifecycleion/domain-utils`. A missing peer prevents those entry points from loading.
-The peer allows consumers to update the PSL within the supported range, but does not
-itself guarantee that a dependency tree contains only one version.
+`tldts` is imported at module load by `lifecycleion/http-client` and `lifecycleion/domain-utils`. A missing peer prevents those entry points from loading. The peer allows consumers to update the PSL within the supported range, but does not itself guarantee that a dependency tree contains only one version.
 
 For Node.js runtimes, Lifecycleion currently targets `Node >=25`. Some libraries, including `safe-handle-callback`, `logger`'s error listener, and `lru-cache`'s `onChange`, report errors on the standard global `'error'` event channel: an `ErrorEvent` dispatched through the global `EventTarget` methods. Those are web-standard primitives, and browsers, Bun, and Deno expose them on `globalThis` natively.
 
@@ -133,44 +125,48 @@ Tip: listen for `lifecycle-manager:shutdown-completed` when you want one place t
 
 Each library has reference documentation in the [docs](./docs) folder. Click a library name below for its API notes and examples.
 
-| Library                                                            | Import Path                                             | Description                                                                                                                                   |
-| ------------------------------------------------------------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| [arrays](./docs/arrays.md)                                         | `lifecycleion/arrays`                                   | Array utility functions for filtering, comparison, deduplication, and string manipulation                                                     |
-| [ascii-tables](./docs/ascii-tables.md)                             | `lifecycleion/ascii-tables`                             | Key-value and multi-column ASCII tables with word wrapping, nesting, and emoji support                                                        |
-| [clamp](./docs/clamp.md)                                           | `lifecycleion/clamp`                                    | Number clamping utilities with safe handling for non-finite values and nullish inputs                                                         |
-| [constants](./docs/constants.md)                                   | `lifecycleion/constants`                                | Common string constants including whitespace helpers and Python-style character sets                                                          |
-| [curly-brackets](./docs/curly-brackets.md)                         | `lifecycleion/curly-brackets`                           | String templating with `{{placeholders}}`, fallbacks, escaping, and compiled templates                                                        |
-| [datamask](./docs/datamask.md)                                     | `lifecycleion/datamask`                                 | Mask emails, domains, and strings by proportion, counting in characters so a cut never splits an emoji                                        |
-| [deep-clone](./docs/deep-clone.md)                                 | `lifecycleion/deep-clone`                               | Deep clone utility with circular reference detection for objects, arrays, Maps, Sets, and more                                                |
-| [dev-mode](./docs/dev-mode.md)                                     | `lifecycleion/dev-mode`                                 | Runtime-settable dev/production mode flag with auto-detection from CLI args or NODE_ENV                                                       |
-| [domain-utils](./docs/domain-utils.md)                             | `lifecycleion/domain-utils`                             | Hardened helpers for normalizing and matching domains and origins for CORS and routing, with IDNA/TR46, IPv6, and wildcard semantics          |
-| [error-to-string](./docs/error-to-string.md)                       | `lifecycleion/error-to-string`                          | Format errors into readable ASCII tables with support for nested info and sensitive field masking                                             |
-| [event-emitter](./docs/event-emitter.md)                           | `lifecycleion/event-emitter`                            | Lightweight event emitter with protected and public variants, type safety, and memory management                                              |
-| [global-event-target](./docs/global-event-target.md)               | `lifecycleion/global-event-target`                      | Conservative polyfill giving `globalThis` the `EventTarget` methods on Node.js, so `'error'` event dispatch works there                       |
-| [http-client](./docs/http-client.md)                               | `lifecycleion/http-client` (+ `-node`, `-xhr`, `-mock`) | Fluent HTTP client with Fetch, Node.js native, XHR, and Mock adapters, interceptors, observers, retries, cookies, and redirect control        |
-| [id-helpers](./docs/id-helpers.md)                                 | `lifecycleion/id-helpers`                               | Unified ID generation and validation for ObjectID, UUID v4, UUID v7, and ULID                                                                 |
-| [is-boolean](./docs/is-boolean.md)                                 | `lifecycleion/is-boolean`                               | Type guard to check if a value is a boolean                                                                                                   |
-| [is-function](./docs/is-function.md)                               | `lifecycleion/is-function`                              | Check whether a value is a function                                                                                                           |
-| [is-number](./docs/is-number.md)                                   | `lifecycleion/is-number`                                | Type guards to check whether a value is a valid number, with and without finite enforcement                                                   |
-| [is-plain-object](./docs/is-plain-object.md)                       | `lifecycleion/is-plain-object`                          | Type guard to check if a value is a plain object (not null, not an array)                                                                     |
-| [is-promise](./docs/is-promise.md)                                 | `lifecycleion/is-promise`                               | Thenable/promise detection following the Promises/A+ specification                                                                            |
-| [json-helpers](./docs/json-helpers.md)                             | `lifecycleion/json-helpers`                             | JSON formatting utilities                                                                                                                     |
-| [lru-cache](./docs/lru-cache.md)                                   | `lifecycleion/lru-cache`                                | TTL-aware LRU cache with entry-count and size-based eviction, custom size calculators, and per-entry TTL overrides                            |
-| [lifecycle-manager](./docs/lifecycle-manager.md)                   | `lifecycleion/lifecycle-manager`                        | Lifecycle orchestration for managing startup, shutdown, and runtime control of application components                                         |
-| [logger](./docs/logger.md)                                         | `lifecycleion/logger`                                   | Flexible sink-based logger with log levels, redaction, template strings, and service scoping                                                  |
-| [padding-utils](./docs/padding-utils.md)                           | `lifecycleion/padding-utils`                            | String padding utilities for left, right, and center alignment with a configurable pad character                                              |
-| [process-signal-manager](./docs/process-signal-manager.md)         | `lifecycleion/process-signal-manager`                   | Unified handler for process signals (SIGINT, SIGTERM, SIGHUP, etc.) and keyboard shortcuts with graceful shutdown and hot-reload support      |
-| [promise-protected-resolver](./docs/promise-protected-resolver.md) | `lifecycleion/promise-protected-resolver`               | Promise wrapper with `resolveOnce` and `rejectOnce` that guarantee a promise is only settled once                                             |
-| [retry-utils](./docs/retry-utils.md)                               | `lifecycleion/retry-utils`                              | Retry logic with fixed and exponential backoff via `RetryPolicy` (low-level) and `RetryRunner` (high-level with events and cancellation)      |
-| [safe-handle-callback](./docs/safe-handle-callback.md)             | `lifecycleion/safe-handle-callback`                     | Safely execute sync or async callbacks with automatic error reporting on the standard `'error'` channel (`ErrorEvent` + global `EventTarget`) |
-| [serialize-error](./docs/serialize-error.md)                       | `lifecycleion/serialize-error`                          | Convert any `Error` into a plain JSON-serializable object and back again for IPC, RPCs, and database storage                                  |
-| [single-event-observer](./docs/single-event-observer.md)           | `lifecycleion/single-event-observer`                    | Lightweight type-safe observer pattern for a single event type, with public and protected notify variants                                     |
-| [sleep](./docs/sleep.md)                                           | `lifecycleion/sleep`                                    | Pause async execution for a given number of milliseconds                                                                                      |
-| [strings](./docs/strings.md)                                       | `lifecycleion/strings`                                  | String type guard, case conversion (PascalCase, camelCase, CONSTANT_CASE), grapheme splitting, character filtering, and chopping helpers      |
-| [tmp-dir](./docs/tmp-dir.md)                                       | `lifecycleion/tmp-dir`                                  | Create uniquely named temporary directories with explicit cleanup, configurable prefix, postfix, and unsafe cleanup support                   |
-| [stringify-value](./docs/stringify-value.md)                       | `lifecycleion/stringify-value`                          | Render any value as a display string, or return it with parts redacted                                                                        |
-| [to-error](./docs/to-error.md)                                     | `lifecycleion/to-error`                                 | Coerce any thrown or rejected value into an `Error` (`toError`), or describe it as a string that is always safe to read (`describeError`)     |
-| [unix-time-helpers](./docs/unix-time-helpers.md)                   | `lifecycleion/unix-time-helpers`                        | Unix timestamp utilities for seconds, milliseconds, high-resolution timing, and unit conversion                                               |
+| Library | Import Path | Description |
+| --- | --- | --- |
+| [arrays](./docs/arrays.md) | `lifecycleion/arrays` | Array utility functions for filtering, comparison, deduplication, and string manipulation |
+| [ascii-tables](./docs/ascii-tables.md) | `lifecycleion/ascii-tables` | Key-value and multi-column ASCII tables with word wrapping, nesting, and emoji support |
+| [clamp](./docs/clamp.md) | `lifecycleion/clamp` | Number clamping utilities with safe handling for non-finite values and nullish inputs |
+| [constants](./docs/constants.md) | `lifecycleion/constants` | Common string constants including whitespace helpers and Python-style character sets |
+| [curly-brackets](./docs/curly-brackets.md) | `lifecycleion/curly-brackets` | String templating with `{{placeholders}}`, fallbacks, escaping, and compiled templates |
+| [datamask](./docs/datamask.md) | `lifecycleion/datamask` | Mask emails, domains, and strings by proportion, counting in characters so a cut never splits an emoji |
+| [deep-clone](./docs/deep-clone.md) | `lifecycleion/deep-clone` | Deep clone utility with circular reference detection for objects, arrays, Maps, Sets, and more |
+| [dev-mode](./docs/dev-mode.md) | `lifecycleion/dev-mode` | Runtime-settable dev/production mode flag with auto-detection from CLI args or NODE_ENV |
+| [domain-utils](./docs/domain-utils.md) | `lifecycleion/domain-utils` | Hardened helpers for normalizing and matching domains and origins for CORS and routing, with IDNA/TR46, IPv6, and wildcard semantics |
+| [error-to-string](./docs/error-to-string.md) | `lifecycleion/error-to-string` | Format errors into readable ASCII tables with support for nested info and sensitive field masking |
+| [event-emitter](./docs/event-emitter.md) | `lifecycleion/event-emitter` | Lightweight event emitter with protected and public variants, type safety, and memory management |
+| [global-event-target](./docs/global-event-target.md) | `lifecycleion/global-event-target` | Conservative polyfill giving `globalThis` the `EventTarget` methods on Node.js, so `'error'` event dispatch works there |
+| [http-client](./docs/http-client.md) | `lifecycleion/http-client` (+ `-node`, `-xhr`, `-mock`) | Fluent HTTP client with Fetch, Node.js native, XHR, and Mock adapters, interceptors, observers, retries, cookies, and redirect control |
+| [id-helpers](./docs/id-helpers.md) | `lifecycleion/id-helpers` | Unified ID generation and validation for ObjectID, UUID v4, UUID v7, and ULID |
+| [is-boolean](./docs/is-boolean.md) | `lifecycleion/is-boolean` | Type guard to check if a value is a boolean |
+| [is-function](./docs/is-function.md) | `lifecycleion/is-function` | Check whether a value is a function |
+| [is-number](./docs/is-number.md) | `lifecycleion/is-number` | Type guards to check whether a value is a valid number, with and without finite enforcement |
+| [is-plain-object](./docs/is-plain-object.md) | `lifecycleion/is-plain-object` | Type guard to check if a value is a plain object (not null, not an array) |
+| [is-promise](./docs/is-promise.md) | `lifecycleion/is-promise` | Thenable/promise detection following the Promises/A+ specification |
+| [json-helpers](./docs/json-helpers.md) | `lifecycleion/json-helpers` | JSON formatting utilities |
+| [lru-cache](./docs/lru-cache.md) | `lifecycleion/lru-cache` | TTL-aware LRU cache with entry-count and size-based eviction, custom size calculators, and per-entry TTL overrides |
+| [lifecycle-manager](./docs/lifecycle-manager.md) | `lifecycleion/lifecycle-manager` | Lifecycle orchestration for managing startup, shutdown, and runtime control of application components |
+| [logger](./docs/logger.md) | `lifecycleion/logger` | Flexible sink-based logger with log levels, redaction, template strings, and service scoping |
+| [padding-utils](./docs/padding-utils.md) | `lifecycleion/padding-utils` | String padding utilities for left, right, and center alignment with a configurable pad character |
+| [process-signal-manager](./docs/process-signal-manager.md) | `lifecycleion/process-signal-manager` | Unified handler for process signals (SIGINT, SIGTERM, SIGHUP, etc.) and keyboard shortcuts with graceful shutdown and hot-reload support |
+| [promise-protected-resolver](./docs/promise-protected-resolver.md) | `lifecycleion/promise-protected-resolver` | Promise wrapper with `resolveOnce` and `rejectOnce` that guarantee a promise is only settled once |
+| [retry-utils](./docs/retry-utils.md) | `lifecycleion/retry-utils` | Retry logic with fixed and exponential backoff via `RetryPolicy` (low-level) and `RetryRunner` (high-level with events and cancellation) |
+| [safe-handle-callback](./docs/safe-handle-callback.md) | `lifecycleion/safe-handle-callback` | Safely execute sync or async callbacks with automatic error reporting on the standard `'error'` channel (`ErrorEvent` + global `EventTarget`) |
+| [serialize-error](./docs/serialize-error.md) | `lifecycleion/serialize-error` | Convert any `Error` into a plain JSON-serializable object and back again for IPC, RPCs, and database storage |
+| [single-event-observer](./docs/single-event-observer.md) | `lifecycleion/single-event-observer` | Lightweight type-safe observer pattern for a single event type, with public and protected notify variants |
+| [sleep](./docs/sleep.md) | `lifecycleion/sleep` | Pause async execution for a given number of milliseconds |
+| [strings](./docs/strings.md) | `lifecycleion/strings` | String type guard, case conversion (PascalCase, camelCase, CONSTANT_CASE), grapheme splitting, character filtering, and chopping helpers |
+| [tmp-dir](./docs/tmp-dir.md) | `lifecycleion/tmp-dir` | Create uniquely named temporary directories with explicit cleanup, configurable prefix, postfix, and unsafe cleanup support |
+| [stringify-value](./docs/stringify-value.md) | `lifecycleion/stringify-value` | Render any value as a display string, or return it with parts redacted |
+| [to-error](./docs/to-error.md) | `lifecycleion/to-error` | Coerce any thrown or rejected value into an `Error` (`toError`), or describe it as a string that is always safe to read (`describeError`) |
+| [unix-time-helpers](./docs/unix-time-helpers.md) | `lifecycleion/unix-time-helpers` | Unix timestamp utilities for seconds, milliseconds, high-resolution timing, and unit conversion |
+
+## Security Scope
+
+Lifecycleion defends against hostile values you hand it, such as getters, Proxies and thenables. Configuration lists and header values it copies, such as domain and origin allowlists, are read by their own entries, so a writable index added to `Array.prototype` or `Object.prototype` is not read as an entry. A JSON request body is serialized by `JSON.stringify`, which does read such an index through an array's hole. It does not otherwise defend against prototype pollution, so a polluted option name such as `Object.prototype.maxSize` can still be read as a setting. Nor does it defend against code that redefines built-ins, such as an accessor or read-only property on `Array.prototype`, or a replaced `Promise`. A query param that claims to be a buffer through its `constructor.isBuffer` is sent as its text, as `qs` sends a `Buffer`. A hand-made value that also changes how it becomes a string, holds a non-enumerable index (its text includes it, but the copy sent is made of enumerable keys), whose `isBuffer` answer depends on state a copy does not keep, or that comes from another realm (whose entries are not counted toward the query's entry limit) is outside that promise.
 
 ## Change Log
 

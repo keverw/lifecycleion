@@ -125,12 +125,12 @@ skipTrailingNewLines('hello\nworld\n'); // "hello\nworld"
 
 Keeps only characters included in `list`. Characters not in `list` are removed, or replaced with `replacementChar`.
 
-| Parameter         | Type       | Default | Description                                                     |
-| ----------------- | ---------- | ------- | --------------------------------------------------------------- |
-| `str`             | `string`   |         | Input string                                                    |
-| `list`            | `string[]` |         | Allowed characters                                              |
-| `caseInsensitive` | `boolean`  | `false` | If `true`, compares in lowercase                                |
-| `replacementChar` | `string`   | `''`    | Replacement for disallowed chars, where `''` means remove chars |
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `str` | `string` |  | Input string |
+| `list` | `string[]` |  | Allowed characters |
+| `caseInsensitive` | `boolean` | `false` | If `true`, compares in lowercase |
+| `replacementChar` | `string` | `''` | Replacement for disallowed chars, where `''` means remove chars |
 
 Notes:
 

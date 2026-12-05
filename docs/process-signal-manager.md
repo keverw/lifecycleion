@@ -62,11 +62,7 @@ Three signals trigger graceful shutdown:
 
 #### SIGINT (Signal Interrupt)
 
-In raw terminal mode, current package copies forward Ctrl+C once as SIGINT, so
-external SIGINT listeners also receive it. When older package copies sharing the
-terminal are detected, Ctrl+C uses the legacy behavior: each manager invokes its own
-shutdown callback directly. Forwarding resumes when only current copies remain.
-Terminal raw-mode ownership stays shared across versions.
+In raw terminal mode, current package copies forward Ctrl+C once as SIGINT, so external SIGINT listeners also receive it. When older package copies sharing the terminal are detected, Ctrl+C uses the legacy behavior: each manager invokes its own shutdown callback directly. Forwarding resumes when only current copies remain. Terminal raw-mode ownership stays shared across versions.
 
 - **Typical source:** Pressing `Ctrl+C` in the terminal
 - **Purpose:** Polite request to stop - "please shut down gracefully"
@@ -158,11 +154,11 @@ User-defined signals for runtime introspection and debugging without disrupting 
 
 **Default Behavior (when no handler is registered):**
 
-| Runtime     | Behavior                                                   | Note                                                                           |
-| ----------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Runtime | Behavior | Note |
+| --- | --- | --- |
 | **Node.js** | Activates debugger on inspector port (process stays alive) | Works even without `--inspect` flag. Can be disabled with `--disable-sigusr1`. |
-| **Bun**     | **Terminates** the process                                 | Bun uses `--inspect` flag for debugging, not SIGUSR1                           |
-| **Other**   | Usually **terminates** (standard Unix behavior)            |                                                                                |
+| **Bun** | **Terminates** the process | Bun uses `--inspect` flag for debugging, not SIGUSR1 |
+| **Other** | Usually **terminates** (standard Unix behavior) |  |
 
 **When handled:** Print current stats, health check responses, show metrics
 
@@ -453,21 +449,21 @@ Creates a new ProcessSignalManager instance.
   - `onShutdownRequested?`: `((method: ShutdownSignal) => void | Promise<void>) | null` **(optional)**
     - Callback invoked when a shutdown signal is received
     - `method` will be one of: `'SIGINT'`, `'SIGTERM'`, or `'SIGTRAP'`
-    - `null` means no handler; a value that is not a function throws a `TypeError` from the constructor
+    - `null` means no handler. A value that is not a function throws a `TypeError` from the constructor
   - `onReloadRequested?`: `(() => void | Promise<unknown>) | null` **(optional)**
     - Callback invoked when reload is requested
     - Triggered by: SIGHUP signal or R key press (case-insensitive)
-    - `null` means no handler; a value that is not a function throws a `TypeError` from the constructor
+    - `null` means no handler. A value that is not a function throws a `TypeError` from the constructor
   - `onInfoRequested?`: `(() => void | Promise<unknown>) | null` **(optional)**
     - Callback invoked when info/stats are requested
     - Triggered by: SIGUSR1 signal or I key press (case-insensitive)
     - Common uses: Print stats, health checks, show metrics
-    - `null` means no handler; a value that is not a function throws a `TypeError` from the constructor
+    - `null` means no handler. A value that is not a function throws a `TypeError` from the constructor
   - `onDebugRequested?`: `(() => void | Promise<unknown>) | null` **(optional)**
     - Callback invoked when debug mode toggle is requested
     - Triggered by: SIGUSR2 signal or D key press (case-insensitive)
     - Common uses: Toggle debug mode, dump full state, enable verbose logging
-    - `null` means no handler; a value that is not a function throws a `TypeError` from the constructor
+    - `null` means no handler. A value that is not a function throws a `TypeError` from the constructor
   - `shutdownCallbackName?`: `string | null` **(optional)**
     - Custom name for the shutdown callback used in error reporting
     - Default: `'onShutdownRequested'` (also used for `null`)
@@ -491,8 +487,8 @@ Creates a new ProcessSignalManager instance.
     - Prevents accidental double-triggers while allowing predictable repeated actions
     - Only affects keyboard events, not process signals (signals are never throttled)
     - Set to `0` to disable throttling entirely
-    - Default: `200` (200ms, allowing 5 triggers per second maximum); `null` and `undefined` select this default
-    - Explicit `NaN`, non-number, or negative values throw; `Infinity` and oversized values cap the interval at 2,147,483,647ms (about 24.8 days per keyboard action). `Infinity` does not select the 200ms default; the first trigger still runs immediately.
+    - Default: `200` (200ms, allowing 5 triggers per second maximum). Both `null` and `undefined` select this default
+    - Explicit `NaN`, non-number, or negative values throw. Both `Infinity` and oversized values cap the interval at 2,147,483,647ms (about 24.8 days per keyboard action). The first trigger still runs immediately when `Infinity` is used in place of the 200ms default.
 
 **Returns:** `ProcessSignalManager` instance
 
@@ -598,16 +594,9 @@ Attach signal handlers and start listening for process signals and keyboard even
 - Starts listening for Ctrl+C, Escape, R, I, and D key presses
 - Calling multiple times is safe (idempotent)
 
-If registration fails partway, `attach()` removes what it registered, restores the
-terminal, and throws the registration error. If restoring terminal mode fails during that
-cleanup, the failure is reported on the global `'error'` channel before the throw, so a
-caller that exits from its `catch` does not lose it. Any failure to remove a listener it
-had registered is reported on that channel in a microtask, after the throw has reached the
-caller.
+If registration fails partway, `attach()` removes what it registered, restores the terminal, and throws the registration error. If restoring terminal mode fails during that cleanup, the failure is reported on the global `'error'` channel before the throw, so a caller that exits from its `catch` does not lose it. Any failure to remove a listener it had registered is reported on that channel in a microtask, after the throw has reached the caller.
 
-Failing to enable raw mode is a registration failure whether `setRawMode(true)` throws or,
-as Node and Bun do, emits the failure on stdin as `'error'` and leaves raw mode off; the
-emitted case throws `stdin raw mode was not enabled`.
+Failing to enable raw mode is a registration failure whether `setRawMode(true)` throws or, as Node and Bun do, emits the failure on stdin as `'error'` and leaves raw mode off. In the latter case, the manager throws `stdin raw mode was not enabled`.
 
 ### `detach(): void`
 
@@ -618,35 +607,13 @@ Detach signal handlers and stop listening for process signals and keyboard event
 - Pauses stdin when releasing the last keyboard attachment. Non-TTY attach/detach and registration failure before keyboard setup leave stdin flow unchanged.
 - Calling multiple times is safe (idempotent)
 
-If restoring terminal mode fails, `detach()` still returns normally and reports the
-failure on the global `'error'` channel before it returns, so a caller that exits right
-after `detach()` does not lose it. A `setRawMode(false)` failure emitted on stdin as
-`'error'` rather than thrown, with raw mode left on, is reported the same way. The shared
-state remains marked so a future manager attachment can adopt ownership and retry
-restoration when it detaches.
+If restoring terminal mode fails, `detach()` still returns normally and reports the failure on the global `'error'` channel before it returns, so a caller that exits right after `detach()` does not lose it. A `setRawMode(false)` failure emitted on stdin as `'error'` rather than thrown, with raw mode left on, is reported the same way. The shared state remains marked so a future manager attachment can adopt ownership and retry restoration when it detaches.
 
-If removing a signal listener fails, `detach()` still removes the rest and restores the
-terminal, then throws the first removal failure; any further failures are reported on the
-`'error'` channel in a microtask, after that throw has reached the caller. A terminal-mode
-restore failure in the same `detach()` is still reported before the throw, so a caller
-that exits from its `catch` does not lose it.
+If removing a signal listener fails, `detach()` still removes the rest and restores the terminal, then throws the first removal failure. Any further failures are reported on the `'error'` channel in a microtask, after that throw has reached the caller. A terminal-mode restore failure in the same `detach()` is still reported before the throw, so a caller that exits from its `catch` does not lose it.
 
-When `attach()` or `detach()` is called from a console shim while Lifecycleion is writing
-a terminal console report, listener-removal failures are reported before the throw
-instead of in a microtask: a report queued past that console write could start the shim
-again. Console output nested inside the shim is dropped, but `'error'` listeners still
-receive the report. Because that report comes first, an `'error'` listener that calls
-`attach()` from it can leave the manager attached behind the `attach()` or `detach()`
-call that then throws.
+When `attach()` or `detach()` is called from a console shim while Lifecycleion is writing a terminal console report, listener-removal failures are reported before the throw instead of in a microtask: a report queued past that console write could start the shim again. Console output nested inside the shim is dropped, but `'error'` listeners still receive the report. Because that report comes first, an `'error'` listener that calls `attach()` from it can leave the manager attached behind the `attach()` or `detach()` call that then throws.
 
-Caller code can run inside `attach()` and `detach()`: a `process` `'newListener'` or
-`'removeListener'` listener, or a stdin `'error'` listener a failed `setRawMode()` is
-emitted to. A call on the same instance from there does not act inside the one in
-progress. The same call is a no-op; the opposite call - `detach()` inside `attach()`,
-`attach()` inside `detach()` - runs once the outer call returns, the latest request
-winning, and a failure in it is reported on the `'error'` channel rather than thrown.
-When the outer call throws instead, the request is dropped and `isAttached` reports the
-state the outer call left.
+Caller code can run inside `attach()` and `detach()`: a `process` `'newListener'` or `'removeListener'` listener, or a stdin `'error'` listener a failed `setRawMode()` is emitted to. A call on the same instance from there does not act inside the one in progress. Repeating the same call is a no-op. The opposite call (`detach()` inside `attach()` or `attach()` inside `detach()`) runs once the outer call returns, the latest request winning, and a failure in it is reported on the `'error'` channel rather than thrown. When the outer call throws instead, the request is dropped and `isAttached` reports the state the outer call left.
 
 ### Trigger Methods
 
@@ -664,12 +631,12 @@ All trigger methods share the same behavior pattern and are useful for programma
 
 **Available Methods:**
 
-| Method                                              | Additional Parameters                                               | Triggers Which Callback | Use Case                         |
-| --------------------------------------------------- | ------------------------------------------------------------------- | ----------------------- | -------------------------------- |
-| `triggerShutdown(method, shouldBypassAttachCheck?)` | `method: ShutdownSignal` (`'SIGINT'` \| `'SIGTERM'` \| `'SIGTRAP'`) | `onShutdownRequested`   | Initiate shutdown, testing       |
-| `triggerReload(shouldBypassAttachCheck?)`           | -                                                                   | `onReloadRequested`     | Programmatic reload, testing     |
-| `triggerInfo(shouldBypassAttachCheck?)`             | -                                                                   | `onInfoRequested`       | Request stats on demand, testing |
-| `triggerDebug(shouldBypassAttachCheck?)`            | -                                                                   | `onDebugRequested`      | Toggle debug mode, testing       |
+| Method | Additional Parameters | Triggers Which Callback | Use Case |
+| --- | --- | --- | --- |
+| `triggerShutdown(method, shouldBypassAttachCheck?)` | `method: ShutdownSignal` (`'SIGINT'` \| `'SIGTERM'` \| `'SIGTRAP'`) | `onShutdownRequested` | Initiate shutdown, testing |
+| `triggerReload(shouldBypassAttachCheck?)` | - | `onReloadRequested` | Programmatic reload, testing |
+| `triggerInfo(shouldBypassAttachCheck?)` | - | `onInfoRequested` | Request stats on demand, testing |
+| `triggerDebug(shouldBypassAttachCheck?)` | - | `onDebugRequested` | Toggle debug mode, testing |
 
 **Example:**
 
@@ -701,19 +668,19 @@ manager.triggerDebug();
 
 The manager responds to the following events:
 
-| Event Type     | Trigger    | Description                      | Callback                         |
-| -------------- | ---------- | -------------------------------- | -------------------------------- |
-| Process Signal | `SIGINT`   | Interrupt (Ctrl+C from terminal) | `onShutdownRequested('SIGINT')`  |
-| Process Signal | `SIGTERM`  | Graceful shutdown request        | `onShutdownRequested('SIGTERM')` |
-| Process Signal | `SIGTRAP`  | Trap (debuggers, custom use)     | `onShutdownRequested('SIGTRAP')` |
-| Process Signal | `SIGHUP`   | Hangup (reload config)           | `onReloadRequested()`            |
-| Process Signal | `SIGUSR1`  | User signal 1 (stats/health)     | `onInfoRequested()`              |
-| Process Signal | `SIGUSR2`  | User signal 2 (debug toggle)     | `onDebugRequested()`             |
-| Keyboard       | `Ctrl+C`   | Manual interrupt keypress        | `onShutdownRequested('SIGINT')`  |
-| Keyboard       | `Escape`   | Quick exit keypress              | `onShutdownRequested('SIGINT')`  |
-| Keyboard       | `R` or `r` | Reload trigger                   | `onReloadRequested()`            |
-| Keyboard       | `I` or `i` | Info/stats trigger               | `onInfoRequested()`              |
-| Keyboard       | `D` or `d` | Debug mode toggle                | `onDebugRequested()`             |
+| Event Type | Trigger | Description | Callback |
+| --- | --- | --- | --- |
+| Process Signal | `SIGINT` | Interrupt (Ctrl+C from terminal) | `onShutdownRequested('SIGINT')` |
+| Process Signal | `SIGTERM` | Graceful shutdown request | `onShutdownRequested('SIGTERM')` |
+| Process Signal | `SIGTRAP` | Trap (debuggers, custom use) | `onShutdownRequested('SIGTRAP')` |
+| Process Signal | `SIGHUP` | Hangup (reload config) | `onReloadRequested()` |
+| Process Signal | `SIGUSR1` | User signal 1 (stats/health) | `onInfoRequested()` |
+| Process Signal | `SIGUSR2` | User signal 2 (debug toggle) | `onDebugRequested()` |
+| Keyboard | `Ctrl+C` | Manual interrupt keypress | `onShutdownRequested('SIGINT')` |
+| Keyboard | `Escape` | Quick exit keypress | `onShutdownRequested('SIGINT')` |
+| Keyboard | `R` or `r` | Reload trigger | `onReloadRequested()` |
+| Keyboard | `I` or `i` | Info/stats trigger | `onInfoRequested()` |
+| Keyboard | `D` or `d` | Debug mode toggle | `onDebugRequested()` |
 
 **Notes:**
 
@@ -726,15 +693,15 @@ The manager responds to the following events:
 
 **Windows Compatibility:**
 
-| Signal/Event | Windows Support                                                         |
-| ------------ | ----------------------------------------------------------------------- |
-| `SIGINT`     | ✅ Works (process signal when sent externally)                          |
-| `SIGTERM`    | ⚠️ Limited (signal exists but no graceful handling on Windows)          |
-| `SIGTRAP`    | ❌ Not available on Windows                                             |
-| `SIGHUP`     | ❌ Not available on Windows (Unix-specific)                             |
-| `SIGUSR1`    | ❌ Not available on Windows (Unix-specific)                             |
-| `SIGUSR2`    | ❌ Not available on Windows (Unix-specific)                             |
-| Keyboard     | ✅ All keyboard shortcuts (Ctrl+C, Escape, R, I, D) work cross-platform |
+| Signal/Event | Windows Support |
+| --- | --- |
+| `SIGINT` | ✅ Works (process signal when sent externally) |
+| `SIGTERM` | ⚠️ Limited (signal exists but no graceful handling on Windows) |
+| `SIGTRAP` | ❌ Not available on Windows |
+| `SIGHUP` | ❌ Not available on Windows (Unix-specific) |
+| `SIGUSR1` | ❌ Not available on Windows (Unix-specific) |
+| `SIGUSR2` | ❌ Not available on Windows (Unix-specific) |
+| Keyboard | ✅ All keyboard shortcuts (Ctrl+C, Escape, R, I, D) work cross-platform |
 
 On Windows, rely on keyboard shortcuts for full functionality. Process signals are primarily a Unix/Linux feature.
 

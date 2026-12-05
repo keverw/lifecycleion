@@ -38,7 +38,7 @@ safeHandleCallback('onData', myCallback, arg1, arg2);
 
 **Parameters:**
 
-- `callbackName` - Name used in error messages for identification: a `string`, or a function returning one (`type CallbackName = string | (() => string)`). A function is called only when there is a failure to report, so a name that costs something to build - such as one naming the event a handler belongs to - costs nothing when the callback succeeds. Any other value, or whatever the function returns, is rendered with `String()` (a symbol as `Symbol(description)`), or as `<unnamed callback>` when that throws; a function that throws is reported as `<unnamed callback>` too, so a bad name never turns a reported failure into a thrown one. It is rendered only when there is a failure to report.
+- `callbackName` - Name used in error messages for identification: a `string`, or a function returning one (`type CallbackName = string | (() => string)`). A function is called only when there is a failure to report, so a name that costs something to build - such as one naming the event a handler belongs to - costs nothing when the callback succeeds. Any other value, or whatever the function returns, is rendered with `String()` (a symbol as `Symbol(description)`), or as `<unnamed callback>` when that throws. A function that throws is reported as `<unnamed callback>` too, so a bad name never turns a reported failure into a thrown one. It is rendered only when there is a failure to report.
 - `callback` - The function to execute (sync or async)
 - `...args` - Arguments forwarded to the callback
 
@@ -87,7 +87,7 @@ type CallbackResult<T = unknown> =
 - `success: true` - callback completed without throwing, and `value` holds the return value
 - `success: false` - callback threw, its returned promise rejected, it returned a value whose `then` getter threw, or it was not a function, and `error` holds the failure (for the unreadable `then`, an `Error` whose `cause` is what the getter threw)
 
-Checking `result.success` narrows the type, so neither field needs a non-null assertion afterwards. `T` cannot be inferred from the callback (it is typed `unknown`) and defaults to `unknown`; supply it explicitly when you know what the callback returns.
+Checking `result.success` narrows the type, so neither field needs a non-null assertion afterwards. `T` cannot be inferred from the callback (it is typed `unknown`) and defaults to `unknown`. Supply it explicitly when you know what the callback returns.
 
 `error` is always a real `Error`, even when the callback did something like `throw null`: the value is normalized with [`toError`](./to-error.md), which keeps whatever was actually thrown on `error.cause`. Reading `result.error.message` is therefore safe against a non-`Error` throw - though see the note below about errors whose `message` accessor itself throws.
 
@@ -111,7 +111,7 @@ function runCallbackSafely(
 ): void;
 ```
 
-Runs a callback without awaiting it, forwarding a synchronous throw, a returned promise's rejection, or a synthesized non-function error to `onError`. The `onError` callback runs on the final failure path and should not throw; one that does is contained (see below).
+Runs a callback without awaiting it, forwarding a synchronous throw, a returned promise's rejection, or a synthesized non-function error to `onError`. The `onError` callback runs on the final failure path and should not throw. If it does, its error is contained (see below).
 
 This is the lower-level invocation helper used by `safeHandleCallback()`. Choose `safeHandleCallback()` for the standard global error reporting and fallback chain. Choose `runCallbackSafely()` when you need to route failures yourself, such as to logger diagnostics or a local fallback. It does not report failures globally unless your `onError` handler does so. That handler should not throw, but one that throws - or is `async` and rejects - is contained: its failure goes to the console alongside the original, never escaping or becoming an unhandled rejection. Use `safeHandleCallbackAndWait()` when you need to await completion and receive a result.
 
@@ -175,12 +175,12 @@ function reportToHost(error: Error): void {
 
 The fallback writes to guarded `console.error`, not `console.log`. The three host rungs are shared by callback reporting and **standalone** formatting/serialization with no `onFormatError`. They are conditional routes, not three writes for every failure:
 
-| Source                                                                                                | Route                                                                                            | When it bypasses the logger                                                                                                                         |
-| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `safeHandleCallback` / `reportCallbackError`                                                          | Global cancelable `'error'` event → host `reportError` only if dispatch is unavailable → console | An unclaimed or throwing dispatch goes straight to console. Nested host reports also go straight there to prevent recursion                         |
-| Standalone `serializeError`, `errorToString`, `stringifyValue`, related render/redaction helpers      | Supplied `onFormatError`, otherwise the same host route                                          | A supplied handler that throws or rejects ends at console. It is never rebroadcast                                                                  |
-| Logger-owned formatting, sink-method failures, logger event-handler failures                          | Logger `'diagnostic'` event and selected diagnostic sinks                                        | Failed diagnostic delivery goes straight to console. With no destination (or a closed logger), it falls back there if no diagnostic listener exists |
-| Sink-owned callbacks such as `FileSink.onError` / `NamedPipeSink.onError` / `ArraySink.onFormatError` | Supplied callback, otherwise the owning logger's diagnostic route; standalone sinks use console  | The failed sink is excluded. Failure while handling a diagnostic, or a failing supplied callback, ends at console                                   |
+| Source | Route | When it bypasses the logger |
+| --- | --- | --- |
+| `safeHandleCallback` / `reportCallbackError` | Global cancelable `'error'` event → host `reportError` only if dispatch is unavailable → console | An unclaimed or throwing dispatch goes straight to console. Nested host reports also go straight there to prevent recursion |
+| Standalone `serializeError`, `errorToString`, `stringifyValue`, related render/redaction helpers | Supplied `onFormatError`, otherwise the same host route | A supplied handler that throws or rejects ends at console. It is never rebroadcast |
+| Logger-owned formatting, sink-method failures, logger event-handler failures | Logger `'diagnostic'` event and selected diagnostic sinks | Failed diagnostic delivery goes straight to console. With no destination (or a closed logger), it falls back there if no diagnostic listener exists |
+| Sink-owned callbacks such as `FileSink.onError` / `NamedPipeSink.onError` / `ArraySink.onFormatError` | Supplied callback or, if absent, the owning logger's diagnostic route. Standalone sinks use console. | The failed sink is excluded. Failure while handling a diagnostic, or a failing supplied callback, ends at console |
 
 A registered logger can claim the global event with `preventDefault()`. Merely observing it does not suppress fallback. Its diagnostics are deferred to a microtask, so an immediate `process.exit()` can prevent them from being delivered. Await `logger.close()` for orderly shutdown. Custom sinks and formatters using standalone helpers should supply a local failure handler to avoid re-entering a registered logger. See [logger failure routing](./logger.md#where-errors-go-when-the-logger-cannot-log-them).
 

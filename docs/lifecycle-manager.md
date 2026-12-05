@@ -258,32 +258,18 @@ registered → starting → running → stopping → stopped
 
 **Note:** Required components that timeout enter `starting-timed-out` and trigger rollback. Optional components that fail enter `failed` state and startup continues.
 
-Once a required startup failure begins rollback, the bulk startup timer is cleared.
-Rollback uses the component shutdown timeouts, and startup returns the original failure
-after cleanup finishes. A concurrent shutdown also cancels the remaining bulk starts,
-even if shutdown finishes before startup resumes. Shutdown owns cleanup in this case, so
-startup does not launch a second rollback that could bypass `haltOnStall`. The aborted
-startup result lists components from that startup pass that are still running when it
-returns. Consult the shutdown result for stalls and incomplete stops.
+Once a required startup failure begins rollback, the bulk startup timer is cleared. Rollback uses the component shutdown timeouts, and startup returns the original failure after cleanup finishes. A concurrent shutdown also cancels the remaining bulk starts, even if shutdown finishes before startup resumes. Shutdown owns cleanup in this case, so startup does not launch a second rollback that could bypass `haltOnStall`. The aborted startup result lists components from that startup pass that are still running when it returns. Consult the shutdown result for stalls and incomplete stops.
 
-**Starting-Timed-Out State Definition:**
-A component enters "starting-timed-out" when:
+**Starting-Timed-Out State Definition:** A component enters "starting-timed-out" when:
 
 1. `start()` exceeds `startupTimeoutMS`
 2. The manager marks the component `starting-timed-out` and treats it as not running
 
 After an individual component timeout, this state behaves like `registered`: the component can be started again, unregistered normally, and will not be stopped during shutdown because it is not running. The state is cleared automatically on a successful start. Bulk startup deadlines follow the same recovery rules described below.
 
-After a bulk startup deadline, restart and unregistration are allowed even if the
-abandoned `start()` never settles. A late successful start is stopped automatically
-only if its attempt still owns the registered component. A retry or replacement makes
-the old completion stale, so it cannot stop the new run. Once automatic late cleanup
-actually starts, restart and unregistration are blocked until that cleanup finishes.
-These cleanup protections also apply to individual component timeouts.
+After a bulk startup deadline, restart and unregistration are allowed even if the abandoned `start()` never settles. A late successful start is stopped automatically only if its attempt still owns the registered component. A retry or replacement makes the old completion stale, so it cannot stop the new run. Once automatic late cleanup actually starts, restart and unregistration are blocked until that cleanup finishes. These cleanup protections also apply to individual component timeouts.
 
-Use `getStartTimedOutComponentNames()` to inspect components currently in this state.
-For accounting purposes, `getStoppedComponentNames()` and `getStoppedComponentCount()` include
-components in this state so that `running + stopped + stalled = total`.
+Use `getStartTimedOutComponentNames()` to inspect components currently in this state. For accounting purposes, `getStoppedComponentNames()` and `getStoppedComponentCount()` include components in this state so that `running + stopped + stalled = total`.
 
 When a component `start()` exceeds its `startupTimeoutMS`, the manager:
 
@@ -291,15 +277,9 @@ When a component `start()` exceeds its `startupTimeoutMS`, the manager:
 2. Treats the component as not running
 3. Calls `onStartupAborted()` if the component implements it
 
-If `onStartupAborted()` is not implemented, the timeout still applies and the
-state enters `starting-timed-out`. If that delayed `start()` later completes
-successfully, the manager automatically calls `stop()` to clean it up and then
-returns the state to `starting-timed-out` for observability.
+If `onStartupAborted()` is not implemented, the timeout still applies and the state enters `starting-timed-out`. If that delayed `start()` later completes successfully, the manager automatically calls `stop()` to clean it up and then returns the state to `starting-timed-out` for observability.
 
-Any in-flight startup work may continue in the background, so components should
-either keep startup side effects idempotent or implement their own cancellation
-mechanism (e.g., track an abort flag, or stop/short-circuit once `stop()` is
-called).
+Any in-flight startup work may continue in the background, so components should either keep startup side effects idempotent or implement their own cancellation mechanism (e.g., track an abort flag, or stop/short-circuit once `stop()` is called).
 
 **Failed State Definition:**
 
@@ -335,8 +315,7 @@ if (result.failedOptionalComponents.length > 0) {
 }
 ```
 
-**Stalled State Definition:**
-A component becomes "stalled" when:
+**Stalled State Definition:** A component becomes "stalled" when:
 
 1. The graceful `stop()` method exceeds `shutdownGracefulTimeoutMS` or throws an error, AND
 2. Either `onShutdownForce()` is not implemented, OR `onShutdownForce()` also fails by timing out or throwing an error
@@ -742,12 +721,7 @@ interface StartupResult {
 
 Timeouts operate at **two independent levels** - they don't compete, they're layered:
 
-Lifecycle timer delays are capped at 2,147,483,647 ms. Constructor `startupTimeoutMS`,
-`messageTimeoutMS`, and `shutdownWarningTimeoutMS` use their defaults for `NaN` and
-cap positive `Infinity` at that ceiling. At component/per-call timer boundaries,
-non-finite or negative delays also use the ceiling rather than firing immediately.
-Use the documented `0` setting to disable a timeout where supported. The warning
-phase separately supports `-1` for fire-and-forget notifications.
+Lifecycle timer delays are capped at 2,147,483,647 ms. Constructor `startupTimeoutMS`, `messageTimeoutMS`, and `shutdownWarningTimeoutMS` use their defaults for `NaN` and cap positive `Infinity` at that ceiling. At component/per-call timer boundaries, non-finite or negative delays also use the ceiling rather than firing immediately. Use the documented `0` setting to disable a timeout where supported. The warning phase separately supports `-1` for fire-and-forget notifications.
 
 **1. Global Timeout (Bulk Operation)**
 
@@ -993,7 +967,7 @@ interface ComponentOperationResult {
 
 **Failure codes:** See the centralized list in [Failure Codes](#failure-codes).
 
-**Overlapping operations:** `startComponent()` refuses to run alongside the same component's other lifecycle work. A start already underway returns `component_already_starting`; a stop still in flight returns `component_already_stopping`. This holds even after a global shutdown timeout has already returned: `stopAllComponents()` settles at its deadline while a component's `stop()` or `onShutdownForce()` may still be running, and per-component state keeps the overlap blocked until that work finishes.
+**Overlapping operations:** `startComponent()` refuses to run alongside the same component's other lifecycle work. A start already underway returns `component_already_starting`, and a stop still in flight returns `component_already_stopping`. This holds even after a global shutdown timeout has already returned: `stopAllComponents()` settles at its deadline while a component's `stop()` or `onShutdownForce()` may still be running, and per-component state keeps the overlap blocked until that work finishes.
 
 Both codes are an immediate refusal: the call returns `success: false` without waiting for the in-flight operation to settle, and it does not start the component once that work finishes. To wait for a component to become startable again, poll `getComponentStatus(name).state` until it leaves `stopping` / `force-stopping`, then start it. To make concurrent callers of your own `start()` / `stop()` implementations share a single in-flight promise, see [Best Practice #7](#7-make-component-startup-idempotent-and-coordinate-with-shutdown). The manager only guards its own invocations, so that pattern is still required for the force phase, where `onShutdownForce()` runs concurrently with an unfinished `stop()` by design.
 
@@ -1003,8 +977,7 @@ Message, health, and value result code `stopped` means unavailable and not stall
 
 #### `sendMessageToComponent(componentName, payload, options?)`
 
-Send a message to a specific component.
-By default, only running components receive messages, so use `includeStopped`/`includeStalled` to override. During bulk shutdown, components still running can receive messages until their own teardown begins. Messages remain blocked during `starting`, `starting-timed-out`, `stopping`, and `force-stopping`, even with these overrides or after the bulk shutdown timeout. Messages refused during teardown return `code: 'stopped'` and `error: null`. Missing targets return `not_found`.
+Send a message to a specific component. By default, only running components receive messages, so use `includeStopped`/`includeStalled` to override. During bulk shutdown, components still running can receive messages until their own teardown begins. Messages remain blocked during `starting`, `starting-timed-out`, `stopping`, and `force-stopping`, even with these overrides or after the bulk shutdown timeout. Messages refused during teardown return `code: 'stopped'` and `error: null`. Missing targets return `not_found`.
 
 ```typescript
 sendMessageToComponent<T = unknown>(
@@ -1094,9 +1067,7 @@ if (result.sent) {
 
 #### `broadcastMessage(payload, options?)`
 
-Broadcast a message to multiple components.
-By default, only running components receive messages, so use `includeStopped`/`includeStalled` to override. During bulk shutdown, components still running can receive messages until their own teardown begins. Messages remain blocked during `starting`, `starting-timed-out`, `stopping`, and `force-stopping`, even with these overrides or after the bulk shutdown timeout. Messages refused during teardown return `code: 'stopped'` and `error: null`.
-When `componentNames` is provided, only those targets are considered, and stopped/stalled targets are reported but not sent unless explicitly included.
+Broadcast a message to multiple components. By default, only running components receive messages, so use `includeStopped`/`includeStalled` to override. During bulk shutdown, components still running can receive messages until their own teardown begins. Messages remain blocked during `starting`, `starting-timed-out`, `stopping`, and `force-stopping`, even with these overrides or after the bulk shutdown timeout. Messages refused during teardown return `code: 'stopped'` and `error: null`. When `componentNames` is provided, only those targets are considered, and stopped/stalled targets are reported but not sent unless explicitly included.
 
 ```typescript
 broadcastMessage<T = unknown>(
@@ -1246,17 +1217,11 @@ attachSignals(): void
 - **SIGUSR1, I key** - Trigger info (custom callback or warning)
 - **SIGUSR2, D key** - Trigger debug (custom callback or warning)
 
-If `attachSignalsBeforeStartup` is enabled, handlers are auto-attached before
-`startAllComponents()` or `startComponent()` begins work, so the startup window
-is covered even if startup fails.
+If `attachSignalsBeforeStartup` is enabled, handlers are auto-attached before `startAllComponents()` or `startComponent()` begins work, so the startup window is covered even if startup fails.
 
-If `attachSignalsOnStart` is enabled, handlers are auto-attached when the first
-component successfully starts.
+If `attachSignalsOnStart` is enabled, handlers are auto-attached when the first component successfully starts.
 
-If `detachSignalsOnStop` is enabled, currently attached handlers are detached
-when the last running component stops, whether they were attached manually or
-automatically. If startup fails before anything is running, handlers attached
-via `attachSignalsBeforeStartup` are detached during startup cleanup.
+If `detachSignalsOnStop` is enabled, currently attached handlers are detached when the last running component stops, whether they were attached manually or automatically. If startup fails before anything is running, handlers attached via `attachSignalsBeforeStartup` are detached during startup cleanup.
 
 #### `detachSignals()`
 
@@ -1412,8 +1377,7 @@ const lifecycle = new LifecycleManager({
 
 #### Repeated Shutdown Request Policy
 
-Use `repeatedShutdownRequestPolicy` when you want repeated shutdown requests
-during an already-running shutdown to escalate into application-defined behavior.
+Use `repeatedShutdownRequestPolicy` when you want repeated shutdown requests during an already-running shutdown to escalate into application-defined behavior.
 
 Terminology used below:
 
@@ -1612,7 +1576,7 @@ logger.exit(0);
 - If you need custom exit logic, set it up manually with `logger.setBeforeExitCallback()`
 - If `logger.exit()` is called while shutdown is already in progress, it does not exit immediately.
 - Only the logger's first exit request (`isFirstExit`) is deferred: if it arrives during a shutdown, its callback stays pending and answers `{ action: 'proceed' }` when the in-flight shutdown completes or reaches its global timeout.
-- Every other `logger.exit()` call during a shutdown returns `{ action: 'wait' }`, so it cannot exit early; the logger still records its code, and the pending exit uses the last non-zero one.
+- Every other `logger.exit()` call during a shutdown returns `{ action: 'wait' }`, so it cannot exit early. The logger still records its code, and the pending exit uses the last non-zero one.
 
 #### Process Exit Design & Rationale
 

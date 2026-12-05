@@ -1,5 +1,6 @@
-import type { LogEntry, LoggerDiagnostic, LogSink } from '../types';
+import type { DiagnosticSink, LogEntry, LoggerDiagnostic } from '../types';
 import { reportThroughHandler } from '../../internal/failure-reporter';
+import { sharedGlobal } from '../../internal/shared-global';
 
 export type SinkFailureReport = Omit<LoggerDiagnostic, 'timestamp' | 'sink'> & {
   /** Detailed console-only text; never included in the public diagnostic or entry. */
@@ -19,29 +20,11 @@ interface RoutingRecord {
 
 // Keep associations off caller-owned objects, including frozen sinks and proxies.
 // Bundled copies share both ownership and terminal-entry identity in the same realm.
-const STATE_KEY = Symbol.for('lifecycleion.sinkFailureRouting.v1');
-const state = getSharedState();
-
-function getSharedState(): WeakMap<object, RoutingRecord> {
-  const fallback = new WeakMap<object, RoutingRecord>();
-  try {
-    // Read as a data property, so a global accessor in the slot is never invoked.
-    const existing: unknown = Object.getOwnPropertyDescriptor(
-      globalThis,
-      STATE_KEY,
-    )?.value;
-    if (existing instanceof WeakMap) {
-      return existing as WeakMap<object, RoutingRecord>;
-    }
-    Object.defineProperty(globalThis, STATE_KEY, {
-      value: fallback,
-      configurable: true,
-    });
-  } catch {
-    // Non-extensible globals still support routing within this module copy.
-  }
-  return fallback;
-}
+const state = sharedGlobal(
+  Symbol.for('lifecycleion.sinkFailureRouting.v1'),
+  (value): value is WeakMap<object, RoutingRecord> => value instanceof WeakMap,
+  () => new WeakMap<object, RoutingRecord>(),
+);
 
 /**
  * Associate one owner with a sink without inspecting or modifying the sink.
@@ -51,7 +34,7 @@ function getSharedState(): WeakMap<object, RoutingRecord> {
  * once it is collected.
  */
 export function registerSinkFailureReporter(
-  sink: LogSink,
+  sink: DiagnosticSink,
   reporter: SinkFailureReporter,
 ): () => void {
   let record = state.get(sink);
@@ -73,7 +56,7 @@ export function registerSinkFailureReporter(
 
 /** Return true when the sink has a live owner, even if an owner's reporter fails. */
 export function reportSinkFailure(
-  sink: LogSink,
+  sink: DiagnosticSink,
   report: SinkFailureReport,
 ): boolean {
   const reporters = state.get(sink)?.reporters;

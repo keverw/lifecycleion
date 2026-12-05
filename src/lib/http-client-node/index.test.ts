@@ -4,6 +4,8 @@ import type {
   HTTPAdapter,
   AdapterRequest,
   AdapterResponse,
+  HTTPAdapterResponse,
+  AdapterResponseHeaders,
   AdapterType,
   AdapterProgressEvent,
   HTTPMethod,
@@ -18,10 +20,12 @@ import { MockAdapter } from '../http-client-mock';
 import type {
   HTTPAdapter as MockBarrelHTTPAdapter,
   AdapterRequest as MockBarrelAdapterRequest,
+  AdapterResponseHeaders as MockBarrelAdapterResponseHeaders,
 } from '../http-client-mock';
 import type {
   HTTPAdapter as XHRBarrelHTTPAdapter,
   AdapterRequest as XHRBarrelAdapterRequest,
+  AdapterResponseHeaders as XHRBarrelAdapterResponseHeaders,
 } from '../http-client-xhr';
 
 // The point of the re-exports: drive an adapter directly, importing every type
@@ -47,9 +51,14 @@ describe('adapter barrels re-export the adapter contract types', () => {
     expect(type).toBe('node');
     expect(request.method).toBe('GET');
 
-    // Nothing is listening on port 1 — this exists to prove the AdapterResponse
-    // type is usable at the call site, not to exercise the network.
-    let response: AdapterResponse | undefined;
+    // Nothing is listening on port 1 — this exists to prove the response types are
+    // usable at the call site, not to exercise the network. Any adapter resolves an
+    // HTTPAdapterResponse; a built-in one's own send() the narrower AdapterResponse.
+    let response: HTTPAdapterResponse | undefined;
+    const builtInSend: (request: AdapterRequest) => Promise<AdapterResponse> = (
+      builtInRequest,
+    ) => new NodeAdapter(config).send(builtInRequest);
+    expect(typeof builtInSend).toBe('function');
 
     try {
       response = await adapter.send(request);
@@ -96,7 +105,12 @@ describe('adapter barrels re-export the adapter contract types', () => {
     const xhrRequest: XHRBarrelAdapterRequest = mockRequest;
     const xhrAdapter: XHRBarrelHTTPAdapter = adapter;
 
+    const headers: AdapterResponseHeaders = { 'content-length': 2 };
+    const mockHeaders: MockBarrelAdapterResponseHeaders = headers;
+    const xhrHeaders: XHRBarrelAdapterResponseHeaders = mockHeaders;
+
     // Same underlying types, so values cross barrels without conversion.
+    expect(xhrHeaders).toBe(headers);
     expect(adapter.getType()).toBe('mock');
     expect(xhrAdapter).toBe(adapter);
     expect(xhrRequest).toBe(mockRequest);

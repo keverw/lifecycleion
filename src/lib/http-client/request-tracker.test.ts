@@ -13,23 +13,62 @@ function makeEntry(overrides?: Partial<TrackedRequest>): TrackedRequest {
 }
 
 describe('RequestTracker', () => {
-  describe('add / get / remove', () => {
-    test('get returns entry after add', () => {
-      const tracker = new RequestTracker();
-      const entry = makeEntry();
-      tracker.add(entry);
-      expect(tracker.get('req-1')).toBe(entry);
-    });
+  test('list reads each filter field once, not once per entry', () => {
+    const tracker = new RequestTracker();
+    tracker.add(makeEntry({ requestID: 'a' }));
+    tracker.add(makeEntry({ requestID: 'b' }));
+    let reads = 0;
+    // A value on its first read and none after: read again for the comparison, it
+    // would be checked as one and compared as the other, and list nothing.
+    const filter = {
+      get clientID(): string | undefined {
+        return reads++ === 0 ? 'client-1' : undefined;
+      },
+    };
 
-    test('get returns undefined for unknown requestID', () => {
-      expect(new RequestTracker().get('nope')).toBeUndefined();
+    expect(tracker.list(filter).count).toBe(2);
+    expect(reads).toBe(1);
+  });
+
+  test('a cancel the caller signal makes while it is read is the only one counted', () => {
+    const tracker = new RequestTracker();
+    let didCancelInside = false;
+    let insideCount = -1;
+    // An `aborted` getter that cancels the request through the tracker, then answers
+    // `false`: the outer cancel must see that and count nothing.
+    const callerSignal = {
+      get aborted(): boolean {
+        if (!didCancelInside) {
+          didCancelInside = true;
+          insideCount = tracker.cancel('req-1', 'inner');
+        }
+        return false;
+      },
+    } as unknown as AbortSignal;
+    const entry = makeEntry({ callerSignal });
+    tracker.add(entry);
+
+    expect(tracker.cancelAll('outer')).toBe(0);
+    expect(insideCount).toBe(1);
+    expect(entry.state).toBe('cancelled');
+    expect(entry.abortController.signal.reason).toBe('inner');
+  });
+
+  describe('add / remove', () => {
+    const listedIDs = (tracker: RequestTracker): string[] =>
+      tracker.list().requests.map((request) => request.requestID);
+
+    test('an added entry is listed', () => {
+      const tracker = new RequestTracker();
+      tracker.add(makeEntry());
+      expect(listedIDs(tracker)).toEqual(['req-1']);
     });
 
     test('remove deletes the entry', () => {
       const tracker = new RequestTracker();
       tracker.add(makeEntry());
       tracker.remove('req-1');
-      expect(tracker.get('req-1')).toBeUndefined();
+      expect(listedIDs(tracker)).toEqual([]);
     });
 
     test('remove is a no-op for unknown requestID', () => {
@@ -246,6 +285,27 @@ describe('RequestTracker', () => {
       const result = tracker.list({ label: 'search' });
       expect(result.count).toBe(1);
       expect(result.requests[0].requestID).toBe('a');
+    });
+
+    test('an empty label or clientID filter matches only that value, as cancelAllWithLabel does', () => {
+      const tracker = new RequestTracker();
+      tracker.add(makeEntry({ requestID: 'a', clientID: '', label: '' }));
+      tracker.add(makeEntry({ requestID: 'b', clientID: 'c1', label: 'nav' }));
+
+      expect(
+        tracker.list({ label: '' }).requests.map((r) => r.requestID),
+      ).toEqual(['a']);
+      expect(
+        tracker.list({ clientID: '' }).requests.map((r) => r.requestID),
+      ).toEqual(['a']);
+    });
+
+    test('a null label or clientID filter is no filter', () => {
+      const tracker = new RequestTracker();
+      tracker.add(makeEntry({ requestID: 'a', clientID: 'c1', label: 'nav' }));
+
+      expect(tracker.list({ label: null } as never).count).toBe(1);
+      expect(tracker.list({ clientID: null } as never).count).toBe(1);
     });
 
     test('filters by both clientID and label', () => {

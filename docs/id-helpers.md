@@ -34,12 +34,12 @@ import {
 
 ## Supported Identifier Types
 
-| Type       | Format                              | Timestamp-sortable | Example                                  |
-| ---------- | ----------------------------------- | ------------------ | ---------------------------------------- |
-| `objectID` | 24 hex characters                   | Yes                | `"507f1f77bcf86cd799439011"`             |
-| `uuid4`    | 36 chars (`xxxxxxxx-xxxx-4xxx-...`) | No (random)        | `"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"` |
-| `uuid7`    | 36 chars (`xxxxxxxx-xxxx-7xxx-...`) | Yes                | `"018e8c6e-4f7e-7000-8000-0123456789ab"` |
-| `ulid`     | 26 Crockford base32 characters      | Yes                | `"01ARZ3NDEKTSV4RRFFQ69G5FAV"`           |
+| Type | Format | Timestamp-sortable | Example |
+| --- | --- | --- | --- |
+| `objectID` | 24 hex characters | Yes | `"507f1f77bcf86cd799439011"` |
+| `uuid4` | 36 chars (`xxxxxxxx-xxxx-4xxx-...`) | No (random) | `"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"` |
+| `uuid7` | 36 chars (`xxxxxxxx-xxxx-7xxx-...`) | Yes | `"018e8c6e-4f7e-7000-8000-0123456789ab"` |
+| `ulid` | 26 Crockford base32 characters | Yes | `"01ARZ3NDEKTSV4RRFFQ69G5FAV"` |
 
 **Case handling:** `validateID` accepts upper or lowercase input for all types. Generated output follows canonical case: `objectID`, `uuid4`, and `uuid7` produce lowercase, while `ulid` produces uppercase.
 
