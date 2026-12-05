@@ -4372,8 +4372,11 @@ export class BaseHTTPClient {
         if (cookieJar && !isFollowedRedirectAnswer) {
           didJarSeeAnswer = true;
           try {
+            // A copy: the jar is the caller's code, and whatever it does to the record
+            // it is handed - a `Location` deleted, a getter that throws - leaves the
+            // headers the response is reported with as they were read.
             cookieJar.processResponseHeaders(
-              adapterResponse.headers,
+              copyHeaderRecord(adapterResponse.headers),
               sentRequest.requestURL,
             );
           } catch (jarError) {
@@ -4784,8 +4787,9 @@ export class BaseHTTPClient {
 
         if (cookieJar && answeredBeforeFailure) {
           try {
+            // A copy, as on the resolved path: the headers are read again below.
             cookieJar.processResponseHeaders(
-              answeredBeforeFailure.headers,
+              copyHeaderRecord(answeredBeforeFailure.headers),
               sentRequest.requestURL,
             );
           } catch (jarError) {

@@ -7318,7 +7318,7 @@ describe('HTTPClient — redirect', () => {
     }
   });
 
-  test('a cookie jar that rewrites a 3xx before it throws does not change the redirect reported', async () => {
+  test('a cookie jar that rewrites a 3xx before it throws changes neither its headers nor the redirect reported', async () => {
     const rewrites: ((headers: Record<string, unknown>) => void)[] = [
       (headers) => {
         delete headers.location;
@@ -7331,7 +7331,22 @@ describe('HTTPClient — redirect', () => {
         });
       },
     ];
-    for (const rewrite of rewrites) {
+    // An answer read whole, and a body stream cut after the headers arrived.
+    const sends: (() => Promise<AdapterResponse>)[] = [
+      () =>
+        Promise.resolve({
+          status: 302,
+          headers: { location: '/next' },
+          body: null,
+        }),
+      () =>
+        Promise.reject(
+          markResponseStreamAbort(new Error('cut'), 302, { location: '/next' }),
+        ),
+    ];
+    for (const [rewrite, send] of rewrites.flatMap((rewrite) =>
+      sends.map((send) => [rewrite, send] as const),
+    )) {
       const jar = new CookieJar();
       const refusal = spyOn(jar, 'processResponseHeaders').mockImplementation(
         (headers) => {
@@ -7341,15 +7356,7 @@ describe('HTTPClient — redirect', () => {
       );
       try {
         const client = new HTTPClient({
-          adapter: {
-            getType: () => 'node',
-            send: () =>
-              Promise.resolve({
-                status: 302,
-                headers: { location: '/next' },
-                body: null,
-              }),
-          },
+          adapter: { getType: () => 'node', send },
           baseURL: 'https://example.com',
           cookieJar: jar,
         });
@@ -7362,6 +7369,9 @@ describe('HTTPClient — redirect', () => {
           'Cookie jar failed to process response headers',
         );
         expect(response.status).toBe(302);
+        expect(JSON.parse(JSON.stringify(response.headers))).toEqual({
+          location: '/next',
+        });
         expect(response.wasRedirectDetected).toBe(true);
         expect(response.detectedRedirectURL).toBe('https://example.com/next');
       } finally {
@@ -7370,33 +7380,52 @@ describe('HTTPClient — redirect', () => {
     }
   });
 
-  test('a cancel while an answered 3xx is read keeps the redirect it showed', async () => {
-    // The getter runs once `send()` is under way, after `builder` is assigned.
-    const client = new HTTPClient({
-      adapter: {
-        getType: () => 'node',
-        send: () => {
-          const answer = { status: 302, headers: { location: '/next' } };
-          Object.defineProperty(answer, 'body', {
-            enumerable: true,
-            get(): never {
-              builder.cancel('stop');
-              throw new Error('body unreadable');
+  test('a cancel while an answered 3xx is read keeps the redirect it showed, as the answer reported it', async () => {
+    // A body getter that cancels, then throws or answers: the request is cancelled
+    // before any hop is followed either way, and reports the same target.
+    for (const doesThrow of [true, false]) {
+      for (const adapterTarget of [undefined, 'https://example.com/adapter']) {
+        // The getter runs once `send()` is under way, after `builder` is assigned.
+        const client = new HTTPClient({
+          adapter: {
+            getType: () => 'node',
+            send: () => {
+              const answer = {
+                status: 302,
+                headers: { location: '/next' },
+                ...(adapterTarget !== undefined
+                  ? {
+                      wasRedirectDetected: true,
+                      detectedRedirectURL: adapterTarget,
+                    }
+                  : {}),
+              };
+              Object.defineProperty(answer, 'body', {
+                enumerable: true,
+                get(): null {
+                  builder.cancel('stop');
+                  if (doesThrow) {
+                    throw new Error('body unreadable');
+                  }
+                  return null;
+                },
+              });
+              return Promise.resolve(answer as unknown as AdapterResponse);
             },
-          });
-          return Promise.resolve(answer as unknown as AdapterResponse);
-        },
-      },
-      baseURL: 'https://example.com',
-      followRedirects: false,
-    });
+          },
+          baseURL: 'https://example.com',
+        });
 
-    const builder = client.get('/start');
-    const response = await builder.send();
+        const builder = client.get('/start');
+        const response = await builder.send();
 
-    expect(response.isCancelled).toBe(true);
-    expect(response.wasRedirectDetected).toBe(true);
-    expect(response.detectedRedirectURL).toBe('https://example.com/next');
+        expect(response.isCancelled).toBe(true);
+        expect(response.wasRedirectDetected).toBe(true);
+        expect(response.detectedRedirectURL).toBe(
+          adapterTarget ?? 'https://example.com/next',
+        );
+      }
+    }
   });
 
   test("a custom adapter's own redirect target is kept when it leaves the flag unset", async () => {
