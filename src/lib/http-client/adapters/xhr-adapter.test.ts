@@ -405,6 +405,39 @@ describe('XHRAdapter', () => {
     expect((await promise).status).toBe(204);
   });
 
+  test('a cancel while the form is prepared for the XHR is not sent', async () => {
+    const controller = new AbortController();
+    const form = new FormData();
+    form.append('upload', new File(['x'], 'x.txt'));
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+    const entries = FormData.prototype.entries;
+    // Reading the entries - as preparing the form does, last - cancels the request.
+    FormData.prototype.entries = function (this: FormData) {
+      controller.abort();
+      return entries.call(this);
+    } as typeof entries;
+
+    let rejection: unknown;
+    try {
+      await new XHRAdapter()
+        .send({
+          requestURL: 'https://api.test/upload',
+          method: 'POST',
+          headers: {},
+          body: form,
+          signal: controller.signal,
+        })
+        .catch((error: unknown) => {
+          rejection = error;
+        });
+    } finally {
+      FormData.prototype.entries = entries;
+    }
+
+    expect((rejection as Error | undefined)?.name).toBe('AbortError');
+    expect(lastXHR.sentBody).toBeNull();
+  });
+
   test("a React Native form, whose FormData has no has(), is handed to the XHR as it is, its caller's Content-Type dropped", async () => {
     const originalFormData = globalThis.FormData;
     // React Native's FormData holds only append, getAll and getParts.

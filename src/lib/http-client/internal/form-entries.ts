@@ -74,9 +74,10 @@ export function isMethodlessFormData(value: unknown): boolean {
  * them, whatever system this runs on: a name a browser hands over carries no path, and one
  * with a `\\` in it was put there, so no system is told apart. Trailing separators are
  * dropped first, so `/home/me/dir/` is sent as `dir`. A name with no segment left (`/`,
- * `C:\\`) is sent as it is. Taken until nothing more is stripped, so the name sent is
- * sent as itself (`reports/C:q1.csv` as `q1.csv`, not `C:q1.csv`), and each place that
- * applies the rule to a name another already applied it to sends the same one. Handed the
+ * `C:\\`) is sent as it is. The drive prefixes the last segment starts with are dropped
+ * too, in one pass, so the name sent is sent as itself (`reports/C:q1.csv` as `q1.csv`,
+ * not `C:q1.csv`), and each place that applies the rule to a name another already applied
+ * it to sends the same one. Handed the
  * name rather than the part, so each use reads a part's name once.
  */
 export function filePartNameToSend(name: unknown): unknown {
@@ -84,23 +85,12 @@ export function filePartNameToSend(name: unknown): unknown {
     return name;
   }
 
-  let current = name;
-  for (;;) {
-    const next = lastSegment(current);
-    if (next === current) {
-      return current;
-    }
-
-    current = next;
-  }
-}
-
-/** `name`'s last segment, by the rule `filePartNameToSend` describes, taken once. */
-function lastSegment(name: string): string {
   const isSeparator = (char: string): boolean => char === '/' || char === '\\';
+  const isDriveAt = (index: number): boolean =>
+    /[A-Za-z]/.test(name[index]) && name[index + 1] === ':';
 
   // A drive prefix (`C:`) is a local path too, as `path.win32.basename` reads it.
-  const root = /^[A-Za-z]:/.test(name) ? 2 : 0;
+  const root = isDriveAt(0) ? 2 : 0;
 
   let end = name.length;
   while (end > root && isSeparator(name[end - 1])) {
@@ -114,7 +104,18 @@ function lastSegment(name: string): string {
 
   // A name of separators alone names no path, and is left as it is: sent as `filename=""`,
   // a server would read the part as no file chosen.
-  return start === end ? name : name.slice(start, end);
+  if (start === end) {
+    return name;
+  }
+
+  // The segment holds no separator, so only the drive prefixes it starts with are left to
+  // strip, each in turn, as taking the segment again would strip them: one that is the
+  // whole of what is left (`C:`) is kept.
+  while (end - start > 2 && isDriveAt(start)) {
+    start += 2;
+  }
+
+  return name.slice(start, end);
 }
 
 /**

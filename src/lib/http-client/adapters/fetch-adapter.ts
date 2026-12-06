@@ -301,6 +301,11 @@ export class FetchAdapter implements HTTPAdapter {
     // that callback added is named too.
     const sentBody = bodyAsSent(body);
 
+    // Again once it is built: a file's getter may have cancelled the request.
+    if (isSignalAbortedQuietly(signal)) {
+      throw abortReasonOf(signal);
+    }
+
     // The body's size as it is handed to `fetch`, for the upload's 100% below: read now,
     // as `fetch` takes the bytes, since a buffer the caller transfers or resizes while the
     // request is in flight would report its later size. Only when upload progress was

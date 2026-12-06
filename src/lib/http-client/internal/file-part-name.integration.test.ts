@@ -239,6 +239,55 @@ test('on Node, a file part is sent under the last segment of its name, through t
         assert.equal(customAttempts, 1);
         assert.equal(custom.isFailed, true);
         assert.equal(customBuilder.error?.code, 'adapter_error', String(customBuilder.error));
+
+        // Through the client to a built-in adapter, which names the files itself once its
+        // own checks have passed: a cancel from the 0% callback is still a cancel, and a
+        // blocked port is still refused as one.
+        const fetchClient = new HTTPClient({ adapter: new FetchAdapter(), baseURL: origin });
+        const cancelled = fetchClient.post('/').formData(unnamed);
+        cancelled.onUploadProgress((event) => {
+          if (event.progress === 0) {
+            cancelled.cancel();
+          }
+        });
+        await cancelled.send();
+        assert.equal(cancelled.error?.code, 'cancelled', String(cancelled.error));
+        const blocked = new HTTPClient({
+          adapter: new FetchAdapter(),
+          baseURL: 'http://127.0.0.1:6000',
+        })
+          .post('/')
+          .formData(unnamed);
+        await blocked.send();
+        assert.match(String(blocked.error?.cause ?? blocked.error), /port/i);
+        assert.doesNotMatch(String(blocked.error?.cause ?? blocked.error), /name unreadable/);
+
+        // A redirect hop whose form a custom adapter is never handed is reported unsent.
+        const hops = [];
+        const redirecting = new HTTPClient({
+          adapter: {
+            getType: () => 'fetch',
+            send: async (request) => {
+              hops.push(new URL(request.requestURL).pathname);
+              return {
+                status: 307,
+                headers: { location: origin + '/next' },
+                body: null,
+              };
+            },
+          },
+          baseURL: origin,
+          followRedirects: true,
+          maxRedirects: 3,
+        });
+        redirecting.addRequestInterceptor(
+          (request) => ({ ...request, body: unnamed }),
+          { phases: ['redirect'] },
+        );
+        const redirected = await redirecting.post('/start').text('x').send();
+        assert.deepEqual(hops, ['/start']);
+        assert.equal(redirected.wasRedirectFollowed, false);
+        assert.equal(redirected.detectedRedirectURL, origin + '/next');
         process.exit(0);
       `,
     );

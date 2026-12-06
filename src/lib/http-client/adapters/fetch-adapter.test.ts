@@ -6321,4 +6321,42 @@ describe('FetchAdapter: a form', () => {
     expect(text).toContain('name="late"; filename="late.csv"');
     expect(text).not.toContain('reports/');
   });
+
+  test('a cancel while the form is prepared for fetch is not sent', async () => {
+    let fetchCalls = 0;
+    globalThis.fetch = (() => {
+      fetchCalls++;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }) as unknown as typeof fetch;
+    const controller = new AbortController();
+    const form = new FormData();
+    form.append('upload', new File(['x'], 'x.txt'));
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+    const entries = FormData.prototype.entries;
+    // Reading the entries - as preparing the form does, last - cancels the request.
+    FormData.prototype.entries = function (this: FormData) {
+      controller.abort('stopped');
+      return entries.call(this);
+    } as typeof entries;
+
+    let rejection: unknown;
+    try {
+      await new FetchAdapter()
+        .send({
+          requestURL: 'https://api.test/upload',
+          method: 'POST',
+          headers: {},
+          body: form,
+          signal: controller.signal,
+        })
+        .catch((error: unknown) => {
+          rejection = error;
+        });
+    } finally {
+      FormData.prototype.entries = entries;
+    }
+
+    expect(rejection).toBe('stopped');
+    expect(fetchCalls).toBe(0);
+  });
 });

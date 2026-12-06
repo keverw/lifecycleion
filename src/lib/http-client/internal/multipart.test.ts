@@ -2346,6 +2346,16 @@ test('a file part name is taken until nothing more is stripped, so the name sent
   }
 });
 
+test('a file part name of many drive prefixes is stripped in one pass', () => {
+  // 200,000 prefixes: stripped one segment pass at a time, this takes far longer than the
+  // bound, which only a single pass meets.
+  const name = 'reports/' + 'C:'.repeat(200_000) + 'q1.csv';
+  const started = performance.now();
+  expect(filePartNameToSend(name)).toBe('q1.csv');
+  expect(performance.now() - started).toBeLessThan(1000);
+  expect(filePartNameToSend('C:'.repeat(1000))).toBe('C:');
+});
+
 test('a form whose entries would change on a second read is sent as its one read found it', async () => {
   let passes = 0;
   const fd = scriptFormEntries(new FormData(), function* () {

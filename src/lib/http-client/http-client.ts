@@ -3904,13 +3904,27 @@ export class BaseHTTPClient {
         ) {
           delete sentRequest.headers['content-length'];
         }
+        // A custom adapter's form is named as it is sent, which runs a file's getters: one
+        // that throws refuses the attempt before the adapter is called, so none of it was
+        // sent (see `isAttemptUnsent`).
+        let adapterBody: AdapterRequest['body'];
+        try {
+          adapterBody = adapterRequestBody(
+            isBuiltInSend || isBuiltInMock,
+            isBuiltInSend,
+            sentBody,
+          );
+        } catch (error) {
+          wasSendDispatched = false;
+          throw error;
+        }
         const adapterRequest: AdapterRequest = {
           requestURL: sentRequest.requestURL,
           method: sentRequest.method,
           // Its own copy, arrays too: an adapter that changes one in place reaches
           // neither the request observers are handed nor the next attempt.
           headers: copyHeaderRecord(sentRequest.headers),
-          body: adapterRequestBody(isBuiltInSend, sentBody),
+          body: adapterBody,
           signal: attemptSignal,
           // Forward the builder's streaming factory to each adapter attempt.
           // NodeAdapter invokes it only for a 2xx response with a body, letting the caller
@@ -6700,9 +6714,11 @@ function buildAttemptBodies(
  * a replay's - alone. Bytes are the request's own when the `send` called is a built-in
  * network adapter's (`isBuiltInSend`), which neither changes nor transfers them (see
  * `isBuiltInNetworkSend`); a form is copied for every adapter, as NodeAdapter reads its
- * entries while the upload runs.
+ * entries while the upload runs: as it is for a built-in one (`isBuiltInAdapter`), which
+ * names its files itself, and with each file named as it is sent for any other.
  */
 function adapterRequestBody(
+  isBuiltInAdapter: boolean,
   isBuiltInSend: boolean,
   body: AttemptRequest['body'],
 ): AdapterRequest['body'] {
@@ -6710,9 +6726,17 @@ function adapterRequestBody(
     return body;
   }
 
-  // A form's files are named as they are sent (see `cloneBodyValue`), which reads their
-  // own getters: one that throws fails the same way on every attempt, so the request is
-  // refused once, before the adapter runs, as a built-in adapter refuses it.
+  // A built-in adapter, MockAdapter included, names a form's files itself, once its own
+  // refusals and abort checks have passed (see `formAsSent`): handed a plain copy, so no
+  // file's getter runs before them.
+  if (isBuiltInAdapter && isFormData(body)) {
+    return copyRequestBody(body) as FormData;
+  }
+
+  // A custom adapter's form has its files named as they are sent (see `cloneBodyValue`),
+  // which reads their own getters: one that throws fails the same way on every attempt,
+  // so the request is refused once, before the adapter runs, as a built-in adapter
+  // refuses it.
   try {
     return (cloneBodyValue(body) as AttemptRequest['body']) ?? null;
   } catch (error) {

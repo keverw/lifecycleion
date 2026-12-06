@@ -1569,6 +1569,12 @@ export class XHRAdapter implements HTTPAdapter {
         return;
       }
 
+      // Again once it is built: a file's getter may have cancelled the request, which the
+      // abort listener has answered already.
+      if (endedBeforeSend()) {
+        return;
+      }
+
       // The send itself, guarded. An asynchronous `send()` throws only an
       // `InvalidStateError` or a body it cannot read (a buffer detached since it was
       // checked) - network failures arrive as events - and an XHR outside a browser may
