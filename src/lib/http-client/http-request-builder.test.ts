@@ -2500,10 +2500,15 @@ test('cancel() before send() keeps the signal whose aborted state it read', asyn
   const builder = client.get('/x');
   const signal = AbortSignal.abort('first');
   builder.signal(signal);
-  // Read by cancel(): clears the builder's signal as it answers.
+  // Its first read, by cancel(), clears the builder's signal as it answers. Every read
+  // answers aborted, as the signal is.
+  let isCleared = false;
   Object.defineProperty(signal, 'aborted', {
     get: () => {
-      builder.signal(null);
+      if (!isCleared) {
+        isCleared = true;
+        builder.signal(null);
+      }
       return true;
     },
   });
@@ -2512,5 +2517,7 @@ test('cancel() before send() keeps the signal whose aborted state it read', asyn
   const response = await builder.send();
 
   expect(response.isCancelled).toBe(true);
+  expect(builder.error?.cancelReason).toBe('first');
+  expect(builder.attemptCount).toBe(0);
   expect(calls).toBe(0);
 });
