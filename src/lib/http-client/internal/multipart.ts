@@ -94,7 +94,8 @@ const preparedForms = new WeakSet<object>();
  * subclass's `name`, `type` or `size` getter - and reads a form that may be none, a
  * `Proxy` over one: a throw there, or a value of the wrong type, fails the same way on
  * every attempt, so it is thrown as a non-retryable error. NodeAdapter prepares a form
- * before it opens the request, so one that fails here sent nothing. Hand the result to
+ * after its 0% upload callback and before the first write, which is when Node sends the
+ * request's headers, so one that fails here sent nothing. Hand the result to
  * `serializeMultipartFormData` with the same `boundary`.
  */
 export function prepareMultipartFormData(

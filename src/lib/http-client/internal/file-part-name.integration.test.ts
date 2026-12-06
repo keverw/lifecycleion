@@ -289,8 +289,10 @@ test('on Node, a file part is sent under the last segment of its name, through t
         assert.equal(redirected.wasRedirectFollowed, false);
         assert.equal(redirected.detectedRedirectURL, origin + '/next');
 
-        // NodeAdapter reads and sizes a form before it opens the request: a hop whose
-        // form it cannot is reported unsent, and never reaches the server.
+        // NodeAdapter prepares a form after its 0% callback and before the first write,
+        // when Node sends the headers: a hop whose form it cannot prepare, or that is
+        // cancelled from that callback or while its form is prepared, is reported
+        // unsent, and never reaches the server.
         const nodePaths = [];
         const redirectServer = http.createServer((request, response) => {
           nodePaths.push(request.url);
@@ -304,24 +306,52 @@ test('on Node, a file part is sent under the last segment of its name, through t
         );
         const redirectOrigin =
           'http://127.0.0.1:' + redirectServer.address().port;
-        const nodeRedirecting = new HTTPClient({
-          adapter: new NodeAdapter(),
-          baseURL: redirectOrigin,
-          followRedirects: true,
-          maxRedirects: 3,
-        });
-        nodeRedirecting.addRequestInterceptor(
-          (request) => ({ ...request, body: unnamed }),
-          { phases: ['redirect'] },
-        );
-        const nodeRedirected = await nodeRedirecting
-          .post('/start')
-          .text('x')
-          .send();
+        let cancelHop = () => {};
+        class Cancelling extends File {
+          get name() {
+            cancelHop();
+            return 'x.txt';
+          }
+        }
+        const cancelling = new FormData();
+        cancelling.append('upload', new Cancelling(['x'], 'x.txt'));
+        const plain = new FormData();
+        plain.append('field', 'value');
+        for (const [label, hopForm, cancelsAtZero] of [
+          ['form cannot be prepared', unnamed, false],
+          ['getter cancels', cancelling, false],
+          ['0% callback cancels', plain, true],
+        ]) {
+          nodePaths.length = 0;
+          const nodeRedirecting = new HTTPClient({
+            adapter: new NodeAdapter(),
+            baseURL: redirectOrigin,
+            followRedirects: true,
+            maxRedirects: 3,
+          });
+          nodeRedirecting.addRequestInterceptor(
+            (request) => ({ ...request, body: hopForm }),
+            { phases: ['redirect'] },
+          );
+          const builder = nodeRedirecting.post('/start').text('x');
+          cancelHop = () => builder.cancel();
+          let starts = 0;
+          builder.onUploadProgress((event) => {
+            if (event.progress === 0 && ++starts === 2 && cancelsAtZero) {
+              builder.cancel();
+            }
+          });
+          const nodeRedirected = await builder.send();
+          assert.deepEqual(nodePaths, ['/start'], label);
+          assert.equal(nodeRedirected.wasRedirectFollowed, false, label);
+          assert.equal(
+            nodeRedirected.detectedRedirectURL,
+            redirectOrigin + '/next',
+            label,
+          );
+        }
+        cancelHop = () => {};
         redirectServer.close();
-        assert.deepEqual(nodePaths, ['/start']);
-        assert.equal(nodeRedirected.wasRedirectFollowed, false);
-        assert.equal(nodeRedirected.detectedRedirectURL, redirectOrigin + '/next');
         process.exit(0);
       `,
     );

@@ -154,18 +154,6 @@ function sentFilePartName(name: unknown): string | undefined {
 }
 
 /**
- * The name a file part is sent under (see `filePartNameToSend`) where that is not the name
- * it reports, and `undefined` where it is (see `sentFilePartName` for a nameless part).
- * Reads the part's `name` once.
- */
-export function renamedFilePartName(file: unknown): string | undefined {
-  const name: unknown = (file as File).name;
-  const filename = sentFilePartName(name);
-
-  return filename === name ? undefined : filename;
-}
-
-/**
  * A form's entries with each file under the name it is sent by: off Bun a new `File` of
  * the bytes it holds (see `fileNamed`), and on Bun the entry itself, renamed (see
  * `renameEntryFile`). `entries` must be read from the form for this call, as

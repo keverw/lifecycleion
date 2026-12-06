@@ -1167,9 +1167,11 @@ export class NodeAdapter implements HTTPAdapter {
         let answerAbort: (() => void) | undefined;
 
         /**
-         * Set once the 0% upload callback has returned without a cancel, as the request
-         * starts to go out. An abort before then sent nothing, so it carries no sent
-         * headers and observers are shown the client's.
+         * Set once the 0% upload callback has returned without a cancel and a form body
+         * has been prepared, as the request starts to go out. An abort before then sent
+         * nothing - not even the headers, which Node writes with the first body write - so
+         * it carries no sent headers, observers are shown the client's, and the request is
+         * reported undispatched.
          */
         let hasStartedSending = false;
 
@@ -3313,6 +3315,11 @@ export class NodeAdapter implements HTTPAdapter {
               return;
             }
 
+            // Cancelled before any of it was written - from the 0% callback, or while the
+            // form was prepared: none of it went out, which the client is told.
+            if (!hasStartedSending) {
+              notifySendDispatch(sendDispatchListener, false);
+            }
             failRequest(makeRequestAbortError());
             destroyRequestQuietly(req);
             releaseResponseBody?.();
@@ -3352,8 +3359,9 @@ export class NodeAdapter implements HTTPAdapter {
         // is refused with none of it sent, the request let go of unwritten; a cancel that
         // code makes is answered as the cancel, whether or not it then throws.
         let preparedForm: PreparedMultipart | undefined;
-        const boundary = generateMultipartBoundary();
+        let boundary = '';
         if (classifiedBody?.kind === 'form') {
+          boundary = generateMultipartBoundary();
           try {
             preparedForm = prepareMultipartFormData(
               classifiedBody.body,
