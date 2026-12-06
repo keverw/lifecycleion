@@ -299,7 +299,16 @@ export class FetchAdapter implements HTTPAdapter {
     // every refusal and abort check above has passed and the 0% callback has run, so a
     // file's own getters are not read for a request refused or cancelled, and an entry
     // that callback added is named too.
-    const sentBody = bodyAsSent(body);
+    let sentBody: unknown;
+    try {
+      sentBody = bodyAsSent(body);
+    } catch (error) {
+      // A cancel a file's getter made before it threw is still the cancel.
+      if (isSignalAbortedQuietly(signal)) {
+        throw abortReasonOf(signal);
+      }
+      throw error;
+    }
 
     // Again once it is built: a file's getter may have cancelled the request.
     if (isSignalAbortedQuietly(signal)) {

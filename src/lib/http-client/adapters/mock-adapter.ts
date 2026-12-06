@@ -20,7 +20,6 @@ import {
   entriesAsSent,
   formEntries,
   isFormData,
-  renamedFilePartName,
 } from '../internal/form-entries';
 import {
   formatFieldName,
@@ -507,6 +506,10 @@ export class MockAdapter implements HTTPAdapter {
       try {
         formParts = entriesAsSent([...formEntries(body)]);
       } catch (error) {
+        // A cancel a file's getter made before it threw is still the cancel.
+        if (isSignalAbortedQuietly(signal)) {
+          throwAbortError();
+        }
         throw nonRetryableAdapterErrorFrom(error);
       }
     }
@@ -534,6 +537,12 @@ export class MockAdapter implements HTTPAdapter {
     // place of the caller's. A copy, taken before the route runs, so one that changes
     // `req.headers` changes what it was handed, not what was sent.
     const effectiveRequestHeaders = mergeObservedHeaders(materializedHeaders);
+
+    // A file's getter, read above, may have cancelled the request: then no upload starts,
+    // as none starts for one cancelled already.
+    if (isSignalAbortedQuietly(signal)) {
+      throwAbortError();
+    }
 
     // Signal 0% upload — upload is instant for mock, but we fire the event so
     // progress listeners see the same shape they would from FetchAdapter.
@@ -592,31 +601,9 @@ export class MockAdapter implements HTTPAdapter {
       const { handler, pattern } = match.store as MockRouteEntry;
       routePattern = pattern;
 
-      // A form's files are read for the route under the names they are sent by, which on
-      // Bun can mean copying one's bytes (see `fileAsSent`): a read that fails is the
-      // caller's body, refused as one NodeAdapter cannot read, and a cancel - while a copy
-      // is read, or between two - ends the request before the route runs.
-      let formBody: MockFormData | undefined;
-      if (formParts) {
-        try {
-          formBody = await extractFormData(formParts, signal, waitRefusals);
-        } catch (error) {
-          if (isInternalAbortError(error)) {
-            throwAbortError();
-          }
-          // A signal whose `addEventListener` or `aborted` throws: the adapter's refusal.
-          if (waitRefusals.has(error as object)) {
-            throw error;
-          }
-          throw nonRetryableAdapterErrorFrom(error);
-        }
-
-        // Again once the read is done, which yields even for a form with no file: a cancel
-        // while it was under way ends the request before the route runs.
-        if (isSignalAbortedQuietly(signal)) {
-          throwAbortError();
-        }
-      }
+      // A form as the route reads it, each file under the name it is sent by, named when
+      // its entries were read above (see `entriesAsSent`).
+      const formBody = formParts ? extractFormData(formParts) : undefined;
 
       // Built only for a route that runs: the default 400 and 404 read none of it.
       // qs handles nested bracket notation (e.g. ?where[active]=true), as Express's
@@ -1672,13 +1659,11 @@ function appendCookieAttribute(
  * A form as a server reads it off the wire NodeAdapter and `fetch` write (see
  * `multipart-format.ts`): field names with line breaks as CRLF and `"`, CR and LF
  * percent-encoded, string values with line breaks as CRLF, and each file under the name
- * it is sent by (see `fileAsSent`).
+ * it is sent by (see `entriesAsSent`).
  */
-async function extractFormData(
+function extractFormData(
   parts: ReadonlyArray<[string, FormDataEntryValue]>,
-  signal: AbortSignal | undefined,
-  refusals: WeakSet<object>,
-): Promise<MockFormData> {
+): MockFormData {
   const fields: Record<string, string> = {};
   const files: Record<string, File> = {};
   const allFields: Record<string, string[]> = {};
@@ -1693,38 +1678,12 @@ async function extractFormData(
       defineEntry(fields, key, value);
       appendEntry(allFields, key, value);
     } else {
-      if (isSignalAbortedQuietly(signal)) {
-        throw new InternalMockAbortError();
-      }
-      const file = (
-        await awaitAbortable(fileAsSent(rawValue), signal, refusals)
-      ).value;
-      defineEntry(files, key, file);
-      appendEntry(allFiles, key, file);
+      defineEntry(files, key, rawValue);
+      appendEntry(allFiles, key, rawValue);
     }
   }
 
   return { fields, files, allFields, allFiles };
-}
-
-/**
- * `file` under the name it is sent by (see `renamedFilePartName`): itself when that is its
- * name, as every file `entriesAsSent` handed over is but on Bun, and otherwise a copy of
- * the bytes it holds, read through `Blob.prototype.arrayBuffer` as `entriesAsSent` reads
- * them through `slice` - a copy, since on Bun a `File` made from a form's file renames
- * that file, and the caller's, too.
- */
-async function fileAsSent(file: File): Promise<File> {
-  const filename = renamedFilePartName(file);
-
-  if (filename === undefined) {
-    return file;
-  }
-
-  return new File([await Blob.prototype.arrayBuffer.call(file)], filename, {
-    type: file.type,
-    lastModified: file.lastModified,
-  });
 }
 
 /**

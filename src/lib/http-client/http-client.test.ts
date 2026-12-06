@@ -15017,6 +15017,8 @@ describe('user-agent header', () => {
 async function formsHandedOver(form: FormData): Promise<{
   adapterText: string;
   observedText: string;
+  adapterForm: FormData;
+  observedForm: FormData;
 }> {
   let handed: unknown;
   const adapter: HTTPAdapter = {
@@ -15038,6 +15040,8 @@ async function formsHandedOver(form: FormData): Promise<{
   return {
     adapterText: await new Response(handed as FormData).text(),
     observedText: await new Response(observed as FormData).text(),
+    adapterForm: handed as FormData,
+    observedForm: observed as FormData,
   };
 }
 
@@ -15048,7 +15052,14 @@ test('a custom adapter and the observers are handed a form with each file under 
   form.append('plain', new File(['p'], 'kept.txt'));
   form.append('field', 'value');
 
-  const { adapterText, observedText } = await formsHandedOver(form);
+  const { adapterText, observedText, adapterForm, observedForm } =
+    await formsHandedOver(form);
+  // A file in the form reports the name it is sent by too, on every runtime.
+  for (const handed of [adapterForm, observedForm]) {
+    expect((handed.get('nested') as File).name).toBe('q1.csv');
+    expect((handed.get('windows') as File).name).toBe('w.txt');
+    expect(await (handed.get('nested') as File).text()).toBe('y');
+  }
   for (const text of [adapterText, observedText]) {
     expect(text).toContain('name="nested"; filename="q1.csv"');
     expect(text).toContain('name="windows"; filename="w.txt"');
@@ -15070,11 +15081,18 @@ describe('a file backed by a path on Bun', () => {
       const form = new FormData();
       form.append('upload', Bun.file(path));
 
-      const { adapterText, observedText } = await formsHandedOver(form);
+      const { adapterText, observedText, adapterForm, observedForm } =
+        await formsHandedOver(form);
       for (const text of [adapterText, observedText]) {
         expect(text).toContain('filename="report.txt"');
         expect(text).not.toContain(directory);
       }
+      for (const handed of [adapterForm, observedForm]) {
+        const file = handed.get('upload') as File;
+        expect(file.name).toBe('report.txt');
+        expect(await file.text()).toBe('hello');
+      }
+      expect((form.get('upload') as File).name).toBe(path);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

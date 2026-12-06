@@ -146,37 +146,40 @@ export function renamedFilePartName(file: unknown): string | undefined {
 }
 
 /**
- * A form's entries with each file under the name it is sent by (see `fileNamed`). Not on
- * Bun, where a `File` made from a form's file renames that file, and the caller's,
- * too: there the entries are as they were, and each place that sends one names it (see
- * `formAsSent`, NodeAdapter's encoder, MockAdapter). Every other entry is as it was.
+ * A form's entries with each file under the name it is sent by: off Bun a new `File` of
+ * the bytes it holds (see `fileNamed`), and on Bun the entry itself, renamed (see
+ * `renameEntryFile`). `entries` must be read from the form for this call, as
+ * `[...formEntries(form)]`. Every other entry is as it was.
  */
 export function entriesAsSent(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
 ): Array<[string, FormDataEntryValue]> {
-  if (isBunRuntime) {
-    return [...entries];
-  }
-
   return entries.map(([key, value]): [string, FormDataEntryValue] => {
     if (typeof value === 'string') {
       return [key, value];
     }
 
     const filename = renamedFilePartName(value);
-    return filename === undefined
-      ? [key, value]
-      : [key, fileNamed(value, filename)];
+    if (filename === undefined) {
+      return [key, value];
+    }
+
+    if (isBunRuntime) {
+      renameEntryFile(value, filename);
+      return [key, value];
+    }
+
+    return [key, fileNamed(value, filename)];
   });
 }
 
 /**
- * A new form of `form`'s entries, each file under the name it is sent by, for a transport
- * or an observer to be handed: always a new one, so an entry the caller adds later - from
- * an upload callback, say - is not sent unnamed, and on Bun a filename a file was appended
- * under, which its entry does not report, is not sent either. On Bun each file is appended
- * under the name it is sent by, which Bun's encoding sends it by, though its entry still
- * reports its own (see `entriesAsSent`). Read through the intrinsic `entries`, once (see
+ * A new form of `form`'s entries, each file under the name it is sent by (see
+ * `entriesAsSent`), for a transport or an observer to be handed: always a new one, so an
+ * entry the caller adds later - from an upload callback, say - is not sent unnamed. On
+ * Bun each file is appended under that name too, which Bun's encoding sends rather than
+ * the name its entry reports, so a filename a file was appended under, which its entry
+ * does not report, is not sent either. Read through the intrinsic `entries`, once (see
  * `formEntries`). Throws where a file's `name`, `type` or `lastModified` getter throws.
  */
 export function formAsSent(form: FormData): FormData {
@@ -189,19 +192,36 @@ export function formAsSent(form: FormData): FormData {
       continue;
     }
 
-    const name: unknown = value.name;
-    const filename = sentFilePartName(name);
+    const filename = renamedFilePartName(value);
     if (isBunRuntime) {
-      // Always a string on Bun (see `sentFilePartName`).
-      sent.append(key, value, filename as string);
-    } else if (filename === undefined || filename === name) {
-      sent.append(key, value);
+      // Appended under the name it is sent by whether or not the setter took, a Bun
+      // entry's name always being a string.
+      const nameToSend = filename ?? value.name;
+      if (filename !== undefined) {
+        renameEntryFile(value, filename);
+      }
+      sent.append(key, value, nameToSend);
     } else {
-      sent.append(key, fileNamed(value, filename));
+      sent.append(
+        key,
+        filename === undefined ? value : fileNamed(value, filename),
+      );
     }
   }
 
   return sent;
+}
+
+/**
+ * Renames a `File` a Bun form's `entries()` handed out, through the `name` setter Bun's
+ * `File` has: each read of a form's entries hands out a new `File` over the same bytes,
+ * so renaming one renames neither the form's nor the caller's, and copies nothing. A
+ * `File` made from it instead (`new File([file], name)`) would rename the caller's too,
+ * and one made with another part beside it would lose the bytes of a file backed by a
+ * path.
+ */
+function renameEntryFile(file: File, filename: string): void {
+  (file as { name: string }).name = filename;
 }
 
 /**

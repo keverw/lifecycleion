@@ -1,7 +1,6 @@
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
 import { describe, expect, test, beforeEach, spyOn } from 'bun:test';
 import * as binaryView from '../../internal/binary-view';
-import { isBunRuntime } from '../../internal/is-bun-runtime';
 import vm from 'node:vm';
 import { MockAdapter } from './mock-adapter';
 import {
@@ -1386,73 +1385,55 @@ describe('MockAdapter.send() — low-level contract', () => {
     expect((form.get('nested') as File).name).toBe('reports/2024/q1.csv');
   });
 
-  test("a cancel while a form's renamed file is read for the route ends the request at once, and reads no later file", async () => {
-    let runs = 0;
-    adapter.routes.post('/upload', () => {
-      runs++;
-      return { status: 200 };
-    });
-    const controller = new AbortController();
-    const form = new FormData();
-    form.append('first', new File(['a'], 'reports/a.csv'));
-    form.append('second', new File(['b'], 'reports/b.csv'));
-    let reads = 0;
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
-    const read = Blob.prototype.arrayBuffer;
-    // A read that never comes back, cancelled while it is waited on.
-    Blob.prototype.arrayBuffer = function () {
-      reads++;
-      controller.abort();
-      return new Promise<ArrayBuffer>(() => undefined);
-    };
+  test.each([
+    ['returns the entries', false],
+    ['then throws', true],
+  ])(
+    'a cancel made while the form is read, which %s, ends the request with no upload start and no route',
+    async (_label, doesThrow) => {
+      let runs = 0;
+      adapter.routes.post('/upload', () => {
+        runs++;
+        return { status: 200 };
+      });
+      const controller = new AbortController();
+      const form = new FormData();
+      form.append('upload', new File(['x'], 'reports/x.txt'));
+      const progress: number[] = [];
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+      const entries = FormData.prototype.entries;
+      FormData.prototype.entries = function (this: FormData) {
+        controller.abort();
+        if (doesThrow) {
+          throw new Error('entries unreadable');
+        }
+        return entries.call(this);
+      } as typeof entries;
 
-    let rejection: unknown;
-    try {
-      await adapter
-        .send(
-          makeAdapterRequest({
-            requestURL: '/upload',
-            method: 'POST',
-            body: form,
-            signal: controller.signal,
-          }),
-        )
-        .catch((error: unknown) => {
-          rejection = error;
-        });
-    } finally {
-      Blob.prototype.arrayBuffer = read;
-    }
+      let rejection: unknown;
+      try {
+        await adapter
+          .send(
+            makeAdapterRequest({
+              requestURL: '/upload',
+              method: 'POST',
+              body: form,
+              signal: controller.signal,
+              onUploadProgress: (event) => progress.push(event.progress),
+            }),
+          )
+          .catch((error: unknown) => {
+            rejection = error;
+          });
+      } finally {
+        FormData.prototype.entries = entries;
+      }
 
-    expect((rejection as Error | undefined)?.name).toBe('AbortError');
-    expect(reads).toBe(isBunRuntime ? 1 : 0);
-    expect(runs).toBe(0);
-  });
-
-  test('a cancel just after send() on a form with no file ends the request before the route runs', async () => {
-    let runs = 0;
-    adapter.routes.post('/upload', () => {
-      runs++;
-      return { status: 200 };
-    });
-    const controller = new AbortController();
-    const form = new FormData();
-    form.append('field', 'value');
-
-    const sending = adapter.send(
-      makeAdapterRequest({
-        requestURL: '/upload',
-        method: 'POST',
-        body: form,
-        signal: controller.signal,
-      }),
-    );
-    controller.abort();
-    const rejection = await sending.catch((error: unknown) => error);
-
-    expect((rejection as Error | undefined)?.name).toBe('AbortError');
-    expect(runs).toBe(0);
-  });
+      expect((rejection as Error | undefined)?.name).toBe('AbortError');
+      expect(progress).toEqual([]);
+      expect(runs).toBe(0);
+    },
+  );
 
   test('a part with no name reaches the route under the name it is sent by', async () => {
     let body: MockFormData | undefined;

@@ -288,6 +288,40 @@ test('on Node, a file part is sent under the last segment of its name, through t
         assert.deepEqual(hops, ['/start']);
         assert.equal(redirected.wasRedirectFollowed, false);
         assert.equal(redirected.detectedRedirectURL, origin + '/next');
+
+        // NodeAdapter reads and sizes a form before it opens the request: a hop whose
+        // form it cannot is reported unsent, and never reaches the server.
+        const nodePaths = [];
+        const redirectServer = http.createServer((request, response) => {
+          nodePaths.push(request.url);
+          request.resume();
+          response.statusCode = 307;
+          response.setHeader('location', '/next');
+          response.end();
+        });
+        await new Promise((resolve) =>
+          redirectServer.listen(0, '127.0.0.1', resolve),
+        );
+        const redirectOrigin =
+          'http://127.0.0.1:' + redirectServer.address().port;
+        const nodeRedirecting = new HTTPClient({
+          adapter: new NodeAdapter(),
+          baseURL: redirectOrigin,
+          followRedirects: true,
+          maxRedirects: 3,
+        });
+        nodeRedirecting.addRequestInterceptor(
+          (request) => ({ ...request, body: unnamed }),
+          { phases: ['redirect'] },
+        );
+        const nodeRedirected = await nodeRedirecting
+          .post('/start')
+          .text('x')
+          .send();
+        redirectServer.close();
+        assert.deepEqual(nodePaths, ['/start']);
+        assert.equal(nodeRedirected.wasRedirectFollowed, false);
+        assert.equal(nodeRedirected.detectedRedirectURL, redirectOrigin + '/next');
         process.exit(0);
       `,
     );

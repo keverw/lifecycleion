@@ -76,6 +76,44 @@ export function generateMultipartBoundary(): string {
   return `----NodeAdapterFormBoundary${suffix}`;
 }
 
+/** A form read and sized for its multipart body (see `prepareMultipartFormData`). */
+export interface PreparedMultipart {
+  /** The form's entries, read once, each file under the name it is sent by. */
+  readonly parts: ReadonlyArray<[string, FormDataEntryValue]>;
+  /** Their sizes and part heads, formatted with the boundary the form was prepared for. */
+  readonly measured: MeasuredMultipart;
+}
+
+/** The forms `prepareMultipartFormData` prepared, so a caller's object is never one. */
+const preparedForms = new WeakSet<object>();
+
+/**
+ * `formData` read and sized for a multipart body with `boundary`, without writing any of
+ * it: its entries read once, each file under the name it is sent by (see
+ * `entriesAsSent`), and each part's head formatted. Runs the caller's code - a `File`
+ * subclass's `name`, `type` or `size` getter - and reads a form that may be none, a
+ * `Proxy` over one: a throw there, or a value of the wrong type, fails the same way on
+ * every attempt, so it is thrown as a non-retryable error. NodeAdapter prepares a form
+ * before it opens the request, so one that fails here sent nothing. Hand the result to
+ * `serializeMultipartFormData` with the same `boundary`.
+ */
+export function prepareMultipartFormData(
+  formData: FormData,
+  boundary: string,
+): PreparedMultipart {
+  let prepared: PreparedMultipart;
+
+  try {
+    const parts = entriesAsSent([...formEntries(formData)]);
+    prepared = { parts, measured: measureMultipartEntries(parts, boundary) };
+  } catch (error) {
+    throw sourceReadFailure(error);
+  }
+
+  preparedForms.add(prepared);
+  return prepared;
+}
+
 /**
  * Writes a FormData body into a RequestBodyWritable following the
  * multipart/form-data wire format (RFC 7578), setting Content-Type and
@@ -86,7 +124,7 @@ export function generateMultipartBoundary(): string {
  * chunk-by-chunk from Blob.stream().
  */
 export async function serializeMultipartFormData(
-  formData: FormData,
+  formData: FormData | PreparedMultipart,
   req: RequestBodyWritable,
   boundary: string,
   onProgress?: (e: AdapterProgressEvent) => void,
@@ -106,17 +144,11 @@ export async function serializeMultipartFormData(
   // each time.
   // The entries read once, and both sized and written from that one read: a field the
   // form gains or loses between the two passes changes neither. Each part's headers are
-  // formatted once too, in the sizing pass, and written as counted.
-  let parts: Array<[string, FormDataEntryValue]>;
-  let measured: MeasuredMultipart;
-
-  try {
-    // Each file under the name it is sent by (see `entriesAsSent`).
-    parts = entriesAsSent([...formEntries(formData)]);
-    measured = measureMultipartEntries(parts, boundary);
-  } catch (error) {
-    throw sourceReadFailure(error);
-  }
+  // formatted once too, in the sizing pass, and written as counted. A form prepared
+  // already (see `prepareMultipartFormData`) is written as it was sized.
+  const { parts, measured } = preparedForms.has(formData)
+    ? (formData as PreparedMultipart)
+    : prepareMultipartFormData(formData as FormData, boundary);
 
   const { totalSize, partSizes, partHeads } = measured;
   let partIndex = 0;

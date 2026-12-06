@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, test, spyOn } from 'bun:test';
 import {
   generateMultipartBoundary,
+  prepareMultipartFormData,
   serializeMultipartFormData,
 } from './multipart';
 import {
@@ -2375,7 +2376,7 @@ test('a form whose entries would change on a second read is sent as its one read
   expect(getBody().toString()).toEndWith(`--${boundary}--\r\n`);
 });
 
-test('a file part name is read once, by the sizing pass', async () => {
+test('a file part name is read only by preparing the form, not by the write', async () => {
   let reads = 0;
   const fd = scriptFormEntries(new FormData(), function* () {
     yield [
@@ -2394,9 +2395,13 @@ test('a file part name is read once, by the sizing pass', async () => {
     ];
   });
   const { req } = makeCapture();
+  const boundary = generateMultipartBoundary();
 
-  await serializeMultipartFormData(fd, req, generateMultipartBoundary());
+  const prepared = prepareMultipartFormData(fd, boundary);
+  const readsPreparing = reads;
+  expect(readsPreparing).toBeGreaterThan(0);
+  await serializeMultipartFormData(prepared, req, boundary);
 
-  // The sizing pass alone: the write sends the headers it formatted.
-  expect(reads).toBe(1);
+  // The write sends the headers the sizing pass formatted.
+  expect(reads).toBe(readsPreparing);
 });

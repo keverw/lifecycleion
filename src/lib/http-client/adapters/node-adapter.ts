@@ -73,6 +73,8 @@ import {
 import {
   generateMultipartBoundary,
   serializeMultipartFormData,
+  prepareMultipartFormData,
+  type PreparedMultipart,
 } from '../internal/multipart';
 import { writeRequestBodyChunked } from '../internal/request-body-writer';
 import { markBuiltInNetworkAdapter } from '../internal/built-in-adapter';
@@ -1894,6 +1896,30 @@ export class NodeAdapter implements HTTPAdapter {
           openBodyOutcome();
         }
 
+        // A form is read and sized before the request is made, so one whose file the
+        // caller's code cannot name or size (see `prepareMultipartFormData`) is refused
+        // with nothing sent, and a cancel that code makes is caught by the check below -
+        // the cancel too where it then throws.
+        const boundary =
+          classifiedBody?.kind === 'form'
+            ? generateMultipartBoundary()
+            : undefined;
+        let preparedForm: PreparedMultipart | undefined;
+        if (classifiedBody?.kind === 'form') {
+          try {
+            preparedForm = prepareMultipartFormData(
+              classifiedBody.body,
+              boundary as string,
+            );
+          } catch (error) {
+            if (isSignalAbortedQuietly(request.signal)) {
+              failRequest(makeAbortError());
+              return;
+            }
+            throw error;
+          }
+        }
+
         // Signal already aborted before the request is made (a pre-cancelled builder, say):
         // refused before `httpModule.request`, so no connection is opened for it, and after
         // the outcome above, so a bodied one carries it. By the rule every reader of the
@@ -3423,11 +3449,11 @@ export class NodeAdapter implements HTTPAdapter {
 
         // Write request body - by the classification that opened its outcome above, so a
         // body written here always has one.
-        if (classifiedBody?.kind === 'form') {
+        if (preparedForm !== undefined && boundary !== undefined) {
           // FormData → multipart/form-data with exact Content-Length so upload
-          // progress is length-computable (not chunked-transfer guesswork).
-          const boundary = generateMultipartBoundary();
-          const form = classifiedBody.body;
+          // progress is length-computable (not chunked-transfer guesswork). Written as it
+          // was prepared above.
+          const form = preparedForm;
 
           runBodyWrite(() =>
             serializeMultipartFormData(
