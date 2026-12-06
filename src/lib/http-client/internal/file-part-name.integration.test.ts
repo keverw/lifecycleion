@@ -317,10 +317,13 @@ test('on Node, a file part is sent under the last segment of its name, through t
         cancelling.append('upload', new Cancelling(['x'], 'x.txt'));
         const plain = new FormData();
         plain.append('field', 'value');
-        for (const [label, hopForm, cancelsAtZero] of [
-          ['form cannot be prepared', unnamed, false],
-          ['getter cancels', cancelling, false],
-          ['0% callback cancels', plain, true],
+        // [label, the hop's body, the hop's progress that cancels it, the error code]
+        for (const [label, hopBody, cancelsAt, code] of [
+          ['form cannot be prepared', unnamed, undefined, 'adapter_error'],
+          ['getter cancels', cancelling, undefined, 'cancelled'],
+          ['0% callback cancels', plain, 0, 'cancelled'],
+          ['bodiless 100% callback cancels', null, 1, 'cancelled'],
+          ['empty body 100% callback cancels', '', 1, 'cancelled'],
         ]) {
           nodePaths.length = 0;
           const nodeRedirecting = new HTTPClient({
@@ -330,18 +333,21 @@ test('on Node, a file part is sent under the last segment of its name, through t
             maxRedirects: 3,
           });
           nodeRedirecting.addRequestInterceptor(
-            (request) => ({ ...request, body: hopForm }),
+            (request) => ({ ...request, body: hopBody }),
             { phases: ['redirect'] },
           );
           const builder = nodeRedirecting.post('/start').text('x');
           cancelHop = () => builder.cancel();
-          let starts = 0;
+          const seen = { 0: 0, 1: 0 };
           builder.onUploadProgress((event) => {
-            if (event.progress === 0 && ++starts === 2 && cancelsAtZero) {
-              builder.cancel();
+            if (event.progress in seen && ++seen[event.progress] === 2) {
+              if (event.progress === cancelsAt) {
+                builder.cancel();
+              }
             }
           });
           const nodeRedirected = await builder.send();
+          assert.equal(builder.error?.code, code, label);
           assert.deepEqual(nodePaths, ['/start'], label);
           assert.equal(nodeRedirected.wasRedirectFollowed, false, label);
           assert.equal(

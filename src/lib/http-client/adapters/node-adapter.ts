@@ -1170,8 +1170,7 @@ export class NodeAdapter implements HTTPAdapter {
          * Set once the 0% upload callback has returned without a cancel and a form body
          * has been prepared, as the request starts to go out. An abort before then sent
          * nothing - not even the headers, which Node writes with the first body write - so
-         * it carries no sent headers, observers are shown the client's, and the request is
-         * reported undispatched.
+         * it carries no sent headers, and observers are shown the client's.
          */
         let hasStartedSending = false;
 
@@ -3315,9 +3314,11 @@ export class NodeAdapter implements HTTPAdapter {
               return;
             }
 
-            // Cancelled before any of it was written - from the 0% callback, or while the
-            // form was prepared: none of it went out, which the client is told.
-            if (!hasStartedSending) {
+            // Cancelled before any of it was written - from the 0% callback, while the form
+            // was prepared, or from a bodiless or empty body's 100% callback, which runs
+            // before `req.end()`: none of it went out, not even the headers, which Node
+            // and Bun send with the first `write()` or `end()`. The client is told.
+            if (!req.headersSent) {
               notifySendDispatch(sendDispatchListener, false);
             }
             failRequest(makeRequestAbortError());

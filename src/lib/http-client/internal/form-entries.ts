@@ -5,6 +5,19 @@ import { isBunRuntime } from '../../internal/is-bun-runtime';
  * Whether forms are Bun's, whose entries are renamed in place (see `renameEntryFile`):
  * Bun, told by its global, whose `File` has a `name` setter - so a stand-in global of the
  * name elsewhere, with a standard `File`, is not taken for it.
+ *
+ * Bun's `FormData` and `File` names differ from the standard in ways this module works
+ * around, each tracked upstream (open as of Bun 1.4):
+ * - A file appended under a filename keeps reporting its old name, a part with no name has
+ *   its name written when it is first read, and a `File` named `''` reports none:
+ *   https://github.com/oven-sh/bun/pull/48061 (https://github.com/oven-sh/bun/issues/39845)
+ * - A `Blob` appended with no filename is sent as `filename=""` and reports no name,
+ *   rather than `blob`: https://github.com/oven-sh/bun/pull/45373
+ *   (https://github.com/oven-sh/bun/issues/14725)
+ * - A copy of a `File` (`slice()`, `new Blob([file])`) keeps sharing its name:
+ *   https://github.com/oven-sh/bun/pull/45401 (https://github.com/oven-sh/bun/issues/43691)
+ * Once those land, the Bun branches here - renaming in place, `blob` for a part with no
+ * name - may be simplified.
  */
 const isBunFormData = ((): boolean => {
   if (!isBunRuntime || typeof File !== 'function') {
