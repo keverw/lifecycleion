@@ -150,6 +150,12 @@ export class HTTPRequestBuilder<T = unknown> {
   private _timeout?: number | null;
   private _maxResponseBytes?: number | null;
   private _signal?: AbortSignal;
+  /**
+   * The signal a `cancel()` before `send()` found already aborted, and so answered
+   * `'already_cancelled'` for: sent in place of whatever `signal()` sets afterwards, so
+   * clearing or replacing it cannot undo the cancellation that call reported.
+   */
+  private _cancellingSignal?: AbortSignal;
   private _retryPolicy?: HTTPRetryPolicyOptions | null;
   private _retryNonIdempotentMethods?: boolean;
   private _label?: string;
@@ -552,7 +558,9 @@ export class HTTPRequestBuilder<T = unknown> {
    * had, and `'already_settled'` when it had already completed or failed.
    *
    * Calling cancel() before send() marks the builder as cancelled so that
-   * send() rejects instead of dispatching the request.
+   * send() rejects instead of dispatching the request - unless the request's signal has
+   * already aborted: that call answers `'already_cancelled'`, and send() resolves with the
+   * request cancelled by that signal, whatever `signal()` sets afterwards.
    */
   public cancel(reason?: string): RequestCancelResult {
     assertCancelReason(reason, 'HTTPRequestBuilder.cancel()');
@@ -564,9 +572,14 @@ export class HTTPRequestBuilder<T = unknown> {
     }
 
     // Pre-send cancel: mark as cancelled so send() is blocked. A caller signal that has
-    // aborted already cancels the request, with its own reason, once it is sent.
+    // aborted already cancels the request, with its own reason, once it is sent - kept, so
+    // a later `signal()` cannot take that back.
     if (!this._sent) {
+      if (this._cancellingSignal !== undefined) {
+        return 'already_cancelled';
+      }
       if (isSignalAbortedQuietly(this._signal)) {
+        this._cancellingSignal = this._signal;
         return 'already_cancelled';
       }
       this._state = 'cancelled';
@@ -662,7 +675,7 @@ export class HTTPRequestBuilder<T = unknown> {
         body: this._body,
         timeout: this._timeout,
         maxResponseBytes: this._maxResponseBytes,
-        signal: this._signal,
+        signal: this._cancellingSignal ?? this._signal,
         retryPolicy: this._retryPolicy,
         retryNonIdempotentMethods: this._retryNonIdempotentMethods,
         label: this._label,
