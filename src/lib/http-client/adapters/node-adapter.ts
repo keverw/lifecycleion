@@ -1167,9 +1167,10 @@ export class NodeAdapter implements HTTPAdapter {
         let answerAbort: (() => void) | undefined;
 
         /**
-         * Set once the 0% upload callback has returned without a cancel and a form body
-         * has been prepared, as the request starts to go out: what `wereHeadersSent`
-         * answers for a request that does not report `headersSent` (an instrumented one).
+         * Set as the first of the request is written: before the first `write()` of a
+         * body with bytes in it, or before `end()` for one with none, after its 100%
+         * callback. What `wereHeadersSent` answers for a request that does not report
+         * `headersSent` (an instrumented one).
          */
         let hasStartedSending = false;
 
@@ -3407,8 +3408,6 @@ export class NodeAdapter implements HTTPAdapter {
           }
         }
 
-        hasStartedSending = true;
-
         if (req.destroyed) {
           return;
         }
@@ -3474,11 +3473,20 @@ export class NodeAdapter implements HTTPAdapter {
         // Both body shapes finish the same way. Finalization can throw even after every
         // body write succeeded, so the one-shot upload outcome stays pending until it can
         // include that failure.
-        const runBodyWrite = (write: () => Promise<void>): void => {
+        // A body with no bytes in it (`isEmpty`) writes nothing before `end()`, and
+        // reports its 100% first: sending begins there (see `hasStartedSending`).
+        const runBodyWrite = (
+          write: () => Promise<void>,
+          isEmpty: boolean,
+        ): void => {
           beginBodyWrite();
+          if (!isEmpty) {
+            hasStartedSending = true;
+          }
 
           const writeTask = (async (): Promise<void> => {
             await write();
+            hasStartedSending = true;
             req.end();
             endBodyWrite();
           })();
@@ -3493,24 +3501,26 @@ export class NodeAdapter implements HTTPAdapter {
           // was prepared above.
           const form = preparedForm;
 
-          runBodyWrite(() =>
-            serializeMultipartFormData(
-              form,
-              req,
-              boundary,
-              reportUploadProgress,
-              (isWaiting) => {
-                if (isWaiting) {
-                  sourceWaitSince = performance.now();
-                  sourceStallSince ??= sourceWaitSince;
-                } else {
-                  sourceWaitSince = undefined;
-                  sourceWaitEndedAt = performance.now();
-                }
+          runBodyWrite(
+            () =>
+              serializeMultipartFormData(
+                form,
+                req,
+                boundary,
+                reportUploadProgress,
+                (isWaiting) => {
+                  if (isWaiting) {
+                    sourceWaitSince = performance.now();
+                    sourceStallSince ??= sourceWaitSince;
+                  } else {
+                    sourceWaitSince = undefined;
+                    sourceWaitEndedAt = performance.now();
+                  }
 
-                notifyUploadSourceWait(uploadSourceWaitListener, isWaiting);
-              },
-            ),
+                  notifyUploadSourceWait(uploadSourceWaitListener, isWaiting);
+                },
+              ),
+            false,
           );
         } else if (classifiedBody?.kind === 'bytes') {
           // String or Uint8Array body — write in chunks so upload progress fires
@@ -3529,20 +3539,23 @@ export class NodeAdapter implements HTTPAdapter {
 
           req.setHeader('Content-Length', bytes.length.toString());
 
-          runBodyWrite(() =>
-            writeRequestBodyChunked(bytes, req, reportUploadProgress),
+          runBodyWrite(
+            () => writeRequestBodyChunked(bytes, req, reportUploadProgress),
+            bytes.length === 0,
           );
         } else {
           // No body (any other was refused above) — fire 100% upload immediately and end
           // the request. (A caller's `Content-Length` has been taken off the request; see
           // `dropBodilessContentLength`.)
           // Node's `http` frames it with `Content-Length: 0` itself for most methods; set
-          // here, the same header, so the effective headers reported show it - before the
-          // 100% callback, so a cancel from it reports the header too.
+          // here, the same header, so the effective headers reported show it once it is
+          // sent. A cancel from the 100% callback, before `end()` sends anything, reports
+          // the client's headers (see `wereHeadersSent`).
           if (isBodilessContentLengthSent(asciiUppercase(request.method))) {
             req.setHeader('Content-Length', '0');
           }
           reportUploadProgress(completeProgressEvent(0));
+          hasStartedSending = true;
           req.end();
         }
       } catch (error) {

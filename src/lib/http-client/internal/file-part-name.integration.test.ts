@@ -464,3 +464,144 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
     await rm(directory, { recursive: true, force: true });
   }
 }, 15_000);
+
+test("on Node, where a form's entries hand out the caller's own File and a new File of its bytes renames it, a file is renamed by appending it under the name it is sent by, for the wire and MockAdapter's routes alike", async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'form-naming-'));
+  try {
+    const build = await Bun.build({
+      entrypoints: [
+        fileURLToPath(new URL('./form-entries.ts', import.meta.url)),
+        fileURLToPath(new URL('../adapters/fetch-adapter.ts', import.meta.url)),
+        fileURLToPath(new URL('../adapters/mock-adapter.ts', import.meta.url)),
+      ],
+      target: 'node',
+      format: 'esm',
+    });
+    expect(build.success).toBe(true);
+    for (const output of build.outputs) {
+      await writeFile(
+        join(directory, output.path.split('/').pop() as string),
+        await output.text(),
+      );
+    }
+    const fixture = join(directory, 'fixture.mjs');
+    await writeFile(
+      fixture,
+      `
+        import assert from 'node:assert/strict';
+        import http from 'node:http';
+
+        // As Bun's forms do once https://github.com/oven-sh/bun/pull/44833 ships: a file
+        // appended without a filename is handed out as itself. One appended under a
+        // filename is handed out as Node's new File of that name.
+        const appended = new WeakMap();
+        const { append, entries } = FormData.prototype;
+        FormData.prototype.append = function (key, value, ...filename) {
+          const list = appended.get(this) ?? [];
+          appended.set(this, list);
+          list.push(filename.length === 0 ? value : undefined);
+          Reflect.apply(append, this, [key, value, ...filename]);
+        };
+        FormData.prototype.entries = function* () {
+          const list = appended.get(this) ?? [];
+          let index = 0;
+          for (const [key, value] of entries.call(this)) {
+            yield [key, typeof value === 'string' ? value : (list[index] ?? value)];
+            index++;
+          }
+        };
+        FormData.prototype.get = function (key) {
+          for (const [entryKey, value] of FormData.prototype.entries.call(this)) {
+            if (entryKey === key) {
+              return value;
+            }
+          }
+          return null;
+        };
+
+        // As Bun's files do before https://github.com/oven-sh/bun/pull/45401: a File made of
+        // a slice of another renames that one too.
+        const slicedFrom = new WeakMap();
+        const { slice } = Blob.prototype;
+        Blob.prototype.slice = function (...args) {
+          const part = Reflect.apply(slice, this, args);
+          if (this instanceof NativeFile) {
+            slicedFrom.set(part, this);
+          }
+          return part;
+        };
+        const NativeFile = File;
+        globalThis.File = class File extends NativeFile {
+          static [Symbol.hasInstance](value) {
+            return value instanceof NativeFile;
+          }
+          constructor(parts, name, options) {
+            super(parts, name, options);
+            const source = parts.length === 1 ? slicedFrom.get(parts[0]) : undefined;
+            if (source !== undefined) {
+              Object.defineProperty(source, 'name', { value: name, configurable: true });
+            }
+          }
+        };
+
+        const { formNaming } = await import('./form-entries.js');
+        const { FetchAdapter } = await import('./fetch-adapter.js');
+        const { MockAdapter } = await import('./mock-adapter.js');
+        assert.deepEqual(formNaming(), {
+          renaming: 'none',
+          isAppendedFilenameReported: true,
+        });
+
+        const original = new NativeFile(['x'], 'dir/x.txt');
+        const form = new FormData();
+        form.append('upload', original);
+
+        const server = http.createServer((request, response) => {
+          const chunks = [];
+          request.on('data', (chunk) => chunks.push(chunk));
+          request.on('end', () => {
+            response.end(Buffer.concat(chunks).toString('latin1'));
+          });
+        });
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const answer = await new FetchAdapter().send({
+          requestURL: 'http://127.0.0.1:' + server.address().port + '/',
+          method: 'POST',
+          headers: {},
+          body: form,
+        });
+        server.close();
+        const text = new TextDecoder().decode(answer.body);
+        assert.equal(answer.status, 200);
+        assert.ok(text.includes('filename="x.txt"'), text);
+        assert.ok(!text.includes('dir/'), text);
+
+        const mock = new MockAdapter();
+        let routeName;
+        mock.routes.post('/upload', (request) => {
+          routeName = request.body.files.upload.name;
+          return { status: 200 };
+        });
+        await mock.send({
+          requestURL: '/upload',
+          method: 'POST',
+          headers: {},
+          body: form,
+        });
+        assert.equal(routeName, 'x.txt');
+
+        assert.equal(original.name, 'dir/x.txt');
+        assert.equal(form.get('upload').name, 'dir/x.txt');
+        process.exit(0);
+      `,
+    );
+    const child = spawnSync('node', [fixture], {
+      encoding: 'utf8',
+      timeout: 8000,
+    });
+    expect(child.error).toBeUndefined();
+    expect(child.status, child.stderr).toBe(0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 15_000);

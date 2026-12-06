@@ -29,6 +29,7 @@ import { NodeAdapter } from './node-adapter';
 import { FetchAdapter } from './fetch-adapter';
 import { BodyBytes } from '../internal/body-bytes';
 import { listenForStreamFailureSettled } from '../internal/stream-failure-settled';
+import { listenForSendDispatch } from '../internal/send-dispatch';
 import {
   arrayBufferKindOf,
   readTypedArrayByteOffset,
@@ -17502,6 +17503,64 @@ describe('NodeAdapter - headers observers see', () => {
       spy.mockRestore();
     }
   });
+
+  test.each([
+    ['no body', undefined],
+    ['an empty body', ''],
+  ])(
+    "a POST with %s, cancelled from its 100%% callback, is reported unsent with the client's headers, though its request cannot report its headers",
+    async (_label, body) => {
+      const setHeaders: Record<string, string> = {};
+      const spy = spyOn(http, 'request').mockImplementation(() => {
+        // An instrumented request with no `headersSent`, which sends nothing until `end()`.
+        const req = new EventEmitter();
+        const stub = req as unknown as Record<string, unknown>;
+        stub.setHeader = (name: string, value: string) => {
+          setHeaders[name.toLowerCase()] = value;
+        };
+        stub.getHeaders = () => ({ ...setHeaders });
+        stub.destroy = () => {};
+        stub.end = () => {};
+
+        return req as unknown as http.ClientRequest;
+      });
+      const controller = new AbortController();
+      const dispatches: boolean[] = [];
+
+      try {
+        const request: AdapterRequest = {
+          requestURL: 'http://example.test/x',
+          method: 'POST',
+          headers: { 'x-tag': 'a' },
+          body,
+          signal: controller.signal,
+          onUploadProgress: (event) => {
+            if (event.progress === 1) {
+              controller.abort();
+            }
+          },
+        };
+        listenForSendDispatch(request, (isDispatched) => {
+          dispatches.push(isDispatched);
+        });
+        const abortError = (await new NodeAdapter().send(request).then(
+          () => undefined,
+          (error: unknown) => error,
+        )) as Error;
+
+        // Untagged, so the client reports the headers it handed over: none were sent.
+        expect(abortError.name).toBe('AbortError');
+        expect(
+          (abortError as unknown as Record<symbol, unknown>)[
+            EFFECTIVE_REQUEST_HEADERS_KEY
+          ],
+        ).toBeUndefined();
+        expect(dispatches).toEqual([true, false]);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   test("a bodiless request shows its response observer the Content-Length Node's http sends", async () => {
     const received: Array<string | undefined> = [];

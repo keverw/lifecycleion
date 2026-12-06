@@ -19,6 +19,7 @@ import type { AdapterProgressEvent } from '../types';
 import { REQUEST_BODY_CHUNK_SIZE } from './request-body-writer';
 import {
   detectFormNaming,
+  entriesAsSent,
   filePartNameToSend,
   formAsSent,
   formEntries,
@@ -2413,19 +2414,42 @@ test('a file part name is read only by preparing the form, not by the write', as
 });
 
 describe('how a form lets a file be renamed', () => {
-  test('is found by trying it: on Bun 1.4, in place, the filename a file is appended under unreported', () => {
+  test("is found by trying it, and renames a file under the name it is sent by without renaming the caller's, whichever way this runtime allows", async () => {
     const naming = detectFormNaming();
-    if (isBunRuntime) {
-      expect(naming).toEqual({
-        renaming: 'in-place',
-        isAppendedFilenameReported: false,
-      });
-    } else {
+    // Bun's way changes between versions (see `detectFormNaming`): only Node's is fixed.
+    if (!isBunRuntime) {
       expect(naming).toEqual({
         renaming: 'copy',
         isAppendedFilenameReported: true,
       });
     }
+
+    const original = new File(['x'], 'dir/x.txt');
+    const form = new FormData();
+    form.append('upload', original);
+    const [[, entry]] = entriesAsSent([...formEntries(form)], naming);
+    const sentText = await new Response(formAsSent(form, naming)).text();
+
+    if (naming.renaming !== 'none' || naming.isAppendedFilenameReported) {
+      expect((entry as File).name).toBe('x.txt');
+    }
+    expect(sentText).toContain('filename="x.txt"');
+    expect(sentText).not.toContain('dir/');
+    expect(original.name).toBe('dir/x.txt');
+    expect((form.get('upload') as File).name).toBe('dir/x.txt');
+  });
+
+  test('a file that is not renamed is still appended under the name it is sent by, where appended filenames are reported', async () => {
+    const original = new File(['x'], 'dir/x.txt');
+    const form = new FormData();
+    form.append('upload', original);
+    const sentText = await new Response(
+      formAsSent(form, { renaming: 'none', isAppendedFilenameReported: true }),
+    ).text();
+
+    expect(sentText).toContain('filename="x.txt"');
+    expect(sentText).not.toContain('dir/');
+    expect(original.name).toBe('dir/x.txt');
   });
 
   test("where a form's entries hand out the caller's own File, it is not renamed in place, and is still sent under the last segment of its name", async () => {

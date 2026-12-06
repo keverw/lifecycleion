@@ -137,12 +137,15 @@ export interface FormNaming {
    * caller's file and form as they were - the standard. `'in-place'`: it renames them too,
    * but a form's `entries()` hand out a new `File` each read, renamed through `File`'s own
    * `name` setter without reaching them (see `renameEntryFile`). `'none'`: neither, so a
-   * file is not renamed, and is only appended under the name it is sent by.
+   * file is renamed by appending it to a form of its own under the name it is sent by,
+   * where that form reports it (`isAppendedFilenameReported`), and is otherwise left as it
+   * was: a form handed on still appends it under that name.
    */
   renaming: 'copy' | 'in-place' | 'none';
   /**
    * Whether a file appended under a filename (`append(key, file, name)`) is reported by
-   * that name, as the standard has it, rather than kept beside it for the encoding alone.
+   * that name, as the standard has it, rather than kept beside it for the encoding alone:
+   * by a new `File`, the one appended keeping its own name.
    */
   isAppendedFilenameReported: boolean;
 }
@@ -168,10 +171,14 @@ export interface FormNaming {
  */
 export function detectFormNaming(): FormNaming {
   try {
+    const appendedFile = new File(['x'], 'a.txt');
     const appended = new FormData();
-    appended.append('probe', new File(['x'], 'a.txt'), 'b.txt');
+    appended.append('probe', appendedFile, 'b.txt');
+    const appendedEntry = firstEntryValue(appended);
     const isAppendedFilenameReported =
-      (firstEntryValue(appended) as File).name === 'b.txt';
+      appendedEntry !== appendedFile &&
+      (appendedEntry as File).name === 'b.txt' &&
+      appendedFile.name === 'a.txt';
 
     // Each way tried on a form and file of its own, as one that fails may rename them.
     const probeForm = (): {
@@ -233,7 +240,8 @@ export function formNaming(): FormNaming {
 /**
  * A form's entries with each file under the name it is sent by, as `naming` lets it be
  * renamed: a new `File` of the bytes it holds (see `fileNamed`), the entry itself renamed
- * in place (see `renameEntryFile`), or, where neither leaves the caller's file alone, as
+ * in place (see `renameEntryFile`), or, where neither leaves the caller's file alone, as a
+ * form of its own reports it once appended under that name (see `appendedUnder`), or as
  * it was. `entries` must be read from the form for this call, as `[...formEntries(form)]`,
  * and are not appended to another form (see `formAsSent`). Every other entry is as it
  * was. Reads each file's `name` once.
@@ -256,12 +264,12 @@ export function entriesAsSent(
 /**
  * A new form of `form`'s entries, each file under the name it is sent by (see
  * `entriesAsSent`), for a transport or an observer to be handed: always a new one, so an
- * entry the caller adds later - from an upload callback, say - is not sent unnamed. Where
- * a form does not report the filename a file was appended under (Bun), each file is
- * appended under the name it is sent by too, which the encoding sends rather than the one
- * its entry reports: so a filename a file was appended under, which its entry does not
- * report, is not sent either, a part with no name is sent as `blob`, and a file that
- * could not be renamed is still sent by that name. Read through the intrinsic `entries`,
+ * entry the caller adds later - from an upload callback, say - is not sent unnamed. A file
+ * that does not hold the name it is sent by, and every file where a form does not report
+ * the filename a file was appended under (Bun), is appended under that name too, which
+ * the encoding sends whatever name its entry reports: so a filename a file was appended
+ * under that its entry does not report is not sent either, a part with no name is sent
+ * as `blob`, and a file that could not be renamed is still sent by that name. Read through the intrinsic `entries`,
  * once (see `formEntries`). Throws where a file's `name`, `type` or `lastModified` getter
  * throws.
  */
@@ -281,7 +289,12 @@ export function formAsSent(
     const name: unknown = value.name;
     const filename = sentFilePartName(name);
     const file = renamedFile(value, name, filename, naming, true);
-    if (naming.isAppendedFilenameReported) {
+    // Appended under the name it is sent by, so the encoding sends that name, unless the
+    // form reports a filename and the file already holds it: appended under one, Node
+    // makes a new `File` of a caller's `File` subclass that its own `size` does not fit.
+    const isNamedAsSent =
+      file === value ? name === filename : file.name === filename;
+    if (naming.isAppendedFilenameReported && isNamedAsSent) {
       sent.append(key, file);
     } else {
       sent.append(key, file, filename);
@@ -317,8 +330,22 @@ function renamedFile(
       }
       return file;
     case 'none':
-      return file;
+      return naming.isAppendedFilenameReported
+        ? appendedUnder(file, filename)
+        : file;
   }
+}
+
+/**
+ * `file` as a form of its own reports it once appended under `filename` - a new `File`
+ * of that name, where the form reports the filename a file is appended under (see
+ * `FormNaming`) - or `file` itself where that form does not.
+ */
+function appendedUnder(file: File, filename: string): File {
+  const form = new FormData();
+  form.append('file', file, filename);
+  const entry = firstEntryValue(form);
+  return entry instanceof File && entry.name === filename ? entry : file;
 }
 
 /**
