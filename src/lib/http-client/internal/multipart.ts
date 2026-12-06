@@ -49,7 +49,7 @@ import {
 import { callQuietly } from '../../internal/call-quietly';
 import { readUnknownMember } from '../../internal/read-member';
 import { markNonRetryableAdapterError } from './adapter-error';
-import { formEntries } from './form-entries';
+import { entriesAsSent, formEntries } from './form-entries';
 import { measureMultipartEntries } from './multipart-format';
 import type { MeasuredMultipart } from './multipart-format';
 import type { AdapterProgressEvent } from '../types';
@@ -111,7 +111,8 @@ export async function serializeMultipartFormData(
   let measured: MeasuredMultipart;
 
   try {
-    parts = [...formEntries(formData)];
+    // Each file under the name it is sent by (see `entriesAsSent`).
+    parts = entriesAsSent([...formEntries(formData)]);
     measured = measureMultipartEntries(parts, boundary);
   } catch (error) {
     throw sourceReadFailure(error);

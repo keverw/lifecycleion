@@ -24,6 +24,7 @@ import {
 } from './internal/adapter-error';
 import { startTestServer, type TestServer } from './test-helpers/test-server';
 import { derivedRedirectFields, scalarHeader } from './utils';
+import { formAsSent } from './internal/form-entries';
 import {
   DEFAULT_MAX_REDIRECTS,
   DEFAULT_REQUEST_ATTEMPT_HEADER,
@@ -15013,28 +15014,15 @@ describe('user-agent header', () => {
 });
 
 describe('a file backed by a path on Bun', () => {
-  test('the form copy a fetch encodes names it by the last segment of its path', async () => {
+  test('the form a fetch is handed names it by the last segment of its path', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'lc-part-name-'));
     const path = join(directory, 'report.txt');
     writeFileSync(path, 'hello');
     try {
-      let sentBody: unknown;
-      const client = new HTTPClient({
-        adapter: {
-          getType: () => 'mock',
-          send: (request: { body: unknown }) => {
-            sentBody = request.body;
-            return Promise.resolve({ status: 200, headers: {}, body: null });
-          },
-        } as unknown as HTTPAdapter,
-        baseURL: 'http://a.test',
-      });
       const form = new FormData();
       form.append('upload', Bun.file(path));
 
-      await client.post('/').formData(form).send();
-
-      const encoded = await new Response(sentBody as FormData).text();
+      const encoded = await new Response(formAsSent(form)).text();
       expect(encoded).toContain('filename="report.txt"');
       expect(encoded).not.toContain(directory);
     } finally {
@@ -15043,26 +15031,13 @@ describe('a file backed by a path on Bun', () => {
   });
 });
 
-test('on Bun, the form copy a fetch encodes names a part with no name blob, as NodeAdapter sends it', async () => {
-  let sentBody: unknown;
-  const client = new HTTPClient({
-    adapter: {
-      getType: () => 'mock',
-      send: (request: { body: unknown }) => {
-        sentBody = request.body;
-        return Promise.resolve({ status: 200, headers: {}, body: null });
-      },
-    } as unknown as HTTPAdapter,
-    baseURL: 'http://a.test',
-  });
+test('on Bun, the form a fetch is handed names a part with no name blob, as NodeAdapter sends it', async () => {
   const form = new FormData();
   form.append('fromBlob', new Blob(['a']));
   form.append('emptyName', new File(['c'], ''));
   form.append('named', new File(['b'], 'kept.txt'));
 
-  await client.post('/').formData(form).send();
-
-  const encoded = await new Response(sentBody as FormData).text();
+  const encoded = await new Response(formAsSent(form)).text();
   expect(encoded).toContain('name="fromBlob"; filename="blob"');
   expect(encoded).toContain('name="emptyName"; filename="blob"');
   expect(encoded).toContain('name="named"; filename="kept.txt"');

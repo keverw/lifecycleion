@@ -79,7 +79,7 @@ test('the client loads where process has no versions', async () => {
   }
 }, 15_000);
 
-test('on Node, a file part is sent under the last segment of its name, and a form copy keeps a File subclass it does not rename whole', async () => {
+test('on Node, a file part is sent under the last segment of its name, through the client or an adapter driven directly, and a File subclass is renamed by the bytes it holds', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'file-part-name-'));
   try {
     const build = await Bun.build({
@@ -133,30 +133,47 @@ test('on Node, a file part is sent under the last segment of its name, and a for
         const form = new FormData();
         form.append('upload', new Lazy(['x'], 'b.txt'));
         form.append('nested', new File(['y'], 'reports/2024/q1.csv'));
+        form.append('lazyNested', new Lazy(['z'], 'deep/c.txt'));
+        const origin = 'http://127.0.0.1:' + server.address().port;
 
         const client = new HTTPClient({
           adapter: new NodeAdapter(),
           baseURL: 'http://127.0.0.1:' + server.address().port,
         });
         const answer = await client.post('/').formData(form).send();
-        // Node's own fetch, handed the client's copy of the form.
+        // Node's own fetch, through the client and driven directly.
         const fetched = await new HTTPClient({
           adapter: new FetchAdapter(),
-          baseURL: 'http://127.0.0.1:' + server.address().port,
+          baseURL: origin,
         })
           .post('/')
           .formData(form)
           .send();
+        const direct = await new FetchAdapter().send({
+          requestURL: origin + '/',
+          method: 'POST',
+          headers: {},
+          body: form,
+        });
         server.close();
 
+        for (const text of [
+          fetched.body,
+          new TextDecoder().decode(direct.body),
+        ]) {
+          assert.ok(text.includes('filename="q1.csv"'), text);
+          assert.ok(!text.includes('reports/'), text);
+          // Renamed by the bytes it holds, not its own size or stream().
+          assert.ok(text.includes('filename="c.txt"'), text);
+          assert.ok(/filename="c.txt"[^]*?\\r\\n\\r\\nz\\r\\n/.test(text), text);
+        }
         assert.equal(fetched.status, 200);
-        assert.ok(fetched.body.includes('filename="q1.csv"'), fetched.body);
-        assert.ok(!fetched.body.includes('reports/'), fetched.body);
         assert.equal(answer.status, 200);
         assert.ok(answer.body.includes('filename="b.txt"'), answer.body);
         assert.ok(answer.body.includes('OVERRIDE'), answer.body);
         assert.ok(answer.body.includes('filename="q1.csv"'), answer.body);
         assert.ok(!answer.body.includes('reports/'), answer.body);
+        assert.ok(/filename="c.txt"[^]*?\\r\\n\\r\\nz\\r\\n/.test(answer.body), answer.body);
         process.exit(0);
       `,
     );

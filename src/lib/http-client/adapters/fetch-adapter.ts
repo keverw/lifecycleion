@@ -26,6 +26,7 @@ import {
   markResponseStreamAbort,
   nonRetryableRefusal,
   nonRetryableAdapterErrorFrom,
+  bodyAsSent,
   unsendableBrowserBodyRefusal,
 } from '../internal/adapter-error';
 import {
@@ -173,6 +174,9 @@ export class FetchAdapter implements HTTPAdapter {
     if (bodyRefusal !== undefined) {
       throw bodyRefusal;
     }
+    // A form's files under the names they are sent by (see `formAsSent`): `fetch` would
+    // send a name with a path in it.
+    const sentBody = bodyAsSent(body);
 
     // Refused by name, before the method, in the order NodeAdapter refuses its own; and
     // here, on every runtime, before the 0% upload event, rather than left to the runtime:
@@ -308,7 +312,7 @@ export class FetchAdapter implements HTTPAdapter {
       response = await fetch(dispatchedURL, {
         method,
         headers: fetchHeaders,
-        body: body as BodyInit | null,
+        body: sentBody as BodyInit | null,
         signal: signal ?? null,
         redirect: 'manual',
       });

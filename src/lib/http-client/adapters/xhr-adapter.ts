@@ -35,6 +35,7 @@ import {
   markResponseStreamAbort,
   nonRetryableAdapterErrorFrom,
   nonRetryableRefusal,
+  bodyAsSent,
   unsendableBrowserBodyRefusal,
 } from '../internal/adapter-error';
 import {
@@ -177,6 +178,9 @@ export class XHRAdapter implements HTTPAdapter {
     if (bodyRefusal !== undefined) {
       throw bodyRefusal;
     }
+    // A form's files under the names they are sent by (see `formAsSent`): XHR would send
+    // a name with a path in it.
+    const sentBody = bodyAsSent(requestBody);
 
     const upperMethod = asciiUppercase(method);
     if (upperMethod === 'CONNECT') {
@@ -1569,7 +1573,7 @@ export class XHRAdapter implements HTTPAdapter {
         isInsideSend = true;
         // A `string`, a `Uint8Array` (a BufferSource) and a `FormData` are all
         // `XMLHttpRequestBodyInit`: the cast is safe for the bodies the client produces.
-        xhr.send(requestBody as XMLHttpRequestBodyInit | null);
+        xhr.send(sentBody as XMLHttpRequestBodyInit | null);
       } catch {
         // Refused by `send()` itself: none of it went out.
         notifySendDispatch(sendDispatchListener, false);

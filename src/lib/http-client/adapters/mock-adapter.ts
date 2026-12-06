@@ -17,9 +17,10 @@ import {
   isWritableCookieValue,
 } from '../internal/cookie-text';
 import {
-  filePartNameToSend,
+  entriesAsSent,
   formEntries,
   isFormData,
+  renamedFilePartName,
 } from '../internal/form-entries';
 import {
   formatFieldName,
@@ -498,8 +499,17 @@ export class MockAdapter implements HTTPAdapter {
     // replaced - and `0` for a bodiless request whose method Node sends one for (see
     // `requestBodyLength`). A form's entries are read once, here, once the request is known
     // to go ahead - so a part's getters are not read for one refused or cancelled - and
-    // both the `content-length` and what the route is handed are made from that read.
-    const formParts = isFormBody ? [...formEntries(body)] : undefined;
+    // both the `content-length` and what the route is handed are made from that read, each
+    // file under the name it is sent by (see `entriesAsSent`) - refused, as NodeAdapter
+    // refuses it, where a file's `name`, `type` or `lastModified` getter throws.
+    let formParts: Array<[string, FormDataEntryValue]> | undefined;
+    if (isFormBody) {
+      try {
+        formParts = entriesAsSent([...formEntries(body)]);
+      } catch (error) {
+        throw nonRetryableAdapterErrorFrom(error);
+      }
+    }
     // Bytes copied once, here, the same way: the `content-length` and what the route is
     // handed are both this copy, so a buffer the caller resizes or changes afterwards -
     // from the upload callback below, say - changes neither, as bytes on the wire would
@@ -582,19 +592,23 @@ export class MockAdapter implements HTTPAdapter {
       const { handler, pattern } = match.store as MockRouteEntry;
       routePattern = pattern;
 
-      // A form's files are read for the route under the names they are sent by, which can
-      // mean copying one's bytes (see `fileAsSent`): a read that fails is the caller's
-      // body, refused as one NodeAdapter cannot read, and a cancel meanwhile ends the
-      // request before the route runs.
+      // A form's files are read for the route under the names they are sent by, which on
+      // Bun can mean copying one's bytes (see `fileAsSent`): a read that fails is the
+      // caller's body, refused as one NodeAdapter cannot read, and a cancel - while a copy
+      // is read, or between two - ends the request before the route runs.
       let formBody: MockFormData | undefined;
       if (formParts) {
         try {
-          formBody = await extractFormData(formParts);
+          formBody = await extractFormData(formParts, signal, waitRefusals);
         } catch (error) {
+          if (isInternalAbortError(error)) {
+            throwAbortError();
+          }
+          // A signal whose `addEventListener` or `aborted` throws: the adapter's refusal.
+          if (waitRefusals.has(error as object)) {
+            throw error;
+          }
           throw nonRetryableAdapterErrorFrom(error);
-        }
-        if (isSignalAbortedQuietly(signal)) {
-          throwAbortError();
         }
       }
 
@@ -1656,6 +1670,8 @@ function appendCookieAttribute(
  */
 async function extractFormData(
   parts: ReadonlyArray<[string, FormDataEntryValue]>,
+  signal: AbortSignal | undefined,
+  refusals: WeakSet<object>,
 ): Promise<MockFormData> {
   const fields: Record<string, string> = {};
   const files: Record<string, File> = {};
@@ -1671,7 +1687,12 @@ async function extractFormData(
       defineEntry(fields, key, value);
       appendEntry(allFields, key, value);
     } else {
-      const file = await fileAsSent(rawValue);
+      if (isSignalAbortedQuietly(signal)) {
+        throw new InternalMockAbortError();
+      }
+      const file = (
+        await awaitAbortable(fileAsSent(rawValue), signal, refusals)
+      ).value;
       defineEntry(files, key, file);
       appendEntry(allFiles, key, file);
     }
@@ -1681,20 +1702,20 @@ async function extractFormData(
 }
 
 /**
- * `file` under the name the client sends it by, the last segment of its own (see
- * `filePartNameToSend`): the form's own file when that is its name, and otherwise a copy
- * of its bytes under that name - a copy, not a `File` made from it, since on Bun one made
- * from a form's file renames the form's file, and the caller's, too.
+ * `file` under the name it is sent by (see `renamedFilePartName`): itself when that is its
+ * name, as every file `entriesAsSent` handed over is but on Bun, and otherwise a copy of
+ * the bytes it holds, read through `Blob.prototype.arrayBuffer` as `entriesAsSent` reads
+ * them through `slice` - a copy, since on Bun a `File` made from a form's file renames
+ * that file, and the caller's, too.
  */
 async function fileAsSent(file: File): Promise<File> {
-  const name = file.name;
-  const nameToSend = filePartNameToSend(name);
+  const filename = renamedFilePartName(file);
 
-  if (typeof nameToSend !== 'string' || nameToSend === name) {
+  if (filename === undefined) {
     return file;
   }
 
-  return new File([await file.arrayBuffer()], nameToSend, {
+  return new File([await Blob.prototype.arrayBuffer.call(file)], filename, {
     type: file.type,
     lastModified: file.lastModified,
   });

@@ -10,7 +10,7 @@ import { isErrorValue } from '../../to-error';
 import { readUnknownMember } from '../../internal/read-member';
 import { defineHiddenValue } from '../../internal/define-entry';
 import { isUint8ArrayValue } from '../../internal/binary-view';
-import { isFormData, isMethodlessFormData } from './form-entries';
+import { formAsSent, isFormData, isMethodlessFormData } from './form-entries';
 
 /**
  * A non-retryable adapter error for a failure that may be the caller's own error - one a
@@ -304,4 +304,22 @@ export function markResponseStreamAbort(
   });
 
   return tagged;
+}
+
+/**
+ * A body as an adapter hands it to its runtime's transport: a form with each file under
+ * the name it is sent by (see `formAsSent`), and any other body as it is. A file whose
+ * `name`, `type` or `lastModified` getter throws fails the request once, non-retryable,
+ * as a part NodeAdapter cannot size does.
+ */
+export function bodyAsSent(body: unknown): unknown {
+  if (!isFormData(body)) {
+    return body;
+  }
+
+  try {
+    return formAsSent(body);
+  } catch (error) {
+    throw nonRetryableAdapterErrorFrom(error);
+  }
 }

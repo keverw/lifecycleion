@@ -2317,6 +2317,24 @@ test('under Windows, a file part name loses its drive prefix as path.win32.basen
   }
 });
 
+test('in a browser, with no process to name the system, a file part name loses a Windows path too', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
+  Object.defineProperty(globalThis, 'process', {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    expect(filePartNameToSend('C:\\reports\\2024\\q2.csv')).toBe('q2.csv');
+    expect(filePartNameToSend('C:q2.csv')).toBe('q2.csv');
+    expect(filePartNameToSend('reports/2024/q1.csv')).toBe('q1.csv');
+  } finally {
+    if (descriptor) {
+      Object.defineProperty(globalThis, 'process', descriptor);
+    }
+  }
+});
+
 test('a form whose entries would change on a second read is sent as its one read found it', async () => {
   let passes = 0;
   const fd = scriptFormEntries(new FormData(), function* () {

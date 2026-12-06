@@ -1,7 +1,6 @@
 import { isRequestBodyBytes, unsupportedRequestBodyMessage } from '../utils';
 import { isPlainRecord } from './plain-record';
-import { isBunRuntime } from '../../internal/is-bun-runtime';
-import { filePartNameToSend, formEntries, isFormData } from './form-entries';
+import { formEntries, isFormData } from './form-entries';
 import { plainBytesView } from '../../internal/binary-view';
 import { parseExactJSON } from './exact-json-parse';
 
@@ -269,32 +268,10 @@ export function cloneBodyValue(body: unknown): unknown {
 function copyFormData(form: FormData): FormData {
   const cloned = new FormData();
 
+  // Each entry as it is: the adapter that sends the form names its files as they are sent
+  // (see `formAsSent`).
   for (const [key, value] of formEntries(form)) {
-    if (typeof value === 'string') {
-      cloned.append(key, value);
-      continue;
-    }
-
-    // Under the name it is sent by, as NodeAdapter sends it (see `filePartNameToSend`):
-    // the runtime's own encoding would send a name with a path in it - on Bun, the path of
-    // a file backed by one, appended under none.
-    const name: unknown = (value as File).name;
-    const nameToSend = filePartNameToSend(name);
-    // A part Bun reports with no name - a `Blob`, or a `File` named `''` - is named `blob`,
-    // as `FormData` names a nameless `Blob` and NodeAdapter sends it; appended as it is,
-    // Bun's `fetch` would send it as `filename=""`.
-    const filename =
-      typeof nameToSend === 'string'
-        ? nameToSend
-        : isBunRuntime
-          ? 'blob'
-          : name;
-
-    if (filename === name || typeof filename !== 'string') {
-      cloned.append(key, value);
-    } else {
-      cloned.append(key, value as unknown as File, filename);
-    }
+    cloned.append(key, value);
   }
 
   return cloned;

@@ -1,6 +1,7 @@
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
 import { describe, expect, test, beforeEach, spyOn } from 'bun:test';
 import * as binaryView from '../../internal/binary-view';
+import { isBunRuntime } from '../../internal/is-bun-runtime';
 import vm from 'node:vm';
 import { MockAdapter } from './mock-adapter';
 import {
@@ -1385,7 +1386,7 @@ describe('MockAdapter.send() — low-level contract', () => {
     expect((form.get('nested') as File).name).toBe('reports/2024/q1.csv');
   });
 
-  test("a cancel while a form's renamed file is read for the route ends the request before the route runs", async () => {
+  test("a cancel while a form's renamed file is read for the route ends the request at once, and reads no later file", async () => {
     let runs = 0;
     adapter.routes.post('/upload', () => {
       runs++;
@@ -1393,12 +1394,16 @@ describe('MockAdapter.send() — low-level contract', () => {
     });
     const controller = new AbortController();
     const form = new FormData();
-    form.append('nested', new File(['csv'], 'reports/q1.csv'));
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below, and called with its file
-    const read = File.prototype.arrayBuffer;
-    File.prototype.arrayBuffer = function (this: File) {
+    form.append('first', new File(['a'], 'reports/a.csv'));
+    form.append('second', new File(['b'], 'reports/b.csv'));
+    let reads = 0;
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+    const read = Blob.prototype.arrayBuffer;
+    // A read that never comes back, cancelled while it is waited on.
+    Blob.prototype.arrayBuffer = function () {
+      reads++;
       controller.abort();
-      return read.call(this);
+      return new Promise<ArrayBuffer>(() => undefined);
     };
 
     let rejection: unknown;
@@ -1416,11 +1421,29 @@ describe('MockAdapter.send() — low-level contract', () => {
           rejection = error;
         });
     } finally {
-      File.prototype.arrayBuffer = read;
+      Blob.prototype.arrayBuffer = read;
     }
 
     expect((rejection as Error | undefined)?.name).toBe('AbortError');
+    expect(reads).toBe(isBunRuntime ? 1 : 0);
     expect(runs).toBe(0);
+  });
+
+  test('a part with no name reaches the route under the name it is sent by', async () => {
+    let body: MockFormData | undefined;
+    adapter.routes.post('/upload', (req) => {
+      body = req.body as MockFormData;
+      return { status: 200 };
+    });
+    const form = new FormData();
+    form.append('fromBlob', new Blob(['a']));
+
+    await adapter.send(
+      makeAdapterRequest({ requestURL: '/upload', method: 'POST', body: form }),
+    );
+
+    expect(body?.files.fromBlob.name).toBe('blob');
+    expect(await body?.files.fromBlob.text()).toBe('a');
   });
 
   test("a form's terminal upload event reports the content-length the route is sent", async () => {
