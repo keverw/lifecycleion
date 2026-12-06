@@ -2266,7 +2266,7 @@ test('a form is read through the intrinsic entries, not one it declares', async 
   }
 });
 
-test('a file part on Bun is written under the last segment of its name, never a path', async () => {
+test('a file part is written under the last segment of its name, never a path', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'lc-part-name-'));
   const path = join(directory, 'report.txt');
   writeFileSync(path, 'hello');
@@ -2300,7 +2300,7 @@ test('a file part on Bun is written under the last segment of its name, never a 
   }
 });
 
-test('on Bun under Windows, a file part name loses its drive prefix as path.win32.basename drops it', () => {
+test('under Windows, a file part name loses its drive prefix as path.win32.basename drops it', () => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'win32' });
   try {

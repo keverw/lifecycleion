@@ -79,13 +79,14 @@ test('the client loads where process has no versions', async () => {
   }
 }, 15_000);
 
-test('on Node, a file part keeps its name, and a form copy keeps a File subclass whole', async () => {
+test('on Node, a file part is sent under the last segment of its name, and a form copy keeps a File subclass it does not rename whole', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'file-part-name-'));
   try {
     const build = await Bun.build({
       entrypoints: [
         fileURLToPath(new URL('../http-client.ts', import.meta.url)),
         fileURLToPath(new URL('../adapters/node-adapter.ts', import.meta.url)),
+        fileURLToPath(new URL('../adapters/fetch-adapter.ts', import.meta.url)),
       ],
       target: 'node',
       format: 'esm',
@@ -105,14 +106,9 @@ test('on Node, a file part keeps its name, and a form copy keeps a File subclass
         import http from 'node:http';
         import { HTTPClient } from './http-client.js';
         import { NodeAdapter } from './node-adapter.js';
-
-        let nameReads = 0;
+        import { FetchAdapter } from './fetch-adapter.js';
 
         class Lazy extends File {
-          get name() {
-            nameReads++;
-            return super.name;
-          }
           exists() {
             return true;
           }
@@ -135,20 +131,32 @@ test('on Node, a file part keeps its name, and a form copy keeps a File subclass
         await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
         const form = new FormData();
-        form.append('upload', new Lazy(['x'], 'a/b.txt'));
+        form.append('upload', new Lazy(['x'], 'b.txt'));
+        form.append('nested', new File(['y'], 'reports/2024/q1.csv'));
 
         const client = new HTTPClient({
           adapter: new NodeAdapter(),
           baseURL: 'http://127.0.0.1:' + server.address().port,
         });
         const answer = await client.post('/').formData(form).send();
+        // Node's own fetch, handed the client's copy of the form.
+        const fetched = await new HTTPClient({
+          adapter: new FetchAdapter(),
+          baseURL: 'http://127.0.0.1:' + server.address().port,
+        })
+          .post('/')
+          .formData(form)
+          .send();
         server.close();
 
+        assert.equal(fetched.status, 200);
+        assert.ok(fetched.body.includes('filename="q1.csv"'), fetched.body);
+        assert.ok(!fetched.body.includes('reports/'), fetched.body);
         assert.equal(answer.status, 200);
-        assert.ok(answer.body.includes('filename="a/b.txt"'), answer.body);
+        assert.ok(answer.body.includes('filename="b.txt"'), answer.body);
         assert.ok(answer.body.includes('OVERRIDE'), answer.body);
-        // The sizing pass alone, and none for the copies.
-        assert.equal(nameReads, 1);
+        assert.ok(answer.body.includes('filename="q1.csv"'), answer.body);
+        assert.ok(!answer.body.includes('reports/'), answer.body);
         process.exit(0);
       `,
     );

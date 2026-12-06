@@ -1,5 +1,4 @@
 import { isPlainRecord } from './plain-record';
-import { isBunRuntime } from '../../internal/is-bun-runtime';
 
 /**
  * `form`'s entries, read through the intrinsic `FormData.prototype.entries`, as the client
@@ -65,21 +64,23 @@ export function isMethodlessFormData(value: unknown): boolean {
 }
 
 /**
- * The name a file part named `name` is sent under: `name`, except on Bun. A file backed by
- * a path there - `Bun.file()`, `openAsBlob` - reports the path as its name, even when
- * appended under another, and a form's entries do not tell it from a `File` named with a
- * slash. So only the last segment is sent, as the form-data package sends it
- * (`path.basename`, a Windows drive prefix included): a local path is no business of the
- * server's. Trailing separators are dropped first, so `/home/me/dir/` is sent as `dir`. A
- * name with no segment left (`/`, `C:\\`) is sent as it is. Handed the name rather than
- * the part, so each use reads a part's name once.
+ * The name a file part named `name` is sent under, on every runtime: its last segment, as
+ * the form-data package sends it (`path.basename`, a Windows drive prefix included). A
+ * file backed by a path on Bun - `Bun.file()`, `openAsBlob` - reports the path as its name,
+ * even when appended under another, and a form's entries do not tell it from a `File`
+ * named with a slash, so a local path is never sent: it is no business of the server's.
+ * Trailing separators are dropped first, so `/home/me/dir/` is sent as `dir`. A name with
+ * no segment left (`/`, `C:\\`) is sent as it is. `\\` is a separator on Windows only,
+ * as there; in a browser, where no `process` says so, only `/` is. Handed the name rather
+ * than the part, so each use reads a part's name once.
  */
 export function filePartNameToSend(name: unknown): unknown {
-  if (!isBunRuntime || typeof name !== 'string') {
+  if (typeof name !== 'string') {
     return name;
   }
 
-  const isWindows = process.platform === 'win32';
+  const isWindows =
+    typeof process !== 'undefined' && process.platform === 'win32';
   const isSeparator = (char: string): boolean =>
     char === '/' || (isWindows && char === '\\');
 

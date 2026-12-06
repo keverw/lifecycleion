@@ -1349,6 +1349,80 @@ describe('MockAdapter.send() — low-level contract', () => {
     expect(await body?.files.doc.text()).toBe('x');
   });
 
+  test('a file reaches the route under the last segment of its name, as it is sent, and the caller keeps its own', async () => {
+    let body: MockFormData | undefined;
+    adapter.routes.post('/upload', (req) => {
+      body = req.body as MockFormData;
+      return { status: 200 };
+    });
+    const nested = new File(['csv'], 'reports/2024/q1.csv', {
+      type: 'text/csv',
+      lastModified: 5,
+    });
+    const plain = new File(['txt'], 'notes.txt');
+    const form = new FormData();
+    form.append('nested', nested);
+    form.append('plain', plain);
+    form.append('many', nested);
+    form.append('many', plain);
+
+    await adapter.send(
+      makeAdapterRequest({ requestURL: '/upload', method: 'POST', body: form }),
+    );
+
+    const sent = body?.files.nested;
+    expect(sent?.name).toBe('q1.csv');
+    expect(sent?.type).toBe('text/csv');
+    expect(sent?.lastModified).toBe(5);
+    expect(await sent?.text()).toBe('csv');
+    expect(body?.allFiles.many.map((file) => file.name)).toEqual([
+      'q1.csv',
+      'notes.txt',
+    ]);
+    expect(body?.files.plain.name).toBe('notes.txt');
+    // The caller's own files, and the form's, keep their names.
+    expect(nested.name).toBe('reports/2024/q1.csv');
+    expect((form.get('nested') as File).name).toBe('reports/2024/q1.csv');
+  });
+
+  test("a cancel while a form's renamed file is read for the route ends the request before the route runs", async () => {
+    let runs = 0;
+    adapter.routes.post('/upload', () => {
+      runs++;
+      return { status: 200 };
+    });
+    const controller = new AbortController();
+    const form = new FormData();
+    form.append('nested', new File(['csv'], 'reports/q1.csv'));
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below, and called with its file
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function (this: File) {
+      controller.abort();
+      return read.call(this);
+    };
+
+    let rejection: unknown;
+    try {
+      await adapter
+        .send(
+          makeAdapterRequest({
+            requestURL: '/upload',
+            method: 'POST',
+            body: form,
+            signal: controller.signal,
+          }),
+        )
+        .catch((error: unknown) => {
+          rejection = error;
+        });
+    } finally {
+      File.prototype.arrayBuffer = read;
+    }
+
+    expect((rejection as Error | undefined)?.name).toBe('AbortError');
+    expect(runs).toBe(0);
+  });
+
   test("a form's terminal upload event reports the content-length the route is sent", async () => {
     let contentLength: string | undefined;
     adapter.routes.post('/form-progress', (req) => {

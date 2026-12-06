@@ -270,21 +270,27 @@ function copyFormData(form: FormData): FormData {
   const cloned = new FormData();
 
   for (const [key, value] of formEntries(form)) {
-    // Under the name it is sent by, on Bun as on NodeAdapter: Bun's own encoding of a file
-    // backed by a path, appended under none, would send the path.
-    if (!isBunRuntime || typeof value === 'string') {
+    if (typeof value === 'string') {
       cloned.append(key, value);
       continue;
     }
 
+    // Under the name it is sent by, as NodeAdapter sends it (see `filePartNameToSend`):
+    // the runtime's own encoding would send a name with a path in it - on Bun, the path of
+    // a file backed by one, appended under none.
     const name: unknown = (value as File).name;
     const nameToSend = filePartNameToSend(name);
     // A part Bun reports with no name - a `Blob`, or a `File` named `''` - is named `blob`,
     // as `FormData` names a nameless `Blob` and NodeAdapter sends it; appended as it is,
     // Bun's `fetch` would send it as `filename=""`.
-    const filename = typeof nameToSend === 'string' ? nameToSend : 'blob';
+    const filename =
+      typeof nameToSend === 'string'
+        ? nameToSend
+        : isBunRuntime
+          ? 'blob'
+          : name;
 
-    if (filename === name) {
+    if (filename === name || typeof filename !== 'string') {
       cloned.append(key, value);
     } else {
       cloned.append(key, value as unknown as File, filename);

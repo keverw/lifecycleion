@@ -16,7 +16,11 @@ import {
   isWritableCookieName,
   isWritableCookieValue,
 } from '../internal/cookie-text';
-import { formEntries, isFormData } from '../internal/form-entries';
+import {
+  filePartNameToSend,
+  formEntries,
+  isFormData,
+} from '../internal/form-entries';
 import {
   formatFieldName,
   measureMultipartEntries,
@@ -578,6 +582,22 @@ export class MockAdapter implements HTTPAdapter {
       const { handler, pattern } = match.store as MockRouteEntry;
       routePattern = pattern;
 
+      // A form's files are read for the route under the names they are sent by, which can
+      // mean copying one's bytes (see `fileAsSent`): a read that fails is the caller's
+      // body, refused as one NodeAdapter cannot read, and a cancel meanwhile ends the
+      // request before the route runs.
+      let formBody: MockFormData | undefined;
+      if (formParts) {
+        try {
+          formBody = await extractFormData(formParts);
+        } catch (error) {
+          throw nonRetryableAdapterErrorFrom(error);
+        }
+        if (isSignalAbortedQuietly(signal)) {
+          throwAbortError();
+        }
+      }
+
       // Built only for a route that runs: the default 400 and 404 read none of it.
       // qs handles nested bracket notation (e.g. ?where[active]=true), as Express's
       // extended query parser reads it - `qs.parse(query, { allowPrototypes: true })`, the
@@ -596,9 +616,9 @@ export class MockAdapter implements HTTPAdapter {
         query: qs.parse(queryString, { allowPrototypes: true }),
         headers: materializedHeaders,
         cookies: parseCookieHeader(materializedHeaders['cookie']),
-        // `formParts` is read exactly when the body is a form.
-        body: formParts
-          ? extractFormData(formParts)
+        // `formBody` is read exactly when the body is a form.
+        body: formBody
+          ? formBody
           : parseRequestBody(
               sentBody as Exclude<typeof sentBody, FormData>,
               materializedHeaders['content-type'],
@@ -1631,13 +1651,12 @@ function appendCookieAttribute(
 /**
  * A form as a server reads it off the wire NodeAdapter and `fetch` write (see
  * `multipart-format.ts`): field names with line breaks as CRLF and `"`, CR and LF
- * percent-encoded, and string values with line breaks as CRLF. Each file is the form's
- * own, under the name it holds: renaming one means a new `File`, and on Bun a `File` made
- * from a form's renames the form's own too.
+ * percent-encoded, string values with line breaks as CRLF, and each file under the name
+ * it is sent by (see `fileAsSent`).
  */
-function extractFormData(
+async function extractFormData(
   parts: ReadonlyArray<[string, FormDataEntryValue]>,
-): MockFormData {
+): Promise<MockFormData> {
   const fields: Record<string, string> = {};
   const files: Record<string, File> = {};
   const allFields: Record<string, string[]> = {};
@@ -1652,12 +1671,33 @@ function extractFormData(
       defineEntry(fields, key, value);
       appendEntry(allFields, key, value);
     } else {
-      defineEntry(files, key, rawValue);
-      appendEntry(allFiles, key, rawValue);
+      const file = await fileAsSent(rawValue);
+      defineEntry(files, key, file);
+      appendEntry(allFiles, key, file);
     }
   }
 
   return { fields, files, allFields, allFiles };
+}
+
+/**
+ * `file` under the name the client sends it by, the last segment of its own (see
+ * `filePartNameToSend`): the form's own file when that is its name, and otherwise a copy
+ * of its bytes under that name - a copy, not a `File` made from it, since on Bun one made
+ * from a form's file renames the form's file, and the caller's, too.
+ */
+async function fileAsSent(file: File): Promise<File> {
+  const name = file.name;
+  const nameToSend = filePartNameToSend(name);
+
+  if (typeof nameToSend !== 'string' || nameToSend === name) {
+    return file;
+  }
+
+  return new File([await file.arrayBuffer()], nameToSend, {
+    type: file.type,
+    lastModified: file.lastModified,
+  });
 }
 
 /**
