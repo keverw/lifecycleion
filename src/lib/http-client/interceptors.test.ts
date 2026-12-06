@@ -1194,6 +1194,37 @@ describe('JSON body copies read by interceptors', () => {
     ]);
   });
 
+  test('a body filter reads a number JSON.rawJSON wrote as a value, not an object with keys', async () => {
+    const { client, sent } = recordingClient();
+    client.addRequestInterceptor((request) => ({
+      ...request,
+      headers: { ...request.headers, authorization: 'Bearer t' },
+    }));
+    const matched: string[] = [];
+    client.addRequestInterceptor(
+      (request) => {
+        matched.push('id.rawJSON');
+        return request;
+      },
+      { bodyContainsKeys: ['id.rawJSON'] },
+    );
+    client.addRequestInterceptor(
+      (request) => {
+        matched.push('id');
+        return request;
+      },
+      { bodyContainsKeys: ['id'] },
+    );
+
+    await client
+      .put('https://api.example.com/x')
+      .json({ id: { toJSON: () => rawJSON('9007199254740993') } })
+      .send();
+
+    expect(sent).toEqual(['{"id":9007199254740993}']);
+    expect(matched).toEqual(['id']);
+  });
+
   test('a JSON body an interceptor builds from the data it is handed keeps a number JSON.rawJSON wrote past double precision exact', async () => {
     const { client, sent } = recordingClient();
     client.addRequestInterceptor((request) => {

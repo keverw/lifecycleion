@@ -4248,6 +4248,56 @@ describe("MockAdapter - a route's header value that no response carries", () => 
     },
   );
 
+  test.each([
+    [
+      'a line break in a value',
+      { 'x-report': 'a\r\nx-injected: 1' },
+      "header 'x-report'",
+    ],
+    [
+      'a line break in a set-cookie line',
+      { 'set-cookie': ['a=1', 'b=2\nc=3'] },
+      "header 'set-cookie'",
+    ],
+    ['a NUL in a value', { 'x-report': 'a\u0000b' }, "header 'x-report'"],
+    ['a character past U+00FF', { 'x-report': '\u20AC' }, "header 'x-report'"],
+  ] as const)(
+    '%s is refused as the route mistake, as Node refuses to send it',
+    async (_label, headers, name) => {
+      const adapter = new MockAdapter();
+      adapter.routes.get('/h', () => ({
+        status: 200,
+        headers: headers as unknown as Record<string, string>,
+      }));
+
+      const rejection = (await adapter
+        .send(makeAdapterRequest({ requestURL: '/h' }))
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        )) as Error & Record<string, unknown>;
+
+      expect(rejection.message).toBe(
+        `MockAdapter route returned ${name} whose value holds a character no header can carry`,
+      );
+      expect(rejection[NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG]).toBe(true);
+    },
+  );
+
+  test('a tab, a space and a Latin-1 character are kept in a route header value', async () => {
+    const adapter = new MockAdapter();
+    adapter.routes.get('/h', () => ({
+      status: 200,
+      headers: { 'x-report': 'a\tb c\u00E9' },
+    }));
+
+    const response = await adapter.send(
+      makeAdapterRequest({ requestURL: '/h' }),
+    );
+
+    expect(response.headers['x-report']).toBe('a\tb c\u00E9');
+  });
+
   test('a null or undefined value or item is no header, not a mistake', async () => {
     const adapter = new MockAdapter();
     adapter.routes.get('/h', () => ({

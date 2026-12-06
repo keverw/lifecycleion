@@ -437,7 +437,7 @@ export class MockAdapter implements HTTPAdapter {
       }
       const part = !isHTTPToken(name)
         ? 'name'
-        : /[^\t\u0020-\u007E\u0080-\u00FF]/.test(value)
+        : INVALID_HEADER_VALUE_CHARACTER.test(value)
           ? 'value'
           : undefined;
       if (part !== undefined) {
@@ -1918,6 +1918,12 @@ function hasHeader(
   );
 }
 
+/**
+ * A character no header value can carry: a control character other than a tab, or one
+ * past U+00FF, as Node's `http` checks a value (`ERR_INVALID_CHAR`) before it sends it.
+ */
+const INVALID_HEADER_VALUE_CHARACTER = /[^\t\u0020-\u007E\u0080-\u00FF]/;
+
 /** What a route's header value is named as where its list is refused. */
 const ROUTE_HEADER_VALUE_LABEL = 'MockAdapter route response header value';
 
@@ -1944,6 +1950,19 @@ function assertRouteHeaderValue(name: string, value: unknown): void {
     // key (`Authorization: Bearer ...`) would otherwise write its credential here.
     throw new TypeError(
       `MockAdapter route returned ${describeRefusedHeader(lowerName, 'header')} whose value is not ${isSetCookie ? 'a string' : 'a string or finite number'}`,
+    );
+  }
+
+  // Each line as a server can send it: one with a line break would otherwise reach the
+  // client as a header Node's `http` refuses to write, or as a second one.
+  if (
+    items.some(
+      (item) =>
+        typeof item === 'string' && INVALID_HEADER_VALUE_CHARACTER.test(item),
+    )
+  ) {
+    throw new TypeError(
+      `MockAdapter route returned ${describeRefusedHeader(lowerName, 'header')} whose value holds a character no header can carry`,
     );
   }
 

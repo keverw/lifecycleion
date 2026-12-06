@@ -10,6 +10,7 @@
  */
 
 import { defineEntry } from './internal/define-entry';
+import { isRawJSONValue } from './internal/is-raw-json';
 import {
   holdsOwnIndex,
   indicesFrom,
@@ -269,17 +270,6 @@ function cloneValue<T>(obj: T, state: CloneState): T {
   }
 
   return clonePlainObject(obj, prototype, state) as T;
-}
-
-/**
- * Whether `value` is a `JSON.rawJSON` value, told by its internal slot - so from any realm,
- * and a `Proxy` over one is not - where the runtime has them.
- */
-function isRawJSONValue(value: object): boolean {
-  const { isRawJSON } = JSON as unknown as {
-    isRawJSON?: (candidate: unknown) => boolean;
-  };
-  return typeof isRawJSON === 'function' && isRawJSON(value);
 }
 
 /**

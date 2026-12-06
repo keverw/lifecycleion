@@ -2417,3 +2417,22 @@ describe('buffer-like params and the query budget', () => {
     expect(seen()).toEqual({ item: 'C#', page: '2' });
   });
 });
+
+test('cancel() before send() leaves a signal that has already aborted to cancel the request with its own reason', async () => {
+  const adapter = new MockAdapter();
+  let calls = 0;
+  adapter.routes.get('/x', () => {
+    calls++;
+    return { status: 200 };
+  });
+  const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+  const builder = client.get('/x').signal(AbortSignal.abort('first'));
+
+  expect(builder.cancel('second')).toBe('already_cancelled');
+  const response = await builder.send();
+
+  expect(response.isCancelled).toBe(true);
+  expect(builder.error?.cancelReason).toBe('first');
+  expect(builder.state).toBe('cancelled');
+  expect(calls).toBe(0);
+});

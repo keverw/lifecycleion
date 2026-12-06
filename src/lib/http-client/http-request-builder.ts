@@ -563,8 +563,12 @@ export class HTTPRequestBuilder<T = unknown> {
       return 'already_cancelled';
     }
 
-    // Pre-send cancel: mark as cancelled so send() is blocked
+    // Pre-send cancel: mark as cancelled so send() is blocked. A caller signal that has
+    // aborted already cancels the request, with its own reason, once it is sent.
     if (!this._sent) {
+      if (isSignalAbortedQuietly(this._signal)) {
+        return 'already_cancelled';
+      }
       this._state = 'cancelled';
       this._preSendCancelReason = reason;
       return 'cancelled';

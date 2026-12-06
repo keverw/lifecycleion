@@ -13,6 +13,7 @@ import qs from 'qs';
 import { isHTTPToken } from './internal/http-token';
 import { defineEntry } from '../internal/define-entry';
 import { isNullish } from '../internal/is-nullish';
+import { isRawJSONValue } from '../internal/is-raw-json';
 import { describeValue } from '../internal/describe-value';
 import { assertHeaderRecord, isPlainRecord } from './internal/plain-record';
 import { copyArrayValue } from '../internal/array-copy';
@@ -2030,14 +2031,15 @@ function bodyAsItIs(body: Record<string, unknown>): Record<string, unknown> {
 
 /**
  * Checks whether a dot-path key exists in a nested object.
- * Arrays are not traversed — only plain objects at each segment.
+ * Arrays are not traversed — only plain objects at each segment. A `JSON.rawJSON` value
+ * (a number a body holds exactly) is a value, not an object whose `rawJSON` is a key.
  */
 function hasNestedKey(obj: Record<string, unknown>, path: string): boolean {
   const parts = path.split('.');
   let current: unknown = obj;
 
   for (const part of parts) {
-    if (!isPlainRecord(current)) {
+    if (!isPlainRecord(current) || isRawJSONValue(current)) {
       return false;
     }
 
