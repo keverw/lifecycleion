@@ -17681,6 +17681,58 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
+  test('a POST cancelled mid-upload, with the abort event stopped before its listener, writes no more of its body', async () => {
+    const total = 512 * 1024;
+    let received = 0;
+    let resolveClosed: () => void = () => {};
+    const closed = new Promise<void>((resolve) => {
+      resolveClosed = resolve;
+    });
+    const server = http.createServer((req) => {
+      req.on('data', (chunk: Buffer) => {
+        received += chunk.length;
+      });
+      req.on('close', resolveClosed);
+      // Never answered: the body is all the server sees.
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve),
+    );
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const controller = new AbortController();
+      // Added first, so a listener added with `addEventListener` never hears the abort.
+      controller.signal.addEventListener('abort', (event) => {
+        event.stopImmediatePropagation();
+      });
+      const outcome = await new NodeAdapter()
+        .send({
+          requestURL: `http://127.0.0.1:${String(port)}/upload`,
+          method: 'POST',
+          headers: {},
+          body: new Uint8Array(total),
+          signal: controller.signal,
+          onUploadProgress: (event) => {
+            if (event.progress > 0) {
+              controller.abort();
+            }
+          },
+        })
+        .then(
+          () => 'resolved',
+          (error: unknown) => (error as Error).name,
+        );
+      await closed;
+
+      expect(outcome).toBe('AbortError');
+      expect(received).toBeLessThan(total);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   test("a bodiless request shows its response observer the Content-Length Node's http sends", async () => {
     const received: Array<string | undefined> = [];
     const server = http.createServer((req, res) => {

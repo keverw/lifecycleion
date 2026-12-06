@@ -42,6 +42,7 @@ import {
 import type { AdapterRequestFields } from '../internal/request-fields';
 import { adoptResult, UnreadableReturn } from '../../internal/adopt-promise';
 import { noop, observeRejection } from '../../internal/promise-reactions';
+import { addAbortListener } from 'node:events';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import * as tls from 'node:tls';
@@ -3354,10 +3355,7 @@ export class NodeAdapter implements HTTPAdapter {
             releaseResponseBody?.();
           };
 
-          signal.addEventListener('abort', onAbort, { once: true });
-          abortListenerRemovers.push(() => {
-            signal.removeEventListener('abort', onAbort);
-          });
+          abortListenerRemovers.push(listenForAbort(signal, onAbort));
           answerAbort = onAbort;
 
           // Aborted since the check before the request was made - by code that ran while
@@ -3627,6 +3625,64 @@ export class NodeAdapter implements HTTPAdapter {
  * bytes uncopied, free to change what a retry or a replay sends.
  */
 const DEFINED_SEND: unknown = Reflect.get(NodeAdapter.prototype, 'send');
+
+/**
+ * Listens for `signal`'s abort, and returns what stops it listening. Through
+ * `events.addAbortListener` where it takes the signal (Node's and Bun's own `AbortSignal`),
+ * so a listener added before it that calls `stopImmediatePropagation()` does not keep the
+ * request from hearing a cancel - one that came mid-upload would otherwise leave the rest
+ * of the body to be written. Through `addEventListener` for any other signal, and for
+ * one already aborted, which `addAbortListener` would answer from a microtask: the
+ * request checks for that itself. Once stopped, it is not told of an abort.
+ */
+function listenForAbort(signal: AbortSignal, listener: () => void): () => void {
+  let isListening = true;
+  const onAbort = (): void => {
+    if (isListening) {
+      listener();
+    }
+  };
+
+  let removeListener: () => void;
+  if (isUnabortedNativeSignal(signal)) {
+    const listening = addAbortListener(signal, onAbort);
+    removeListener = () => {
+      listening[Symbol.dispose]();
+    };
+  } else {
+    signal.addEventListener('abort', onAbort, { once: true });
+    removeListener = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+  }
+
+  return () => {
+    isListening = false;
+    removeListener();
+  };
+}
+
+/** `AbortSignal.prototype`'s own `aborted` getter, read once as the module loads. */
+const INTRINSIC_ABORTED_GETTER: unknown = Reflect.get(
+  Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted') ?? {},
+  'get',
+);
+
+/**
+ * Whether `signal` is this runtime's own `AbortSignal`, not aborted, as its intrinsic
+ * `aborted` getter reads it: `addAbortListener` reads any truthy `aborted` as an abort,
+ * so a stand-in signal whose `aborted` is `'false'` would be answered as one.
+ */
+function isUnabortedNativeSignal(signal: AbortSignal): boolean {
+  try {
+    return (
+      Reflect.apply(INTRINSIC_ABORTED_GETTER as () => unknown, signal, []) ===
+      false
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The request line's target: the path and query, as `fetch` and browsers send them. An
