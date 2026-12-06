@@ -266,8 +266,8 @@ function copyCookie(cookie: Cookie): Cookie {
 }
 
 /**
- * A listed cookie's own enumerable fields, each read once (see `CookieJar.toJSON`), a `Date`
- * among them as a {@link ListedTime}.
+ * A listed cookie's own enumerable fields, each read once (see `CookieJar.toJSON`), its
+ * `expires` as a {@link ListedTime} when it is a `Date`.
  */
 type ListedCookie = ReadonlyMap<string, unknown>;
 
@@ -1765,11 +1765,22 @@ export class CookieJar {
       const cookie = entry as Record<string, unknown>;
       // Read as `Object.entries` reads them: each field still its own and enumerable as
       // it is reached, so one an earlier getter hid or removed is left out of the snapshot,
-      // not read from what it was or what it inherits. An expiry is kept as its time, so a
-      // `Date` the override goes on to reuse for the next cookie cannot change it.
+      // not read from what it was or what it inherits. An expiry is kept as its time the
+      // moment it is read, so neither a later getter nor the next cookie the override
+      // lists with the same `Date` can change it.
       const fields = new Map<string, unknown>();
-      for (const [field, value] of Object.entries(cookie)) {
-        fields.set(field, listedTimeOf(value) ?? value);
+      for (const field of Object.keys(cookie)) {
+        if (
+          Reflect.getOwnPropertyDescriptor(cookie, field)?.enumerable !== true
+        ) {
+          continue;
+        }
+
+        const value = cookie[field];
+        fields.set(
+          field,
+          field === 'expires' ? (listedTimeOf(value) ?? value) : value,
+        );
       }
 
       // Its own field, read once: one made non-enumerable still names the cookie, and the

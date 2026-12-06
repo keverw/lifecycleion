@@ -6785,6 +6785,71 @@ describe('a subclass that overrides a public method', () => {
     expect(jar.toJSON().cookies.map((c) => c.name)).toEqual(['a', 'b']);
   });
 
+  test.each([
+    ['changed after it is read', 60_000, true],
+    ['changed before it is read and restored after', -1, false],
+  ] as const)(
+    'an expiry is kept as it was read: one %s',
+    (_, shift, isSaved) => {
+      class ShiftingJar extends CookieJar {
+        public override getAllCookies(): Cookie[] {
+          return super.getAllCookies().map((c) => {
+            const expires = c.expires as Date;
+            const time = expires.getTime();
+            const { value, ...rest } = c;
+            if (shift < 0) {
+              expires.setTime(time + 60_000);
+            }
+            // `value` read after `expires`, moving or restoring the one `Date`.
+            return {
+              ...rest,
+              get value(): string {
+                expires.setTime(shift < 0 ? time : time + shift);
+                return value;
+              },
+            };
+          });
+        }
+      }
+
+      const jar = new ShiftingJar();
+      jar.setCookie({
+        name: 'a',
+        value: 'a',
+        domain: 'example.com',
+        expires: new Date(Date.now() + 60_000),
+      });
+
+      expect(jar.toJSON().cookies.length).toBe(isSaved ? 1 : 0);
+    },
+  );
+
+  test('only an expiry is read as a time', () => {
+    class PassThroughJar extends CookieJar {
+      public override getAllCookies(): Cookie[] {
+        return super.getAllCookies();
+      }
+    }
+
+    const jar = new PassThroughJar();
+    jar.setCookie({ name: 'a', value: 'a', domain: 'example.com' });
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its receiver, and restored below
+    const originalGetTime = Date.prototype.getTime;
+    let timeReads = 0;
+    // Counts the reads, restored below.
+    Date.prototype.getTime = function (this: Date): number {
+      timeReads++;
+      return Reflect.apply(originalGetTime, this, []);
+    };
+    try {
+      expect(jar.toJSON().cookies.length).toBe(1);
+    } finally {
+      Date.prototype.getTime = originalGetTime;
+    }
+
+    expect(timeReads).toBe(0);
+  });
+
   test('each listed cookie is read once', () => {
     let nameReads = 0;
     class ReadOnceJar extends CookieJar {

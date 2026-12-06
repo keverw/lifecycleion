@@ -748,6 +748,32 @@ describe('FetchAdapter', () => {
         };
       },
     ],
+    [
+      "a polyfill's network TypeError quoting a URL that names AbortSignal",
+      () => ({
+        signal: unreadableSignal(),
+        error: new TypeError(
+          'connection closed while reading https://example.test/AbortSignal',
+        ),
+        afterRejection: (): void => undefined,
+      }),
+    ],
+    [
+      'a failure naming AbortSignal, with a proxied native signal whose traps throw',
+      () => ({
+        signal: new Proxy(new AbortController().signal, {
+          get(target, key) {
+            if (typeof key === 'symbol') {
+              throw new TypeError('AbortSignal symbol trap');
+            }
+            const value: unknown = Reflect.get(target, key, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        }),
+        error: new TypeError('fetch failed for https://api.test/AbortSignal'),
+        afterRejection: (): void => undefined,
+      }),
+    ],
   ])('a request fetch rejects with %s stays sent', async (_, makeCase) => {
     const { signal, error, afterRejection } = makeCase();
     (globalThis as any).fetch = () => {
@@ -825,6 +851,41 @@ describe('FetchAdapter', () => {
 
     expect(dispatches).toEqual([true, false]);
     expect(outcome?.message).toContain('refused its signal');
+  });
+
+  test("a signal refusal's name is read once", async () => {
+    const signal = unreadableSignal();
+    let refusal: Error | undefined;
+    try {
+      new Request('https://api.test/x', { signal });
+    } catch (error) {
+      refusal = error as Error;
+    }
+    let nameReads = 0;
+    const error = new TypeError(String(refusal?.message));
+    Object.defineProperty(error, 'name', {
+      get(): string {
+        if (nameReads++ > 0) {
+          throw new Error('name read again');
+        }
+        return 'TypeError';
+      },
+    });
+    (globalThis as any).fetch = () => Promise.reject(error);
+    const request: AdapterRequest = {
+      requestURL: 'https://api.test/x',
+      method: 'GET',
+      headers: {},
+      signal,
+    };
+    const dispatches: boolean[] = [];
+    listenForSendDispatch(request, (isDispatched) => {
+      dispatches.push(isDispatched);
+    });
+
+    await new FetchAdapter().send(request).catch(() => undefined);
+
+    expect(dispatches).toEqual([true, false]);
   });
 
   test("a rejection's name is read once, so an AbortError stays a cancel", async () => {

@@ -60,7 +60,7 @@ import { markBuiltInNetworkAdapter } from '../internal/built-in-adapter';
 // Shared error normalization preserves Error instances and wraps other thrown values.
 // Non-Error values receive a "Non-error value thrown: <description>" message, with the
 // original value retained on cause for consumers of the normalized error.
-import { toError as normalizeError } from '../../to-error';
+import { isErrorValue, toError as normalizeError } from '../../to-error';
 // Members of a body or a thrown error read guarded, for the same reason adapter marker
 // reads are.
 import { readUnknownMember } from '../../internal/read-member';
@@ -324,7 +324,10 @@ export class FetchAdapter implements HTTPAdapter {
       // signal and the error's name are each read once here, for every question.
       const normalizedError = normalizeError(error);
       const isAbortedAtRejection = isSignalAbortedQuietly(signal);
-      const isAbortErrorAtRejection = isAbortError(error);
+      const errorName = isErrorValue(error)
+        ? readUnknownMember(error, 'name')
+        : undefined;
+      const isAbortErrorAtRejection = errorName === 'AbortError';
       const isRefusalCandidate =
         !isAbortErrorAtRejection &&
         !(
@@ -335,7 +338,7 @@ export class FetchAdapter implements HTTPAdapter {
       const isSignalRefused =
         isRefusalCandidate &&
         !isDispatchRefused &&
-        isSignalRefusal(normalizedError, dispatchedURL, signal);
+        isSignalRefusal(normalizedError, errorName, dispatchedURL, signal);
       if (isDispatchRefused || isSignalRefused) {
         notifySendDispatch(sendDispatchListener, false);
       }
@@ -1433,16 +1436,19 @@ function isHeaderNameAccepted(name: string): boolean {
 }
 
 /**
- * Whether `error` is `fetch` refusing `signal`: a `TypeError` naming `AbortSignal`, as
- * Node's, Bun's and browsers' refusals are, for a signal that is not one of the runtime's
- * own. The name alone could come from a URL quoted in some other failure. Told by the
- * runtime's own `aborted` getter, taken from a `Request`'s signal so it is the one `fetch`
- * reads by (not a global `AbortSignal` that jsdom, say, has replaced): it refuses any
- * other object without running a getter the signal defines. The error's name is read,
- * not its class, so a `TypeError` from another realm is one too.
+ * Whether `error`, named `errorName` as it was read once, is `fetch` refusing `signal`:
+ * a `TypeError` naming `AbortSignal` whose diagnostic this runtime's `Request` gives too
+ * when handed the same signal - the validation `fetch` runs. Compared past any
+ * `Failed to construct 'Request': ` style prefix, since that names the caller rather
+ * than the refusal (Bun's and browsers' `fetch` name `fetch` there). A failure whose words
+ * differ - a URL that quotes `AbortSignal`, a getter that throws while the probe reads it
+ * - is no refusal, so a refusal this cannot tell stays the retryable network failure it
+ * would otherwise be. The name is read as given, not by class, so a `TypeError` from
+ * another realm is one too.
  */
 function isSignalRefusal(
   error: Error,
+  errorName: unknown,
   url: string,
   signal: AbortSignal | undefined,
 ): boolean {
@@ -1450,35 +1456,29 @@ function isSignalRefusal(
 
   if (
     signal === undefined ||
-    readUnknownMember(error, 'name') !== 'TypeError' ||
+    errorName !== 'TypeError' ||
     typeof message !== 'string' ||
-    !message.includes('AbortSignal')
+    !refusalDiagnostic(message).includes('AbortSignal')
   ) {
     return false;
   }
 
-  let readAborted: unknown;
   try {
-    const probeSignal: unknown = new Request(url).signal;
-    readAborted = Reflect.getOwnPropertyDescriptor(
-      Reflect.getPrototypeOf(probeSignal as object) ?? {},
-      'aborted',
-    )?.get;
-  } catch {
-    // No `Request` to ask: nothing says the signal was refused.
+    new Request(url, { signal });
     return false;
+  } catch (probeError) {
+    const probeMessage = readUnknownMember(probeError, 'message');
+    return (
+      typeof probeMessage === 'string' &&
+      refusalDiagnostic(probeMessage) === refusalDiagnostic(message)
+    );
   }
+}
 
-  if (typeof readAborted !== 'function') {
-    return false;
-  }
-
-  try {
-    Reflect.apply(readAborted, signal, []);
-    return false;
-  } catch {
-    return true;
-  }
+/** A refusal's words past the `<caller>: ` prefix a runtime puts before them, if any. */
+function refusalDiagnostic(message: string): string {
+  const prefixEnd = message.indexOf(': ');
+  return prefixEnd === -1 ? message : message.slice(prefixEnd + 2);
 }
 
 /**
