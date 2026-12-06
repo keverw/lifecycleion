@@ -610,6 +610,12 @@ export class MockAdapter implements HTTPAdapter {
           }
           throw nonRetryableAdapterErrorFrom(error);
         }
+
+        // Again once the read is done, which yields even for a form with no file: a cancel
+        // while it was under way ends the request before the route runs.
+        if (isSignalAbortedQuietly(signal)) {
+          throwAbortError();
+        }
       }
 
       // Built only for a route that runs: the default 400 and 404 read none of it.

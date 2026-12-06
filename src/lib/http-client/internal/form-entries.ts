@@ -65,29 +65,42 @@ export function isMethodlessFormData(value: unknown): boolean {
 }
 
 /**
- * The name a file part named `name` is sent under, on every runtime: its last segment, as
- * the form-data package sends it (`path.basename`, a Windows drive prefix included). A
- * file backed by a path on Bun - `Bun.file()`, `openAsBlob` - reports the path as its name,
- * even when appended under another, and a form's entries do not tell it from a `File`
- * named with a slash, so a local path is never sent: it is no business of the server's.
- * Trailing separators are dropped first, so `/home/me/dir/` is sent as `dir`. A name with
- * no segment left (`/`, `C:\\`) is sent as it is. `\\` and a drive prefix count on
- * Windows only, as there, and in a browser, which has no `process` to say which system it
- * runs on: a name a browser hands over carries no path, so one with a `\\` in it was put
- * there. Handed the name rather than the part, so each use reads a part's name once.
+ * The name a file part named `name` is sent under, on every runtime and system: its last
+ * segment, as the form-data package sends it (`path.basename`). A file backed by a path on
+ * Bun - `Bun.file()`, `openAsBlob` - reports the path as its name, even when appended
+ * under another, and a form's entries do not tell it from a `File` named with a slash, so
+ * a local path is never sent: it is no business of the server's. `/` and `\\` both
+ * separate segments, and a drive prefix (`C:`) begins one, as `path.win32.basename` reads
+ * them, whatever system this runs on: a name a browser hands over carries no path, and one
+ * with a `\\` in it was put there, so no system is told apart. Trailing separators are
+ * dropped first, so `/home/me/dir/` is sent as `dir`. A name with no segment left (`/`,
+ * `C:\\`) is sent as it is. Taken until nothing more is stripped, so the name sent is
+ * sent as itself (`reports/C:q1.csv` as `q1.csv`, not `C:q1.csv`), and each place that
+ * applies the rule to a name another already applied it to sends the same one. Handed the
+ * name rather than the part, so each use reads a part's name once.
  */
 export function filePartNameToSend(name: unknown): unknown {
   if (typeof name !== 'string') {
     return name;
   }
 
-  const isWindows =
-    typeof process === 'undefined' || process.platform === 'win32';
-  const isSeparator = (char: string): boolean =>
-    char === '/' || (isWindows && char === '\\');
+  let current = name;
+  for (;;) {
+    const next = lastSegment(current);
+    if (next === current) {
+      return current;
+    }
+
+    current = next;
+  }
+}
+
+/** `name`'s last segment, by the rule `filePartNameToSend` describes, taken once. */
+function lastSegment(name: string): string {
+  const isSeparator = (char: string): boolean => char === '/' || char === '\\';
 
   // A drive prefix (`C:`) is a local path too, as `path.win32.basename` reads it.
-  const root = isWindows && /^[A-Za-z]:/.test(name) ? 2 : 0;
+  const root = /^[A-Za-z]:/.test(name) ? 2 : 0;
 
   let end = name.length;
   while (end > root && isSeparator(name[end - 1])) {
@@ -105,20 +118,28 @@ export function filePartNameToSend(name: unknown): unknown {
 }
 
 /**
+ * The name a file part reported as `name` is sent under (see `filePartNameToSend`), or
+ * `undefined` for a part reported with no name off Bun, which each transport names itself.
+ * On Bun, such a part - a `Blob`, or a `File` named `''` - is sent as `blob`, as
+ * `FormData` names a nameless `Blob`.
+ */
+function sentFilePartName(name: unknown): string | undefined {
+  const nameToSend = filePartNameToSend(name);
+  if (typeof nameToSend === 'string') {
+    return nameToSend;
+  }
+
+  return isBunRuntime ? 'blob' : undefined;
+}
+
+/**
  * The name a file part is sent under (see `filePartNameToSend`) where that is not the name
- * it reports, and `undefined` where it is. On Bun, a part reported with no name - a
- * `Blob`, or a `File` named `''` - is sent as `blob`, as `FormData` names a nameless
- * `Blob`. Reads the part's `name` once.
+ * it reports, and `undefined` where it is (see `sentFilePartName` for a nameless part).
+ * Reads the part's `name` once.
  */
 export function renamedFilePartName(file: unknown): string | undefined {
   const name: unknown = (file as File).name;
-  const nameToSend = filePartNameToSend(name);
-  const filename =
-    typeof nameToSend === 'string'
-      ? nameToSend
-      : isBunRuntime
-        ? 'blob'
-        : undefined;
+  const filename = sentFilePartName(name);
 
   return filename === name ? undefined : filename;
 }
@@ -149,29 +170,31 @@ export function entriesAsSent(
 }
 
 /**
- * `form` as a transport is handed it, each file under the name it is sent by: the form
- * itself where none is renamed, and otherwise a new one. On Bun a file is appended under
- * its new name (see `entriesAsSent`), which Bun's encoding sends it by. Read through the
- * intrinsic `entries`, once (see `formEntries`). Throws where a file's `name`, `type` or
- * `lastModified` getter throws.
+ * A new form of `form`'s entries, each file under the name it is sent by, for a transport
+ * or an observer to be handed: always a new one, so an entry the caller adds later - from
+ * an upload callback, say - is not sent unnamed, and on Bun a filename a file was appended
+ * under, which its entry does not report, is not sent either. On Bun each file is appended
+ * under the name it is sent by, which Bun's encoding sends it by, though its entry still
+ * reports its own (see `entriesAsSent`). Read through the intrinsic `entries`, once (see
+ * `formEntries`). Throws where a file's `name`, `type` or `lastModified` getter throws.
  */
 export function formAsSent(form: FormData): FormData {
-  const entries = [...formEntries(form)];
-  const names = entries.map(([, value]) =>
-    typeof value === 'string' ? undefined : renamedFilePartName(value),
-  );
-
-  if (names.every((name) => name === undefined)) {
-    return form;
-  }
-
   const sent = new FormData();
-  for (const [index, [key, value]] of entries.entries()) {
-    const filename = names[index];
-    if (filename === undefined || typeof value === 'string') {
+
+  const entries: Array<[string, FormDataEntryValue]> = [...formEntries(form)];
+  for (const [key, value] of entries) {
+    if (typeof value === 'string') {
       sent.append(key, value);
-    } else if (isBunRuntime) {
-      sent.append(key, value, filename);
+      continue;
+    }
+
+    const name: unknown = value.name;
+    const filename = sentFilePartName(name);
+    if (isBunRuntime) {
+      // Always a string on Bun (see `sentFilePartName`).
+      sent.append(key, value, filename as string);
+    } else if (filename === undefined || filename === name) {
+      sent.append(key, value);
     } else {
       sent.append(key, fileNamed(value, filename));
     }

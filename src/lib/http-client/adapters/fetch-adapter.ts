@@ -174,9 +174,6 @@ export class FetchAdapter implements HTTPAdapter {
     if (bodyRefusal !== undefined) {
       throw bodyRefusal;
     }
-    // A form's files under the names they are sent by (see `formAsSent`): `fetch` would
-    // send a name with a path in it.
-    const sentBody = bodyAsSent(body);
 
     // Refused by name, before the method, in the order NodeAdapter refuses its own; and
     // here, on every runtime, before the 0% upload event, rather than left to the runtime:
@@ -296,6 +293,13 @@ export class FetchAdapter implements HTTPAdapter {
     if (wasAbortedAtDispatch || isSignalAbortedQuietly(signal)) {
       throw abortReasonOf(signal);
     }
+
+    // A form as `fetch` is handed it, a new one with each file under the name it is sent
+    // by (see `formAsSent`): `fetch` would send a name with a path in it. Built last, once
+    // every refusal and abort check above has passed and the 0% callback has run, so a
+    // file's own getters are not read for a request refused or cancelled, and an entry
+    // that callback added is named too.
+    const sentBody = bodyAsSent(body);
 
     // The body's size as it is handed to `fetch`, for the upload's 100% below: read now,
     // as `fetch` takes the bytes, since a buffer the caller transfers or resizes while the

@@ -174,6 +174,71 @@ test('on Node, a file part is sent under the last segment of its name, through t
         assert.ok(answer.body.includes('filename="q1.csv"'), answer.body);
         assert.ok(!answer.body.includes('reports/'), answer.body);
         assert.ok(/filename="c.txt"[^]*?\\r\\n\\r\\nz\\r\\n/.test(answer.body), answer.body);
+
+        // A file's own getters are read only once the request is neither refused nor
+        // cancelled: the abort reason and the method refusal come first.
+        class Unnamed extends File {
+          get name() {
+            throw new Error('name unreadable');
+          }
+        }
+        const unnamed = new FormData();
+        unnamed.append('upload', new Unnamed(['x'], 'x.txt'));
+        const stopped = new AbortController();
+        stopped.abort('stopped');
+        await assert.rejects(
+          new FetchAdapter().send({
+            requestURL: origin + '/',
+            method: 'POST',
+            headers: {},
+            body: unnamed,
+            signal: stopped.signal,
+          }),
+          (reason) => reason === 'stopped',
+        );
+        await assert.rejects(
+          new FetchAdapter().send({
+            requestURL: origin + '/',
+            method: 'GET',
+            headers: {},
+            body: unnamed,
+          }),
+          (error) => /GET/.test(error.message) && !/name unreadable/.test(error.message),
+        );
+        await assert.rejects(
+          new FetchAdapter().send({
+            requestURL: origin + '/',
+            method: 'POST',
+            headers: {},
+            body: unnamed,
+          }),
+          /name unreadable/,
+        );
+
+        // Through the client to a custom adapter: refused once, before the adapter runs.
+        let customCalls = 0;
+        let customAttempts = 0;
+        const customBuilder = new HTTPClient({
+          adapter: {
+            getType: () => 'fetch',
+            send: async () => {
+              customCalls++;
+              return { status: 204, headers: {}, body: null };
+            },
+          },
+          baseURL: origin,
+          retryPolicy: { strategy: 'fixed', maxRetryAttempts: 2, delayMS: 1 },
+        })
+          .put('/')
+          .formData(unnamed)
+          .onAttemptEnd(() => {
+            customAttempts++;
+          });
+        const custom = await customBuilder.send();
+        assert.equal(customCalls, 0);
+        assert.equal(customAttempts, 1);
+        assert.equal(custom.isFailed, true);
+        assert.equal(customBuilder.error?.code, 'adapter_error', String(customBuilder.error));
         process.exit(0);
       `,
     );

@@ -6288,3 +6288,37 @@ describe('FetchAdapter: a body whose read cannot start or fails is let go of', (
     expect(cancels).toBe(1);
   });
 });
+
+describe('FetchAdapter: a form', () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  test('a file the 0% upload callback adds to a form is handed to fetch under the last segment of its name', async () => {
+    let handed: unknown;
+    globalThis.fetch = ((_input: unknown, init?: RequestInit) => {
+      handed = init?.body;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }) as typeof fetch;
+    const form = new FormData();
+    form.append('note', 'text');
+
+    const answer = await new FetchAdapter().send({
+      requestURL: 'https://api.test/upload',
+      method: 'POST',
+      headers: {},
+      body: form,
+      onUploadProgress: (event) => {
+        if (event.progress === 0) {
+          form.append('late', new File(['csv'], 'reports/late.csv'));
+        }
+      },
+    });
+
+    expect(answer.status).toBe(204);
+    const text = await new Response(handed as FormData).text();
+    expect(text).toContain('name="late"; filename="late.csv"');
+    expect(text).not.toContain('reports/');
+  });
+});

@@ -1,6 +1,6 @@
 import { isRequestBodyBytes, unsupportedRequestBodyMessage } from '../utils';
 import { isPlainRecord } from './plain-record';
-import { formEntries, isFormData } from './form-entries';
+import { formAsSent, formEntries, isFormData } from './form-entries';
 import { plainBytesView } from '../../internal/binary-view';
 import { parseExactJSON } from './exact-json-parse';
 
@@ -252,12 +252,15 @@ function deepFreeze<T extends object>(value: T): T {
 }
 
 /**
- * Bytes or form data as a copy of the client's own - bytes read through their internal
- * slots, so another realm's are copied into this one's - and any other value as it is.
+ * Bytes or form data as a copy of the client's own, as an attempt sends it - bytes read
+ * through their internal slots, so another realm's are copied into this one's, and a form
+ * with each file under the name it is sent by (see `formAsSent`), so a custom adapter and
+ * the observers are handed the names that go out - and any other value as it is. Throws
+ * where a file's `name`, `type` or `lastModified` getter throws.
  */
 export function cloneBodyValue(body: unknown): unknown {
   if (isFormData(body)) {
-    return copyFormData(body);
+    return formAsSent(body);
   } else if (isRequestBodyBytes(body)) {
     return copyBytes(body);
   }
@@ -268,8 +271,8 @@ export function cloneBodyValue(body: unknown): unknown {
 function copyFormData(form: FormData): FormData {
   const cloned = new FormData();
 
-  // Each entry as it is: the adapter that sends the form names its files as they are sent
-  // (see `formAsSent`).
+  // Each entry as it is: an attempt's copy names its files as they are sent (see
+  // `cloneBodyValue`), so no file's getters run when the form is handed to the builder.
   for (const [key, value] of formEntries(form)) {
     cloned.append(key, value);
   }

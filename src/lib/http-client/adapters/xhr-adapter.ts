@@ -178,9 +178,6 @@ export class XHRAdapter implements HTTPAdapter {
     if (bodyRefusal !== undefined) {
       throw bodyRefusal;
     }
-    // A form's files under the names they are sent by (see `formAsSent`): XHR would send
-    // a name with a path in it.
-    const sentBody = bodyAsSent(requestBody);
 
     const upperMethod = asciiUppercase(method);
     if (upperMethod === 'CONNECT') {
@@ -1556,6 +1553,19 @@ export class XHRAdapter implements HTTPAdapter {
       reportUpload?.({ loaded: 0, total: 0, progress: 0 });
 
       if (endedBeforeSend()) {
+        return;
+      }
+
+      // A form as XHR is handed it, a new one with each file under the name it is sent by
+      // (see `formAsSent`): XHR would send a name with a path in it. Built last, as
+      // FetchAdapter builds it, so a file's own getters are not read for a request refused
+      // or cancelled, and an entry the 0% callback added is named too. A getter that
+      // throws fails the request once, non-retryable (see `bodyAsSent`).
+      let sentBody: unknown;
+      try {
+        sentBody = bodyAsSent(requestBody);
+      } catch (error) {
+        reject(error);
         return;
       }
 

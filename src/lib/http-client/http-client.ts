@@ -7,7 +7,10 @@ import {
   trimHTTPWhitespace,
 } from '../internal/ascii-text';
 import { isSignalAbortedQuietly } from './internal/request-fields';
-import { isAbortError } from './internal/adapter-error';
+import {
+  isAbortError,
+  nonRetryableAdapterErrorFrom,
+} from './internal/adapter-error';
 import { defineEntry, defineHiddenValue } from '../internal/define-entry';
 import { isNullish } from '../internal/is-nullish';
 import {
@@ -6707,7 +6710,14 @@ function adapterRequestBody(
     return body;
   }
 
-  return (cloneBodyValue(body) as AttemptRequest['body']) ?? null;
+  // A form's files are named as they are sent (see `cloneBodyValue`), which reads their
+  // own getters: one that throws fails the same way on every attempt, so the request is
+  // refused once, before the adapter runs, as a built-in adapter refuses it.
+  try {
+    return (cloneBodyValue(body) as AttemptRequest['body']) ?? null;
+  } catch (error) {
+    throw nonRetryableAdapterErrorFrom(error);
+  }
 }
 
 /**

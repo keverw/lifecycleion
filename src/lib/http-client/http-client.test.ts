@@ -15013,8 +15013,56 @@ describe('user-agent header', () => {
   });
 });
 
+/** What a client with a custom adapter sends `form` as: the adapter's and an observer's. */
+async function formsHandedOver(form: FormData): Promise<{
+  adapterText: string;
+  observedText: string;
+}> {
+  let handed: unknown;
+  const adapter: HTTPAdapter = {
+    getType: () => 'fetch',
+    send: (request: AdapterRequest): Promise<AdapterResponse> => {
+      handed = request.body;
+      return Promise.resolve({ status: 204, headers: {}, body: null });
+    },
+  };
+  const client = new HTTPClient({ adapter, baseURL: 'http://example.test' });
+  let observed: unknown;
+  client.addResponseObserver((_response, request) => {
+    observed = request.rawBody;
+  });
+
+  const response = await client.post('/upload').formData(form).send();
+  expect(response.status).toBe(204);
+
+  return {
+    adapterText: await new Response(handed as FormData).text(),
+    observedText: await new Response(observed as FormData).text(),
+  };
+}
+
+test('a custom adapter and the observers are handed a form with each file under the last segment of its name', async () => {
+  const form = new FormData();
+  form.append('nested', new File(['y'], 'reports/2024/q1.csv'));
+  form.append('windows', new File(['w'], 'C:\\Users\\me\\w.txt'));
+  form.append('plain', new File(['p'], 'kept.txt'));
+  form.append('field', 'value');
+
+  const { adapterText, observedText } = await formsHandedOver(form);
+  for (const text of [adapterText, observedText]) {
+    expect(text).toContain('name="nested"; filename="q1.csv"');
+    expect(text).toContain('name="windows"; filename="w.txt"');
+    expect(text).toContain('name="plain"; filename="kept.txt"');
+    expect(text).not.toContain('reports/');
+    expect(text).toContain('value');
+  }
+
+  // The caller's form is left as it was.
+  expect((form.get('nested') as File).name).toBe('reports/2024/q1.csv');
+});
+
 describe('a file backed by a path on Bun', () => {
-  test('the form a fetch is handed names it by the last segment of its path', async () => {
+  test('a custom adapter is handed it under the last segment of its path', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'lc-part-name-'));
     const path = join(directory, 'report.txt');
     writeFileSync(path, 'hello');
@@ -15022,25 +15070,42 @@ describe('a file backed by a path on Bun', () => {
       const form = new FormData();
       form.append('upload', Bun.file(path));
 
-      const encoded = await new Response(formAsSent(form)).text();
-      expect(encoded).toContain('filename="report.txt"');
-      expect(encoded).not.toContain(directory);
+      const { adapterText, observedText } = await formsHandedOver(form);
+      for (const text of [adapterText, observedText]) {
+        expect(text).toContain('filename="report.txt"');
+        expect(text).not.toContain(directory);
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   });
 });
 
-test('on Bun, the form a fetch is handed names a part with no name blob, as NodeAdapter sends it', async () => {
+test('on Bun, a custom adapter is handed a part with no name as blob, as NodeAdapter sends it', async () => {
   const form = new FormData();
   form.append('fromBlob', new Blob(['a']));
   form.append('emptyName', new File(['c'], ''));
   form.append('named', new File(['b'], 'kept.txt'));
 
-  const encoded = await new Response(formAsSent(form)).text();
-  expect(encoded).toContain('name="fromBlob"; filename="blob"');
-  expect(encoded).toContain('name="emptyName"; filename="blob"');
-  expect(encoded).toContain('name="named"; filename="kept.txt"');
+  const { adapterText } = await formsHandedOver(form);
+  expect(adapterText).toContain('name="fromBlob"; filename="blob"');
+  expect(adapterText).toContain('name="emptyName"; filename="blob"');
+  expect(adapterText).toContain('name="named"; filename="kept.txt"');
+});
+
+test('on Bun, a filename a file was appended under, which its entry does not report, is not sent either', async () => {
+  const form = new FormData();
+  form.append('upload', new File(['x'], 'q1.csv'), 'reports/2024/q1.csv');
+
+  const sent = await new Response(formAsSent(form)).text();
+  expect(sent).toContain('filename="q1.csv"');
+  expect(sent).not.toContain('reports/');
+
+  const { adapterText, observedText } = await formsHandedOver(form);
+  for (const text of [adapterText, observedText]) {
+    expect(text).toContain('filename="q1.csv"');
+    expect(text).not.toContain('reports/');
+  }
 });
 
 describe('a caller signal this runtime did not make', () => {

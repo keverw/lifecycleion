@@ -2291,47 +2291,58 @@ test('a file part is written under the last segment of its name, never a path', 
     expect(written).toContain('name="endsInSlash"; filename="dir"');
     expect(written).toContain('name="pathEndsInSlash"; filename="sub"');
     expect(written).toContain('name="onlySlashes"; filename="//"');
-    if (process.platform !== 'win32') {
-      expect(written).toContain('name="backslash"; filename="a\\b.txt"');
-    }
+    expect(written).toContain('name="backslash"; filename="b.txt"');
     expect(written).not.toContain(directory);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test('under Windows, a file part name loses its drive prefix as path.win32.basename drops it', () => {
-  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-  Object.defineProperty(process, 'platform', { value: 'win32' });
-  try {
-    expect(filePartNameToSend('C:\\Users\\me\\report.txt')).toBe('report.txt');
-    expect(filePartNameToSend('C:report.txt')).toBe('report.txt');
-    expect(filePartNameToSend('C:\\Users\\me\\dir\\')).toBe('dir');
-    expect(filePartNameToSend('a/b\\c.txt')).toBe('c.txt');
-    // No segment left: sent as it is, not as no file chosen.
-    expect(filePartNameToSend('C:\\')).toBe('C:\\');
-  } finally {
-    if (platform) {
-      Object.defineProperty(process, 'platform', platform);
-    }
-  }
+test('on every system, a file part name loses a Windows path and drive prefix, as path.win32.basename drops them', () => {
+  expect(filePartNameToSend('C:\\Users\\me\\report.txt')).toBe('report.txt');
+  expect(filePartNameToSend('C:report.txt')).toBe('report.txt');
+  expect(filePartNameToSend('C:\\Users\\me\\dir\\')).toBe('dir');
+  expect(filePartNameToSend('a/b\\c.txt')).toBe('c.txt');
+  expect(filePartNameToSend('reports/2024/q1.csv')).toBe('q1.csv');
+  // No segment left: sent as it is, not as no file chosen.
+  expect(filePartNameToSend('C:\\')).toBe('C:\\');
+  expect(filePartNameToSend('C:')).toBe('C:');
 });
 
-test('in a browser, with no process to name the system, a file part name loses a Windows path too', () => {
+test('a file part name is the same whatever process says, a browser bundle stand-in or none at all', () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
-  Object.defineProperty(globalThis, 'process', {
-    value: undefined,
-    configurable: true,
-    writable: true,
-  });
+  const names = [
+    'C:\\reports\\2024\\q2.csv',
+    'C:q2.csv',
+    'reports/2024/q1.csv',
+  ];
+  const expected = ['q2.csv', 'q2.csv', 'q1.csv'];
   try {
-    expect(filePartNameToSend('C:\\reports\\2024\\q2.csv')).toBe('q2.csv');
-    expect(filePartNameToSend('C:q2.csv')).toBe('q2.csv');
-    expect(filePartNameToSend('reports/2024/q1.csv')).toBe('q1.csv');
+    for (const standIn of [
+      undefined,
+      { env: {} },
+      { env: {}, platform: 'browser' },
+      { platform: 'linux' },
+    ]) {
+      Object.defineProperty(globalThis, 'process', {
+        value: standIn,
+        configurable: true,
+        writable: true,
+      });
+      expect(names.map(filePartNameToSend)).toEqual(expected);
+    }
   } finally {
     if (descriptor) {
       Object.defineProperty(globalThis, 'process', descriptor);
     }
+  }
+});
+
+test('a file part name is taken until nothing more is stripped, so the name sent is sent as itself', () => {
+  for (const name of ['reports/C:q1.csv', 'a\\C:b/C:q1.csv', 'C:C:q1.csv']) {
+    const sent = filePartNameToSend(name);
+    expect(sent).toBe('q1.csv');
+    expect(filePartNameToSend(sent)).toBe(sent);
   }
 });
 

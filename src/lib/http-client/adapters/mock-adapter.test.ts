@@ -1429,6 +1429,31 @@ describe('MockAdapter.send() — low-level contract', () => {
     expect(runs).toBe(0);
   });
 
+  test('a cancel just after send() on a form with no file ends the request before the route runs', async () => {
+    let runs = 0;
+    adapter.routes.post('/upload', () => {
+      runs++;
+      return { status: 200 };
+    });
+    const controller = new AbortController();
+    const form = new FormData();
+    form.append('field', 'value');
+
+    const sending = adapter.send(
+      makeAdapterRequest({
+        requestURL: '/upload',
+        method: 'POST',
+        body: form,
+        signal: controller.signal,
+      }),
+    );
+    controller.abort();
+    const rejection = await sending.catch((error: unknown) => error);
+
+    expect((rejection as Error | undefined)?.name).toBe('AbortError');
+    expect(runs).toBe(0);
+  });
+
   test('a part with no name reaches the route under the name it is sent by', async () => {
     let body: MockFormData | undefined;
     adapter.routes.post('/upload', (req) => {

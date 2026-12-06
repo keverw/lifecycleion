@@ -382,6 +382,29 @@ describe('XHRAdapter', () => {
     expect((await promise).status).toBe(204);
   });
 
+  test('a file the 0% upload callback adds to a form is handed to the XHR under the last segment of its name', async () => {
+    const form = new FormData();
+    form.append('note', 'text');
+    const promise = new XHRAdapter().send({
+      requestURL: 'https://api.test/upload',
+      method: 'POST',
+      headers: {},
+      body: form,
+      onUploadProgress: (event) => {
+        if (event.progress === 0) {
+          form.append('late', new File(['csv'], 'reports/late.csv'));
+        }
+      },
+    });
+
+    const text = await new Response(lastXHR.sentBody as FormData).text();
+    expect(text).toContain('name="late"; filename="late.csv"');
+    expect(text).not.toContain('reports/');
+    lastXHR.status = 204;
+    lastXHR.simulateLoad();
+    expect((await promise).status).toBe(204);
+  });
+
   test("a React Native form, whose FormData has no has(), is handed to the XHR as it is, its caller's Content-Type dropped", async () => {
     const originalFormData = globalThis.FormData;
     // React Native's FormData holds only append, getAll and getParts.
