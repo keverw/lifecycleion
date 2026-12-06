@@ -3662,22 +3662,31 @@ function listenForAbort(signal: AbortSignal, listener: () => void): () => void {
   };
 }
 
-/** `AbortSignal.prototype`'s own `aborted` getter, read once as the module loads. */
-const INTRINSIC_ABORTED_GETTER: unknown = Reflect.get(
-  Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted') ?? {},
-  'get',
-);
+/**
+ * `AbortSignal.prototype`'s own `aborted` getter, read once as the module loads, or
+ * `undefined` where there is no `AbortSignal` (a `vm` context without one).
+ */
+const INTRINSIC_ABORTED_GETTER: unknown =
+  typeof AbortSignal === 'function'
+    ? Reflect.get(
+        Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted') ?? {},
+        'get',
+      )
+    : undefined;
 
 /**
  * Whether `signal` is this runtime's own `AbortSignal`, not aborted, as its intrinsic
- * `aborted` getter reads it: `addAbortListener` reads any truthy `aborted` as an abort,
- * so a stand-in signal whose `aborted` is `'false'` would be answered as one.
+ * `aborted` getter reads it, and reads `aborted` as exactly `false` too, as
+ * `addAbortListener` reads it: that takes any truthy `aborted` as an abort, so a
+ * stand-in signal, or a native one with its own `aborted` of `'false'`, would be
+ * answered as one.
  */
 function isUnabortedNativeSignal(signal: AbortSignal): boolean {
   try {
     return (
-      Reflect.apply(INTRINSIC_ABORTED_GETTER as () => unknown, signal, []) ===
-      false
+      typeof INTRINSIC_ABORTED_GETTER === 'function' &&
+      Reflect.apply(INTRINSIC_ABORTED_GETTER, signal, []) === false &&
+      signal.aborted === false
     );
   } catch {
     return false;

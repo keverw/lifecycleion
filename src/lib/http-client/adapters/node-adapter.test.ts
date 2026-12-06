@@ -17701,6 +17701,7 @@ describe('NodeAdapter - headers observers see', () => {
     const { port } = server.address() as AddressInfo;
 
     try {
+      let loadedAtCancel: number | undefined;
       const controller = new AbortController();
       // Added first, so a listener added with `addEventListener` never hears the abort.
       controller.signal.addEventListener('abort', (event) => {
@@ -17714,7 +17715,8 @@ describe('NodeAdapter - headers observers see', () => {
           body: new Uint8Array(total),
           signal: controller.signal,
           onUploadProgress: (event) => {
-            if (event.progress > 0) {
+            if (event.progress > 0 && loadedAtCancel === undefined) {
+              loadedAtCancel = event.loaded;
               controller.abort();
             }
           },
@@ -17725,8 +17727,37 @@ describe('NodeAdapter - headers observers see', () => {
         );
       await closed;
 
+      // One chunk is written at a time, its progress reported once it is accepted: none
+      // is written after the cancel.
       expect(outcome).toBe('AbortError');
-      expect(received).toBeLessThan(total);
+      expect(loadedAtCancel).toBeLessThan(total);
+      expect(received).toBeLessThanOrEqual(loadedAtCancel as number);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("a request whose native signal has its own aborted of 'false' is not cancelled", async () => {
+    const server = http.createServer((_req, res) => {
+      res.end('ok');
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve),
+    );
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const controller = new AbortController();
+      Object.defineProperty(controller.signal, 'aborted', { value: 'false' });
+      const answer = await new NodeAdapter().send({
+        requestURL: `http://127.0.0.1:${String(port)}/`,
+        method: 'GET',
+        headers: {},
+        signal: controller.signal,
+      });
+
+      expect(answer.status).toBe(200);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -625,3 +625,66 @@ test.each([
   },
   15_000,
 );
+
+test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'no-abort-signal-'));
+  try {
+    const build = await Bun.build({
+      entrypoints: [
+        fileURLToPath(new URL('../adapters/node-adapter.ts', import.meta.url)),
+      ],
+      target: 'node',
+      format: 'cjs',
+    });
+    expect(build.success).toBe(true);
+    await writeFile(
+      join(directory, 'node-adapter.cjs'),
+      await build.outputs[0].text(),
+    );
+    const fixture = join(directory, 'fixture.cjs');
+    await writeFile(
+      fixture,
+      `
+        const assert = require('node:assert/strict');
+        const fs = require('node:fs');
+        const http = require('node:http');
+        const path = require('node:path');
+        const vm = require('node:vm');
+
+        const server = http.createServer((request, response) => response.end('ok'));
+        server.listen(0, '127.0.0.1', async () => {
+          const module = { exports: {} };
+          // The web globals the module needs, without AbortSignal or AbortController.
+          const context = vm.createContext({
+            require, module, exports: module.exports, console, process, Buffer,
+            setTimeout, clearTimeout, setInterval, clearInterval, setImmediate,
+            clearImmediate, queueMicrotask, performance, structuredClone, URL,
+            URLSearchParams, TextEncoder, TextDecoder, Blob, File, FormData, Headers,
+            ReadableStream, WritableStream, TransformStream, DOMException, EventTarget,
+            Event,
+          });
+          vm.runInContext(
+            fs.readFileSync(path.join(__dirname, 'node-adapter.cjs'), 'utf8'),
+            context,
+          );
+          const answer = await new module.exports.NodeAdapter().send({
+            requestURL: 'http://127.0.0.1:' + server.address().port + '/',
+            method: 'GET',
+            headers: {},
+          });
+          server.close();
+          assert.equal(answer.status, 200);
+          process.exit(0);
+        });
+      `,
+    );
+    const child = spawnSync('node', [fixture], {
+      encoding: 'utf8',
+      timeout: 8000,
+    });
+    expect(child.error).toBeUndefined();
+    expect(child.status, child.stderr).toBe(0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 15_000);
