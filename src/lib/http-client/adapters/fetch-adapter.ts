@@ -1475,10 +1475,20 @@ function isSignalRefusal(
   }
 }
 
-/** A refusal's words past the `<caller>: ` prefix a runtime puts before them, if any. */
+/**
+ * A refusal's words past the `<caller>: ` prefix a runtime puts before them, if any, with
+ * the signal it quotes (Node's `Expected signal ("…") to be …`) left out, since that shows
+ * the signal's fields as they read at the time, and a cancel between `fetch` rejecting and
+ * the probe changes them.
+ */
 function refusalDiagnostic(message: string): string {
   const prefixEnd = message.indexOf(': ');
-  return prefixEnd === -1 ? message : message.slice(prefixEnd + 2);
+  const words = prefixEnd === -1 ? message : message.slice(prefixEnd + 2);
+  const quoteStart = words.indexOf('("');
+  const quoteEnd = words.lastIndexOf('")');
+  return quoteStart === -1 || quoteEnd < quoteStart
+    ? words
+    : `${words.slice(0, quoteStart)}()${words.slice(quoteEnd + 2)}`;
 }
 
 /**

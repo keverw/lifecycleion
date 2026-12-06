@@ -853,6 +853,53 @@ describe('FetchAdapter', () => {
     expect(outcome?.message).toContain('refused its signal');
   });
 
+  test('a signal refusal that quotes the signal is reported unsent though the signal aborts before the catch runs', async () => {
+    const signal = {
+      aborted: false,
+      reason: undefined,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    // Node's refusal, which quotes the signal's current fields.
+    const nodeRefusal = (): TypeError =>
+      new TypeError(
+        `RequestInit: Expected signal ("{ aborted: ${String(signal.aborted)} }") to be an instance of AbortSignal.`,
+      );
+    (globalThis as any).fetch = () => {
+      const rejection = Promise.reject(nodeRefusal());
+      // Cancelled after fetch refuses the signal, before the adapter's catch runs.
+      signal.aborted = true;
+      return rejection;
+    };
+    const originalRequest = globalThis.Request;
+    globalThis.Request = class extends originalRequest {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        if ((init?.signal as unknown) === signal) {
+          throw nodeRefusal();
+        }
+        super(input, init);
+      }
+    };
+    const request: AdapterRequest = {
+      requestURL: 'https://api.test/x',
+      method: 'GET',
+      headers: {},
+      signal: signal as unknown as AbortSignal,
+    };
+    const dispatches: boolean[] = [];
+    listenForSendDispatch(request, (isDispatched) => {
+      dispatches.push(isDispatched);
+    });
+
+    try {
+      await new FetchAdapter().send(request).catch(() => undefined);
+    } finally {
+      globalThis.Request = originalRequest;
+    }
+
+    expect(dispatches).toEqual([true, false]);
+  });
+
   test("a signal refusal's name is read once", async () => {
     const signal = unreadableSignal();
     let refusal: Error | undefined;
