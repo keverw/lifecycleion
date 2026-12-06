@@ -2460,3 +2460,57 @@ test.each([
     expect(calls).toBe(0);
   },
 );
+
+test('a cancel() made during setup after one that found the signal aborted answers already_cancelled and keeps the signal reason', async () => {
+  const adapter = new MockAdapter();
+  let calls = 0;
+  adapter.routes.get('/x', () => {
+    calls++;
+    return { status: 200 };
+  });
+  const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+  const builder = client.get('/x').signal(AbortSignal.abort('first'));
+  expect(builder.cancel('second')).toBe('already_cancelled');
+
+  let setupAnswer: string | undefined;
+  builder.signal(null).headers({
+    'x-late': {
+      toString: () => {
+        setupAnswer = builder.cancel('third');
+        return 'v';
+      },
+    } as unknown as string,
+  });
+  const response = await builder.send();
+
+  expect(setupAnswer).toBe('already_cancelled');
+  expect(response.isCancelled).toBe(true);
+  expect(builder.error?.cancelReason).toBe('first');
+  expect(calls).toBe(0);
+});
+
+test('cancel() before send() keeps the signal whose aborted state it read', async () => {
+  const adapter = new MockAdapter();
+  let calls = 0;
+  adapter.routes.get('/x', () => {
+    calls++;
+    return { status: 200 };
+  });
+  const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
+  const builder = client.get('/x');
+  const signal = AbortSignal.abort('first');
+  builder.signal(signal);
+  // Read by cancel(): clears the builder's signal as it answers.
+  Object.defineProperty(signal, 'aborted', {
+    get: () => {
+      builder.signal(null);
+      return true;
+    },
+  });
+
+  expect(builder.cancel('second')).toBe('already_cancelled');
+  const response = await builder.send();
+
+  expect(response.isCancelled).toBe(true);
+  expect(calls).toBe(0);
+});

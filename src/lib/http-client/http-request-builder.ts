@@ -578,8 +578,10 @@ export class HTTPRequestBuilder<T = unknown> {
       if (this._cancellingSignal !== undefined) {
         return 'already_cancelled';
       }
-      if (isSignalAbortedQuietly(this._signal)) {
-        this._cancellingSignal = this._signal;
+      // Read once: the signal kept is the one whose state was read.
+      const signal = this._signal;
+      if (isSignalAbortedQuietly(signal)) {
+        this._cancellingSignal = signal;
         return 'already_cancelled';
       }
       this._state = 'cancelled';
@@ -603,9 +605,14 @@ export class HTTPRequestBuilder<T = unknown> {
     // `send()` is still setting the request up - caller code such as a header value's
     // `toString` runs before the request can be cancelled - so the cancel is held and
     // applied the moment it can be. Only the first is held; a later one finds it.
-    // A caller signal that has aborted already ends the request as cancelled once setup
+    // A caller signal that has aborted already - or the one a pre-send `cancel()` found
+    // aborted, which the request is sent with - ends the request as cancelled once setup
     // is done, so there is nothing left for this call to cancel.
-    if (this._setupCancel || isSignalAbortedQuietly(this._signal)) {
+    if (
+      this._setupCancel ||
+      this._cancellingSignal !== undefined ||
+      isSignalAbortedQuietly(this._signal)
+    ) {
       return 'already_cancelled';
     }
     this._setupCancel = { reason };
