@@ -254,6 +254,75 @@ test('through HTTPClient, a socket request follows a same-origin redirect on the
   }
 });
 
+test("a form is sent as NodeAdapter's 0% callback leaves it, and an aborted one is never read", async () => {
+  const bodies: string[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      bodies.push(Buffer.concat(chunks).toString('latin1'));
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+
+  try {
+    const form = new FormData();
+    form.append('removed', 'gone');
+    const answer = await new NodeAdapter().send({
+      requestURL: `http://127.0.0.1:${port}/upload`,
+      method: 'POST',
+      headers: {},
+      body: form,
+      onUploadProgress: (event) => {
+        if (event.progress === 0) {
+          form.delete('removed');
+          form.append('late', new File(['csv'], 'reports/late.csv'));
+        }
+      },
+    });
+
+    expect(answer.status).toBe(200);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain('name="late"; filename="late.csv"');
+    expect(bodies[0]).not.toContain('removed');
+
+    // Already aborted: refused before the form's entries are read.
+    let reads = 0;
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+    const entries = FormData.prototype.entries;
+    FormData.prototype.entries = function (this: FormData) {
+      reads++;
+      return entries.call(this);
+    } as typeof entries;
+    const controller = new AbortController();
+    controller.abort();
+    let rejection: unknown;
+    try {
+      await new NodeAdapter()
+        .send({
+          requestURL: `http://127.0.0.1:${port}/upload`,
+          method: 'POST',
+          headers: {},
+          body: form,
+          signal: controller.signal,
+        })
+        .catch((error: unknown) => {
+          rejection = error;
+        });
+    } finally {
+      FormData.prototype.entries = entries;
+    }
+
+    expect((rejection as Error | undefined)?.name).toBe('AbortError');
+    expect(reads).toBe(0);
+    expect(bodies).toHaveLength(1);
+  } finally {
+    server.close();
+  }
+});
+
 test('the request target keeps an empty query, as fetch sends it', async () => {
   const targets: string[] = [];
   const server = http.createServer((req, res) => {

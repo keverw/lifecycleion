@@ -1565,9 +1565,10 @@ export class XHRAdapter implements HTTPAdapter {
       try {
         sentBody = bodyAsSent(requestBody);
       } catch (error) {
-        // A no-op where a file's getter cancelled the request before it threw: the abort
-        // listener has answered it already, and the first settle wins.
-        reject(error);
+        // A cancel a file's getter made before it threw is still the cancel - answered by
+        // the abort listener already, unless an earlier listener on the signal stopped the
+        // event before it ran.
+        reject(isSignalAbortedQuietly(signal) ? makeAbortError() : error);
         return;
       }
 

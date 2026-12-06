@@ -438,37 +438,48 @@ describe('XHRAdapter', () => {
     expect(lastXHR.sentBody).toBeNull();
   });
 
-  test('a cancel made while the form is prepared for the XHR is reported, though preparing it then throws', async () => {
-    const controller = new AbortController();
-    const form = new FormData();
-    form.append('upload', new File(['x'], 'x.txt'));
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
-    const entries = FormData.prototype.entries;
-    FormData.prototype.entries = function (this: FormData) {
-      controller.abort();
-      throw new Error('entries unreadable');
-    } as typeof entries;
-
-    let rejection: unknown;
-    try {
-      await new XHRAdapter()
-        .send({
-          requestURL: 'https://api.test/upload',
-          method: 'POST',
-          headers: {},
-          body: form,
-          signal: controller.signal,
-        })
-        .catch((error: unknown) => {
-          rejection = error;
+  test.each([
+    ['', false],
+    [', with an earlier listener stopping the abort event', true],
+  ])(
+    'a cancel made while the form is prepared for the XHR is reported, though preparing it then throws%s',
+    async (_label, isEventStopped) => {
+      const controller = new AbortController();
+      if (isEventStopped) {
+        controller.signal.addEventListener('abort', (event) => {
+          event.stopImmediatePropagation();
         });
-    } finally {
-      FormData.prototype.entries = entries;
-    }
+      }
+      const form = new FormData();
+      form.append('upload', new File(['x'], 'x.txt'));
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+      const entries = FormData.prototype.entries;
+      FormData.prototype.entries = function (this: FormData) {
+        controller.abort();
+        throw new Error('entries unreadable');
+      } as typeof entries;
 
-    expect((rejection as Error | undefined)?.name).toBe('AbortError');
-    expect(lastXHR.sentBody).toBeNull();
-  });
+      let rejection: unknown;
+      try {
+        await new XHRAdapter()
+          .send({
+            requestURL: 'https://api.test/upload',
+            method: 'POST',
+            headers: {},
+            body: form,
+            signal: controller.signal,
+          })
+          .catch((error: unknown) => {
+            rejection = error;
+          });
+      } finally {
+        FormData.prototype.entries = entries;
+      }
+
+      expect((rejection as Error | undefined)?.name).toBe('AbortError');
+      expect(lastXHR.sentBody).toBeNull();
+    },
+  );
 
   test("a React Native form, whose FormData has no has(), is handed to the XHR as it is, its caller's Content-Type dropped", async () => {
     const originalFormData = globalThis.FormData;

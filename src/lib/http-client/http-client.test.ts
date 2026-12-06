@@ -15105,10 +15105,23 @@ test('on Bun, a custom adapter is handed a part with no name as blob, as NodeAda
   form.append('emptyName', new File(['c'], ''));
   form.append('named', new File(['b'], 'kept.txt'));
 
-  const { adapterText } = await formsHandedOver(form);
+  const namesOf = (from: FormData) =>
+    [from.get('fromBlob'), from.get('emptyName')].map(
+      (value) => (value as File).name,
+    );
+  const before = namesOf(form);
+  const { adapterText, adapterForm, observedForm } =
+    await formsHandedOver(form);
   expect(adapterText).toContain('name="fromBlob"; filename="blob"');
   expect(adapterText).toContain('name="emptyName"; filename="blob"');
   expect(adapterText).toContain('name="named"; filename="kept.txt"');
+  // Sending it leaves the caller's form as it was.
+  expect(namesOf(form)).toEqual(before);
+
+  // A part with no name reports `blob` in the form handed over.
+  for (const handed of [adapterForm, observedForm]) {
+    expect(namesOf(handed)).toEqual(['blob', 'blob']);
+  }
 });
 
 test('on Bun, a filename a file was appended under, which its entry does not report, is not sent either', async () => {

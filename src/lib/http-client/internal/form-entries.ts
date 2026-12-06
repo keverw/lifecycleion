@@ -2,6 +2,26 @@ import { isPlainRecord } from './plain-record';
 import { isBunRuntime } from '../../internal/is-bun-runtime';
 
 /**
+ * Whether forms are Bun's, whose entries are renamed in place (see `renameEntryFile`):
+ * Bun, told by its global, whose `File` has a `name` setter - so a stand-in global of the
+ * name elsewhere, with a standard `File`, is not taken for it.
+ */
+const isBunFormData = ((): boolean => {
+  if (!isBunRuntime || typeof File !== 'function') {
+    return false;
+  }
+
+  try {
+    return (
+      typeof Object.getOwnPropertyDescriptor(File.prototype, 'name')?.set ===
+      'function'
+    );
+  } catch {
+    return false;
+  }
+})();
+
+/**
  * `form`'s entries, read through the intrinsic `FormData.prototype.entries`, as the client
  * reads a form everywhere: a subclass's or a `Proxy`'s own `entries` would report entries
  * the form does not hold, and a `Proxy` over a form, which has no internal slots, throws
@@ -130,7 +150,7 @@ function sentFilePartName(name: unknown): string | undefined {
     return nameToSend;
   }
 
-  return isBunRuntime ? 'blob' : undefined;
+  return isBunFormData ? 'blob' : undefined;
 }
 
 /**
@@ -149,7 +169,8 @@ export function renamedFilePartName(file: unknown): string | undefined {
  * A form's entries with each file under the name it is sent by: off Bun a new `File` of
  * the bytes it holds (see `fileNamed`), and on Bun the entry itself, renamed (see
  * `renameEntryFile`). `entries` must be read from the form for this call, as
- * `[...formEntries(form)]`. Every other entry is as it was.
+ * `[...formEntries(form)]`, and are not appended to another form (see `formAsSent`).
+ * Every other entry is as it was. Reads each file's `name` once.
  */
 export function entriesAsSent(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -159,12 +180,13 @@ export function entriesAsSent(
       return [key, value];
     }
 
-    const filename = renamedFilePartName(value);
-    if (filename === undefined) {
+    const name: unknown = value.name;
+    const filename = sentFilePartName(name);
+    if (filename === undefined || filename === name) {
       return [key, value];
     }
 
-    if (isBunRuntime) {
+    if (isBunFormData) {
       renameEntryFile(value, filename);
       return [key, value];
     }
@@ -179,34 +201,38 @@ export function entriesAsSent(
  * entry the caller adds later - from an upload callback, say - is not sent unnamed. On
  * Bun each file is appended under that name too, which Bun's encoding sends rather than
  * the name its entry reports, so a filename a file was appended under, which its entry
- * does not report, is not sent either. Read through the intrinsic `entries`, once (see
- * `formEntries`). Throws where a file's `name`, `type` or `lastModified` getter throws.
+ * does not report, is not sent either, and a part with no name is sent as `blob`. Read
+ * through the intrinsic `entries`, once (see `formEntries`). Throws where a file's
+ * `name`, `type` or `lastModified` getter throws.
  */
 export function formAsSent(form: FormData): FormData {
-  const sent = new FormData();
-
   const entries: Array<[string, FormDataEntryValue]> = [...formEntries(form)];
+
+  if (!isBunFormData) {
+    const sent = new FormData();
+    for (const [key, value] of entriesAsSent(entries)) {
+      sent.append(key, value);
+    }
+
+    return sent;
+  }
+
+  const sent = new FormData();
   for (const [key, value] of entries) {
     if (typeof value === 'string') {
       sent.append(key, value);
       continue;
     }
 
-    const filename = renamedFilePartName(value);
-    if (isBunRuntime) {
-      // Appended under the name it is sent by whether or not the setter took, a Bun
-      // entry's name always being a string.
-      const nameToSend = filename ?? value.name;
-      if (filename !== undefined) {
-        renameEntryFile(value, filename);
-      }
-      sent.append(key, value, nameToSend);
-    } else {
-      sent.append(
-        key,
-        filename === undefined ? value : fileNamed(value, filename),
-      );
+    const name: unknown = value.name;
+    // Always a string on Bun (see `sentFilePartName`).
+    const filename = sentFilePartName(name) as string;
+    // A part with no name is appended under `blob` without being renamed (see
+    // `renameEntryFile`).
+    if (filename !== name && typeof name === 'string' && name !== '') {
+      renameEntryFile(value, filename);
     }
+    sent.append(key, value, filename);
   }
 
   return sent;
@@ -215,10 +241,14 @@ export function formAsSent(form: FormData): FormData {
 /**
  * Renames a `File` a Bun form's `entries()` handed out, through the `name` setter Bun's
  * `File` has: each read of a form's entries hands out a new `File` over the same bytes,
- * so renaming one renames neither the form's nor the caller's, and copies nothing. A
- * `File` made from it instead (`new File([file], name)`) would rename the caller's too,
- * and one made with another part beside it would lose the bytes of a file backed by a
- * path.
+ * so renaming one renames neither the form's nor the caller's, and copies nothing. Not
+ * one with no name that is then appended under a filename, which Bun may then report to
+ * the caller's own `Blob` or `File` too. Even unrenamed, such a part's name, once read in
+ * the form it was appended to, may reach the caller's: Bun shares a part with no name's
+ * name with them, which no form built without copying its bytes avoids. A `File` made
+ * from it instead (`new File([file], name)`)
+ * would rename the caller's too, and one made with another part beside it would lose the
+ * bytes of a file backed by a path.
  */
 function renameEntryFile(file: File, filename: string): void {
   (file as { name: string }).name = filename;

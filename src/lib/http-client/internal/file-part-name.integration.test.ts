@@ -335,3 +335,96 @@ test('on Node, a file part is sent under the last segment of its name, through t
     await rm(directory, { recursive: true, force: true });
   }
 }, 15_000);
+
+test('on Node, a stand-in Bun global with a version does not change how a form is renamed, and a cancel while MockAdapter sizes a form is the cancel', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bun-stand-in-'));
+  try {
+    const build = await Bun.build({
+      entrypoints: [
+        fileURLToPath(new URL('../adapters/fetch-adapter.ts', import.meta.url)),
+        fileURLToPath(new URL('../adapters/mock-adapter.ts', import.meta.url)),
+      ],
+      target: 'node',
+      format: 'esm',
+    });
+    expect(build.success).toBe(true);
+    for (const output of build.outputs) {
+      await writeFile(
+        join(directory, output.path.split('/').pop() as string),
+        await output.text(),
+      );
+    }
+    const fixture = join(directory, 'fixture.mjs');
+    await writeFile(
+      fixture,
+      `
+        import assert from 'node:assert/strict';
+        import http from 'node:http';
+
+        globalThis.Bun = { version: '1.0.0' };
+        const { FetchAdapter } = await import('./fetch-adapter.js');
+        const { MockAdapter } = await import('./mock-adapter.js');
+
+        const server = http.createServer((request, response) => {
+          const chunks = [];
+          request.on('data', (chunk) => chunks.push(chunk));
+          request.on('end', () => {
+            response.end(Buffer.concat(chunks).toString('latin1'));
+          });
+        });
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const form = new FormData();
+        form.append('nested', new File(['y'], 'reports/2024/q1.csv'));
+        const answer = await new FetchAdapter().send({
+          requestURL: 'http://127.0.0.1:' + server.address().port + '/',
+          method: 'POST',
+          headers: {},
+          body: form,
+        });
+        server.close();
+        const text = new TextDecoder().decode(answer.body);
+        assert.equal(answer.status, 200);
+        assert.ok(text.includes('filename="q1.csv"'), text);
+        assert.equal(form.get('nested').name, 'reports/2024/q1.csv');
+
+        // MockAdapter sizes a form after reading it: a size getter that cancels and
+        // then throws ends the request as the cancel, with no route run.
+        const controller = new AbortController();
+        class Unsized extends File {
+          get size() {
+            controller.abort();
+            throw new Error('size unreadable');
+          }
+        }
+        const mock = new MockAdapter();
+        let runs = 0;
+        mock.routes.post('/upload', () => {
+          runs++;
+          return { status: 200 };
+        });
+        const unsized = new FormData();
+        unsized.append('upload', new Unsized(['x'], 'x.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/upload',
+            method: 'POST',
+            headers: {},
+            body: unsized,
+            signal: controller.signal,
+          }),
+          (error) => error.name === 'AbortError',
+        );
+        assert.equal(runs, 0);
+        process.exit(0);
+      `,
+    );
+    const child = spawnSync('node', [fixture], {
+      encoding: 'utf8',
+      timeout: 8000,
+    });
+    expect(child.error).toBeUndefined();
+    expect(child.status, child.stderr).toBe(0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 15_000);

@@ -526,7 +526,16 @@ export class MockAdapter implements HTTPAdapter {
         : new Uint8Array(body)
       : body;
     delete materializedHeaders['content-length'];
-    const bodyLength = requestBodyLength(sentBody, routeMethod, formParts);
+    let bodyLength: number | undefined;
+    try {
+      bodyLength = requestBodyLength(sentBody, routeMethod, formParts);
+    } catch (error) {
+      // A cancel a file's `size` or `type` getter made before it threw is still the cancel.
+      if (isSignalAbortedQuietly(signal)) {
+        throwAbortError();
+      }
+      throw error;
+    }
     if (bodyLength !== undefined) {
       defineEntry(materializedHeaders, 'content-length', String(bodyLength));
     }
