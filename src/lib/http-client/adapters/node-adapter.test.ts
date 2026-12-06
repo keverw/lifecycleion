@@ -17402,7 +17402,7 @@ describe('NodeAdapter - headers observers see', () => {
     ['a text body', 'text'],
     ['no body', 'none'],
   ])(
-    'a POST with %s, cancelled from its first upload progress past 0%, shows the headers it was framed with',
+    "a POST with %s, cancelled from its first upload progress past 0%, shows the headers it went out with, or the client's where none of it went out",
     async (_label, body) => {
       const server = http.createServer((req) => {
         req.resume();
@@ -17433,8 +17433,16 @@ describe('NodeAdapter - headers observers see', () => {
 
         expect(response.isCancelled).toBe(true);
         expect(observed).toHaveLength(1);
-        expect(observed[0].host).toBe(`127.0.0.1:${String(port)}`);
-        expect(observed[0]['content-length']).toBe(body === 'text' ? '3' : '0');
+        if (body === 'text') {
+          // Past 0%, a chunk was written, and the headers with it.
+          expect(observed[0].host).toBe(`127.0.0.1:${String(port)}`);
+          expect(observed[0]['content-length']).toBe('3');
+        } else {
+          // A bodiless request's only progress past 0% is its 100%, which runs before
+          // `req.end()` sends anything: the client's headers alone.
+          expect(Object.hasOwn(observed[0], 'host')).toBe(false);
+          expect(Object.hasOwn(observed[0], 'content-length')).toBe(false);
+        }
       } finally {
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));

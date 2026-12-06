@@ -1,38 +1,4 @@
 import { isPlainRecord } from './plain-record';
-import { isBunRuntime } from '../../internal/is-bun-runtime';
-
-/**
- * Whether forms are Bun's, whose entries are renamed in place (see `renameEntryFile`):
- * Bun, told by its global, whose `File` has a `name` setter - so a stand-in global of the
- * name elsewhere, with a standard `File`, is not taken for it.
- *
- * Bun's `FormData` and `File` names differ from the standard in ways this module works
- * around, each tracked upstream (open as of Bun 1.4):
- * - A file appended under a filename keeps reporting its old name, a part with no name has
- *   its name written when it is first read, and a `File` named `''` reports none:
- *   https://github.com/oven-sh/bun/pull/48061 (https://github.com/oven-sh/bun/issues/39845)
- * - A `Blob` appended with no filename is sent as `filename=""` and reports no name,
- *   rather than `blob`: https://github.com/oven-sh/bun/pull/45373
- *   (https://github.com/oven-sh/bun/issues/14725)
- * - A copy of a `File` (`slice()`, `new Blob([file])`) keeps sharing its name:
- *   https://github.com/oven-sh/bun/pull/45401 (https://github.com/oven-sh/bun/issues/43691)
- * Once those land, the Bun branches here - renaming in place, `blob` for a part with no
- * name - may be simplified.
- */
-const isBunFormData = ((): boolean => {
-  if (!isBunRuntime || typeof File !== 'function') {
-    return false;
-  }
-
-  try {
-    return (
-      typeof Object.getOwnPropertyDescriptor(File.prototype, 'name')?.set ===
-      'function'
-    );
-  } catch {
-    return false;
-  }
-})();
 
 /**
  * `form`'s entries, read through the intrinsic `FormData.prototype.entries`, as the client
@@ -152,29 +118,129 @@ export function filePartNameToSend(name: unknown): unknown {
 }
 
 /**
- * The name a file part reported as `name` is sent under (see `filePartNameToSend`), or
- * `undefined` for a part reported with no name off Bun, which each transport names itself.
- * On Bun, such a part - a `Blob`, or a `File` named `''` - is sent as `blob`, as
+ * The name a file part reported as `name` is sent under (see `filePartNameToSend`): a part
+ * reported with no name - on Bun, a `Blob`, or a `File` named `''` - as `blob`, as
  * `FormData` names a nameless `Blob`.
  */
-function sentFilePartName(name: unknown): string | undefined {
+function sentFilePartName(name: unknown): string {
   const nameToSend = filePartNameToSend(name);
-  if (typeof nameToSend === 'string') {
-    return nameToSend;
-  }
-
-  return isBunFormData ? 'blob' : undefined;
+  return typeof nameToSend === 'string' ? nameToSend : 'blob';
 }
 
 /**
- * A form's entries with each file under the name it is sent by: off Bun a new `File` of
- * the bytes it holds (see `fileNamed`), and on Bun the entry itself, renamed (see
- * `renameEntryFile`). `entries` must be read from the form for this call, as
- * `[...formEntries(form)]`, and are not appended to another form (see `formAsSent`).
- * Every other entry is as it was. Reads each file's `name` once.
+ * How this runtime's forms let a file be renamed, and report a filename, as
+ * `detectFormNaming` found them.
+ */
+export interface FormNaming {
+  /**
+   * `'copy'`: a new `File` over the bytes a form's file holds (see `fileNamed`) leaves the
+   * caller's file and form as they were - the standard. `'in-place'`: it renames them too,
+   * but a form's `entries()` hand out a new `File` each read, renamed through `File`'s own
+   * `name` setter without reaching them (see `renameEntryFile`). `'none'`: neither, so a
+   * file is not renamed, and is only appended under the name it is sent by.
+   */
+  renaming: 'copy' | 'in-place' | 'none';
+  /**
+   * Whether a file appended under a filename (`append(key, file, name)`) is reported by
+   * that name, as the standard has it, rather than kept beside it for the encoding alone.
+   */
+  isAppendedFilenameReported: boolean;
+}
+
+/**
+ * How this runtime's forms let a file be renamed (see {@link FormNaming}), found by trying
+ * it on a form and files of its own, rather than told by a runtime or its version: Bun's
+ * forms and files differ from the standard in ways that change as Bun fixes them, each
+ * tracked upstream (open as of Bun 1.4):
+ * - A file appended under a filename keeps reporting its old name, a part with no name has
+ *   its name written when it is first read, and a `File` named `''` reports none:
+ *   https://github.com/oven-sh/bun/pull/48061 (https://github.com/oven-sh/bun/issues/39845)
+ * - A `Blob` appended with no filename is sent as `filename=""` and reports no name,
+ *   rather than `blob`: https://github.com/oven-sh/bun/pull/45373
+ *   (https://github.com/oven-sh/bun/issues/14725)
+ * - A copy of a `File` (`slice()`, `new Blob([file])`) keeps sharing its name, so
+ *   `new File([formFile], name)` renames the caller's file too:
+ *   https://github.com/oven-sh/bun/pull/45401 (https://github.com/oven-sh/bun/issues/43691)
+ * - A form's `entries()` hand out the caller's own `File` rather than a new one, which
+ *   rules out renaming in place: https://github.com/oven-sh/bun/pull/44833 (merged after
+ *   1.4).
+ * Anything that throws while trying is answered as `'none'`.
+ */
+export function detectFormNaming(): FormNaming {
+  try {
+    const appended = new FormData();
+    appended.append('probe', new File(['x'], 'a.txt'), 'b.txt');
+    const isAppendedFilenameReported =
+      (firstEntryValue(appended) as File).name === 'b.txt';
+
+    // Each way tried on a form and file of its own, as one that fails may rename them.
+    const probeForm = (): {
+      entry: () => unknown;
+      isUntouched: () => boolean;
+      original: File;
+    } => {
+      const original = new File(['x'], 'dir/a.txt');
+      const form = new FormData();
+      form.append('probe', original);
+      return {
+        entry: () => firstEntryValue(form),
+        isUntouched: () =>
+          original.name === 'dir/a.txt' &&
+          (form.get('probe') as File).name === 'dir/a.txt',
+        original,
+      };
+    };
+
+    const copied = probeForm();
+    const copy = fileNamed(copied.entry() as File, 'a.txt');
+    if (copy.name === 'a.txt' && copied.isUntouched()) {
+      return { renaming: 'copy', isAppendedFilenameReported };
+    }
+
+    const renamed = probeForm();
+    const fresh = renamed.entry();
+    if (
+      fresh !== renamed.original &&
+      typeof Object.getOwnPropertyDescriptor(File.prototype, 'name')?.set ===
+        'function'
+    ) {
+      renameEntryFile(fresh as File, 'a.txt');
+      if ((fresh as File).name === 'a.txt' && renamed.isUntouched()) {
+        return { renaming: 'in-place', isAppendedFilenameReported };
+      }
+    }
+
+    return { renaming: 'none', isAppendedFilenameReported };
+  } catch {
+    return { renaming: 'none', isAppendedFilenameReported: false };
+  }
+}
+
+/** The value of `form`'s first entry, read through `formEntries`. */
+function firstEntryValue(form: FormData): unknown {
+  const entries: Array<[string, FormDataEntryValue]> = [...formEntries(form)];
+  return entries[0][1];
+}
+
+/** This runtime's {@link FormNaming}, found once, as the module loads. */
+const runtimeFormNaming = detectFormNaming();
+
+/** This runtime's {@link FormNaming} (see `detectFormNaming`). */
+export function formNaming(): FormNaming {
+  return runtimeFormNaming;
+}
+
+/**
+ * A form's entries with each file under the name it is sent by, as `naming` lets it be
+ * renamed: a new `File` of the bytes it holds (see `fileNamed`), the entry itself renamed
+ * in place (see `renameEntryFile`), or, where neither leaves the caller's file alone, as
+ * it was. `entries` must be read from the form for this call, as `[...formEntries(form)]`,
+ * and are not appended to another form (see `formAsSent`). Every other entry is as it
+ * was. Reads each file's `name` once.
  */
 export function entriesAsSent(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
+  naming: FormNaming = formNaming(),
 ): Array<[string, FormDataEntryValue]> {
   return entries.map(([key, value]): [string, FormDataEntryValue] => {
     if (typeof value === 'string') {
@@ -183,42 +249,29 @@ export function entriesAsSent(
 
     const name: unknown = value.name;
     const filename = sentFilePartName(name);
-    if (filename === undefined || filename === name) {
-      return [key, value];
-    }
-
-    if (isBunFormData) {
-      renameEntryFile(value, filename);
-      return [key, value];
-    }
-
-    return [key, fileNamed(value, filename)];
+    return [key, renamedFile(value, name, filename, naming, false)];
   });
 }
 
 /**
  * A new form of `form`'s entries, each file under the name it is sent by (see
  * `entriesAsSent`), for a transport or an observer to be handed: always a new one, so an
- * entry the caller adds later - from an upload callback, say - is not sent unnamed. On
- * Bun each file is appended under that name too, which Bun's encoding sends rather than
- * the name its entry reports, so a filename a file was appended under, which its entry
- * does not report, is not sent either, and a part with no name is sent as `blob`. Read
- * through the intrinsic `entries`, once (see `formEntries`). Throws where a file's
- * `name`, `type` or `lastModified` getter throws.
+ * entry the caller adds later - from an upload callback, say - is not sent unnamed. Where
+ * a form does not report the filename a file was appended under (Bun), each file is
+ * appended under the name it is sent by too, which the encoding sends rather than the one
+ * its entry reports: so a filename a file was appended under, which its entry does not
+ * report, is not sent either, a part with no name is sent as `blob`, and a file that
+ * could not be renamed is still sent by that name. Read through the intrinsic `entries`,
+ * once (see `formEntries`). Throws where a file's `name`, `type` or `lastModified` getter
+ * throws.
  */
-export function formAsSent(form: FormData): FormData {
-  const entries: Array<[string, FormDataEntryValue]> = [...formEntries(form)];
-
-  if (!isBunFormData) {
-    const sent = new FormData();
-    for (const [key, value] of entriesAsSent(entries)) {
-      sent.append(key, value);
-    }
-
-    return sent;
-  }
-
+export function formAsSent(
+  form: FormData,
+  naming: FormNaming = formNaming(),
+): FormData {
   const sent = new FormData();
+
+  const entries: Array<[string, FormDataEntryValue]> = [...formEntries(form)];
   for (const [key, value] of entries) {
     if (typeof value === 'string') {
       sent.append(key, value);
@@ -226,30 +279,58 @@ export function formAsSent(form: FormData): FormData {
     }
 
     const name: unknown = value.name;
-    // Always a string on Bun (see `sentFilePartName`).
-    const filename = sentFilePartName(name) as string;
-    // A part with no name is appended under `blob` without being renamed (see
-    // `renameEntryFile`).
-    if (filename !== name && typeof name === 'string' && name !== '') {
-      renameEntryFile(value, filename);
+    const filename = sentFilePartName(name);
+    const file = renamedFile(value, name, filename, naming, true);
+    if (naming.isAppendedFilenameReported) {
+      sent.append(key, file);
+    } else {
+      sent.append(key, file, filename);
     }
-    sent.append(key, value, filename);
   }
 
   return sent;
 }
 
 /**
- * Renames a `File` a Bun form's `entries()` handed out, through the `name` setter Bun's
- * `File` has: each read of a form's entries hands out a new `File` over the same bytes,
- * so renaming one renames neither the form's nor the caller's, and copies nothing. Not
- * one with no name that is then appended under a filename, which Bun may then report to
- * the caller's own `Blob` or `File` too. Even unrenamed, such a part's name, once read in
- * the form it was appended to, may reach the caller's: Bun shares a part with no name's
- * name with them, which no form built without copying its bytes avoids. A `File` made
- * from it instead (`new File([file], name)`)
- * would rename the caller's too, and one made with another part beside it would lose the
- * bytes of a file backed by a path.
+ * `file`, reported as `name`, under `filename` as `naming` lets it be renamed (see
+ * `entriesAsSent`). Renamed in place not where it has no name and is appended to another
+ * form under a filename (`isReappended`): once that is read, Bun may report the name to
+ * the caller's own `Blob` or `File`.
+ */
+function renamedFile(
+  file: File,
+  name: unknown,
+  filename: string,
+  naming: FormNaming,
+  isReappended: boolean,
+): File {
+  if (filename === name) {
+    return file;
+  }
+
+  switch (naming.renaming) {
+    case 'copy':
+      return fileNamed(file, filename);
+    case 'in-place':
+      if (!isReappended || (typeof name === 'string' && name !== '')) {
+        renameEntryFile(file, filename);
+      }
+      return file;
+    case 'none':
+      return file;
+  }
+}
+
+/**
+ * Renames a `File` a form's `entries()` handed out, through the `name` setter Bun's
+ * `File` has: where each read of a form's entries hands out a new `File` over the same
+ * bytes (see `detectFormNaming`), renaming one renames neither the form's nor the
+ * caller's, and copies nothing. Even unrenamed, a part with no name, once read in the
+ * form it was appended to under a filename, may report that name to the caller's: Bun
+ * shares a part with no name's name with them, which no form built without copying its
+ * bytes avoids. A `File` made from one instead (`new File([file], name)`) would rename
+ * the caller's too, and one made with another part beside it would lose the bytes of a
+ * file backed by a path.
  */
 function renameEntryFile(file: File, filename: string): void {
   (file as { name: string }).name = filename;

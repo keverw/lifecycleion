@@ -1168,15 +1168,38 @@ export class NodeAdapter implements HTTPAdapter {
 
         /**
          * Set once the 0% upload callback has returned without a cancel and a form body
-         * has been prepared, as the request starts to go out. An abort before then sent
-         * nothing - not even the headers, which Node writes with the first body write - so
-         * it carries no sent headers, and observers are shown the client's.
+         * has been prepared, as the request starts to go out: what `wereHeadersSent`
+         * answers for a request that does not report `headersSent` (an instrumented one).
          */
         let hasStartedSending = false;
 
-        /** The `AbortError` for an abort before any response, tagged once it was sent. */
+        /**
+         * Whether any of the request went out: its headers, which Node and Bun send with
+         * the first `write()` or `end()`, as `headersSent` reports. An abort before then -
+         * from the 0% callback, while a form is prepared, or from a bodiless or empty
+         * body's 100% callback - sent nothing. Read guarded, and where the request does
+         * not report it, answered by whether sending had begun.
+         */
+        const wereHeadersSent = (): boolean => {
+          let headersSent: unknown;
+          try {
+            headersSent = req.headersSent;
+          } catch {
+            headersSent = undefined;
+          }
+
+          return typeof headersSent === 'boolean'
+            ? headersSent
+            : hasStartedSending;
+        };
+
+        /**
+         * The `AbortError` for an abort before any response, tagged with the headers sent
+         * once they were (see `wereHeadersSent`): before then observers are shown the
+         * client's.
+         */
         const makeRequestAbortError = (): Error =>
-          hasStartedSending
+          wereHeadersSent()
             ? makeSentRequestAbortError(req, request.headers)
             : makeAbortError();
 
@@ -3314,11 +3337,9 @@ export class NodeAdapter implements HTTPAdapter {
               return;
             }
 
-            // Cancelled before any of it was written - from the 0% callback, while the form
-            // was prepared, or from a bodiless or empty body's 100% callback, which runs
-            // before `req.end()`: none of it went out, not even the headers, which Node
-            // and Bun send with the first `write()` or `end()`. The client is told.
-            if (!req.headersSent) {
+            // Cancelled before any of it went out (see `wereHeadersSent`): the client is
+            // told.
+            if (!wereHeadersSent()) {
               notifySendDispatch(sendDispatchListener, false);
             }
             failRequest(makeRequestAbortError());

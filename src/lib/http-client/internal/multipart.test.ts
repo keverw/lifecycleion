@@ -17,8 +17,14 @@ import {
 import type { RequestBodyWritable } from './request-body-writable';
 import type { AdapterProgressEvent } from '../types';
 import { REQUEST_BODY_CHUNK_SIZE } from './request-body-writer';
-import { filePartNameToSend, formEntries } from './form-entries';
+import {
+  detectFormNaming,
+  filePartNameToSend,
+  formAsSent,
+  formEntries,
+} from './form-entries';
 import { NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG } from '../consts';
+import { isBunRuntime } from '../../internal/is-bun-runtime';
 import {
   scriptFormEntries,
   useScriptedFormEntries,
@@ -2404,4 +2410,86 @@ test('a file part name is read only by preparing the form, not by the write', as
 
   // The write sends the headers the sizing pass formatted.
   expect(reads).toBe(readsPreparing);
+});
+
+describe('how a form lets a file be renamed', () => {
+  test('is found by trying it: on Bun 1.4, in place, the filename a file is appended under unreported', () => {
+    const naming = detectFormNaming();
+    if (isBunRuntime) {
+      expect(naming).toEqual({
+        renaming: 'in-place',
+        isAppendedFilenameReported: false,
+      });
+    } else {
+      expect(naming).toEqual({
+        renaming: 'copy',
+        isAppendedFilenameReported: true,
+      });
+    }
+  });
+
+  test("where a form's entries hand out the caller's own File, it is not renamed in place, and is still sent under the last segment of its name", async () => {
+    // As Bun's forms do once https://github.com/oven-sh/bun/pull/44833 ships: each read
+    // hands out the File that was appended, not a new one.
+    const originals = new WeakMap<FormData, unknown[]>();
+    /* eslint-disable @typescript-eslint/unbound-method -- restored below */
+    const append = FormData.prototype.append;
+    const entries = FormData.prototype.entries;
+    const get = FormData.prototype.get;
+    /* eslint-enable @typescript-eslint/unbound-method */
+    FormData.prototype.append = function (
+      this: FormData,
+      key: string,
+      value: string | Blob,
+      filename?: string,
+    ) {
+      const list = originals.get(this) ?? [];
+      originals.set(this, list);
+      list.push(value);
+      Reflect.apply(
+        append,
+        this,
+        filename === undefined ? [key, value] : [key, value, filename],
+      );
+    };
+    FormData.prototype.entries = function* (this: FormData) {
+      const list = originals.get(this) ?? [];
+      let index = 0;
+      for (const [key, value] of entries.call(this)) {
+        yield [key, typeof value === 'string' ? value : (list[index] ?? value)];
+        index++;
+      }
+    } as unknown as typeof entries;
+    FormData.prototype.get = function (this: FormData, key: string) {
+      for (const [entryKey, value] of FormData.prototype.entries.call(this)) {
+        if (entryKey === key) {
+          return value;
+        }
+      }
+      return null;
+    };
+
+    const original = new File(['x'], 'dir/x.txt');
+    let naming: ReturnType<typeof detectFormNaming>;
+    let sentText: string;
+    let formName: unknown;
+    try {
+      naming = detectFormNaming();
+      const form = new FormData();
+      form.append('upload', original);
+      const sent = formAsSent(form, naming);
+      sentText = await new Response(sent).text();
+      formName = (form.get('upload') as File).name;
+    } finally {
+      FormData.prototype.append = append;
+      FormData.prototype.entries = entries;
+      FormData.prototype.get = get;
+    }
+
+    expect(naming.renaming).not.toBe('in-place');
+    expect(original.name).toBe('dir/x.txt');
+    expect(formName).toBe('dir/x.txt');
+    expect(sentText).toContain('filename="x.txt"');
+    expect(sentText).not.toContain('dir/');
+  });
 });
