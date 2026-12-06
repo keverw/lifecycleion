@@ -77,6 +77,7 @@ import {
   type PreparedMultipart,
 } from '../internal/multipart';
 import { writeRequestBodyChunked } from '../internal/request-body-writer';
+import type { RequestBodyWritable } from '../internal/request-body-writable';
 import { markBuiltInNetworkAdapter } from '../internal/built-in-adapter';
 import {
   notifySendDispatch,
@@ -1167,12 +1168,15 @@ export class NodeAdapter implements HTTPAdapter {
         let answerAbort: (() => void) | undefined;
 
         /**
-         * Set as the first of the request is written: before the first `write()` of a
-         * body with bytes in it, or before `end()` for one with none, after its 100%
-         * callback. What `wereHeadersSent` answers for a request that does not report
+         * Set as the first of the request is written: at the first `write()` of a body
+         * with bytes in it (see `bodyWritable`), or before `end()` for one with none,
+         * after its 100% callback. What `wereHeadersSent` answers for a request that does not report
          * `headersSent` (an instrumented one).
          */
         let hasStartedSending = false;
+
+        /** Set once an abort has told the client the request went out unsent. */
+        let wasAbortReportedUnsent = false;
 
         /**
          * Whether any of the request went out: its headers, which Node and Bun send with
@@ -3339,8 +3343,10 @@ export class NodeAdapter implements HTTPAdapter {
             }
 
             // Cancelled before any of it went out (see `wereHeadersSent`): the client is
-            // told.
-            if (!wereHeadersSent()) {
+            // told, once, though a body writer that fails under the cancel answers it here
+            // again.
+            if (!wereHeadersSent() && !wasAbortReportedUnsent) {
+              wasAbortReportedUnsent = true;
               notifySendDispatch(sendDispatchListener, false);
             }
             failRequest(makeRequestAbortError());
@@ -3473,19 +3479,41 @@ export class NodeAdapter implements HTTPAdapter {
         // Both body shapes finish the same way. Finalization can throw even after every
         // body write succeeded, so the one-shot upload outcome stays pending until it can
         // include that failure.
-        // A body with no bytes in it (`isEmpty`) writes nothing before `end()`, and
-        // reports its 100% first: sending begins there (see `hasStartedSending`).
-        const runBodyWrite = (
-          write: () => Promise<void>,
-          isEmpty: boolean,
-        ): void => {
-          beginBodyWrite();
-          if (!isEmpty) {
+        // The request the body writers write to, telling `hasStartedSending` of the first
+        // `write()`: a header the writer sets before it - a form's `Content-Type` - sends
+        // nothing.
+        const bodyWritable: RequestBodyWritable = {
+          setHeader: (name, value) => {
+            req.setHeader(name, value);
+          },
+          write: (data, callback) => {
             hasStartedSending = true;
-          }
+            return req.write(data, callback);
+          },
+          once(event: 'close' | 'error', listener: (error: Error) => void) {
+            req.once(event, listener);
+            return this;
+          },
+          off(event: 'close' | 'error', listener: (error: Error) => void) {
+            req.off(event, listener);
+            return this;
+          },
+          get destroyed() {
+            return req.destroyed;
+          },
+        };
+
+        // A cancel from the last progress callback - an empty body's 100%, which comes
+        // before anything is written - whose `abort` event a listener added before this
+        // request's stopped is answered before `end()`, rather than sent.
+        const runBodyWrite = (write: () => Promise<void>): void => {
+          beginBodyWrite();
 
           const writeTask = (async (): Promise<void> => {
             await write();
+            if (readIsAborted()) {
+              throw makeAbortError();
+            }
             hasStartedSending = true;
             req.end();
             endBodyWrite();
@@ -3501,26 +3529,24 @@ export class NodeAdapter implements HTTPAdapter {
           // was prepared above.
           const form = preparedForm;
 
-          runBodyWrite(
-            () =>
-              serializeMultipartFormData(
-                form,
-                req,
-                boundary,
-                reportUploadProgress,
-                (isWaiting) => {
-                  if (isWaiting) {
-                    sourceWaitSince = performance.now();
-                    sourceStallSince ??= sourceWaitSince;
-                  } else {
-                    sourceWaitSince = undefined;
-                    sourceWaitEndedAt = performance.now();
-                  }
+          runBodyWrite(() =>
+            serializeMultipartFormData(
+              form,
+              bodyWritable,
+              boundary,
+              reportUploadProgress,
+              (isWaiting) => {
+                if (isWaiting) {
+                  sourceWaitSince = performance.now();
+                  sourceStallSince ??= sourceWaitSince;
+                } else {
+                  sourceWaitSince = undefined;
+                  sourceWaitEndedAt = performance.now();
+                }
 
-                  notifyUploadSourceWait(uploadSourceWaitListener, isWaiting);
-                },
-              ),
-            false,
+                notifyUploadSourceWait(uploadSourceWaitListener, isWaiting);
+              },
+            ),
           );
         } else if (classifiedBody?.kind === 'bytes') {
           // String or Uint8Array body — write in chunks so upload progress fires
@@ -3539,9 +3565,8 @@ export class NodeAdapter implements HTTPAdapter {
 
           req.setHeader('Content-Length', bytes.length.toString());
 
-          runBodyWrite(
-            () => writeRequestBodyChunked(bytes, req, reportUploadProgress),
-            bytes.length === 0,
+          runBodyWrite(() =>
+            writeRequestBodyChunked(bytes, bodyWritable, reportUploadProgress),
           );
         } else {
           // No body (any other was refused above) — fire 100% upload immediately and end
@@ -3555,6 +3580,12 @@ export class NodeAdapter implements HTTPAdapter {
             req.setHeader('Content-Length', '0');
           }
           reportUploadProgress(completeProgressEvent(0));
+          // Cancelled from that callback, with its `abort` event stopped before this
+          // request's listener (see `answerAbortRead`): not sent.
+          if (readIsAborted()) {
+            answerAbortRead();
+            return;
+          }
           hasStartedSending = true;
           req.end();
         }

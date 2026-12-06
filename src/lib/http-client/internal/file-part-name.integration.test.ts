@@ -465,41 +465,54 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
   }
 }, 15_000);
 
-test("on Node, where a form's entries hand out the caller's own File and a new File of its bytes renames it, a file is renamed by appending it under the name it is sent by, for the wire and MockAdapter's routes alike", async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'form-naming-'));
-  try {
-    const build = await Bun.build({
-      entrypoints: [
-        fileURLToPath(new URL('./form-entries.ts', import.meta.url)),
-        fileURLToPath(new URL('../adapters/fetch-adapter.ts', import.meta.url)),
-        fileURLToPath(new URL('../adapters/mock-adapter.ts', import.meta.url)),
-      ],
-      target: 'node',
-      format: 'esm',
-    });
-    expect(build.success).toBe(true);
-    for (const output of build.outputs) {
+test.each([
+  ['reports', true],
+  ['hides', false],
+])(
+  "on Node, where a form's entries hand out the caller's own File, a new File of its bytes renames it, and a form %s the filename a file is appended under, the file is sent under the name it is sent by, and handed to MockAdapter's routes under it where the form reports it",
+  async (_label, isAppendedFilenameReported) => {
+    const directory = await mkdtemp(join(tmpdir(), 'form-naming-'));
+    try {
+      const build = await Bun.build({
+        entrypoints: [
+          fileURLToPath(new URL('./form-entries.ts', import.meta.url)),
+          fileURLToPath(
+            new URL('../adapters/fetch-adapter.ts', import.meta.url),
+          ),
+          fileURLToPath(
+            new URL('../adapters/mock-adapter.ts', import.meta.url),
+          ),
+        ],
+        target: 'node',
+        format: 'esm',
+      });
+      expect(build.success).toBe(true);
+      for (const output of build.outputs) {
+        await writeFile(
+          join(directory, output.path.split('/').pop() as string),
+          await output.text(),
+        );
+      }
+      const fixture = join(directory, 'fixture.mjs');
       await writeFile(
-        join(directory, output.path.split('/').pop() as string),
-        await output.text(),
-      );
-    }
-    const fixture = join(directory, 'fixture.mjs');
-    await writeFile(
-      fixture,
-      `
+        fixture,
+        `
         import assert from 'node:assert/strict';
         import http from 'node:http';
 
         // As Bun's forms do once https://github.com/oven-sh/bun/pull/44833 ships: a file
         // appended without a filename is handed out as itself. One appended under a
-        // filename is handed out as Node's new File of that name.
+        // filename is handed out as Node's new File of that name where the form reports
+        // it, and as itself where it does not.
+        const isAppendedFilenameReported = ${String(isAppendedFilenameReported)};
         const appended = new WeakMap();
         const { append, entries } = FormData.prototype;
         FormData.prototype.append = function (key, value, ...filename) {
           const list = appended.get(this) ?? [];
           appended.set(this, list);
-          list.push(filename.length === 0 ? value : undefined);
+          list.push(
+            filename.length === 0 || !isAppendedFilenameReported ? value : undefined,
+          );
           Reflect.apply(append, this, [key, value, ...filename]);
         };
         FormData.prototype.entries = function* () {
@@ -549,7 +562,7 @@ test("on Node, where a form's entries hand out the caller's own File and a new F
         const { MockAdapter } = await import('./mock-adapter.js');
         assert.deepEqual(formNaming(), {
           renaming: 'none',
-          isAppendedFilenameReported: true,
+          isAppendedFilenameReported,
         });
 
         const original = new NativeFile(['x'], 'dir/x.txt');
@@ -588,20 +601,27 @@ test("on Node, where a form's entries hand out the caller's own File and a new F
           headers: {},
           body: form,
         });
-        assert.equal(routeName, 'x.txt');
+        // Where the form hides it, nothing renames the file without renaming the
+        // caller's, so the route is handed the caller's own.
+        assert.equal(
+          routeName,
+          isAppendedFilenameReported ? 'x.txt' : 'dir/x.txt',
+        );
 
         assert.equal(original.name, 'dir/x.txt');
         assert.equal(form.get('upload').name, 'dir/x.txt');
         process.exit(0);
       `,
-    );
-    const child = spawnSync('node', [fixture], {
-      encoding: 'utf8',
-      timeout: 8000,
-    });
-    expect(child.error).toBeUndefined();
-    expect(child.status, child.stderr).toBe(0);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}, 15_000);
+      );
+      const child = spawnSync('node', [fixture], {
+        encoding: 'utf8',
+        timeout: 8000,
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.status, child.stderr).toBe(0);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  15_000,
+);

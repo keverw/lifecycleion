@@ -17562,6 +17562,125 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
+  test("a form cancelled while its Content-Type is set, before any of it is written, is reported unsent with the client's headers, though its request cannot report its headers", async () => {
+    const setHeaders: Record<string, string> = {};
+    const controller = new AbortController();
+    let writes = 0;
+    const spy = spyOn(http, 'request').mockImplementation(() => {
+      // An instrumented request with no `headersSent`, whose `setHeader` runs the
+      // caller's code.
+      const req = new EventEmitter();
+      const stub = req as unknown as Record<string, unknown>;
+      stub.destroyed = false;
+      stub.setHeader = (name: string, value: string) => {
+        setHeaders[name.toLowerCase()] = value;
+        if (name.toLowerCase() === 'content-type') {
+          controller.abort();
+        }
+      };
+      stub.getHeaders = () => ({ ...setHeaders });
+      stub.destroy = () => {
+        stub.destroyed = true;
+      };
+      stub.write = (_data: unknown, callback?: () => void) => {
+        writes++;
+        callback?.();
+        return true;
+      };
+      stub.end = () => {};
+
+      return req as unknown as http.ClientRequest;
+    });
+    const dispatches: boolean[] = [];
+
+    try {
+      const form = new FormData();
+      form.append('field', 'value');
+      const request: AdapterRequest = {
+        requestURL: 'http://example.test/x',
+        method: 'POST',
+        headers: { 'x-tag': 'a' },
+        body: form,
+        signal: controller.signal,
+      };
+      listenForSendDispatch(request, (isDispatched) => {
+        dispatches.push(isDispatched);
+      });
+      const abortError = (await new NodeAdapter().send(request).then(
+        () => undefined,
+        (error: unknown) => error,
+      )) as Error;
+
+      expect(abortError.name).toBe('AbortError');
+      expect(
+        (abortError as unknown as Record<symbol, unknown>)[
+          EFFECTIVE_REQUEST_HEADERS_KEY
+        ],
+      ).toBeUndefined();
+      expect(dispatches).toEqual([true, false]);
+      expect(writes).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test.each([
+    ['no body', undefined],
+    ['an empty body', ''],
+  ])(
+    'a POST with %s, cancelled from its 100%% callback with the abort event stopped before its listener, is not sent',
+    async (_label, body) => {
+      const paths: string[] = [];
+      const server = http.createServer((req, res) => {
+        paths.push(req.url ?? '');
+        req.resume();
+        res.end();
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve),
+      );
+      const { port } = server.address() as AddressInfo;
+      const origin = `http://127.0.0.1:${String(port)}`;
+
+      try {
+        const controller = new AbortController();
+        // Added first, so the adapter's own listener never hears the abort.
+        controller.signal.addEventListener('abort', (event) => {
+          event.stopImmediatePropagation();
+        });
+        const outcome = await new NodeAdapter()
+          .send({
+            requestURL: `${origin}/cancelled`,
+            method: 'POST',
+            headers: {},
+            body,
+            signal: controller.signal,
+            onUploadProgress: (event) => {
+              if (event.progress === 1) {
+                controller.abort();
+              }
+            },
+          })
+          .then(
+            () => 'resolved',
+            (error: unknown) => (error as Error).name,
+          );
+        // A request after it, waited for: one sent before it would have arrived first.
+        await new NodeAdapter().send({
+          requestURL: `${origin}/after`,
+          method: 'GET',
+          headers: {},
+        });
+
+        expect(outcome).toBe('AbortError');
+        expect(paths).toEqual(['/after']);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
+
   test("a bodiless request shows its response observer the Content-Length Node's http sends", async () => {
     const received: Array<string | undefined> = [];
     const server = http.createServer((req, res) => {

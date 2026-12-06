@@ -154,7 +154,7 @@ export interface FormNaming {
  * How this runtime's forms let a file be renamed (see {@link FormNaming}), found by trying
  * it on a form and files of its own, rather than told by a runtime or its version: Bun's
  * forms and files differ from the standard in ways that change as Bun fixes them, each
- * tracked upstream (open as of Bun 1.4):
+ * tracked upstream (as of Bun 1.4.0):
  * - A file appended under a filename keeps reporting its old name, a part with no name has
  *   its name written when it is first read, and a `File` named `''` reports none:
  *   https://github.com/oven-sh/bun/pull/48061 (https://github.com/oven-sh/bun/issues/39845)
