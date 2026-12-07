@@ -3554,6 +3554,14 @@ export class NodeAdapter implements HTTPAdapter {
               reportWrittenProgress,
               (isWaiting) => {
                 if (isWaiting) {
+                  // Each read of a file starts here. A cancel this request did not hear
+                  // (see `bodyWritable`) - made since the last check, from a microtask
+                  // the progress callback queued, say - fails the writer before it waits
+                  // on a read that may never answer.
+                  if (readIsAborted()) {
+                    throw makeAbortError();
+                  }
+
                   sourceWaitSince = performance.now();
                   sourceStallSince ??= sourceWaitSince;
                 } else {

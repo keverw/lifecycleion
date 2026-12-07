@@ -17814,63 +17814,72 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
-  test('a form cancelled from its progress callback, on a hand-made signal with the abort event stopped, is not left waiting on its file', async () => {
-    const server = http.createServer((req, res) => {
-      req.resume();
-      req.on('end', () => {
-        res.end();
+  test.each([
+    ['from its progress callback', (abort: () => void) => abort()],
+    [
+      'from a microtask its progress callback queued',
+      (abort: () => void) => queueMicrotask(abort),
+    ],
+  ])(
+    'a form cancelled %s, on a hand-made signal with the abort event stopped, is not left waiting on its file',
+    async (_label, cancel) => {
+      const server = http.createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+          res.end();
+        });
       });
-    });
-    await new Promise<void>((resolve) =>
-      server.listen(0, '127.0.0.1', resolve),
-    );
-    const { port } = server.address() as AddressInfo;
-    // A file whose read never answers.
-    const streamSpy = spyOn(Blob.prototype, 'stream').mockImplementation(
-      () => new ReadableStream<Uint8Array<ArrayBuffer>>(),
-    );
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve),
+      );
+      const { port } = server.address() as AddressInfo;
+      // A file whose read never answers.
+      const streamSpy = spyOn(Blob.prototype, 'stream').mockImplementation(
+        () => new ReadableStream<Uint8Array<ArrayBuffer>>(),
+      );
 
-    try {
-      const { signal, abort } = handMadeSignal();
-      signal.addEventListener('abort', (event) => {
-        event.stopImmediatePropagation();
-      });
-      const form = new FormData();
-      form.append('upload', new File(['data'], 'a.txt'));
-      // Cancelled once the file part's head - the second write, after the boundary - is
-      // written, the last before its file is read.
-      let writesReported = 0;
-      const sending = new NodeAdapter()
-        .send({
-          requestURL: `http://127.0.0.1:${String(port)}/upload`,
-          method: 'POST',
-          headers: {},
-          body: form,
-          signal,
-          onUploadProgress: (event) => {
-            if (event.loaded > 0 && ++writesReported === 2) {
-              abort();
-            }
-          },
-        })
-        .then(
-          () => 'resolved',
-          (error: unknown) => (error as Error).name,
-        );
-      const outcome = await Promise.race([
-        sending,
-        new Promise<string>((resolve) =>
-          setTimeout(() => resolve('pending'), 2000),
-        ),
-      ]);
+      try {
+        const { signal, abort } = handMadeSignal();
+        signal.addEventListener('abort', (event) => {
+          event.stopImmediatePropagation();
+        });
+        const form = new FormData();
+        form.append('upload', new File(['data'], 'a.txt'));
+        // Cancelled once the file part's head - the second write, after the boundary - is
+        // written, the last before its file is read.
+        let writesReported = 0;
+        const sending = new NodeAdapter()
+          .send({
+            requestURL: `http://127.0.0.1:${String(port)}/upload`,
+            method: 'POST',
+            headers: {},
+            body: form,
+            signal,
+            onUploadProgress: (event) => {
+              if (event.loaded > 0 && ++writesReported === 2) {
+                cancel(abort);
+              }
+            },
+          })
+          .then(
+            () => 'resolved',
+            (error: unknown) => (error as Error).name,
+          );
+        const outcome = await Promise.race([
+          sending,
+          new Promise<string>((resolve) =>
+            setTimeout(() => resolve('pending'), 2000),
+          ),
+        ]);
 
-      expect(outcome).toBe('AbortError');
-    } finally {
-      streamSpy.mockRestore();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  });
+        expect(outcome).toBe('AbortError');
+      } finally {
+        streamSpy.mockRestore();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
 
   test("a request whose native signal has its own aborted of 'false' is not cancelled", async () => {
     const server = http.createServer((_req, res) => {
