@@ -3479,12 +3479,19 @@ export class NodeAdapter implements HTTPAdapter {
         // include that failure.
         // The request the body writers write to, telling `hasStartedSending` of the first
         // `write()`: a header the writer sets before it - a form's `Content-Type` - sends
-        // nothing.
+        // nothing. Each write first checks the signal, so a cancel whose `abort` event
+        // this request did not hear - stopped by a listener added before its own, on a
+        // signal that does not honor `addAbortListener`'s option - writes no more of the
+        // body: the writer fails with the abort, which `onBodyWriteFailure` answers.
         const bodyWritable: RequestBodyWritable = {
           setHeader: (name, value) => {
             req.setHeader(name, value);
           },
           write: (data, callback) => {
+            if (readIsAborted()) {
+              throw makeAbortError();
+            }
+
             hasStartedSending = true;
             return req.write(data, callback);
           },

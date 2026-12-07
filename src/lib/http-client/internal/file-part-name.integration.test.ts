@@ -660,8 +660,10 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal, 
             response.end('ok');
             return;
           }
-          // Never answered: the body is all the server sees.
+          // Answered only once the whole body is in, so an upload the cancel did not
+          // stop resolves, and fails the assertions below rather than waiting.
           request.on('data', (chunk) => { received += chunk.length; });
+          request.on('end', () => response.end());
           request.on('close', resolveClosed);
         });
         server.listen(0, '127.0.0.1', async () => {

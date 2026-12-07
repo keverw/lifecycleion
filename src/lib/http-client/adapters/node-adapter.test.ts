@@ -17681,25 +17681,93 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
+  /** A native signal, with an own `aborted` of `ownAborted` where one is given. */
+  const nativeSignal = (
+    ownAborted?: unknown,
+  ): { signal: AbortSignal; abort: () => void } => {
+    const controller = new AbortController();
+    if (ownAborted !== undefined) {
+      // Read by nothing that decides whether the request was cancelled.
+      Object.defineProperty(controller.signal, 'aborted', {
+        value: ownAborted,
+      });
+    }
+
+    return { signal: controller.signal, abort: () => controller.abort() };
+  };
+
+  /**
+   * A hand-made signal, as a polyfill makes one, whose dispatch stops at a listener that
+   * calls `stopImmediatePropagation()` whatever option a later one was added with.
+   */
+  const handMadeSignal = (): { signal: AbortSignal; abort: () => void } => {
+    type Listener = (event: { stopImmediatePropagation: () => void }) => void;
+    const listeners: Listener[] = [];
+    const signal = {
+      aborted: false,
+      reason: undefined as unknown,
+      addEventListener: (_type: string, listener: Listener) => {
+        listeners.push(listener);
+      },
+      removeEventListener: (_type: string, listener: Listener) => {
+        const index = listeners.indexOf(listener);
+        if (index !== -1) {
+          listeners.splice(index, 1);
+        }
+      },
+    };
+
+    return {
+      signal: signal as unknown as AbortSignal,
+      abort: () => {
+        signal.aborted = true;
+        signal.reason = new DOMException('aborted', 'AbortError');
+        let isStopped = false;
+        const event = {
+          stopImmediatePropagation: () => {
+            isStopped = true;
+          },
+        };
+        for (const listener of [...listeners]) {
+          if (isStopped) {
+            break;
+          }
+          listener(event);
+        }
+      },
+    };
+  };
+
   test.each([
-    ['its own aborted', undefined],
-    ['an own aborted of 0', 0],
-    ["an own aborted of 'false'", 'false'],
+    ['a native signal', () => nativeSignal()],
+    ['a native signal with an own aborted of 0', () => nativeSignal(0)],
+    [
+      "a native signal with an own aborted of 'false'",
+      () => nativeSignal('false'),
+    ],
+    [
+      "a hand-made signal that does not honor addAbortListener's option",
+      handMadeSignal,
+    ],
   ])(
-    'a POST cancelled mid-upload, on a native signal with %s and the abort event stopped before its listener, writes no more of its body',
-    async (_label, ownAborted) => {
+    'a POST cancelled mid-upload, on %s with the abort event stopped before its listener, writes no more of its body',
+    async (_label, makeSignal) => {
       const total = 512 * 1024;
       let received = 0;
       let resolveClosed: () => void = () => {};
       const closed = new Promise<void>((resolve) => {
         resolveClosed = resolve;
       });
-      const server = http.createServer((req) => {
+      const server = http.createServer((req, res) => {
         req.on('data', (chunk: Buffer) => {
           received += chunk.length;
         });
+        // Answered only once the whole body is in, so an upload the cancel did not stop
+        // resolves, and fails the assertions below rather than waiting for an answer.
+        req.on('end', () => {
+          res.end();
+        });
         req.on('close', resolveClosed);
-        // Never answered: the body is all the server sees.
       });
       await new Promise<void>((resolve) =>
         server.listen(0, '127.0.0.1', resolve),
@@ -17708,15 +17776,9 @@ describe('NodeAdapter - headers observers see', () => {
 
       try {
         let loadedAtCancel: number | undefined;
-        const controller = new AbortController();
-        if (ownAborted !== undefined) {
-          // Read by nothing that decides whether the request was cancelled.
-          Object.defineProperty(controller.signal, 'aborted', {
-            value: ownAborted,
-          });
-        }
+        const { signal, abort } = makeSignal();
         // Added first, so a listener added with `addEventListener` never hears the abort.
-        controller.signal.addEventListener('abort', (event) => {
+        signal.addEventListener('abort', (event) => {
           event.stopImmediatePropagation();
         });
         const outcome = await new NodeAdapter()
@@ -17725,11 +17787,11 @@ describe('NodeAdapter - headers observers see', () => {
             method: 'POST',
             headers: {},
             body: new Uint8Array(total),
-            signal: controller.signal,
+            signal,
             onUploadProgress: (event) => {
               if (event.progress > 0 && loadedAtCancel === undefined) {
                 loadedAtCancel = event.loaded;
-                controller.abort();
+                abort();
               }
             },
           })
@@ -17741,9 +17803,9 @@ describe('NodeAdapter - headers observers see', () => {
 
         // One chunk is written at a time, its progress reported once it is accepted: none
         // is written after the cancel.
-        expect(outcome).toBe('AbortError');
-        expect(loadedAtCancel).toBeLessThan(total);
         expect(received).toBeLessThanOrEqual(loadedAtCancel as number);
+        expect(loadedAtCancel).toBeLessThan(total);
+        expect(outcome).toBe('AbortError');
       } finally {
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
