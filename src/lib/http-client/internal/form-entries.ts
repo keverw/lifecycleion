@@ -249,6 +249,7 @@ export function formNaming(): FormNaming {
 export function entriesAsSent(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
   naming: FormNaming = formNaming(),
+  readFilename: (sent: string) => string = (sent) => sent,
 ): Array<[string, FormDataEntryValue]> {
   return entries.map(([key, value]): [string, FormDataEntryValue] => {
     if (typeof value === 'string') {
@@ -256,7 +257,7 @@ export function entriesAsSent(
     }
 
     const name: unknown = value.name;
-    const filename = sentFilePartName(name);
+    const filename = readFilename(sentFilePartName(name));
     return [key, renamedFile(value, name, filename, naming, false)];
   });
 }

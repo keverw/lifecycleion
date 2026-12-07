@@ -16,7 +16,7 @@ import { isNullish } from '../internal/is-nullish';
 import { isRawJSONValue } from '../internal/is-raw-json';
 import { describeValue } from '../internal/describe-value';
 import { assertHeaderRecord, isPlainRecord } from './internal/plain-record';
-import { copyArrayValue } from '../internal/array-copy';
+import { copyArrayValue, copyOwnEntries } from '../internal/array-copy';
 import { inKeyOrder } from './internal/param-array-copy';
 import { NOT_READ, readParamBuffer } from './internal/param-buffer';
 import { isFormData, isMethodlessFormData } from './internal/form-entries';
@@ -1560,10 +1560,11 @@ export function normalizeAdapterResponseHeaders(
     if (isNullish(rawValue)) {
       continue;
     }
-    // Copied first, by index (see `copyArrayValue`): the adapter's own `filter`, and the
-    // `constructor` it builds through, are not called.
+    // Its own entries copied first, dense (see `copyOwnEntries`): the adapter's own
+    // `filter`, and the `constructor` it builds through, are not called, and a sparse
+    // array is read by its entries rather than walked to its length.
     const value: unknown[] = Array.isArray(rawValue)
-      ? copyArrayValue(
+      ? copyOwnEntries(
           rawValue as unknown[],
           'HTTPClient adapter response header value',
         ).filter((item) => !isNullish(item))

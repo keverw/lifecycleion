@@ -4465,8 +4465,14 @@ export class BaseHTTPClient {
           adapterResponse.wasRedirectDetected === true &&
           adapterResponse.status === 0 &&
           adapterResponse.isTransportError !== true;
+        // Whose `Set-Cookie` is withheld: any status-0 answer that flags a redirect, the
+        // transport failure among them. That one is still retried and reported as the
+        // failure it is, but its headers may be the page the redirect led to.
+        const isAnswerFromRedirectTarget =
+          adapterResponse.wasRedirectDetected === true &&
+          adapterResponse.status === 0;
 
-        if (cookieJar && !isFollowedRedirectAnswer) {
+        if (cookieJar && !isAnswerFromRedirectTarget) {
           didJarSeeAnswer = true;
           try {
             // A copy: the jar is the caller's code, and whatever it does to the record
@@ -7448,11 +7454,12 @@ function declinedFactoryReason(answer: object | undefined): string | undefined {
  * Watch a `streamResponse` factory's answer, reading nothing of it: the adapter reads it -
  * once, as a cancel or a sink - and a second read of a getter could answer otherwise. An
  * object returned as it is is the answer at once; a plain native promise - an `async`
- * factory's - is observed through the native `then`, and `onAnswer` is handed the object
- * it fulfills with, or `undefined` for anything else or a rejection. What is not a plain
- * native promise is classified only at abandonment (see `tearDownStreamFactoryAnswer`),
- * where a thenable the client does not follow is told apart: following it here too would
- * call its `then` twice.
+ * factory's, from this realm or another (a `vm` context's, an iframe's) - is observed
+ * through the native `then`, and `onAnswer` is handed the object it fulfills with, or
+ * `undefined` for anything else or a rejection. What is not a plain native promise is
+ * classified only at abandonment (see `tearDownStreamFactoryAnswer`), where a thenable the
+ * client does not follow is told apart: following it here too would call its `then`
+ * twice.
  */
 function watchStreamFactoryAnswer(
   returned: unknown,
@@ -7463,14 +7470,36 @@ function watchStreamFactoryAnswer(
   }
 
   let isPlainPromise: boolean;
+  let isRealmPromiseShape = false;
   try {
-    isPlainPromise =
-      Reflect.getPrototypeOf(returned) === Promise.prototype &&
-      !Object.hasOwn(returned, 'then') &&
-      !Object.hasOwn(returned, 'constructor');
+    const prototype = Reflect.getPrototypeOf(returned);
+    const hasOwnOverride =
+      Object.hasOwn(returned, 'then') || Object.hasOwn(returned, 'constructor');
+    isPlainPromise = prototype === Promise.prototype && !hasOwnOverride;
+    isRealmPromiseShape =
+      !isPlainPromise && !hasOwnOverride && isRootClassPrototype(prototype);
   } catch {
     // A proxy's trap threw: nothing here can tell what it is.
     return { state: 'pending' };
+  }
+
+  // Shaped as another realm's plain promise: the native `then`'s brand check tells
+  // whether it is one, refusing anything else before reading any of it.
+  if (isRealmPromiseShape) {
+    try {
+      attachIntrinsicReactions<unknown>(
+        returned,
+        (value) => {
+          onAnswer(isObjectLike(value) ? value : undefined);
+        },
+        () => {
+          onAnswer(undefined);
+        },
+      );
+      return { state: 'pending' };
+    } catch {
+      return { state: 'answered', answer: returned };
+    }
   }
 
   if (!isPlainPromise) {
@@ -7494,6 +7523,46 @@ function watchStreamFactoryAnswer(
   }
 
   return { state: 'pending' };
+}
+
+/**
+ * Whether `prototype` is a class's own prototype that inherits straight from a realm's
+ * `Object.prototype` - the shape of another realm's `Promise.prototype`, not a subclass's,
+ * whose prototype inherits from a `Promise.prototype`. Read through descriptors only, so
+ * no getter runs: its `constructor` a function whose own `prototype` is `prototype`.
+ */
+function isRootClassPrototype(prototype: object | null): boolean {
+  if (prototype === null) {
+    return false;
+  }
+
+  const parent = Reflect.getPrototypeOf(prototype);
+  if (parent === null || Reflect.getPrototypeOf(parent) !== null) {
+    return false;
+  }
+
+  const constructor = Reflect.getOwnPropertyDescriptor(
+    prototype,
+    'constructor',
+  );
+  if (
+    constructor === undefined ||
+    !('value' in constructor) ||
+    typeof constructor.value !== 'function'
+  ) {
+    return false;
+  }
+
+  const ownPrototype = Reflect.getOwnPropertyDescriptor(
+    constructor.value,
+    'prototype',
+  );
+
+  return (
+    ownPrototype !== undefined &&
+    'value' in ownPrototype &&
+    ownPrototype.value === prototype
+  );
 }
 
 /**

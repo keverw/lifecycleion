@@ -557,6 +557,14 @@ export class FetchAdapter implements HTTPAdapter {
       refuseUnreadable(error);
     }
 
+    // A polyfill's response that says neither whether it followed a redirect nor which URL
+    // answered may be the page a redirect led to, which `followedRedirectURL` cannot tell:
+    // its `Set-Cookie` is not handed over, so the client stores none of it for the
+    // requested URL. The rest of the answer is.
+    if (isAnswerOriginUnknown(response)) {
+      delete responseHeadersForBody['set-cookie'];
+    }
+
     // The upload's 100% here; the download's once the body has been read and passed the
     // limit, below.
     reportUploadEnded();
@@ -1391,6 +1399,20 @@ function followedRedirectURL(
   return compareResponseURL(parsed.href, dispatchedURL).kind === 'redirected'
     ? parsed.href
     : undefined;
+}
+
+/**
+ * Whether `response` gives no way to tell which URL answered it: no boolean `redirected`,
+ * as a native `Response` has, and no `url`. Each read guarded, as in
+ * {@link followedRedirectURL}.
+ */
+function isAnswerOriginUnknown(response: Response): boolean {
+  const url = readUnknownMember(response, 'url');
+
+  return (
+    typeof readUnknownMember(response, 'redirected') !== 'boolean' &&
+    (typeof url !== 'string' || url === '')
+  );
 }
 
 /** {@link isBrowserEnvironment}, or `false` where probing the globals throws. */

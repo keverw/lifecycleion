@@ -12443,6 +12443,72 @@ test('a zstd body with a trailing skippable frame is whole', async () => {
   );
 });
 
+test.each([
+  ['in one chunk', [8]],
+  ['a byte at a time', [1, 1, 1, 1, 1, 1, 1, 1]],
+  ['split after its first byte', [1, 7]],
+] as const)(
+  'a raw deflate body whose first two bytes pass the zlib header check is read as raw: %s',
+  async (_label, sizes) => {
+    // A non-final stored block of one byte (`A`) whose first two bytes, `78 01`, make a
+    // valid zlib header, then an empty final block.
+    const raw = Buffer.from([0x78, 0x01, 0x00, 0xfe, 0xff, 0x41, 0x03, 0x00]);
+
+    await withRawServer(
+      async (res) => {
+        res.writeHead(200, {
+          'content-type': 'text/plain',
+          'content-encoding': 'deflate',
+        });
+        res.flushHeaders();
+        let offset = 0;
+        for (const size of sizes) {
+          res.write(raw.subarray(offset, offset + size));
+          offset += size;
+          await sleep(5);
+        }
+        res.end();
+      },
+      async (baseURL) => {
+        const response = await new HTTPClient({
+          adapter: new NodeAdapter(),
+          baseURL,
+        })
+          .get('/x')
+          .send();
+
+        expect(response.isStreamError).toBe(false);
+        expect(response.body).toBe('A');
+      },
+    );
+  },
+);
+
+test('a raw deflate body inside gzip whose first two bytes pass the zlib header check is read as raw', async () => {
+  const raw = Buffer.from([0x78, 0x01, 0x00, 0xfe, 0xff, 0x41, 0x03, 0x00]);
+
+  await withRawServer(
+    (res) => {
+      res.writeHead(200, {
+        'content-type': 'text/plain',
+        'content-encoding': 'deflate, gzip',
+      });
+      res.end(zlib.gzipSync(raw));
+    },
+    async (baseURL) => {
+      const response = await new HTTPClient({
+        adapter: new NodeAdapter(),
+        baseURL,
+      })
+        .get('/x')
+        .send();
+
+      expect(response.isStreamError).toBe(false);
+      expect(response.body).toBe('A');
+    },
+  );
+});
+
 test('a raw deflate body whose first chunk is one byte is still read as raw', async () => {
   const raw = Buffer.from([
     0x08,
@@ -16108,6 +16174,45 @@ test('a sink an async factory hands over after its attempt was abandoned is dest
   // Still on its way when the attempt was given up on, so not retried.
   expect(sends()).toBe(1);
   expect(builder.error?.code).toBe('stream_response_error');
+  expect(response.isTimeout).toBe(true);
+
+  release?.();
+  await sleep(10);
+  expect(sink?.destroyed).toBe(true);
+});
+
+test("a sink another realm's async factory hands over after its attempt was abandoned is destroyed when it arrives", async () => {
+  const { adapter, sends } = factoryThenHangAdapter();
+  let sink: PassThrough | undefined;
+  let release: (() => void) | undefined;
+  // An `async` function of a `vm` context, so the promise it returns is that realm's.
+  const foreignAsync = vm.runInNewContext(
+    '(wait, make) => (async () => { await wait(); return make(); })',
+  ) as (
+    wait: () => Promise<void>,
+    make: () => PassThrough,
+  ) => () => Promise<PassThrough>;
+  const factory = foreignAsync(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    () => {
+      sink = new PassThrough();
+      return sink;
+    },
+  );
+  const builder = new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    timeout: 30,
+  })
+    .get('/file')
+    .streamResponse(factory);
+
+  const response = await builder.send();
+
+  expect(sends()).toBe(1);
   expect(response.isTimeout).toBe(true);
 
   release?.();
@@ -20735,6 +20840,37 @@ test.each([true, false])(
     expect(cookieJar.getCookiesFor('https://site.test/')).toEqual([]);
   },
 );
+
+test('a status-0 transport failure that also flags a redirect is retried as the transport failure, its Set-Cookie not stored for the requested URL', async () => {
+  const cookieJar = new CookieJar();
+  let sends = 0;
+  const client = new HTTPClient({
+    adapter: {
+      getType: () => 'fetch',
+      send: () => {
+        sends++;
+        return Promise.resolve({
+          status: 0,
+          wasRedirectDetected: true,
+          isTransportError: true,
+          detectedRedirectURL: 'https://other.test/x',
+          headers: { 'set-cookie': 'sid=evil; Path=/' },
+          body: null,
+        });
+      },
+    },
+    baseURL: 'https://site.test',
+    retryPolicy: { strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 },
+    cookieJar,
+  });
+
+  const builder = client.get('/x');
+  await builder.send();
+
+  expect(sends).toBe(2);
+  expect(builder.error?.code).toBe('network_error');
+  expect(cookieJar.getCookiesFor('https://site.test/')).toEqual([]);
+});
 
 test.each([
   ['the request URL re-encoded', true, 'https://api.test/a%21b', true],

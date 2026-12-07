@@ -1380,7 +1380,27 @@ describe('extractFetchHeaders', () => {
   });
 });
 
+/**
+ * A sparse array of `length` with one header line near its end. Walked to its length, it
+ * takes hundreds of milliseconds to read: read by its entries, a few.
+ */
+function sparseHeaderValue(length: number): string[] {
+  const value: string[] = [];
+  value[length - 2] = 'x';
+  return value;
+}
+
 describe('normalizeAdapterResponseHeaders', () => {
+  test('a sparse header array is read by its entries, not walked to its length', () => {
+    const value = sparseHeaderValue(2 ** 24);
+    const started = performance.now();
+
+    expect(normalizeAdapterResponseHeaders({ 'x-a': value })).toEqual({
+      'x-a': 'x',
+    });
+    expect(performance.now() - started).toBeLessThan(150);
+  });
+
   test('names a refused value by its header only when the name is a token', () => {
     // A whole header line used as the key would put its credential in the message.
     let message = '';

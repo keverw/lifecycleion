@@ -36,6 +36,28 @@ export function formatFieldName(name: string): string {
   return escapeDispositionValue(normalizeLinefeeds(name));
 }
 
+/**
+ * A field name or filename as Node's multipart parser (undici's, behind `Request` and
+ * `Response`'s `formData()`) reads it off the wire: `%0A`, `%0D` (either case) and `%22`
+ * decoded back to LF, CR and `"`, a literal sequence the encoding left alone included.
+ */
+function parseDispositionValue(value: string): string {
+  return value
+    .replace(/%0A/gi, '\n')
+    .replace(/%0D/gi, '\r')
+    .replace(/%22/g, '"');
+}
+
+/** A field name as Node's multipart parser reads it from `formatFieldName`'s spelling. */
+export function parsedFieldName(name: string): string {
+  return parseDispositionValue(formatFieldName(name));
+}
+
+/** A filename as Node's multipart parser reads it from the spelling the encoding writes. */
+export function parsedFilename(filename: string): string {
+  return parseDispositionValue(escapeDispositionValue(filename));
+}
+
 /** A filename as the WHATWG encoding writes it: escaped, never renamed. */
 function formatFilename(filename: string): string {
   return `filename="${escapeDispositionValue(filename)}"`;

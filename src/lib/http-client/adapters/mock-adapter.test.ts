@@ -1343,7 +1343,8 @@ describe('MockAdapter.send() — low-level contract', () => {
       makeAdapterRequest({ requestURL: '/upload', method: 'POST', body: form }),
     );
 
-    expect(body?.fields).toEqual({ 'a%0D%0Ab%22': 'line1\r\nline2\r\nline3' });
+    // The name's line break as CRLF, and its `"` read back, as Node's parser reads them.
+    expect(body?.fields).toEqual({ 'a\r\nb"': 'line1\r\nline2\r\nline3' });
     // A file is the form's own, under the name it holds.
     expect(body?.files.doc.name).toBe('x\ny".txt');
     expect(await body?.files.doc.text()).toBe('x');
@@ -2121,6 +2122,46 @@ describe('MockAdapter.send() — low-level contract', () => {
     expect(listeners.size).toBe(0);
 
     releaseHandler();
+  });
+
+  test.each([
+    ['empty', ''],
+    ['absent', undefined],
+  ])(
+    "a host header that is %s is the URL's host, as Node sends it",
+    async (_label, host) => {
+      let routeHost: unknown;
+      adapter.routes.get('/items', (req) => {
+        routeHost = req.headers['host'];
+        return { status: 200 };
+      });
+
+      const res = await adapter.send(
+        makeAdapterRequest({
+          requestURL: 'http://api.test:8080/items',
+          headers: host === undefined ? {} : { host },
+        }),
+      );
+
+      expect(routeHost).toBe('api.test:8080');
+      expect(res.effectiveRequestHeaders?.['host']).toBe('api.test:8080');
+    },
+  );
+
+  test("a route's sparse header array is checked by its entries, not walked to its length", async () => {
+    const value = sparseHeaderValue(2 ** 24);
+    const started = performance.now();
+    adapter.routes.get('/items', () => ({
+      status: 200,
+      headers: { 'x-a': value },
+    }));
+
+    const res = await adapter.send(
+      makeAdapterRequest({ requestURL: '/items' }),
+    );
+
+    expect(res.headers['x-a']).toBe('x');
+    expect(performance.now() - started).toBeLessThan(150);
   });
 
   test('handles path-only URL without host', async () => {
@@ -4777,3 +4818,13 @@ test.each([
     expect(routed).toBe(0);
   },
 );
+
+/**
+ * A sparse array of `length` with one header line near its end. Walked to its length, it
+ * takes hundreds of milliseconds to read: read by its entries, a few.
+ */
+function sparseHeaderValue(length: number): string[] {
+  const value: string[] = [];
+  value[length - 2] = 'x';
+  return value;
+}

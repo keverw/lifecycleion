@@ -1,4 +1,9 @@
 import { expect, test } from 'bun:test';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { MockAdapter } from '../adapters/mock-adapter';
+import type { MockFormData } from '../adapters/mock-adapter';
+import { NodeAdapter } from '../adapters/node-adapter';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -755,4 +760,91 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal, 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}, 15_000);
+
+test("MockAdapter hands a route a form's names and filenames as Node's parser reads NodeAdapter's upload", async () => {
+  const makeForm = (): FormData => {
+    const form = new FormData();
+    form.append('a"b', '1');
+    form.append('a%22b', '2');
+    form.append('x\ny', '3');
+    form.append('c%0dd', '4');
+    form.append('f', new File(['d'], 'q"1.txt'));
+    form.append('f', new File(['d'], 'r%0As.txt'));
+    form.append('f', new File(['d'], 't\nu.txt'));
+    return form;
+  };
+
+  let wire: { contentType: string; body: Buffer } | undefined;
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      wire = {
+        contentType: req.headers['content-type'] ?? '',
+        body: Buffer.concat(chunks),
+      };
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    await new NodeAdapter().send({
+      requestURL: `http://127.0.0.1:${String(port)}/upload`,
+      method: 'POST',
+      headers: {},
+      body: makeForm(),
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  // The bytes NodeAdapter sent, parsed by Node's own `formData()`.
+  const child = spawnSync(
+    'node',
+    [
+      '-e',
+      `
+        const chunks = [];
+        process.stdin.on('data', (chunk) => chunks.push(chunk));
+        process.stdin.on('end', async () => {
+          const form = await new Response(Buffer.concat(chunks), {
+            headers: { 'content-type': process.argv[1] },
+          }).formData();
+          const entries = [...form.entries()].map(([key, value]) =>
+            typeof value === 'string' ? ['field', key, value] : ['file', key, value.name],
+          );
+          process.stdout.write(JSON.stringify(entries));
+        });
+      `,
+      wire?.contentType ?? '',
+    ],
+    { input: wire?.body, encoding: 'utf8', timeout: 8000 },
+  );
+  expect(child.status, child.stderr).toBe(0);
+  const parsedByNode = JSON.parse(child.stdout) as string[][];
+
+  const mock = new MockAdapter();
+  let routeBody: MockFormData | undefined;
+  mock.routes.post('/upload', (req) => {
+    routeBody = req.body as MockFormData;
+    return { status: 200 };
+  });
+  await mock.send({
+    requestURL: 'http://api.test/upload',
+    method: 'POST',
+    headers: {},
+    body: makeForm(),
+  });
+  const fromMock = [
+    ...Object.entries(routeBody?.allFields ?? {}).flatMap(([key, values]) =>
+      values.map((value) => ['field', key, value]),
+    ),
+    ...Object.entries(routeBody?.allFiles ?? {}).flatMap(([key, files]) =>
+      files.map((file) => ['file', key, file.name]),
+    ),
+  ];
+
+  expect(fromMock).toEqual(parsedByNode);
 }, 15_000);

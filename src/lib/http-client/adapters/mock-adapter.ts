@@ -22,9 +22,10 @@ import {
   isFormData,
 } from '../internal/form-entries';
 import {
-  formatFieldName,
   measureMultipartEntries,
   normalizeLinefeeds,
+  parsedFieldName,
+  parsedFilename,
 } from '../internal/multipart-format';
 import { utf8ByteLength } from '../internal/utf8-length';
 
@@ -59,7 +60,7 @@ import {
   readAdapterRequestFields,
 } from '../internal/request-fields';
 import { defineEntry } from '../../internal/define-entry';
-import { copyArrayValue } from '../../internal/array-copy';
+import { copyOwnEntries } from '../../internal/array-copy';
 import {
   arrayBufferKindOf,
   assertTypedArrayInBounds,
@@ -454,8 +455,12 @@ export class MockAdapter implements HTTPAdapter {
     }
     // Headers every real server receives and the client does not set itself: `host`, a
     // FormData body's multipart `content-type` (the boundary is the mock's own), and the
-    // body's `content-length`. A path-only URL's host is `localhost`'s.
-    if (!Object.hasOwn(materializedHeaders, 'host')) {
+    // body's `content-length`. A path-only URL's host is `localhost`'s. An empty `host`
+    // is replaced too, as Node's `http` replaces one.
+    if (
+      !Object.hasOwn(materializedHeaders, 'host') ||
+      materializedHeaders['host'] === ''
+    ) {
       defineEntry(materializedHeaders, 'host', parsedURL.host);
     }
     const isFormBody = isFormData(body);
@@ -504,7 +509,11 @@ export class MockAdapter implements HTTPAdapter {
     let formParts: Array<[string, FormDataEntryValue]> | undefined;
     if (isFormBody) {
       try {
-        formParts = entriesAsSent([...formEntries(body)]);
+        formParts = entriesAsSent(
+          [...formEntries(body)],
+          undefined,
+          parsedFilename,
+        );
       } catch (error) {
         // A cancel a file's getter made before it threw is still the cancel.
         if (isSignalAbortedQuietly(signal)) {
@@ -813,14 +822,18 @@ export class MockAdapter implements HTTPAdapter {
     // The headers and cookies too, as the route answered: copied now, so a fixture the
     // test changes during the delay is not delivered changed, and a copy that cannot be
     // made refused below, where the body's refusal is.
-    // Read once: the value copied is the value checked. Its arrays copied too (see
-    // `copyArrayValue`), so nothing after - the `cookies` merge - reads the route's.
+    // Read once: the value copied is the value checked. Its arrays copied too, by their
+    // own entries (see `copyOwnEntries`), so nothing after - the `cookies` merge - reads
+    // the route's, and a sparse one is checked by its entries rather than its length.
+    // A hole is no header line, as a `null` item is not.
     const routeHeaders = captureRead(() => {
       const headers: unknown = mockResponse.headers;
       assertOptionalHeaderRecord(headers, 'MockAdapter route response headers');
       const copy = { ...(headers as AdapterResponse['headers'] | undefined) };
       for (const [name, value] of Object.entries(copy)) {
-        const copied = copyArrayValue(value, ROUTE_HEADER_VALUE_LABEL);
+        const copied: unknown = Array.isArray(value)
+          ? copyOwnEntries(value, ROUTE_HEADER_VALUE_LABEL)
+          : value;
         assertRouteHeaderValue(name, copied);
         defineEntry(copy, name, copied);
       }
@@ -1665,10 +1678,11 @@ function appendCookieAttribute(
 }
 
 /**
- * A form as a server reads it off the wire NodeAdapter and `fetch` write (see
- * `multipart-format.ts`): field names with line breaks as CRLF and `"`, CR and LF
- * percent-encoded, string values with line breaks as CRLF, and each file under the name
- * it is sent by (see `entriesAsSent`).
+ * A form as a Node server reads it off the wire NodeAdapter and `fetch` write (see
+ * `multipart-format.ts`), through `formData()`: field names with line breaks as CRLF,
+ * string values with line breaks as CRLF, and each file under the name it is sent by (see
+ * `entriesAsSent`), names and filenames alike with the encoding's `%0A`, `%0D` and `%22`
+ * read back (see `parsedFieldName`).
  */
 function extractFormData(
   parts: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -1679,7 +1693,7 @@ function extractFormData(
   const allFiles: Record<string, File[]> = {};
 
   for (const [rawKey, rawValue] of parts) {
-    const key = formatFieldName(rawKey);
+    const key = parsedFieldName(rawKey);
     // Defined, not assigned: a `__proto__` field would otherwise vanish, and a
     // `__proto__` file would become the record's prototype.
     if (typeof rawValue === 'string') {

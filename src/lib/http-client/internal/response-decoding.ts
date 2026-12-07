@@ -697,10 +697,15 @@ function createDecoder(
       return zlib.createGunzip({ flush: zlib.constants.Z_SYNC_FLUSH });
     case 'deflate':
       // An inner coding's first bytes are not known yet, nor two of an outer one whose
-      // first chunk holds one: told apart once the decoder has two. An inflater known from
-      // the start stays bare: `attachDecoders` reads trailing bytes off its `'end'`, which
-      // settles a response that never ends, where `SniffingInflate` would wait for a flush.
-      if (firstChunk === undefined || firstChunk.length < 2) {
+      // first chunk holds one: told apart once the decoder has two. A body that opens
+      // like a zlib header may still be raw deflate, which `SniffingInflate` falls back
+      // to. A raw one known from the start stays bare: `attachDecoders` reads trailing
+      // bytes off its `'end'`.
+      if (
+        firstChunk === undefined ||
+        firstChunk.length < 2 ||
+        isZlibHeader(firstChunk)
+      ) {
         return new SniffingInflate();
       }
 
@@ -776,11 +781,16 @@ abstract class InnerDecoderTransform<
       }
     });
     inner.on('error', (error: Error) => {
-      this.destroy(error);
+      this.onInnerError(inner, error);
     });
     this.inner = inner;
 
     return inner;
+  }
+
+  /** `inner` failed with `error`: this stream fails with it. */
+  protected onInnerError(_inner: Inner, error: Error): void {
+    this.destroy(error);
   }
 
   /**
@@ -822,8 +832,11 @@ abstract class InnerDecoderTransform<
 
 /**
  * A `deflate` decoder that tells zlib-wrapped from raw deflate by the first two bytes it
- * is given, as undici's inflate stage does - for a `deflate` stacked inside another coding,
- * whose bytes only exist once the outer one is decoded.
+ * is given - for a `deflate` stacked inside another coding, whose bytes only exist once
+ * the outer one is decoded, and for one whose first bytes read as a zlib header. Raw
+ * deflate can open with two bytes that pass the zlib header check (`78 01`, a stored
+ * block): where the zlib inflater fails before producing any output, the bytes it was
+ * given are inflated again as raw deflate, as browsers and Bun's `fetch` decode them.
  */
 class SniffingInflate extends InnerDecoderTransform<
   zlib.Inflate | zlib.InflateRaw
@@ -834,6 +847,13 @@ class SniffingInflate extends InnerDecoderTransform<
   private pendingHead: Buffer | undefined;
   /** Whether `_flush` has begun, and reports trailing bytes itself. */
   private isFlushing = false;
+  /**
+   * The bytes a zlib inflater has been given while it has produced no output, kept to
+   * inflate as raw deflate if it fails; `undefined` once it has output, or for a raw one.
+   */
+  private trialInput: Buffer[] | undefined;
+  /** The callback of an `endInner` still waiting on the inner inflater's end. */
+  private pendingEnd: (() => void) | undefined;
 
   public override _transform(
     chunk: Buffer,
@@ -855,6 +875,17 @@ class SniffingInflate extends InnerDecoderTransform<
       this.pendingHead = undefined;
       this.startInner(head);
       chunk = head;
+    }
+
+    // While a zlib inflater has produced nothing, its input is kept to replay, and taken
+    // as soon as it is written: what it holds is no more than what precedes its first
+    // output, so the backpressure that waiting would add is not needed.
+    if (this.trialInput !== undefined && !this.hasInnerEnded) {
+      this.trialInput.push(chunk);
+      this.fedBytes += chunk.length;
+      (this.inner as zlib.Inflate).write(chunk);
+      callback();
+      return;
     }
 
     // Input after the deflate stream has ended: trailing bytes. Reached once the inner
@@ -887,6 +918,7 @@ class SniffingInflate extends InnerDecoderTransform<
       const head = this.pendingHead;
       this.pendingHead = undefined;
       const inner = this.startInner(head);
+      this.trialInput?.push(head);
       this.fedBytes += head.length;
       inner.write(head);
     }
@@ -899,14 +931,64 @@ class SniffingInflate extends InnerDecoderTransform<
     });
   }
 
+  protected override endInner(callback: () => void): void {
+    this.pendingEnd = callback;
+    super.endInner(() => {
+      this.pendingEnd = undefined;
+      callback();
+    });
+  }
+
+  /**
+   * A zlib inflater that fails before producing any output is replaced by a raw one given
+   * the same bytes: a body that only looked like a zlib header. Any other failure is the
+   * body's, and so is the raw inflater's own.
+   */
+  protected override onInnerError(
+    inner: zlib.Inflate | zlib.InflateRaw,
+    error: Error,
+  ): void {
+    if (inner !== this.inner) {
+      return;
+    }
+
+    const replay = this.trialInput;
+    if (replay === undefined) {
+      super.onInnerError(inner, error);
+      return;
+    }
+
+    this.trialInput = undefined;
+    const raw = this.startInner(Buffer.alloc(0), true);
+    raw.write(Buffer.concat(replay));
+
+    const pendingEnd = this.pendingEnd;
+    if (pendingEnd !== undefined) {
+      this.endInner(pendingEnd);
+    }
+  }
+
   /**
    * The inner inflater, zlib or raw by the first bytes it will be given. Trailing bytes are
    * told as soon as it ends, as `attachDecoders` tells a bare inflater's, so a response
    * that never ends still fails - unless this stream is flushing, whose own count reports
    * them.
    */
-  private startInner(head: Buffer): zlib.Inflate | zlib.InflateRaw {
-    const inner = this.attachInner(createInflater(head));
+  private startInner(
+    head: Buffer,
+    isRaw = false,
+  ): zlib.Inflate | zlib.InflateRaw {
+    const inner = this.attachInner(
+      isRaw
+        ? zlib.createInflateRaw({ flush: zlib.constants.Z_SYNC_FLUSH })
+        : createInflater(head),
+    );
+    if (!isRaw && isZlibHeader(head)) {
+      this.trialInput = [];
+      inner.once('data', () => {
+        this.trialInput = undefined;
+      });
+    }
     inner.once('end', () => {
       if (!this.isFlushing && this.hasLeftover()) {
         this.destroy(trailingBytesError());

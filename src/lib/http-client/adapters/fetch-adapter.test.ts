@@ -3139,6 +3139,9 @@ describe('FetchAdapter aborts while reading the body', () => {
       Promise.resolve({
         status: 200,
         type: 'default',
+        // Says it followed no redirect, as a native response does: its `Set-Cookie` is
+        // the requested URL's.
+        redirected: false,
         headers: new Headers({ 'set-cookie': 'session=abc123; Path=/' }),
         arrayBuffer: () =>
           new Promise((_resolve, reject) => {
@@ -3189,6 +3192,9 @@ describe('FetchAdapter aborts while reading the body', () => {
       Promise.resolve({
         status: 200,
         type: 'default',
+        // Says it followed no redirect, as a native response does: its `Set-Cookie` is
+        // the requested URL's.
+        redirected: false,
         headers: new Headers({ 'set-cookie': 'session=abc123; Path=/' }),
         arrayBuffer: () =>
           new Promise((_resolve, reject) => {
@@ -5818,6 +5824,39 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
         expect(response.status).toBe(200);
         expect(response.wasRedirectDetected).not.toBe(true);
       }
+    },
+  );
+
+  test.each([
+    ["no url and no redirected, as a polyfill's may", '', undefined, false],
+    ['a url and no redirected', 'https://api.test/a', undefined, true],
+    ['redirected: false and no url', '', false, true],
+  ] as const)(
+    'a response with %s hands over its Set-Cookie only where it says which URL answered',
+    async (_label, url, wasRedirected, isSetCookieKept) => {
+      (globalThis as any).fetch = () => {
+        const response = new Response('page', {
+          status: 200,
+          headers: { 'set-cookie': 'sid=x; Path=/', 'x-kept': 'yes' },
+        });
+        Object.defineProperties(response, {
+          url: { value: url },
+          redirected: { value: wasRedirected },
+        });
+        return Promise.resolve(response);
+      };
+
+      const response = await new FetchAdapter().send({
+        requestURL: 'https://api.test/a',
+        method: 'GET',
+        headers: {},
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.headers['x-kept']).toBe('yes');
+      expect(Object.hasOwn(response.headers, 'set-cookie')).toBe(
+        isSetCookieKept,
+      );
     },
   );
 
