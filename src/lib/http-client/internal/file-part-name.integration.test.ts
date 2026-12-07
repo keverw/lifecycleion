@@ -626,7 +626,7 @@ test.each([
   15_000,
 );
 
-test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal', async () => {
+test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal, and hears a cancel from a host signal', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'no-abort-signal-'));
   try {
     const build = await Bun.build({
@@ -651,7 +651,19 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal',
         const path = require('node:path');
         const vm = require('node:vm');
 
-        const server = http.createServer((request, response) => response.end('ok'));
+        const total = 512 * 1024;
+        let received = 0;
+        let resolveClosed;
+        const closed = new Promise((resolve) => { resolveClosed = resolve; });
+        const server = http.createServer((request, response) => {
+          if (request.url !== '/upload') {
+            response.end('ok');
+            return;
+          }
+          // Never answered: the body is all the server sees.
+          request.on('data', (chunk) => { received += chunk.length; });
+          request.on('close', resolveClosed);
+        });
         server.listen(0, '127.0.0.1', async () => {
           const module = { exports: {} };
           // The web globals the module needs, without AbortSignal or AbortController.
@@ -672,8 +684,36 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal',
             method: 'GET',
             headers: {},
           });
-          server.close();
           assert.equal(answer.status, 200);
+
+          // A signal from the host, whose AbortSignal the context does not have, with a
+          // listener added first that stops the abort event.
+          const controller = new AbortController();
+          controller.signal.addEventListener('abort', (event) => {
+            event.stopImmediatePropagation();
+          });
+          let loadedAtCancel;
+          const outcome = await new module.exports.NodeAdapter()
+            .send({
+              requestURL: 'http://127.0.0.1:' + server.address().port + '/upload',
+              method: 'POST',
+              headers: {},
+              body: new Uint8Array(total),
+              signal: controller.signal,
+              onUploadProgress: (event) => {
+                if (event.progress > 0 && loadedAtCancel === undefined) {
+                  loadedAtCancel = event.loaded;
+                  controller.abort();
+                }
+              },
+            })
+            .then(() => 'resolved', (error) => error.name);
+          await closed;
+          server.closeAllConnections();
+          server.close();
+          assert.equal(outcome, 'AbortError');
+          assert.ok(loadedAtCancel < total);
+          assert.ok(received <= loadedAtCancel, received + ' > ' + loadedAtCancel);
           process.exit(0);
         });
       `,

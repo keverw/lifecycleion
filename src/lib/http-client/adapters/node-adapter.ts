@@ -3628,12 +3628,18 @@ const DEFINED_SEND: unknown = Reflect.get(NodeAdapter.prototype, 'send');
 
 /**
  * Listens for `signal`'s abort, and returns what stops it listening. Through
- * `events.addAbortListener` where it takes the signal (Node's and Bun's own `AbortSignal`),
- * so a listener added before it that calls `stopImmediatePropagation()` does not keep the
- * request from hearing a cancel - one that came mid-upload would otherwise leave the rest
- * of the body to be written. Through `addEventListener` for any other signal, and for
- * one already aborted, which `addAbortListener` would answer from a microtask: the
- * request checks for that itself. Once stopped, it is not told of an abort.
+ * `events.addAbortListener`, so a listener added before it that calls
+ * `stopImmediatePropagation()` does not keep the request from hearing a cancel - one that
+ * came mid-upload would otherwise leave the rest of the body to be written.
+ *
+ * `addAbortListener` is handed a view of the signal that reads `aborted` as `false` and
+ * passes its listener, with the option that keeps it from being stopped, to the signal's
+ * own `addEventListener`. It would otherwise read `signal.aborted` itself, and answer a
+ * signal whose `aborted` reads truthy from a microtask without listening for the real
+ * abort - a native signal with an own `aborted` of `'false'`, say. Reading the signal's
+ * state is left to the request, which checks for an abort already in place itself, so
+ * this needs no `AbortSignal` of its own realm: a signal from the host of a `vm` context
+ * is heard the same way. Once stopped, it is not told of an abort.
  */
 function listenForAbort(signal: AbortSignal, listener: () => void): () => void {
   let isListening = true;
@@ -3643,54 +3649,29 @@ function listenForAbort(signal: AbortSignal, listener: () => void): () => void {
     }
   };
 
-  let removeListener: () => void;
-  if (isUnabortedNativeSignal(signal)) {
-    const listening = addAbortListener(signal, onAbort);
-    removeListener = () => {
-      listening[Symbol.dispose]();
-    };
-  } else {
-    signal.addEventListener('abort', onAbort, { once: true });
-    removeListener = () => {
-      signal.removeEventListener('abort', onAbort);
-    };
-  }
+  const unabortedView = {
+    aborted: false,
+    addEventListener: (
+      type: string,
+      callback: () => void,
+      options?: AddEventListenerOptions,
+    ): void => {
+      signal.addEventListener(type, callback, options);
+    },
+    removeEventListener: (type: string, callback: () => void): void => {
+      signal.removeEventListener(type, callback);
+    },
+  };
+
+  const listening = addAbortListener(
+    unabortedView as unknown as AbortSignal,
+    onAbort,
+  );
 
   return () => {
     isListening = false;
-    removeListener();
+    listening[Symbol.dispose]();
   };
-}
-
-/**
- * `AbortSignal.prototype`'s own `aborted` getter, read once as the module loads, or
- * `undefined` where there is no `AbortSignal` (a `vm` context without one).
- */
-const INTRINSIC_ABORTED_GETTER: unknown =
-  typeof AbortSignal === 'function'
-    ? Reflect.get(
-        Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted') ?? {},
-        'get',
-      )
-    : undefined;
-
-/**
- * Whether `signal` is this runtime's own `AbortSignal`, not aborted, as its intrinsic
- * `aborted` getter reads it, and reads `aborted` as exactly `false` too, as
- * `addAbortListener` reads it: that takes any truthy `aborted` as an abort, so a
- * stand-in signal, or a native one with its own `aborted` of `'false'`, would be
- * answered as one.
- */
-function isUnabortedNativeSignal(signal: AbortSignal): boolean {
-  try {
-    return (
-      typeof INTRINSIC_ABORTED_GETTER === 'function' &&
-      Reflect.apply(INTRINSIC_ABORTED_GETTER, signal, []) === false &&
-      signal.aborted === false
-    );
-  } catch {
-    return false;
-  }
 }
 
 /**
