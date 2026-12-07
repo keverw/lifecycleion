@@ -475,6 +475,48 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
           }),
         );
         assert.equal(runs, 0);
+
+        // Renaming a file for the route reads its getters: a cancel one makes is the
+        // cancel, with no route run, and one that throws is refused, not retried.
+        const renameController = new AbortController();
+        class CancelsWhenRenamed extends File {
+          get lastModified() {
+            renameController.abort();
+            return 0;
+          }
+        }
+        const cancelling = new FormData();
+        cancelling.append('upload', new CancelsWhenRenamed(['x'], '%22.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/upload',
+            method: 'POST',
+            headers: {},
+            body: cancelling,
+            signal: renameController.signal,
+          }),
+          (error) => error.name === 'AbortError',
+        );
+        assert.equal(runs, 0);
+
+        class RefusesRename extends File {
+          get lastModified() {
+            throw new Error('lastModified unreadable');
+          }
+        }
+        const refusing = new FormData();
+        refusing.append('upload', new RefusesRename(['x'], '%22.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/upload',
+            method: 'POST',
+            headers: {},
+            body: refusing,
+          }),
+          (error) =>
+            error._lifecycleion_non_retryable_http_adapter_error === true,
+        );
+        assert.equal(runs, 0);
         process.exit(0);
       `,
     );
@@ -789,11 +831,13 @@ test("MockAdapter hands a route a form's names and filenames as Node's parser re
     form.append('x\ny', '3');
     form.append('c%0dd', '4');
     form.append('\uFEFFname', '\uFEFFvalue');
-    form.append('\uFEFF\uFEFFtwo', '5');
+    form.append('\uFEFF\uFEFFtwo', '\uFEFF\uFEFF5');
+    form.append('three', '\uFEFF\uFEFF\uFEFF6');
     form.append('f', new File(['d'], 'q"1.txt'));
     form.append('f', new File(['d'], 'r%0As.txt'));
     form.append('f', new File(['d'], 't\nu.txt'));
     form.append('f', new File(['d'], '\uFEFFv.txt'));
+    form.append('f', new File(['d'], ''));
     return form;
   };
 

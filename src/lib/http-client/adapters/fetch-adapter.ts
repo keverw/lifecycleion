@@ -1356,11 +1356,14 @@ function followedRedirectURL(
   response: Response,
   dispatchedURL: string,
 ): string | undefined {
-  const url = readUnknownMember(response, 'url');
-  const parsed =
-    typeof url === 'string' && url !== ''
-      ? resolvedOrNull(url, dispatchedURL)
-      : null;
+  // A `url` the URL parser reads as empty - blank with whitespace - names no URL, as an
+  // empty one does: it would resolve to the URL dispatched.
+  const rawURL = readUnknownMember(response, 'url');
+  const url =
+    typeof rawURL === 'string' && urlParserText(rawURL) !== ''
+      ? rawURL
+      : undefined;
+  const parsed = url !== undefined ? resolvedOrNull(url, dispatchedURL) : null;
   const redirected = readUnknownMember(response, 'redirected');
 
   if (redirected === true) {
@@ -1388,7 +1391,7 @@ function followedRedirectURL(
     return undefined;
   }
 
-  if (typeof url !== 'string' || url === '') {
+  if (url === undefined) {
     return undefined;
   }
 

@@ -12500,6 +12500,7 @@ test('a zlib-headed deflate body with no output holds at most a few KiB for a ra
   const inflate = new SniffingInflate();
   inflate.on('error', () => {});
   const body = zlibWithEmptyBlocks(14_000);
+  let mostHeld = 0;
   for (let offset = 0; offset < body.length; offset += 1024) {
     await new Promise<void>((resolve, reject) => {
       inflate.write(body.subarray(offset, offset + 1024), (error) => {
@@ -12510,10 +12511,13 @@ test('a zlib-headed deflate body with no output holds at most a few KiB for a ra
         }
       });
     });
+    mostHeld = Math.max(mostHeld, inflate.replayBytesHeld);
   }
 
   expect(body.length).toBeGreaterThan(64 * 1024);
-  expect(inflate.replayBytesHeld).toBeLessThanOrEqual(4 * 1024);
+  // Held while the inflater was on trial, and never past the limit.
+  expect(mostHeld).toBeGreaterThan(0);
+  expect(mostHeld).toBeLessThanOrEqual(4 * 1024);
   inflate.destroy();
 });
 
@@ -12530,6 +12534,49 @@ test('a zlib-headed deflate body is fed to its inflater with backpressure', () =
   expect(inflate.writableLength).toBeGreaterThan(0);
   inflate.destroy();
 });
+
+test.each([
+  ['in one chunk', [Infinity]],
+  ['in two writes, back to back', [8, Infinity]],
+] as const)(
+  'a raw deflate body opening like a zlib header and longer than the replay limit is read as raw: %s',
+  async (_label, sizes) => {
+    // A non-final stored block of `A`, whose first two bytes (`78 01`) pass the zlib
+    // header check, then a final stored block of 5000 bytes.
+    const tail = Buffer.alloc(5000, 'b');
+    const raw = Buffer.concat([
+      Buffer.from([0x78, 0x01, 0x00, 0xfe, 0xff, 0x41]),
+      Buffer.from([0x01, 0x88, 0x13, 0x77, 0xec]),
+      tail,
+    ]);
+
+    await withRawServer(
+      (res) => {
+        res.writeHead(200, {
+          'content-type': 'text/plain',
+          'content-encoding': 'deflate',
+        });
+        let offset = 0;
+        for (const size of sizes) {
+          res.write(raw.subarray(offset, offset + size));
+          offset += size;
+        }
+        res.end();
+      },
+      async (baseURL) => {
+        const response = await new HTTPClient({
+          adapter: new NodeAdapter(),
+          baseURL,
+        })
+          .get('/x')
+          .send();
+
+        expect(response.isStreamError).toBe(false);
+        expect(response.body).toBe(`A${tail.toString()}`);
+      },
+    );
+  },
+);
 
 test('a raw deflate body inside gzip whose first two bytes pass the zlib header check is read as raw', async () => {
   const raw = Buffer.from([0x78, 0x01, 0x00, 0xfe, 0xff, 0x41, 0x03, 0x00]);
@@ -16252,6 +16299,59 @@ test('a sink a factory returns at once is destroyed when its attempt is abandone
 
   expect(response.isTimeout).toBe(true);
   expect(sink.destroyed).toBe(true);
+});
+
+test('a sink of a class of its own a factory returns at once is destroyed when its attempt is abandoned, though it refuses to describe its own then', async () => {
+  const { adapter } = factoryThenHangAdapter();
+  // A writable of a class with no superclass: its prototype is shaped as a realm's
+  // `Promise.prototype` is.
+  class OwnSink {
+    public isDestroyed = false;
+    public write(): boolean {
+      return true;
+    }
+    public end(): void {}
+    public on(): this {
+      return this;
+    }
+    public once(): this {
+      return this;
+    }
+    public off(): this {
+      return this;
+    }
+    public removeListener(): this {
+      return this;
+    }
+    public emit(): boolean {
+      return true;
+    }
+    public destroy(): void {
+      this.isDestroyed = true;
+    }
+  }
+  const sink = new OwnSink();
+  const guarded = new Proxy(sink, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'then' || key === 'constructor') {
+        throw new Error('not described');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  const builder = new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    timeout: 30,
+  })
+    .get('/file')
+    .streamResponse(() => guarded);
+
+  const response = await builder.send();
+  await sleep(10);
+
+  expect(response.isTimeout).toBe(true);
+  expect(sink.isDestroyed).toBe(true);
 });
 
 test("a sink another realm's async factory hands over after its attempt was abandoned is destroyed when it arrives", async () => {

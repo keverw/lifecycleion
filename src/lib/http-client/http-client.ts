@@ -3803,10 +3803,6 @@ export class BaseHTTPClient {
       // Set when the resolved answer's headers are handed to the cookie jar: an answer
       // refused before that - its status, its headers - never reached it.
       let didJarSeeAnswer = false;
-      // Set when the resolved answer's `Set-Cookie` was withheld as the page a redirect led
-      // to (see `isAnswerFromRedirectTarget`): the headers announced to a stream factory
-      // for that answer are withheld too, on a timeout that follows it.
-      let didWithholdAnswerCookies = false;
       // The status that answer carried, so `onAttemptEnd` and the final response report
       // it rather than `0` when a throw after `send()` resolved ends the attempt, and its
       // headers once they have been normalized.
@@ -3818,6 +3814,11 @@ export class BaseHTTPClient {
       // cookie jar that rewrote the headers before it threw - reports that one, rather
       // than reading the headers again.
       let answeredRedirectReport: AnswerRedirectReport | undefined;
+      // Whether the answer read so far is status 0 with a redirect flagged, each read as
+      // soon as it is made, so an answer that fails after them still counts.
+      const isRedirectTargetAnswered = (): boolean =>
+        answeredStatus === 0 &&
+        answeredRedirectReport?.wasRedirectDetected === true;
       let resolvedAnswerRedirect: AdapterRedirectFields | undefined;
       // The redirect fields a failure or cancel after `send()` resolved reports for the
       // answer: the completed report, or the adapter's own as far as it was read,
@@ -4476,7 +4477,6 @@ export class BaseHTTPClient {
           adapterResponse.wasRedirectDetected === true &&
           adapterResponse.status === 0;
 
-        didWithholdAnswerCookies = isAnswerFromRedirectTarget;
         if (cookieJar && !isAnswerFromRedirectTarget) {
           didJarSeeAnswer = true;
           try {
@@ -4872,11 +4872,12 @@ export class BaseHTTPClient {
         // Or, for an adapter that tagged neither, the answer its factory was announced: its
         // headers had arrived, so its `Set-Cookie` is stored as a tagged one's is. Not once
         // the resolved answer's headers went to the jar: that answer is the one stored. Nor
-        // once they were withheld as a redirect target's: the announced headers may be that
-        // page's too.
+        // once the answer read as status 0 with a redirect - the page a redirect led to,
+        // whose `Set-Cookie` is withheld (see `isAnswerFromRedirectTarget`) - whatever of it
+        // failed after: the announced headers may be that page's too.
         const announcedResponse =
           !didJarSeeAnswer &&
-          !didWithholdAnswerCookies &&
+          !isRedirectTargetAnswered() &&
           didCallStreamFactory &&
           streamFactoryHeaders !== undefined
             ? { status: streamFactoryStatus, headers: streamFactoryHeaders }
@@ -7494,8 +7495,10 @@ function watchStreamFactoryAnswer(
       isRealmPromiseShape &&= !hasOwnOverride;
     }
   } catch {
-    // A proxy's trap threw: nothing here can tell what it is.
-    return { state: 'pending' };
+    // A proxy's trap threw: nothing here can tell what it is. Kept as the answer, so
+    // abandonment classifies it as it does any other (see `tearDownStreamFactoryAnswer`),
+    // destroying it where it is a sink.
+    return { state: 'answered', answer: returned };
   }
 
   // Shaped as another realm's plain promise: the native `then`'s brand check tells

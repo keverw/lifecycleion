@@ -4727,6 +4727,43 @@ describe('HTTPClient — adapter marker flags', () => {
     expect(cookieJar.getCookieHeaderString('https://a.test/')).toBe('');
   });
 
+  test('a status-0 answer flagging a redirect whose headers cannot be read, after a sink, stores no cookie the factory was announced', async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node' as const,
+      send: async (request): Promise<AdapterResponse> => {
+        await request.streamResponse?.(
+          {
+            status: 200,
+            headers: { 'set-cookie': 'announced=1; Path=/' },
+            url: request.requestURL,
+            attempt: 1,
+            requestID: '',
+          },
+          { signal: new AbortController().signal },
+        );
+        return {
+          status: 0,
+          wasRedirectDetected: true,
+          // Refused when it is normalized, after the status and redirect flag are read.
+          headers: new Map() as unknown as Record<string, string>,
+          body: null,
+        };
+      },
+    };
+    const cookieJar = new CookieJar();
+    const builder = new HTTPClient({
+      adapter,
+      baseURL: 'https://a.test',
+      cookieJar,
+    })
+      .get('/file')
+      .streamResponse((): WritableLike => makeQuietSink());
+    await builder.send();
+
+    expect(builder.error?.code).toBe('adapter_error');
+    expect(cookieJar.getCookieHeaderString('https://a.test/')).toBe('');
+  });
+
   test('an XHR browser timeout over an answer is a timeout, whatever the cookie jar throws on it', async () => {
     class ThrowingJar extends CookieJar {
       public override processResponseHeaders(): void {

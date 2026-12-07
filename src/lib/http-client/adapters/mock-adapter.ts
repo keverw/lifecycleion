@@ -24,10 +24,9 @@ import {
 } from '../internal/form-entries';
 import {
   measureMultipartEntries,
-  normalizeLinefeeds,
   parsedFieldName,
+  parsedFieldValue,
   parsedFilename,
-  withoutLeadingBOM,
 } from '../internal/multipart-format';
 import { utf8ByteLength } from '../internal/utf8-length';
 
@@ -130,11 +129,12 @@ import { parseURL, urlParserText } from '../../domain-utils/helpers';
 /**
  * A form body as a Node server reads it off the wire NodeAdapter and `fetch` write, through
  * `formData()`: field names and string values with line breaks as CRLF (`a\r\nb"` for a
- * field appended as `a\nb"`), and names, filenames and values without one leading U+FEFF.
- * Each file is under the name it is sent by, the last segment of its own (a nameless one
- * as `blob`), as that parser reads it: the form's own `File` where that is its name, and a
- * `File` of that name over the same bytes where it is not. A file sent with an empty
- * filename is still a file here, where Node's parser reads it as a text field.
+ * field appended as `a\nb"`), names and filenames without one leading U+FEFF, and values
+ * without up to two. Each file is under the name it is sent by, the last segment of its
+ * own (a nameless one as `blob`, one named `''` as `''`), as that parser reads it: the
+ * form's own `File` where that is its name, and otherwise a plain `File` of that name over
+ * the same bytes - which holds a `File` subclass's bytes, not what its own `stream()`
+ * would send.
  */
 export interface MockFormData {
   /** String fields from the multipart body - the last value of a repeated name */
@@ -549,6 +549,22 @@ export class MockAdapter implements HTTPAdapter {
       defineEntry(materializedHeaders, 'content-length', String(bodyLength));
     }
 
+    // The form as the route is to read it, each filename as Node's parser reads it back
+    // (see `entriesAsRead`): renamed only once the form as sent has been measured, and
+    // before the last check for a cancel, since renaming a file reads its getters too. One
+    // that throws is refused as the form's other getters are, not sent.
+    let routeFormParts: Array<[string, FormDataEntryValue]> | undefined;
+    if (formParts !== undefined) {
+      try {
+        routeFormParts = entriesAsRead(formParts, parsedFilename);
+      } catch (error) {
+        if (isSignalAbortedQuietly(signal)) {
+          throwAbortError();
+        }
+        throw nonRetryableAdapterErrorFrom(error);
+      }
+    }
+
     // The headers sent, as observers are to see them: exactly what the route receives -
     // repeated values joined as a server receives them, `Cookie` with `; `, an empty one
     // left out, and the mock's own `host`, form `content-type` and `content-length` in
@@ -619,10 +635,10 @@ export class MockAdapter implements HTTPAdapter {
       const { handler, pattern } = match.store as MockRouteEntry;
       routePattern = pattern;
 
-      // A form as the route reads it, each file under the name it is sent by, named when
-      // its entries were read above (see `entriesAsSent`).
-      const formBody = formParts
-        ? extractFormData(entriesAsRead(formParts, parsedFilename))
+      // A form as the route reads it, each file under the name it is sent by, read back as
+      // above (see `routeFormParts`).
+      const formBody = routeFormParts
+        ? extractFormData(routeFormParts)
         : undefined;
 
       // Built only for a route that runs: the default 400 and 404 read none of it.
@@ -1682,10 +1698,9 @@ function appendCookieAttribute(
 /**
  * A form as a Node server reads it off the wire NodeAdapter and `fetch` write (see
  * `multipart-format.ts`), through `formData()`: field names and string values with line
- * breaks as CRLF, each file under the name it is sent by (see `entriesAsSent`), and names,
- * filenames and values without one leading U+FEFF, names and filenames with the
- * encoding's `%0A`, `%0D` and `%22` read back (see `parsedFieldName`). A file sent with an
- * empty filename stays a file, where Node's parser reads it as a text field.
+ * breaks as CRLF, each file under the name it is sent by (see `entriesAsSent`), and names
+ * and filenames with the encoding's `%0A`, `%0D` and `%22` read back and one leading
+ * U+FEFF dropped, values up to two (see `parsedFieldName`, `parsedFieldValue`).
  */
 function extractFormData(
   parts: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -1700,7 +1715,7 @@ function extractFormData(
     // Defined, not assigned: a `__proto__` field would otherwise vanish, and a
     // `__proto__` file would become the record's prototype.
     if (typeof rawValue === 'string') {
-      const value = withoutLeadingBOM(normalizeLinefeeds(rawValue));
+      const value = parsedFieldValue(rawValue);
       defineEntry(fields, key, value);
       appendEntry(allFields, key, value);
     } else {

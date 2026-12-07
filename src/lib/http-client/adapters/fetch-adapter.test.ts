@@ -5827,6 +5827,29 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
     },
   );
 
+  test.each(['', ' \t\n '])(
+    'a response that says it followed a redirect with the url %p names no target',
+    async (url) => {
+      (globalThis as any).fetch = () => {
+        const response = new Response('landing page', { status: 200 });
+        Object.defineProperties(response, {
+          url: { value: url },
+          redirected: { value: true },
+        });
+        return Promise.resolve(response);
+      };
+
+      const response = await new FetchAdapter().send({
+        requestURL: 'https://api.test/a',
+        method: 'GET',
+        headers: {},
+      });
+
+      expect(response.wasRedirectDetected).toBe(true);
+      expect(response.detectedRedirectURL).toBeUndefined();
+    },
+  );
+
   test.each([
     ["no url and no redirected, as a polyfill's may", '', undefined, false],
     ['a blank url and no redirected', ' \t\n ', undefined, false],

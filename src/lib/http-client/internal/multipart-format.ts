@@ -54,6 +54,15 @@ function parseDispositionValue(value: string): string {
     .replace(/%22/g, '"');
 }
 
+/**
+ * A string value as Node's multipart parser reads it: line breaks as CRLF, as the encoding
+ * writes them, and up to two leading U+FEFF dropped - the value is decoded twice, each
+ * decoding dropping one as a byte order mark.
+ */
+export function parsedFieldValue(value: string): string {
+  return withoutLeadingBOM(withoutLeadingBOM(normalizeLinefeeds(value)));
+}
+
 /** A field name as Node's multipart parser reads it from `formatFieldName`'s spelling. */
 export function parsedFieldName(name: string): string {
   return parseDispositionValue(formatFieldName(name));
