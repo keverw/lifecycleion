@@ -17814,15 +17814,28 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
+  // Each cancelled at a write's progress: the file part's head (the second write, after
+  // the boundary), the last before its file is opened, or its first chunk (the third),
+  // after which the file's next read never answers.
   test.each([
-    ['from its progress callback', (abort: () => void) => abort()],
     [
-      'from a microtask its progress callback queued',
+      'from its progress callback before its file is opened',
+      (abort: () => void) => abort(),
+      2,
+    ],
+    [
+      'from a microtask its progress callback queued before its file is opened',
       (abort: () => void) => queueMicrotask(abort),
+      2,
+    ],
+    [
+      "from a microtask its progress callback queued after its file's first chunk",
+      (abort: () => void) => queueMicrotask(abort),
+      3,
     ],
   ])(
     'a form cancelled %s, on a hand-made signal with the abort event stopped, is not left waiting on its file',
-    async (_label, cancel) => {
+    async (_label, cancel, cancelAtWrite) => {
       const server = http.createServer((req, res) => {
         req.resume();
         req.on('end', () => {
@@ -17833,9 +17846,14 @@ describe('NodeAdapter - headers observers see', () => {
         server.listen(0, '127.0.0.1', resolve),
       );
       const { port } = server.address() as AddressInfo;
-      // A file whose read never answers.
+      // A file that yields one chunk, and whose next read never answers.
       const streamSpy = spyOn(Blob.prototype, 'stream').mockImplementation(
-        () => new ReadableStream<Uint8Array<ArrayBuffer>>(),
+        () =>
+          new ReadableStream<Uint8Array<ArrayBuffer>>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(4));
+            },
+          }),
       );
 
       try {
@@ -17844,9 +17862,7 @@ describe('NodeAdapter - headers observers see', () => {
           event.stopImmediatePropagation();
         });
         const form = new FormData();
-        form.append('upload', new File(['data'], 'a.txt'));
-        // Cancelled once the file part's head - the second write, after the boundary - is
-        // written, the last before its file is read.
+        form.append('upload', new File(['datadata'], 'a.txt'));
         let writesReported = 0;
         const sending = new NodeAdapter()
           .send({
@@ -17856,7 +17872,7 @@ describe('NodeAdapter - headers observers see', () => {
             body: form,
             signal,
             onUploadProgress: (event) => {
-              if (event.loaded > 0 && ++writesReported === 2) {
+              if (event.loaded > 0 && ++writesReported === cancelAtWrite) {
                 cancel(abort);
               }
             },
@@ -17873,6 +17889,8 @@ describe('NodeAdapter - headers observers see', () => {
         ]);
 
         expect(outcome).toBe('AbortError');
+        // Opened only where the cancel came after its first chunk.
+        expect(streamSpy).toHaveBeenCalledTimes(cancelAtWrite === 2 ? 0 : 1);
       } finally {
         streamSpy.mockRestore();
         server.closeAllConnections();

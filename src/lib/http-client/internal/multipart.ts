@@ -136,6 +136,12 @@ export async function serializeMultipartFormData(
    * could not tell a file still being read from a receiver that stopped accepting.
    */
   onSourceWait?: (isWaiting: boolean) => void,
+  /**
+   * Called before a file part's source is opened and before each read of it, and fails
+   * the write with what it throws: a writer that checks its request's cancellation here
+   * opens no file, and waits on no read, for a request already cancelled.
+   */
+  beforeSourceRead?: () => void,
 ): Promise<void> {
   // Guarded as the reads of a part's stream are, and for the same reason: the sizing pass
   // runs the caller's code - a `File` subclass's `name`, `type` or `size` getter - and
@@ -262,6 +268,8 @@ export async function serializeMultipartFormData(
       // concatenating the whole payload into a single upload buffer.
       // Opening it can fail as a read can (Bun opens a missing file here): see
       // `sourceReadFailure` below.
+      beforeSourceRead?.();
+
       let reader: ReadableStreamDefaultReader<Uint8Array>;
       try {
         reader = (value as Blob).stream().getReader();
@@ -276,6 +284,7 @@ export async function serializeMultipartFormData(
             break;
           }
 
+          beforeSourceRead?.();
           onSourceWait?.(true);
 
           let isDone: boolean;
