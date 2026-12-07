@@ -568,14 +568,6 @@ export class MockAdapter implements HTTPAdapter {
     // Fastify, on the same router, answers one: not routed, so no `/*` route sees it.
     const isMalformedPath = !isDecodablePath(path);
 
-    // A form as the route reads it, each filename as Node's parser reads it back (see
-    // `entriesAsRead`): made now, from what measuring the form read, so no getter of the
-    // caller's runs again and nothing the upload callback below changes reaches the route.
-    const routeFormParts =
-      formParts !== undefined && sentFileParts !== undefined
-        ? entriesAsRead(formParts, parsedFilename, sentFileParts)
-        : undefined;
-
     // The headers sent, as observers are to see them: exactly what the route receives -
     // repeated values joined as a server receives them, `Cookie` with `; `, an empty one
     // left out, and the mock's own `host`, form `content-type` and `content-length` in
@@ -607,6 +599,31 @@ export class MockAdapter implements HTTPAdapter {
     const route = isMalformedPath
       ? null
       : this.router.find(routeMethod as RouterHTTPMethod, path);
+
+    // A form as the route reads it, each filename as Node's parser reads it back (see
+    // `entriesAsRead`): made only for a route that runs, from what measuring the form
+    // read, so no getter of the caller's runs again and nothing the upload callback
+    // changed reaches the route. A file whose bytes cannot be read that way is refused as
+    // the form's own mistake, not retried.
+    let routeFormParts: Array<[string, FormDataEntryValue]> | undefined;
+    if (
+      route !== null &&
+      formParts !== undefined &&
+      sentFileParts !== undefined
+    ) {
+      try {
+        routeFormParts = entriesAsRead(
+          formParts,
+          parsedFilename,
+          sentFileParts,
+        );
+      } catch (error) {
+        if (isSignalAbortedQuietly(signal)) {
+          throwAbortError();
+        }
+        throw nonRetryableAdapterErrorFrom(error);
+      }
+    }
 
     // --- 4. Build MockRequest & invoke handler ---
     // A malformed path → default 400 (see `isMalformedPath`).

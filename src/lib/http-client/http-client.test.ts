@@ -4375,7 +4375,7 @@ describe('HTTPClient — adapter marker flags', () => {
     expect(ends).toEqual([{ willRetry: false, reason: undefined }]);
   });
 
-  test('a plain rejection after the stream factory declined is retried, as no sink was opened', async () => {
+  test('a plain rejection once the stream factory was called is not retried, whatever it answered', async () => {
     for (const decline of ['sync', 'async'] as const) {
       let sends = 0;
       const adapter: HTTPAdapter = {
@@ -4412,8 +4412,10 @@ describe('HTTPClient — adapter marker flags', () => {
         )
         .send();
 
-      expect(sends).toBe(2);
-      expect(response.status).toBe(200);
+      // The adapter follows the answer: the client does not, so it opens no second
+      // sink on the chance the first was never opened.
+      expect(sends).toBe(1);
+      expect(response.isStreamError).toBe(true);
     }
   });
 
@@ -4471,7 +4473,7 @@ describe('HTTPClient — adapter marker flags', () => {
     expect(cancelReads).toBe(0);
   });
 
-  test("an adapter's own AbortError after the stream factory opened a sink is the cut stream, not a cancel", async () => {
+  test("a custom adapter's AbortError once the stream factory was called is a decline, not retried", async () => {
     let sends = 0;
     let factoryCalls = 0;
     const adapter: HTTPAdapter = {
@@ -4501,11 +4503,11 @@ describe('HTTPClient — adapter marker flags', () => {
       });
     const response = await builder.send();
 
+    // An AbortError is how an adapter reports the factory's decline.
     expect(sends).toBe(1);
     expect(factoryCalls).toBe(1);
-    expect(response.isCancelled).toBe(false);
-    expect(response.isStreamError).toBe(true);
-    expect(builder.error?.code).toBe('stream_response_error');
+    expect(response.isCancelled).toBe(true);
+    expect(builder.error?.code).toBe('cancelled');
   });
 
   test('a sink whose cancel getter answers true is a stream started on an abandoned attempt too, its getter not run', async () => {

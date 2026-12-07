@@ -119,7 +119,7 @@ function formatFilePartHeaders(
 
   return {
     head: `Content-Disposition: form-data; name="${fieldName}"; ${formatFilename(filename)}\r\nContent-Type: ${contentType}\r\n\r\n`,
-    sent: { filename, type },
+    sent: { filename, type: contentType },
   };
 }
 
@@ -127,7 +127,7 @@ function formatFilePartHeaders(
 export interface SentFilePart {
   /** The filename sent, before the encoding: the last segment of its name, or `blob`. */
   filename: string;
-  /** The file's `type` as read, before it is cleaned up for the `Content-Type`. */
+  /** The part's `Content-Type`, as a server's parser gives it to the file it reads. */
   type: string;
 }
 

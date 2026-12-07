@@ -503,6 +503,66 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         assert.equal(modifiedReads, 0);
         assert.equal(routedName, '".txt');
 
+        // Under the Content-Type it was sent with, as Node's parser gives it.
+        let routedType;
+        mock.routes.post('/typed', (req) => {
+          routedType = req.body.files.upload.type;
+          return { status: 200 };
+        });
+        const untyped = new FormData();
+        untyped.append('upload', new File(['x'], 'x.bin'));
+        await mock.send({
+          requestURL: '/typed',
+          method: 'POST',
+          headers: {},
+          body: untyped,
+        });
+        assert.equal(routedType, 'application/octet-stream');
+
+        // A file whose bytes the route's copy cannot read - a Proxy over a File that
+        // hides the File's internal symbols, which NodeAdapter still sends through its
+        // public members - is read only for a route that runs: a missing route
+        // and a malformed path answer as for any form, and a route that runs refuses it
+        // as the form's mistake, not retried.
+        const proxiedForm = () => {
+          const form = new FormData();
+          form.append(
+            'upload',
+            new Proxy(new File(['x'], 'p.txt'), {
+              get(target, key) {
+                if (typeof key === 'symbol' && key !== Symbol.toStringTag) {
+                  return undefined;
+                }
+                const value = Reflect.get(target, key);
+                return typeof value === 'function' ? value.bind(target) : value;
+              },
+            }),
+          );
+          return form;
+        };
+        for (const [requestURL, status] of [
+          ['/missing', 404],
+          ['/%E0%A4%A', 400],
+        ]) {
+          const answer = await mock.send({
+            requestURL,
+            method: 'POST',
+            headers: {},
+            body: proxiedForm(),
+          });
+          assert.equal(answer.status, status);
+        }
+        await assert.rejects(
+          mock.send({
+            requestURL: '/typed',
+            method: 'POST',
+            headers: {},
+            body: proxiedForm(),
+          }),
+          (error) =>
+            error._lifecycleion_non_retryable_http_adapter_error === true,
+        );
+
         // Read back under the name it was sent by: a name the upload callback writes
         // afterwards is not read, whether or not the name needed renaming, and whether
         // the route matched before the callback or the callback registered it.

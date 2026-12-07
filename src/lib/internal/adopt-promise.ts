@@ -487,58 +487,6 @@ export function adoptResult(
 }
 
 /**
- * `result` as {@link adoptResult} follows it, for a caller that hands it on to code that
- * awaits it, without the box: a native promise that adoption follows through its slot is
- * answered as it is, so whoever awaits it follows the same slot and reads nothing of its
- * value again, and a thenable is answered as a native promise of its own, its `then` read
- * and called once. `undefined` for a value that is no promise or thenable, its `then` read
- * once. Throws what adoption would reject with - a promise-like the native `then` refuses,
- * or a `then` that cannot be read - so a caller that awaits it fails as for a factory that
- * threw.
- */
-export function followResult(result: unknown): Promise<unknown> | undefined {
-  if (!isObjectLike(result)) {
-    return undefined;
-  }
-  const isPromise = inheritsFromPromise(result);
-  if (hasOwnThen(result)) {
-    try {
-      attachIntrinsicReactions(result, noop, noop);
-      return result as Promise<unknown>;
-    } catch (error) {
-      if (
-        isPromise ||
-        !isThisRealmTypeError(error) ||
-        isSpeciesRefusal(error)
-      ) {
-        throw error;
-      }
-    }
-  }
-  if (isPromise) {
-    // The same promise for a plain native one; for a subclass's, one that follows its
-    // `then`, as `await` follows it.
-    return Promise.resolve(result);
-  }
-  // A `then` that cannot be read throws from here, as it fails adoption.
-  const then: unknown = Reflect.get(result, 'then', result);
-  if (typeof then !== 'function') {
-    return undefined;
-  }
-  return new Promise<unknown>((resolve, reject) => {
-    // Called in a microtask, as `await` calls it.
-    queueMicrotaskSafely(() => {
-      try {
-        Reflect.apply(then, result, [resolve, reject]);
-      } catch (error) {
-        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-        reject(error);
-      }
-    });
-  });
-}
-
-/**
  * Whether `value` is a native promise of any realm, told by the native `then`'s slot
  * check rather than its prototype, which callers can reparent: one is observed through
  * that `then`, its rejection contained, never through its own or inherited `then`. Reads

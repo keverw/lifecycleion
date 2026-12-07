@@ -162,7 +162,6 @@ import type { CookieJar } from './cookie-jar';
 // original value retained on cause for consumers of the normalized error.
 import { isErrorValue, toError as normalizeError } from '../to-error';
 import { readUnknownMember } from '../internal/read-member';
-import { callQuietly } from '../internal/call-quietly';
 import {
   hasResponseBody,
   isAnsweredBodyOverLimit,
@@ -217,10 +216,8 @@ import { copyArrayValue } from '../internal/array-copy';
 import {
   adoptPromise,
   adoptResult,
-  followResult,
   UnreadableReturn,
 } from '../internal/adopt-promise';
-import { attachIntrinsicReactions } from '../internal/promise-reactions';
 import { isObjectLike } from '../internal/is-object-like';
 import { parseURL } from '../domain-utils/helpers';
 
@@ -3845,43 +3842,17 @@ export class BaseHTTPClient {
       // out is not taken for this attempt's.
       const dispatchNumber = noteUploadDispatch(uploadActivity);
 
-      // What the factory answered, so an attempt abandoned after it started a stream - a
-      // sink, or one still on its way - is not retried either (see the catch below): a
-      // retry would open a second sink for the request. A factory that threw, or answered
-      // `null` or a cancel, at once or through its promise, started none. The answer is
-      // recorded as the adapter receives it (see the factory wrapper below), and looked
-      // at only where the outcome turns on it.
-      let streamFactoryState: StreamFactoryState = 'none';
-      let streamFactoryAnswer: object | undefined;
       // The status the adapter announced to the factory, for the stream error an
       // abandoned attempt ends as.
       let streamFactoryStatus = 0;
       // And the headers it announced, normalized as an answer's are, for the cut stream
       // to report and the jar to store: `undefined` for none that can be read.
       let streamFactoryHeaders: Record<string, string | string[]> | undefined;
-      // Whether the factory started a stream, or has a sink on its way. A factory that
-      // declined opened no sink: a cancel answer, told by its own `cancel` data field
-      // alone, never a getter of the caller's (a `Proxy`'s descriptor trap answers it, as
-      // it answers any read) - one that answered the adapter otherwise is read as the
-      // stream it may have started. Asked only where it decides the
-      // outcome, so the answer is not inspected on the paths that do not need it.
-      const didStartStream = (): boolean => {
-        return (
-          streamFactoryState === 'pending' ||
-          (streamFactoryState === 'answered' &&
-            !(
-              streamFactoryAnswer !== undefined &&
-              isOwnCancelAnswer(streamFactoryAnswer)
-            ))
-        );
-      };
       // Set once the attempt has given up on the adapter (see `awaitAdapterSend`): the
       // hooks it was handed are dead from then on, so an adapter that calls them late
       // reaches none of the caller's, opens no sink beside a retry's, and does not make
       // the next attempt's upload look active to the settle wait.
       let isAbandoned = false;
-      // Set once the adapter's own send has settled, either way.
-      let isAdapterSettled = false;
 
       try {
         // Adopted, not awaited as it is: `HTTPAdapter` is a public extension point, and
@@ -3963,58 +3934,10 @@ export class BaseHTTPClient {
                   } catch {
                     streamFactoryHeaders = undefined;
                   }
-                  const returned: unknown = Reflect.apply(
-                    streamResponse,
-                    undefined,
-                    args,
-                  );
-                  // Followed here, once, as `NodeAdapter` follows an answer (see
-                  // `followResult`): a native promise is handed over as it is, its slot
-                  // followed by both, and any other thenable - a `Proxy` whose `get`
-                  // trap answers one, an inherited `then` - as a promise of the
-                  // client's own, so the caller's `then` is read and called once. The
-                  // answer the client records is the one the adapter receives. One
-                  // that cannot be followed throws here, as a factory that threw does:
-                  // no stream starts. Anything else is the answer itself, handed over
-                  // as it is.
-                  const followed = followResult(returned);
-                  if (followed === undefined) {
-                    const isAnswer = isObjectLike(returned);
-                    streamFactoryState = isAnswer ? 'answered' : 'none';
-                    streamFactoryAnswer = isAnswer ? returned : undefined;
-                    return returned as ReturnType<typeof streamResponse>;
-                  }
-                  streamFactoryState = 'pending';
-                  streamFactoryAnswer = undefined;
-                  // Recorded before the adapter's own reaction runs. Once the attempt is
-                  // over - abandoned, or settled by the adapter - its state has been
-                  // read, and a sink arriving then is torn down at once.
-                  const recordAnswer = (answer: object | undefined): void => {
-                    if (isAbandoned || isAdapterSettled) {
-                      if (answer !== undefined) {
-                        tearDownStreamFactoryAnswer(answer);
-                      }
-                    } else if (answer === undefined) {
-                      streamFactoryState = 'none';
-                    } else {
-                      streamFactoryState = 'answered';
-                      streamFactoryAnswer = answer;
-                    }
-                  };
-                  try {
-                    attachIntrinsicReactions<unknown>(
-                      followed,
-                      (value) => {
-                        recordAnswer(isObjectLike(value) ? value : undefined);
-                      },
-                      () => {
-                        recordAnswer(undefined);
-                      },
-                    );
-                  } catch {
-                    // Not observable a second time: counted as a sink on its way.
-                  }
-                  return followed as ReturnType<typeof streamResponse>;
+                  // Handed to the adapter as it is, and not looked at: what the factory
+                  // answered - a sink, a promise of one, a decline - is the adapter's to
+                  // follow and to report (see `didCallStreamFactory`).
+                  return Reflect.apply(streamResponse, undefined, args);
                 }
               : streamResponse,
           // attemptNumber and requestID are passed so NodeAdapter can populate
@@ -4142,12 +4065,6 @@ export class BaseHTTPClient {
         const adapterPromise = adoptPromise(
           Reflect.apply(send, adapter, [adapterRequest]),
         );
-        // A factory answer that arrives once the adapter has settled is one it will not
-        // write to (see the factory wrapper above).
-        const markAdapterSettled = (): void => {
-          isAdapterSettled = true;
-        };
-        void adapterPromise.then(markAdapterSettled, markAdapterSettled);
         // Raced against the attempt's own abort, so a timeout or a cancel ends the
         // attempt even when the adapter ignores its signal and never settles: awaited
         // bare, neither would end it, and `send()` would hang for good. See
@@ -4165,18 +4082,6 @@ export class BaseHTTPClient {
             // be told to end: it ends now, as far as the wait on this upload goes.
             if (uploadActivity.dispatches === dispatchNumber) {
               noteUploadSourceWait(uploadActivity, false);
-            }
-            // The adapter that ignored the abort will not tear down the sink it was
-            // writing to, as a well-behaved one does on a timeout or cancel, so the
-            // client does - the caller's `'close'` and `'error'` listeners on it run -
-            // after a timeout or a cancel alike.
-            if (
-              streamFactoryState === 'answered' &&
-              streamFactoryAnswer !== undefined
-            ) {
-              streamFactoryState =
-                tearDownStreamFactoryAnswer(streamFactoryAnswer);
-              streamFactoryAnswer = undefined;
             }
             // A late answer's upload outcome, or one tagged on a late rejection, is
             // adopted only to observe it: nothing reads it, and a rejection of it is not
@@ -5133,9 +5038,9 @@ export class BaseHTTPClient {
             true,
           );
 
-        // An attempt given up on once its factory had started a stream - a sink still on
-        // its way counts, as it may yet open - is that cut stream, not a timeout to retry.
-        if (isAbandoned && didStartStream() && !isCancelOutcome()) {
+        // An attempt given up on once its factory was called is that cut stream, not a
+        // timeout to retry: the factory may have opened a sink.
+        if (isAbandoned && didCallStreamFactory && !isCancelOutcome()) {
           return endAsCutStream();
         }
 
@@ -5208,30 +5113,23 @@ export class BaseHTTPClient {
             if (tags.isXHRBrowserTimeout) {
               isTimedOut = true;
               // Fall through to the normal timeout retry path below.
-            } else if (!isFactoryCancel && didStartStream()) {
-              // An adapter's own AbortError once the factory had started a stream is no
-              // cancel anyone made: the cut stream, as any unflagged rejection then is.
-              return endAsCutStream();
             } else if (isFactoryCancel || didCallStreamFactory) {
               // A `streamResponse` factory's decline - `null` or `{ cancel: true }` - which
               // the adapter rejected with as an AbortError: a non-retryable cancel. Told by
               // the adapter's tag, or, for a custom adapter that tags nothing, by the
-              // factory having been called and no stream started. Any other AbortError no
-              // one asked for is the adapter's own failure, and is ended below as its
+              // factory having been called: the adapter follows the factory's answer, and
+              // an AbortError is how it reports a decline. Any other AbortError no one
+              // asked for is the adapter's own failure, and is ended below as its
               // non-retryable adapter_error.
               const factoryCancelValue = tags.factoryCancelValue;
-              // The decline's own reason - from the adapter's tag, or from the answer the
-              // client's wrapper recorded - or, for one with none, that of a cancel its
-              // cleanup listener made after it.
-              const recordedReason = declinedFactoryReason(streamFactoryAnswer);
+              // The decline's own reason, from the adapter's tag, or, for one with none,
+              // that of a cancel its cleanup listener made after it.
               const factoryCancelReason =
                 typeof factoryCancelValue === 'string'
                   ? factoryCancelValue
-                  : recordedReason !== undefined
-                    ? recordedReason
-                    : isCancelOutcome()
-                      ? getSignalCancelReason(cancelSignal)
-                      : undefined;
+                  : isCancelOutcome()
+                    ? getSignalCancelReason(cancelSignal)
+                    : undefined;
               params.markCancelled(factoryCancelReason);
 
               // The status of the answer the factory declined: its headers had arrived, as
@@ -5369,12 +5267,12 @@ export class BaseHTTPClient {
         // (one that arrived after the timer fired) proves it but is still a timeout.
         // Either way a non-idempotent method is not retried, unless that late answer was
         // an `isTransportError` proving nothing was sent (`wasLateAnswerNotSent`). Nor is
-        // an attempt whose stream factory started a stream, or has a sink on its way:
-        // part of the body may be in the caller's sink, and a retry would open a second
-        // one for the same request. It is the cut stream, ended as one given up on is,
-        // not a plain network failure a caller would retry on. A factory that declined
-        // opened none.
-        if (!isCancelOutcome() && didStartStream()) {
+        // an attempt whose stream factory was called: part of the body may be in the
+        // caller's sink, and a retry would open a second one for the same request. It is
+        // the cut stream, ended as one given up on is, not a plain network failure a
+        // caller would retry on. What the factory answered is the adapter's to report: a
+        // decline as an AbortError, above.
+        if (!isCancelOutcome() && didCallStreamFactory) {
           return endAsCutStream();
         }
 
@@ -7458,78 +7356,6 @@ function stableUploadError(value: unknown): Error {
     defineHiddenValue(wrapped, 'stack', stack, true);
   }
   return wrapped;
-}
-
-/**
- * Where a `streamResponse` factory's answer stands: it started no stream (`none` - it threw,
- * or answered something other than an object, or its promise or thenable did, or
- * rejected), its answer is in hand (`answered`, not yet looked at), or it has not
- * answered yet (`pending` - a promise or thenable not yet settled).
- */
-type StreamFactoryState = 'none' | 'pending' | 'answered';
-
-/**
- * Whether a factory's answer is a cancel by its own `cancel` data field being `true`: a
- * `cancel` getter is not called, and one is no cancel here. The answer is what the
- * adapter received - a promise or other thenable the factory returned has already been
- * followed to it - so its `then` is not asked about.
- */
-function isOwnCancelAnswer(answer: object): boolean {
-  try {
-    const descriptor = Reflect.getOwnPropertyDescriptor(answer, 'cancel');
-    return (
-      descriptor !== undefined &&
-      'value' in descriptor &&
-      descriptor.value === true
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The `reason` of a factory's `{ cancel: true, reason }` answer the client's wrapper
- * recorded: own data properties only, read without running a getter, as the adapter has
- * already read the answer once.
- */
-function declinedFactoryReason(answer: object | undefined): string | undefined {
-  if (answer === undefined || !isOwnCancelAnswer(answer)) {
-    return undefined;
-  }
-
-  try {
-    const reason = Reflect.getOwnPropertyDescriptor(answer, 'reason');
-    return reason !== undefined &&
-      'value' in reason &&
-      typeof reason.value === 'string'
-      ? reason.value
-      : undefined;
-  } catch {
-    // A proxy's trap threw: no reason can be read.
-    return undefined;
-  }
-}
-
-/**
- * Tear down what a `streamResponse` factory answered an abandoned attempt with, as
- * `NodeAdapter` does to a sink when a request is cancelled or times out mid-stream:
- * `destroy()`, best-effort. A cancel (`{ cancel: true }`) opened no sink and started no
- * stream (`none`). Read only here, once the adapter that ignored the abort is given up
- * on.
- */
-function tearDownStreamFactoryAnswer(answer: object): StreamFactoryState {
-  // A decline told as the retry gate tells one (see `isOwnCancelAnswer`), never by a
-  // getter of the caller's.
-  if (isOwnCancelAnswer(answer)) {
-    return 'none';
-  }
-
-  // Best-effort cleanup only; the attempt's own outcome is what is reported. An async
-  // `destroy` that rejects is contained as one that throws is: left alone, its rejection
-  // would be unhandled - fatal under Node's default.
-  callQuietly(readUnknownMember(answer, 'destroy'), answer);
-
-  return 'answered';
 }
 
 /** How a wait on the previous attempt's upload ended. */
