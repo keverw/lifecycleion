@@ -3508,6 +3508,18 @@ export class NodeAdapter implements HTTPAdapter {
           },
         };
 
+        // The progress the body writers report, each report followed by a check of the
+        // signal. A cancel made from that callback, whose `abort` event this request did
+        // not hear (see `bodyWritable`), fails the writer there - before it waits on a
+        // form's file for the next chunk, a read that may never answer - rather than at
+        // its next write.
+        const reportWrittenProgress = (event: AdapterProgressEvent): void => {
+          reportUploadProgress(event);
+          if (readIsAborted()) {
+            throw makeAbortError();
+          }
+        };
+
         // A cancel from the last progress callback - an empty body's 100%, which comes
         // before anything is written - whose `abort` event a listener added before this
         // request's stopped is answered before `end()`, rather than sent.
@@ -3539,7 +3551,7 @@ export class NodeAdapter implements HTTPAdapter {
               form,
               bodyWritable,
               boundary,
-              reportUploadProgress,
+              reportWrittenProgress,
               (isWaiting) => {
                 if (isWaiting) {
                   sourceWaitSince = performance.now();
@@ -3571,7 +3583,7 @@ export class NodeAdapter implements HTTPAdapter {
           req.setHeader('Content-Length', bytes.length.toString());
 
           runBodyWrite(() =>
-            writeRequestBodyChunked(bytes, bodyWritable, reportUploadProgress),
+            writeRequestBodyChunked(bytes, bodyWritable, reportWrittenProgress),
           );
         } else {
           // No body (any other was refused above) — fire 100% upload immediately and end

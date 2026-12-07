@@ -655,7 +655,19 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal, 
         let received = 0;
         let resolveClosed;
         const closed = new Promise((resolve) => { resolveClosed = resolve; });
+        let isHeldReleased = false;
+        let resolveHeldArrived;
+        const heldArrived = new Promise((resolve) => { resolveHeldArrived = resolve; });
         const server = http.createServer((request, response) => {
+          if (request.url === '/held') {
+            // Answered only after a while: a cancel heard sooner rejects first.
+            resolveHeldArrived();
+            setTimeout(() => {
+              isHeldReleased = true;
+              response.end('late');
+            }, 3000);
+            return;
+          }
           if (request.url !== '/upload') {
             response.end('ok');
             return;
@@ -711,11 +723,33 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal, 
             })
             .then(() => 'resolved', (error) => error.name);
           await closed;
-          server.closeAllConnections();
-          server.close();
           assert.equal(outcome, 'AbortError');
           assert.ok(loadedAtCancel < total);
           assert.ok(received <= loadedAtCancel, received + ' > ' + loadedAtCancel);
+
+          // Cancelled while waiting for its answer, with nothing left to write: only the
+          // abort event, which the stopping listener must not keep from the request,
+          // ends it before the server answers.
+          const waitingController = new AbortController();
+          waitingController.signal.addEventListener('abort', (event) => {
+            event.stopImmediatePropagation();
+          });
+          const waiting = new module.exports.NodeAdapter()
+            .send({
+              requestURL: 'http://127.0.0.1:' + server.address().port + '/held',
+              method: 'GET',
+              headers: {},
+              signal: waitingController.signal,
+            })
+            .then(() => 'resolved', (error) => error.name);
+          await heldArrived;
+          waitingController.abort();
+          const waitingOutcome = await waiting;
+          assert.equal(isHeldReleased, false, 'rejected only once the server answered');
+          assert.equal(waitingOutcome, 'AbortError');
+
+          server.closeAllConnections();
+          server.close();
           process.exit(0);
         });
       `,
