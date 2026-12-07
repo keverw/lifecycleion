@@ -517,6 +517,51 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
             error._lifecycleion_non_retryable_http_adapter_error === true,
         );
         assert.equal(runs, 0);
+
+        // Renamed only for a route that runs: the default 404 and 400 read no filename.
+        for (const [requestURL, status] of [
+          ['/missing', 404],
+          ['/%E0%A4%A', 400],
+        ]) {
+          const unrouted = new FormData();
+          unrouted.append('upload', new RefusesRename(['x'], '%22.txt'));
+          const answer = await mock.send({
+            requestURL,
+            method: 'POST',
+            headers: {},
+            body: unrouted,
+          });
+          assert.equal(answer.status, status);
+        }
+
+        // A cancel made while the form is measured ends the request before any file is
+        // renamed for the route.
+        const sizeController = new AbortController();
+        let renameReads = 0;
+        class CancelsWhenSized extends File {
+          get size() {
+            sizeController.abort();
+            return 1;
+          }
+          get lastModified() {
+            renameReads++;
+            return 0;
+          }
+        }
+        const sizing = new FormData();
+        sizing.append('upload', new CancelsWhenSized(['x'], '%22.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/upload',
+            method: 'POST',
+            headers: {},
+            body: sizing,
+            signal: sizeController.signal,
+          }),
+          (error) => error.name === 'AbortError',
+        );
+        assert.equal(renameReads, 0);
+        assert.equal(runs, 0);
         process.exit(0);
       `,
     );

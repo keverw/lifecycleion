@@ -131,7 +131,9 @@ import { parseURL, urlParserText } from '../../domain-utils/helpers';
  * `formData()`: field names and string values with line breaks as CRLF (`a\r\nb"` for a
  * field appended as `a\nb"`), names and filenames without one leading U+FEFF, and values
  * without up to two. Each file is under the name it is sent by, the last segment of its
- * own (a nameless one as `blob`, one named `''` as `''`), as that parser reads it: the
+ * own (a nameless one as `blob`, one named `''` as `''` - as NodeAdapter sends it, where
+ * Node's own `fetch` sends that part with no filename, read back as a string field), as
+ * that parser reads it: the
  * form's own `File` where that is its name, and otherwise a plain `File` of that name over
  * the same bytes - which holds a `File` subclass's bytes, not what its own `stream()`
  * would send.
@@ -549,22 +551,6 @@ export class MockAdapter implements HTTPAdapter {
       defineEntry(materializedHeaders, 'content-length', String(bodyLength));
     }
 
-    // The form as the route is to read it, each filename as Node's parser reads it back
-    // (see `entriesAsRead`): renamed only once the form as sent has been measured, and
-    // before the last check for a cancel, since renaming a file reads its getters too. One
-    // that throws is refused as the form's other getters are, not sent.
-    let routeFormParts: Array<[string, FormDataEntryValue]> | undefined;
-    if (formParts !== undefined) {
-      try {
-        routeFormParts = entriesAsRead(formParts, parsedFilename);
-      } catch (error) {
-        if (isSignalAbortedQuietly(signal)) {
-          throwAbortError();
-        }
-        throw nonRetryableAdapterErrorFrom(error);
-      }
-    }
-
     // The headers sent, as observers are to see them: exactly what the route receives -
     // repeated values joined as a server receives them, `Cookie` with `; `, an empty one
     // left out, and the mock's own `host`, form `content-type` and `content-length` in
@@ -635,8 +621,25 @@ export class MockAdapter implements HTTPAdapter {
       const { handler, pattern } = match.store as MockRouteEntry;
       routePattern = pattern;
 
-      // A form as the route reads it, each file under the name it is sent by, read back as
-      // above (see `routeFormParts`).
+      // A form as the route reads it, each filename as Node's parser reads it back (see
+      // `entriesAsRead`): renamed only for a route that runs, and only once the form as
+      // sent has been measured, since renaming a file reads its getters too. One that
+      // throws is refused as the form's other getters are, and a cancel one makes ends the
+      // request before the route runs.
+      let routeFormParts: Array<[string, FormDataEntryValue]> | undefined;
+      if (formParts !== undefined) {
+        try {
+          routeFormParts = entriesAsRead(formParts, parsedFilename);
+        } catch (error) {
+          if (isSignalAbortedQuietly(signal)) {
+            throwAbortError();
+          }
+          throw nonRetryableAdapterErrorFrom(error);
+        }
+        if (isSignalAbortedQuietly(signal)) {
+          throwAbortError();
+        }
+      }
       const formBody = routeFormParts
         ? extractFormData(routeFormParts)
         : undefined;

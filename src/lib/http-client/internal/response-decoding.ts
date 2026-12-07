@@ -858,10 +858,17 @@ export class SniffingInflate extends InnerDecoderTransform<
   /** Trial writes the zlib inflater has not yet finished processing. */
   private unprocessedTrialWrites = 0;
   /**
-   * The rest of a chunk past the replay limit, held until the zlib inflater has
-   * processed the trial bytes before it - or failed on them, and been replaced.
+   * A write's callback, held until the zlib inflater has processed the trial bytes before
+   * it - or failed on them, and been replaced - with the rest of its chunk past the replay
+   * limit, if any, to feed then. Held too for a trial write the inflater asked to wait on.
    */
-  private heldPastTrial: (() => void) | undefined;
+  private heldWrite:
+    | {
+        rest: Buffer | undefined;
+        encoding: BufferEncoding;
+        callback: TransformCallback;
+      }
+    | undefined;
   /** The callback of an `endInner` still waiting on the inner inflater's end. */
   private pendingEnd: (() => void) | undefined;
 
@@ -872,7 +879,7 @@ export class SniffingInflate extends InnerDecoderTransform<
 
   public override _transform(
     chunk: Buffer,
-    _encoding: BufferEncoding,
+    encoding: BufferEncoding,
     callback: TransformCallback,
   ): void {
     if (this.inner === undefined) {
@@ -905,21 +912,22 @@ export class SniffingInflate extends InnerDecoderTransform<
         this.trialInput.push(head);
         this.trialBytes += head.length;
         this.fedBytes += head.length;
-        this.writeTrial(head);
+        const isTaken = this.writeTrial(head);
         if (head === chunk) {
-          callback();
+          // Within the limit: on at once, unless the inflater asked to wait.
+          if (isTaken) {
+            callback();
+          } else {
+            this.heldWrite = { rest: undefined, encoding, callback };
+          }
           return;
         }
 
         chunk = chunk.subarray(room);
       }
 
-      const rest = chunk;
-      this.heldPastTrial = () => {
-        this.trialInput = undefined;
-        this._transform(rest, _encoding, callback);
-      };
-      this.releasePastTrial();
+      this.heldWrite = { rest: chunk, encoding, callback };
+      this.releaseHeldWrite();
       return;
     }
 
@@ -967,6 +975,20 @@ export class SniffingInflate extends InnerDecoderTransform<
     });
   }
 
+  public override _destroy(
+    error: Error | null,
+    callback: (error?: Error | null) => void,
+  ): void {
+    // A held write is settled, not left to an inflater that is gone: its callback runs and
+    // its bytes are dropped, as are the trial's.
+    const held = this.heldWrite;
+    this.heldWrite = undefined;
+    this.trialInput = undefined;
+    this.unprocessedTrialWrites = 0;
+    held?.callback();
+    super._destroy(error, callback);
+  }
+
   protected override endInner(callback: () => void): void {
     this.pendingEnd = callback;
     super.endInner(() => {
@@ -1007,8 +1029,8 @@ export class SniffingInflate extends InnerDecoderTransform<
       this.endInner(pendingEnd);
     }
 
-    // Bytes held past the limit go to the raw inflater now.
-    this.releasePastTrial();
+    // A write held on the trial goes on now, its bytes past the limit to the raw inflater.
+    this.releaseHeldWrite();
   }
 
   /**
@@ -1042,36 +1064,40 @@ export class SniffingInflate extends InnerDecoderTransform<
   }
 
   /**
-   * Hand `chunk` to the zlib inflater on trial, counted until it has processed it. Taken
-   * at once: the trial's bytes, at most `MAX_DEFLATE_REPLAY_BYTES`, stay under the
-   * inflater's high-water mark, so it never asks to wait. One it fails on is answered by
-   * `onInnerError`.
+   * Hand `chunk` to the zlib inflater on trial, counted until it has processed it; whether
+   * it took it without asking to wait. One it fails on is answered by `onInnerError`.
    */
-  private writeTrial(chunk: Buffer): void {
+  private writeTrial(chunk: Buffer): boolean {
     const inner = this.inner as zlib.Inflate;
     this.unprocessedTrialWrites++;
-    inner.write(chunk, (error) => {
-      if (inner !== this.inner || error) {
+    return inner.write(chunk, (error) => {
+      if (inner !== this.inner || error || this.destroyed) {
         return;
       }
 
       this.unprocessedTrialWrites--;
-      this.releasePastTrial();
+      this.releaseHeldWrite();
     });
   }
 
   /**
-   * Feed the bytes held past the replay limit, once nothing of the trial is unprocessed:
-   * to the zlib inflater, committed to, or to the raw one that replaced it.
+   * Let a held write go on, once nothing of the trial is unprocessed: its bytes past the
+   * limit, if any, to the zlib inflater, committed to, or to the raw one that replaced it.
    */
-  private releasePastTrial(): void {
-    const held = this.heldPastTrial;
+  private releaseHeldWrite(): void {
+    const held = this.heldWrite;
     if (held === undefined || this.unprocessedTrialWrites > 0) {
       return;
     }
 
-    this.heldPastTrial = undefined;
-    held();
+    this.heldWrite = undefined;
+    if (held.rest === undefined) {
+      held.callback();
+      return;
+    }
+
+    this.trialInput = undefined;
+    this._transform(held.rest, held.encoding, held.callback);
   }
 
   /**

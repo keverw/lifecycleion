@@ -4764,6 +4764,33 @@ describe('HTTPClient — adapter marker flags', () => {
     expect(cookieJar.getCookieHeaderString('https://a.test/')).toBe('');
   });
 
+  test('a status-0 answer flagging a redirect whose headers getter throws a tagged stream abort stores none of its cookies', async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node' as const,
+      send: (): Promise<AdapterResponse> =>
+        Promise.resolve({
+          status: 0,
+          wasRedirectDetected: true,
+          get headers(): Record<string, string> {
+            throw markResponseStreamAbort(new Error('cut'), 200, {
+              'set-cookie': 'tagged=1; Path=/',
+            });
+          },
+          body: null,
+        }),
+    };
+    const cookieJar = new CookieJar();
+    const builder = new HTTPClient({
+      adapter,
+      baseURL: 'https://a.test',
+      cookieJar,
+    }).get('/file');
+    await builder.send();
+
+    expect(builder.error).toBeDefined();
+    expect(cookieJar.getCookieHeaderString('https://a.test/')).toBe('');
+  });
+
   test('an XHR browser timeout over an answer is a timeout, whatever the cookie jar throws on it', async () => {
     class ThrowingJar extends CookieJar {
       public override processResponseHeaders(): void {

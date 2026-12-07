@@ -15,7 +15,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as http from 'node:http';
 import * as zlib from 'node:zlib';
-import { PassThrough, Writable } from 'node:stream';
+import {
+  PassThrough,
+  Writable,
+  getDefaultHighWaterMark,
+  setDefaultHighWaterMark,
+} from 'node:stream';
 import * as net from 'node:net';
 import qs from 'qs';
 import type { AddressInfo } from 'node:net';
@@ -12535,6 +12540,43 @@ test('a zlib-headed deflate body is fed to its inflater with backpressure', () =
   inflate.destroy();
 });
 
+test("a zlib-headed deflate body within the replay limit waits on an inflater's lower high-water mark", () => {
+  const defaultMark = getDefaultHighWaterMark(false);
+  setDefaultHighWaterMark(false, 512);
+  try {
+    const inflate = new SniffingInflate();
+    inflate.on('error', () => {});
+    const blocks = zlibWithEmptyBlocks(512).subarray(2);
+    inflate.write(Buffer.from([0x78, 0x01]));
+    for (let offset = 0; offset < blocks.length; offset += 640) {
+      inflate.write(blocks.subarray(offset, offset + 640));
+    }
+
+    // Under the replay limit, and still held here while the inflater asks to wait.
+    expect(blocks.length).toBeLessThan(4 * 1024);
+    expect(inflate.writableLength).toBeGreaterThan(0);
+    inflate.destroy();
+  } finally {
+    setDefaultHighWaterMark(false, defaultMark);
+  }
+});
+
+test('a deflate write held on the replay limit is settled when the decoder is destroyed', async () => {
+  const inflate = new SniffingInflate();
+  inflate.on('error', () => {});
+  let didCallBack = false;
+  // About 8 KiB: past the limit, so its rest waits on the trial.
+  inflate.write(zlibWithEmptyBlocks(1600), () => {
+    didCallBack = true;
+  });
+  inflate.destroy();
+  await new Promise((resolve) => inflate.once('close', resolve));
+  await sleep(20);
+
+  expect(didCallBack).toBe(true);
+  expect(inflate.writableLength).toBe(0);
+});
+
 test.each([
   ['in one chunk', [Infinity]],
   ['in two writes, back to back', [8, Infinity]],
@@ -16352,6 +16394,58 @@ test('a sink of a class of its own a factory returns at once is destroyed when i
 
   expect(response.isTimeout).toBe(true);
   expect(sink.isDestroyed).toBe(true);
+});
+
+test('a thenable factory answer with its own cancel field, followed to a sink by the adapter, is a started stream and is not retried', async () => {
+  let sends = 0;
+  const sinks: PassThrough[] = [];
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: async (request) => {
+      sends++;
+      // Awaited, as the built-in adapters await it: the thenable is followed to its sink.
+      await request.streamResponse?.(
+        {
+          status: 200,
+          headers: {},
+          url: request.requestURL,
+          attempt: request.attemptNumber ?? 1,
+          requestID: request.requestID ?? '',
+        },
+        { signal: new AbortController().signal },
+      );
+      // A failure after the sink opened, as a connection reset mid-body is.
+      throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+    },
+  };
+  const builder = new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    retryPolicy: { strategy: 'fixed', maxRetryAttempts: 2, delayMS: 1 },
+  })
+    .get('/file')
+    .streamResponse(() => {
+      const sink = new PassThrough();
+      sinks.push(sink);
+      const answer = {
+        cancel: true,
+        then(resolve: (value: PassThrough) => void): void {
+          resolve(sink);
+        },
+      };
+      // Its prototype refused, so nothing tells it is a thenable before it is followed.
+      return new Proxy(answer, {
+        getPrototypeOf() {
+          throw new Error('not described');
+        },
+      }) as never;
+    });
+
+  await builder.send();
+
+  expect(sends).toBe(1);
+  expect(sinks).toHaveLength(1);
+  expect(builder.error?.code).toBe('stream_response_error');
 });
 
 test("a sink another realm's async factory hands over after its attempt was abandoned is destroyed when it arrives", async () => {

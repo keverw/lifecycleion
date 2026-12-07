@@ -4871,13 +4871,9 @@ export class BaseHTTPClient {
             : undefined;
         // Or, for an adapter that tagged neither, the answer its factory was announced: its
         // headers had arrived, so its `Set-Cookie` is stored as a tagged one's is. Not once
-        // the resolved answer's headers went to the jar: that answer is the one stored. Nor
-        // once the answer read as status 0 with a redirect - the page a redirect led to,
-        // whose `Set-Cookie` is withheld (see `isAnswerFromRedirectTarget`) - whatever of it
-        // failed after: the announced headers may be that page's too.
+        // the resolved answer's headers went to the jar: that answer is the one stored.
         const announcedResponse =
           !didJarSeeAnswer &&
-          !isRedirectTargetAnswered() &&
           didCallStreamFactory &&
           streamFactoryHeaders !== undefined
             ? { status: streamFactoryStatus, headers: streamFactoryHeaders }
@@ -4897,7 +4893,11 @@ export class BaseHTTPClient {
           observedSentRequest,
         );
 
-        if (cookieJar && answeredBeforeFailure) {
+        // None of them once the answer read as status 0 with a redirect - the page a
+        // redirect led to, whose `Set-Cookie` is withheld (see `isAnswerFromRedirectTarget`)
+        // - whatever of it failed after: the headers, on an error or announced, may be that
+        // page's too.
+        if (cookieJar && answeredBeforeFailure && !isRedirectTargetAnswered()) {
           try {
             // A copy, as on the resolved path: the headers are read again below.
             cookieJar.processResponseHeaders(
@@ -7417,19 +7417,27 @@ type StreamFactoryState = 'none' | 'pending' | 'answered';
 
 /**
  * Whether a factory's answer is a cancel by its own `cancel` data field being `true`: a
- * getter is not called (see {@link watchStreamFactoryAnswer}), and one is no cancel here.
+ * `cancel` getter is not called (see {@link watchStreamFactoryAnswer}), and one is no
+ * cancel here. Nor is a thenable, whose `then` - read as the adapter's `await` read it -
+ * is asked only of an answer that has the field.
  */
 function isOwnCancelAnswer(answer: object): boolean {
   try {
     const descriptor = Reflect.getOwnPropertyDescriptor(answer, 'cancel');
-    return (
-      descriptor !== undefined &&
-      'value' in descriptor &&
-      descriptor.value === true
-    );
+    if (
+      descriptor === undefined ||
+      !('value' in descriptor) ||
+      descriptor.value !== true
+    ) {
+      return false;
+    }
   } catch {
     return false;
   }
+
+  // A thenable is followed by an adapter that awaits it, whatever it carries beside: its
+  // `cancel` declines nothing, and what it fulfills with may be a sink.
+  return typeof readUnknownMember(answer, 'then') !== 'function';
 }
 
 /**
@@ -7438,17 +7446,13 @@ function isOwnCancelAnswer(answer: object): boolean {
  * already read the answer once.
  */
 function declinedFactoryReason(answer: object | undefined): string | undefined {
-  if (answer === undefined) {
+  if (answer === undefined || !isOwnCancelAnswer(answer)) {
     return undefined;
   }
 
   try {
-    const cancel = Reflect.getOwnPropertyDescriptor(answer, 'cancel');
     const reason = Reflect.getOwnPropertyDescriptor(answer, 'reason');
-    return cancel !== undefined &&
-      'value' in cancel &&
-      cancel.value === true &&
-      reason !== undefined &&
+    return reason !== undefined &&
       'value' in reason &&
       typeof reason.value === 'string'
       ? reason.value
