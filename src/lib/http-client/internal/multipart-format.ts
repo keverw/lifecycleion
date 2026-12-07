@@ -36,13 +36,19 @@ export function formatFieldName(name: string): string {
   return escapeDispositionValue(normalizeLinefeeds(name));
 }
 
+/** `value` without one leading U+FEFF, which Node's parser drops as a byte order mark. */
+export function withoutLeadingBOM(value: string): string {
+  return value.startsWith('\uFEFF') ? value.slice(1) : value;
+}
+
 /**
  * A field name or filename as Node's multipart parser (undici's, behind `Request` and
- * `Response`'s `formData()`) reads it off the wire: `%0A`, `%0D` (either case) and `%22`
+ * `Response`'s `formData()`) reads it off the wire: one leading U+FEFF dropped, as its
+ * UTF-8 decoding drops a byte order mark, and `%0A`, `%0D` (either case) and `%22`
  * decoded back to LF, CR and `"`, a literal sequence the encoding left alone included.
  */
 function parseDispositionValue(value: string): string {
-  return value
+  return withoutLeadingBOM(value)
     .replace(/%0A/gi, '\n')
     .replace(/%0D/gi, '\r')
     .replace(/%22/g, '"');

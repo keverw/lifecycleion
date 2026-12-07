@@ -55,7 +55,10 @@ import {
 import { knownBodyByteLength } from './internal/progress';
 import { readBinaryByteLength } from '../internal/binary-view';
 import { countUTF8ByteLength, utf8ByteLength } from './internal/utf8-length';
-import { createResponseBodySource } from './internal/response-decoding';
+import {
+  createResponseBodySource,
+  SniffingInflate,
+} from './internal/response-decoding';
 import {
   isIdentityContentEncoding,
   parseContentLength,
@@ -12484,6 +12487,50 @@ test.each([
   },
 );
 
+/** A zlib header, then `count` empty non-final stored blocks: valid zlib with no output. */
+function zlibWithEmptyBlocks(count: number): Buffer {
+  const block = Buffer.from([0x00, 0x00, 0x00, 0xff, 0xff]);
+  return Buffer.concat([
+    Buffer.from([0x78, 0x01]),
+    ...Array.from({ length: count }, () => block),
+  ]);
+}
+
+test('a zlib-headed deflate body with no output holds at most a few KiB for a raw replay', async () => {
+  const inflate = new SniffingInflate();
+  inflate.on('error', () => {});
+  const body = zlibWithEmptyBlocks(14_000);
+  for (let offset = 0; offset < body.length; offset += 1024) {
+    await new Promise<void>((resolve, reject) => {
+      inflate.write(body.subarray(offset, offset + 1024), (error) => {
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      });
+    });
+  }
+
+  expect(body.length).toBeGreaterThan(64 * 1024);
+  expect(inflate.replayBytesHeld).toBeLessThanOrEqual(4 * 1024);
+  inflate.destroy();
+});
+
+test('a zlib-headed deflate body is fed to its inflater with backpressure', () => {
+  const inflate = new SniffingInflate();
+  inflate.on('error', () => {});
+  const chunk = zlibWithEmptyBlocks(3300).subarray(2);
+  inflate.write(Buffer.from([0x78, 0x01]));
+  for (let index = 0; index < 32; index++) {
+    inflate.write(chunk);
+  }
+
+  // Held here while the inflater works through what it was given, not all handed on.
+  expect(inflate.writableLength).toBeGreaterThan(0);
+  inflate.destroy();
+});
+
 test('a raw deflate body inside gzip whose first two bytes pass the zlib header check is read as raw', async () => {
   const raw = Buffer.from([0x78, 0x01, 0x00, 0xfe, 0xff, 0x41, 0x03, 0x00]);
 
@@ -16179,6 +16226,32 @@ test('a sink an async factory hands over after its attempt was abandoned is dest
   release?.();
   await sleep(10);
   expect(sink?.destroyed).toBe(true);
+});
+
+test('a sink a factory returns at once is destroyed when its attempt is abandoned, though it refuses to describe its own then', async () => {
+  const { adapter } = factoryThenHangAdapter();
+  const sink = new PassThrough();
+  const guarded = new Proxy(sink, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'then' || key === 'constructor') {
+        throw new Error('not described');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  const builder = new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    timeout: 30,
+  })
+    .get('/file')
+    .streamResponse(() => guarded);
+
+  const response = await builder.send();
+  await sleep(10);
+
+  expect(response.isTimeout).toBe(true);
+  expect(sink.destroyed).toBe(true);
 });
 
 test("a sink another realm's async factory hands over after its attempt was abandoned is destroyed when it arrives", async () => {

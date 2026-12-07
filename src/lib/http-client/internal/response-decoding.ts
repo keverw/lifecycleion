@@ -835,10 +835,11 @@ abstract class InnerDecoderTransform<
  * is given - for a `deflate` stacked inside another coding, whose bytes only exist once
  * the outer one is decoded, and for one whose first bytes read as a zlib header. Raw
  * deflate can open with two bytes that pass the zlib header check (`78 01`, a stored
- * block): where the zlib inflater fails before producing any output, the bytes it was
- * given are inflated again as raw deflate, as browsers and Bun's `fetch` decode them.
+ * block): where the zlib inflater fails before producing any output, within its first
+ * {@link MAX_DEFLATE_REPLAY_BYTES}, the bytes it was given are inflated again as raw
+ * deflate, as browsers and Bun's `fetch` decode them. Exported for its tests.
  */
-class SniffingInflate extends InnerDecoderTransform<
+export class SniffingInflate extends InnerDecoderTransform<
   zlib.Inflate | zlib.InflateRaw
 > {
   /** Bytes handed to the inner inflater, read against what it consumed. */
@@ -852,8 +853,17 @@ class SniffingInflate extends InnerDecoderTransform<
    * inflate as raw deflate if it fails; `undefined` once it has output, or for a raw one.
    */
   private trialInput: Buffer[] | undefined;
+  /** The bytes in {@link trialInput}. */
+  private trialBytes = 0;
+  /** The callback of a trial write still waiting on the inner inflater's `drain`. */
+  private pendingTrialWrite: TransformCallback | undefined;
   /** The callback of an `endInner` still waiting on the inner inflater's end. */
   private pendingEnd: (() => void) | undefined;
+
+  /** The bytes held to inflate again as raw deflate, should the zlib reading fail. */
+  public get replayBytesHeld(): number {
+    return this.trialInput === undefined ? 0 : this.trialBytes;
+  }
 
   public override _transform(
     chunk: Buffer,
@@ -877,15 +887,20 @@ class SniffingInflate extends InnerDecoderTransform<
       chunk = head;
     }
 
-    // While a zlib inflater has produced nothing, its input is kept to replay, and taken
-    // as soon as it is written: what it holds is no more than what precedes its first
-    // output, so the backpressure that waiting would add is not needed.
+    // While a zlib inflater has produced nothing, its input is kept to replay, up to
+    // `MAX_DEFLATE_REPLAY_BYTES`: a raw stream read as zlib fails within its first bytes,
+    // and a zlib stream may go on without output for as long as it likes (empty blocks),
+    // which nothing that counts decoded bytes would bound. Past that, it is zlib.
     if (this.trialInput !== undefined && !this.hasInnerEnded) {
-      this.trialInput.push(chunk);
-      this.fedBytes += chunk.length;
-      (this.inner as zlib.Inflate).write(chunk);
-      callback();
-      return;
+      if (this.trialBytes + chunk.length > MAX_DEFLATE_REPLAY_BYTES) {
+        this.trialInput = undefined;
+      } else {
+        this.trialInput.push(chunk);
+        this.trialBytes += chunk.length;
+        this.fedBytes += chunk.length;
+        this.writeTrial(chunk, callback);
+        return;
+      }
     }
 
     // Input after the deflate stream has ended: trailing bytes. Reached once the inner
@@ -919,6 +934,7 @@ class SniffingInflate extends InnerDecoderTransform<
       this.pendingHead = undefined;
       const inner = this.startInner(head);
       this.trialInput?.push(head);
+      this.trialBytes += head.length;
       this.fedBytes += head.length;
       inner.write(head);
     }
@@ -960,7 +976,14 @@ class SniffingInflate extends InnerDecoderTransform<
 
     this.trialInput = undefined;
     const raw = this.startInner(Buffer.alloc(0), true);
-    raw.write(Buffer.concat(replay));
+    // A trial write that was waiting on the failed inflater's `drain` waits on this one's.
+    if (raw.write(Buffer.concat(replay))) {
+      this.releaseTrialWrite(raw);
+    } else {
+      raw.once('drain', () => {
+        this.releaseTrialWrite(raw);
+      });
+    }
 
     const pendingEnd = this.pendingEnd;
     if (pendingEnd !== undefined) {
@@ -996,6 +1019,35 @@ class SniffingInflate extends InnerDecoderTransform<
     });
 
     return inner;
+  }
+
+  /**
+   * Hand `chunk` to the inner inflater on trial, and call back once it takes more: at
+   * once, or at its `drain` - or, should it fail first, the raw inflater's (see
+   * `onInnerError`).
+   */
+  private writeTrial(chunk: Buffer, callback: TransformCallback): void {
+    const inner = this.inner as zlib.Inflate;
+    if (inner.write(chunk)) {
+      callback();
+      return;
+    }
+
+    this.pendingTrialWrite = callback;
+    inner.once('drain', () => {
+      this.releaseTrialWrite(inner);
+    });
+  }
+
+  /** Call back a trial write waiting on `inner`, if `inner` is still the one fed. */
+  private releaseTrialWrite(inner: zlib.Inflate | zlib.InflateRaw): void {
+    const callback = this.pendingTrialWrite;
+    if (inner !== this.inner || callback === undefined) {
+      return;
+    }
+
+    this.pendingTrialWrite = undefined;
+    callback();
   }
 
   /**
@@ -1261,6 +1313,12 @@ function trailingBytesError(): Error {
 function truncatedStreamError(): Error {
   return new Error('Response body ends before its compressed stream does');
 }
+
+/**
+ * The most a `deflate` body that opens like a zlib header has held for a raw replay (see
+ * `SniffingInflate`): a raw stream read as zlib fails within its first bytes.
+ */
+const MAX_DEFLATE_REPLAY_BYTES = 4 * 1024;
 
 /** A `deflate` inflater, zlib-wrapped or raw as the first bytes tell (`isZlibHeader`). */
 function createInflater(head: Buffer): zlib.Inflate | zlib.InflateRaw {

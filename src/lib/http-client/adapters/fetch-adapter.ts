@@ -91,7 +91,7 @@ import {
 import { RESPONSE_DECODE_ERROR_KEY } from '../consts';
 import { isHighSurrogate } from '../../internal/surrogates';
 import { isBunRuntime } from '../../internal/is-bun-runtime';
-import { parseURL } from '../../domain-utils/helpers';
+import { parseURL, urlParserText } from '../../domain-utils/helpers';
 import { compareResponseURL } from '../internal/response-url';
 
 export class FetchAdapter implements HTTPAdapter {
@@ -1403,15 +1403,16 @@ function followedRedirectURL(
 
 /**
  * Whether `response` gives no way to tell which URL answered it: no boolean `redirected`,
- * as a native `Response` has, and no `url`. Each read guarded, as in
- * {@link followedRedirectURL}.
+ * as a native `Response` has, and no `url` - one the URL parser reads as empty, blank
+ * with whitespace, names none, as it resolves to the URL dispatched. Each read guarded,
+ * as in {@link followedRedirectURL}.
  */
 function isAnswerOriginUnknown(response: Response): boolean {
   const url = readUnknownMember(response, 'url');
 
   return (
     typeof readUnknownMember(response, 'redirected') !== 'boolean' &&
-    (typeof url !== 'string' || url === '')
+    (typeof url !== 'string' || urlParserText(url) === '')
   );
 }
 

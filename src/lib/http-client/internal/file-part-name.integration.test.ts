@@ -377,7 +377,7 @@ test('on Node, a file part is sent under the last segment of its name, through t
   }
 }, 15_000);
 
-test('on Node, a stand-in Bun global with a version does not change how a form is renamed, and a cancel while MockAdapter sizes a form is the cancel', async () => {
+test('on Node, a stand-in Bun global with a version does not change how a form is renamed, a cancel while MockAdapter sizes a form is the cancel, and a form is sized as it is sent before its filenames are read back for the route', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'bun-stand-in-'));
   try {
     const build = await Bun.build({
@@ -454,6 +454,25 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
             signal: controller.signal,
           }),
           (error) => error.name === 'AbortError',
+        );
+        assert.equal(runs, 0);
+
+        // Read back for the route (its \`%0A\` decoded), a file is renamed only once the
+        // form as sent - the subclass, whose size NodeAdapter's writer reads - is sized.
+        class Sizeless extends File {
+          get size() {
+            throw new Error('size unreadable');
+          }
+        }
+        const sizeless = new FormData();
+        sizeless.append('upload', new Sizeless(['x'], 'r%0As.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/upload',
+            method: 'POST',
+            headers: {},
+            body: sizeless,
+          }),
         );
         assert.equal(runs, 0);
         process.exit(0);
@@ -769,9 +788,12 @@ test("MockAdapter hands a route a form's names and filenames as Node's parser re
     form.append('a%22b', '2');
     form.append('x\ny', '3');
     form.append('c%0dd', '4');
+    form.append('\uFEFFname', '\uFEFFvalue');
+    form.append('\uFEFF\uFEFFtwo', '5');
     form.append('f', new File(['d'], 'q"1.txt'));
     form.append('f', new File(['d'], 'r%0As.txt'));
     form.append('f', new File(['d'], 't\nu.txt'));
+    form.append('f', new File(['d'], '\uFEFFv.txt'));
     return form;
   };
 

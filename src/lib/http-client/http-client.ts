@@ -3803,6 +3803,10 @@ export class BaseHTTPClient {
       // Set when the resolved answer's headers are handed to the cookie jar: an answer
       // refused before that - its status, its headers - never reached it.
       let didJarSeeAnswer = false;
+      // Set when the resolved answer's `Set-Cookie` was withheld as the page a redirect led
+      // to (see `isAnswerFromRedirectTarget`): the headers announced to a stream factory
+      // for that answer are withheld too, on a timeout that follows it.
+      let didWithholdAnswerCookies = false;
       // The status that answer carried, so `onAttemptEnd` and the final response report
       // it rather than `0` when a throw after `send()` resolved ends the attempt, and its
       // headers once they have been normalized.
@@ -4472,6 +4476,7 @@ export class BaseHTTPClient {
           adapterResponse.wasRedirectDetected === true &&
           adapterResponse.status === 0;
 
+        didWithholdAnswerCookies = isAnswerFromRedirectTarget;
         if (cookieJar && !isAnswerFromRedirectTarget) {
           didJarSeeAnswer = true;
           try {
@@ -4866,9 +4871,12 @@ export class BaseHTTPClient {
             : undefined;
         // Or, for an adapter that tagged neither, the answer its factory was announced: its
         // headers had arrived, so its `Set-Cookie` is stored as a tagged one's is. Not once
-        // the resolved answer's headers went to the jar: that answer is the one stored.
+        // the resolved answer's headers went to the jar: that answer is the one stored. Nor
+        // once they were withheld as a redirect target's: the announced headers may be that
+        // page's too.
         const announcedResponse =
           !didJarSeeAnswer &&
+          !didWithholdAnswerCookies &&
           didCallStreamFactory &&
           streamFactoryHeaders !== undefined
             ? { status: streamFactoryStatus, headers: streamFactoryHeaders }
@@ -7469,15 +7477,22 @@ function watchStreamFactoryAnswer(
     return { state: 'none' };
   }
 
-  let isPlainPromise: boolean;
+  let isPlainPromise = false;
   let isRealmPromiseShape = false;
   try {
     const prototype = Reflect.getPrototypeOf(returned);
-    const hasOwnOverride =
-      Object.hasOwn(returned, 'then') || Object.hasOwn(returned, 'constructor');
-    isPlainPromise = prototype === Promise.prototype && !hasOwnOverride;
+    const isPromisePrototype = prototype === Promise.prototype;
     isRealmPromiseShape =
-      !isPlainPromise && !hasOwnOverride && isRootClassPrototype(prototype);
+      !isPromisePrototype && isRootClassPrototype(prototype);
+    // Its own `then` and `constructor` asked only of what may be a promise: a sink - a
+    // `Proxy` whose descriptor traps refuse, say - is the answer without them.
+    if (isPromisePrototype || isRealmPromiseShape) {
+      const hasOwnOverride =
+        Object.hasOwn(returned, 'then') ||
+        Object.hasOwn(returned, 'constructor');
+      isPlainPromise = isPromisePrototype && !hasOwnOverride;
+      isRealmPromiseShape &&= !hasOwnOverride;
+    }
   } catch {
     // A proxy's trap threw: nothing here can tell what it is.
     return { state: 'pending' };

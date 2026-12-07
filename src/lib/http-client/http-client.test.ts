@@ -4687,6 +4687,46 @@ describe('HTTPClient — adapter marker flags', () => {
     expect(cookieJar.getCookieHeaderString('https://a.test/')).toBe('s=1');
   });
 
+  test('a late status-0 transport failure that flags a redirect, after a sink, stores neither its cookie nor the one the factory was announced', async () => {
+    const adapter: HTTPAdapter = {
+      getType: () => 'node' as const,
+      send: async (request): Promise<AdapterResponse> => {
+        await request.streamResponse?.(
+          {
+            status: 200,
+            headers: { 'set-cookie': 'announced=1; Path=/' },
+            url: request.requestURL,
+            attempt: 1,
+            requestID: '',
+          },
+          { signal: new AbortController().signal },
+        );
+        // Answered after the attempt's timer, within the grace it waits for an answer.
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return {
+          status: 0,
+          wasRedirectDetected: true,
+          isTransportError: true,
+          headers: { 'set-cookie': 'target=1; Path=/' },
+          body: null,
+        };
+      },
+    };
+    const cookieJar = new CookieJar();
+    const builder = new HTTPClient({
+      adapter,
+      baseURL: 'https://a.test',
+      cookieJar,
+      timeout: 20,
+    })
+      .get('/file')
+      .streamResponse((): WritableLike => makeQuietSink());
+    const response = await builder.send();
+
+    expect(response.isTimeout).toBe(true);
+    expect(cookieJar.getCookieHeaderString('https://a.test/')).toBe('');
+  });
+
   test('an XHR browser timeout over an answer is a timeout, whatever the cookie jar throws on it', async () => {
     class ThrowingJar extends CookieJar {
       public override processResponseHeaders(): void {

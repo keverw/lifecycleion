@@ -5829,6 +5829,7 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
 
   test.each([
     ["no url and no redirected, as a polyfill's may", '', undefined, false],
+    ['a blank url and no redirected', ' \t\n ', undefined, false],
     ['a url and no redirected', 'https://api.test/a', undefined, true],
     ['redirected: false and no url', '', false, true],
   ] as const)(

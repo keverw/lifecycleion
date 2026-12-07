@@ -17,6 +17,7 @@ import {
   isWritableCookieValue,
 } from '../internal/cookie-text';
 import {
+  entriesAsRead,
   entriesAsSent,
   formEntries,
   isFormData,
@@ -26,6 +27,7 @@ import {
   normalizeLinefeeds,
   parsedFieldName,
   parsedFilename,
+  withoutLeadingBOM,
 } from '../internal/multipart-format';
 import { utf8ByteLength } from '../internal/utf8-length';
 
@@ -126,11 +128,13 @@ import {
 import { parseURL, urlParserText } from '../../domain-utils/helpers';
 
 /**
- * A form body as a server reads it off the wire NodeAdapter and `fetch` write: field
- * names with line breaks as CRLF and `"`, CR and LF percent-encoded (`a%0D%0Ab%22`), and
- * string values with line breaks as CRLF. Each file is the form's own `File`, under the
- * name it holds, not the filename it is sent by (escaped the same way, a nameless one as
- * `blob`).
+ * A form body as a Node server reads it off the wire NodeAdapter and `fetch` write, through
+ * `formData()`: field names and string values with line breaks as CRLF (`a\r\nb"` for a
+ * field appended as `a\nb"`), and names, filenames and values without one leading U+FEFF.
+ * Each file is under the name it is sent by, the last segment of its own (a nameless one
+ * as `blob`), as that parser reads it: the form's own `File` where that is its name, and a
+ * `File` of that name over the same bytes where it is not. A file sent with an empty
+ * filename is still a file here, where Node's parser reads it as a text field.
  */
 export interface MockFormData {
   /** String fields from the multipart body - the last value of a repeated name */
@@ -509,11 +513,7 @@ export class MockAdapter implements HTTPAdapter {
     let formParts: Array<[string, FormDataEntryValue]> | undefined;
     if (isFormBody) {
       try {
-        formParts = entriesAsSent(
-          [...formEntries(body)],
-          undefined,
-          parsedFilename,
-        );
+        formParts = entriesAsSent([...formEntries(body)]);
       } catch (error) {
         // A cancel a file's getter made before it threw is still the cancel.
         if (isSignalAbortedQuietly(signal)) {
@@ -621,7 +621,9 @@ export class MockAdapter implements HTTPAdapter {
 
       // A form as the route reads it, each file under the name it is sent by, named when
       // its entries were read above (see `entriesAsSent`).
-      const formBody = formParts ? extractFormData(formParts) : undefined;
+      const formBody = formParts
+        ? extractFormData(entriesAsRead(formParts, parsedFilename))
+        : undefined;
 
       // Built only for a route that runs: the default 400 and 404 read none of it.
       // qs handles nested bracket notation (e.g. ?where[active]=true), as Express's
@@ -1679,10 +1681,11 @@ function appendCookieAttribute(
 
 /**
  * A form as a Node server reads it off the wire NodeAdapter and `fetch` write (see
- * `multipart-format.ts`), through `formData()`: field names with line breaks as CRLF,
- * string values with line breaks as CRLF, and each file under the name it is sent by (see
- * `entriesAsSent`), names and filenames alike with the encoding's `%0A`, `%0D` and `%22`
- * read back (see `parsedFieldName`).
+ * `multipart-format.ts`), through `formData()`: field names and string values with line
+ * breaks as CRLF, each file under the name it is sent by (see `entriesAsSent`), and names,
+ * filenames and values without one leading U+FEFF, names and filenames with the
+ * encoding's `%0A`, `%0D` and `%22` read back (see `parsedFieldName`). A file sent with an
+ * empty filename stays a file, where Node's parser reads it as a text field.
  */
 function extractFormData(
   parts: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -1697,7 +1700,7 @@ function extractFormData(
     // Defined, not assigned: a `__proto__` field would otherwise vanish, and a
     // `__proto__` file would become the record's prototype.
     if (typeof rawValue === 'string') {
-      const value = normalizeLinefeeds(rawValue);
+      const value = withoutLeadingBOM(normalizeLinefeeds(rawValue));
       defineEntry(fields, key, value);
       appendEntry(allFields, key, value);
     } else {

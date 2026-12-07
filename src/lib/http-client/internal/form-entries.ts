@@ -249,7 +249,6 @@ export function formNaming(): FormNaming {
 export function entriesAsSent(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
   naming: FormNaming = formNaming(),
-  readFilename: (sent: string) => string = (sent) => sent,
 ): Array<[string, FormDataEntryValue]> {
   return entries.map(([key, value]): [string, FormDataEntryValue] => {
     if (typeof value === 'string') {
@@ -257,8 +256,30 @@ export function entriesAsSent(
     }
 
     const name: unknown = value.name;
-    const filename = readFilename(sentFilePartName(name));
+    const filename = sentFilePartName(name);
     return [key, renamedFile(value, name, filename, naming, false)];
+  });
+}
+
+/**
+ * `entries` as {@link entriesAsSent} made them, each file renamed to what `readFilename`
+ * reads its name as - a server's parser - where that differs, as `naming` lets it be
+ * renamed. For a view of the form as received, made once the form as sent has been
+ * measured: a file renamed here may be a plain `File` over a subclass's bytes.
+ */
+export function entriesAsRead(
+  entries: ReadonlyArray<[string, FormDataEntryValue]>,
+  readFilename: (sent: string) => string,
+  naming: FormNaming = formNaming(),
+): Array<[string, FormDataEntryValue]> {
+  return entries.map(([key, value]): [string, FormDataEntryValue] => {
+    if (typeof value === 'string') {
+      return [key, value];
+    }
+
+    const name: unknown = value.name;
+    const sent = sentFilePartName(name);
+    return [key, renamedFile(value, sent, readFilename(sent), naming, false)];
   });
 }
 
