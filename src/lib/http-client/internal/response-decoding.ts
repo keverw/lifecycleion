@@ -751,6 +751,10 @@ abstract class InnerDecoderTransform<
 > extends Transform {
   protected inner: Inner | undefined;
   private didInnerEnd = false;
+  /** A write `writeInner` is handing on, waiting for the inner decoder's `drain`. */
+  private drainWait:
+    | { inner: Inner; resume: () => void; callback: TransformCallback }
+    | undefined;
 
   /** Whether the inner decoder has ended - for a body read whole, or one it stopped short of. */
   protected get hasInnerEnded(): boolean {
@@ -766,6 +770,14 @@ abstract class InnerDecoderTransform<
     error: Error | null,
     callback: (error?: Error | null) => void,
   ): void {
+    // A write waiting on a `drain` that will not come now is settled, failed as a write
+    // the stream had not taken yet is, and lets go of its bytes.
+    const wait = this.drainWait;
+    this.drainWait = undefined;
+    if (wait !== undefined) {
+      wait.inner.off('drain', wait.resume);
+      wait.callback(destroyedWriteError(error));
+    }
     this.inner?.destroy();
     callback(error);
   }
@@ -807,12 +819,17 @@ abstract class InnerDecoderTransform<
         index++;
 
         if (!inner.write(piece)) {
-          inner.once('drain', writeRest);
+          this.drainWait = { inner, resume, callback };
+          inner.once('drain', resume);
           return;
         }
       }
 
       callback();
+    };
+    const resume = (): void => {
+      this.drainWait = undefined;
+      writeRest();
     };
 
     writeRest();
@@ -912,7 +929,7 @@ export class SniffingInflate extends InnerDecoderTransform<
         this.trialInput.push(head);
         this.trialBytes += head.length;
         this.fedBytes += head.length;
-        const isTaken = this.writeTrial(head);
+        const isTaken = this.writeCounted(this.inner as zlib.Inflate, head);
         if (head === chunk) {
           // Within the limit: on at once, unless the inflater asked to wait.
           if (isTaken) {
@@ -979,13 +996,13 @@ export class SniffingInflate extends InnerDecoderTransform<
     error: Error | null,
     callback: (error?: Error | null) => void,
   ): void {
-    // A held write is settled, not left to an inflater that is gone: its callback runs and
-    // its bytes are dropped, as are the trial's.
+    // A held write is settled, not left to an inflater that is gone: it fails, as a write
+    // the stream had not taken yet does, and its bytes are dropped, as are the trial's.
     const held = this.heldWrite;
     this.heldWrite = undefined;
     this.trialInput = undefined;
     this.unprocessedTrialWrites = 0;
-    held?.callback();
+    held?.callback(destroyedWriteError(error));
     super._destroy(error, callback);
   }
 
@@ -1019,7 +1036,9 @@ export class SniffingInflate extends InnerDecoderTransform<
     this.trialInput = undefined;
     this.unprocessedTrialWrites = 0;
     const raw = this.startInner(Buffer.alloc(0), true);
-    raw.write(Buffer.concat(replay));
+    // Counted as a trial write is, so a write held on the trial waits until the raw
+    // inflater has processed the replay too.
+    this.writeCounted(raw, Buffer.concat(replay));
 
     // A flush already waiting on the failed inflater's end waits on this one's. Read
     // before the held bytes are released: their write can end this stream's input, and
@@ -1064,11 +1083,15 @@ export class SniffingInflate extends InnerDecoderTransform<
   }
 
   /**
-   * Hand `chunk` to the zlib inflater on trial, counted until it has processed it; whether
-   * it took it without asking to wait. One it fails on is answered by `onInnerError`.
+   * Hand `chunk` to `inner` - the zlib inflater on trial, or the raw one its replay goes
+   * to - counted in {@link unprocessedTrialWrites} until it has processed it, when a held
+   * write may go on; whether it took it without asking to wait. One the zlib inflater
+   * fails on is answered by `onInnerError`.
    */
-  private writeTrial(chunk: Buffer): boolean {
-    const inner = this.inner as zlib.Inflate;
+  private writeCounted(
+    inner: zlib.Inflate | zlib.InflateRaw,
+    chunk: Buffer,
+  ): boolean {
     this.unprocessedTrialWrites++;
     return inner.write(chunk, (error) => {
       if (inner !== this.inner || error || this.destroyed) {
@@ -1358,6 +1381,20 @@ export function isDecodeFailure(error: Error): boolean {
 
 function trailingBytesError(): Error {
   return new Error('Response body has bytes after its compressed stream');
+}
+
+/**
+ * What a write a decoder was destroyed before finishing fails with: the error it was
+ * destroyed with, or, for none, the one Node's streams fail a write they had not taken
+ * with.
+ */
+function destroyedWriteError(error: Error | null): Error {
+  return (
+    error ??
+    Object.assign(new Error('Cannot call write after a stream was destroyed'), {
+      code: 'ERR_STREAM_DESTROYED',
+    })
+  );
 }
 
 function truncatedStreamError(): Error {

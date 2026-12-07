@@ -487,6 +487,25 @@ export function adoptResult(
 }
 
 /**
+ * Whether `value` is a native promise of any realm, told by the native `then`'s slot
+ * check rather than its prototype, which callers can reparent: one is observed through
+ * that `then`, its rejection contained, never through its own or inherited `then`. Reads
+ * its `constructor` and species as any reaction would; anything else of it is not read.
+ */
+export function containNativePromise(value: object): boolean {
+  try {
+    attachIntrinsicReactions(value, noop, noop);
+    return true;
+  } catch (error) {
+    return (
+      inheritsFromPromise(value) ||
+      !isThisRealmTypeError(error) ||
+      isSpeciesRefusal(error)
+    );
+  }
+}
+
+/**
  * For a caller that refuses a promise or other thenable rather than waiting for it:
  * whether `result` is one, decided without calling anything `result` supplies. A native
  * promise of any realm has its rejection observed and contained through the native
@@ -503,18 +522,8 @@ export function adoptResult(
 export function containDeferredResult(
   result: object,
 ): boolean | UnreadableReturn {
-  // Prototype identity cannot rule out a native promise: callers can reparent it.
-  try {
-    attachIntrinsicReactions(result, noop, noop);
+  if (containNativePromise(result)) {
     return true;
-  } catch (error) {
-    if (
-      inheritsFromPromise(result) ||
-      !isThisRealmTypeError(error) ||
-      isSpeciesRefusal(error)
-    ) {
-      return true;
-    }
   }
   let then: unknown;
   try {

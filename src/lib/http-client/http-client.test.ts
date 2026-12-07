@@ -4785,10 +4785,14 @@ describe('HTTPClient — adapter marker flags', () => {
       baseURL: 'https://a.test',
       cookieJar,
     }).get('/file');
-    await builder.send();
+    const response = await builder.send();
 
-    expect(builder.error).toBeDefined();
+    expect(builder.error?.code).toBe('stream_response_error');
     expect(cookieJar.getCookieHeaderString('https://a.test/')).toBe('');
+    // Reported as the answer read, not as the tag's.
+    expect(response.status).toBe(0);
+    expect(response.wasRedirectDetected).toBe(true);
+    expect(response.headers).toEqual({});
   });
 
   test('an XHR browser timeout over an answer is a timeout, whatever the cookie jar throws on it', async () => {

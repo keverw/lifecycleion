@@ -217,6 +217,7 @@ import { copyArrayValue } from '../internal/array-copy';
 import {
   adoptPromise,
   adoptResult,
+  containNativePromise,
   UnreadableReturn,
 } from '../internal/adopt-promise';
 import { attachIntrinsicReactions } from '../internal/promise-reactions';
@@ -5031,11 +5032,18 @@ export class BaseHTTPClient {
         // the adapter recorded sending, as the stream error a tagged rejection carries
         // reports them.
         const endAsStreamError = (
-          status: number,
-          headers: Record<string, string | string[]>,
+          taggedStatus: number,
+          taggedHeaders: Record<string, string | string[]>,
           isStreamed: boolean,
         ) => {
           const streamCause = normalizeError(error);
+          // Not over an answer read as status 0 with a redirect - the page a redirect led
+          // to: that answer is reported, as far as it was read, with the redirect it
+          // showed, rather than what a tag or the factory's announcement carries, which
+          // may be that page's too.
+          const isRedirectTarget = isRedirectTargetAnswered();
+          const status = isRedirectTarget ? 0 : taggedStatus;
+          const headers = isRedirectTarget ? answeredHeaders : taggedHeaders;
 
           emitAttemptEnd({
             willRetry: false,
@@ -5049,7 +5057,13 @@ export class BaseHTTPClient {
             adapterResponse: {
               ...(uploadOutcome ? { requestBodySettled: uploadOutcome } : {}),
               status,
-              ...derivedRedirectFields(sentRequest.requestURL, status, headers),
+              ...(isRedirectTarget
+                ? answeredRedirectFields()
+                : derivedRedirectFields(
+                    sentRequest.requestURL,
+                    status,
+                    headers,
+                  )),
               headers,
               body: null,
               ...(isStreamed ? { isStreamed: true } : {}),
@@ -7418,8 +7432,8 @@ type StreamFactoryState = 'none' | 'pending' | 'answered';
 /**
  * Whether a factory's answer is a cancel by its own `cancel` data field being `true`: a
  * `cancel` getter is not called (see {@link watchStreamFactoryAnswer}), and one is no
- * cancel here. Nor is a thenable, whose `then` - read as the adapter's `await` read it -
- * is asked only of an answer that has the field.
+ * cancel here. Nor is a promise or other thenable, asked only of an answer that has the
+ * field.
  */
 function isOwnCancelAnswer(answer: object): boolean {
   try {
@@ -7435,9 +7449,39 @@ function isOwnCancelAnswer(answer: object): boolean {
     return false;
   }
 
-  // A thenable is followed by an adapter that awaits it, whatever it carries beside: its
-  // `cancel` declines nothing, and what it fulfills with may be a sink.
-  return typeof readUnknownMember(answer, 'then') !== 'function';
+  // A promise or other thenable is followed by an adapter that awaits it, whatever it
+  // carries beside: its `cancel` declines nothing, and what it fulfills with may be a
+  // sink. A native promise of any realm is followed through its slot, whatever its own
+  // `then`; anything else by a `then` it has, or may have.
+  return !containNativePromise(answer) && !mayHaveCallableThen(answer);
+}
+
+/**
+ * Whether `value` has a callable `then`, found by its descriptor along the prototype
+ * chain, so no getter of the caller's runs again: an accessor, whose value is unknown, or
+ * a chain that cannot be walked, answers that it may.
+ */
+function mayHaveCallableThen(value: object): boolean {
+  const visited = new Set<object>();
+  try {
+    let current: object | null = value;
+    while (current !== null) {
+      if (visited.has(current)) {
+        return true;
+      }
+      visited.add(current);
+      const descriptor = Reflect.getOwnPropertyDescriptor(current, 'then');
+      if (descriptor !== undefined) {
+        return (
+          !('value' in descriptor) || typeof descriptor.value === 'function'
+        );
+      }
+      current = Reflect.getPrototypeOf(current);
+    }
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**

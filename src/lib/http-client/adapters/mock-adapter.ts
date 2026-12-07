@@ -551,6 +551,45 @@ export class MockAdapter implements HTTPAdapter {
       defineEntry(materializedHeaders, 'content-length', String(bodyLength));
     }
 
+    // --- 2. Parse URL ---
+    // Strip host so routes match on path only — same behavior regardless of
+    // whether the client passed an absolute URL (https://api.test/users) or a
+    // path-only URL (/users). Routed as normalized (`/a/../b` is `/b`, `/café` is
+    // `/caf%C3%A9`), as the client normalizes the URL it sends.
+    const path = parsedURL.pathname;
+    const queryString = parsedURL.search.slice(1);
+
+    // --- 3. Route match ---
+    // A path whose percent-encoding does not decode (`/%E0%A4%A`) is answered `400`, as
+    // Fastify, on the same router, answers one: not routed, so no `/*` route sees it.
+    const isMalformedPath = !isDecodablePath(path);
+    // The router's own method type is a fixed list; a method it does not know finds no
+    // route, as an unregistered path does.
+    const match = isMalformedPath
+      ? null
+      : this.router.find(routeMethod as RouterHTTPMethod, path);
+
+    // A form as the route reads it, each filename as Node's parser reads it back (see
+    // `entriesAsRead`): renamed only for a route that runs, once the form as sent has been
+    // measured and before the upload starts, so no callback of the caller's runs between
+    // the two. Not for a request a getter read in measuring it cancelled. Renaming a file
+    // reads its getters too: one that throws is refused as the form's other getters are,
+    // and a cancel one makes is checked for below.
+    let routeFormParts: Array<[string, FormDataEntryValue]> | undefined;
+    if (formParts !== undefined && match !== null) {
+      if (isSignalAbortedQuietly(signal)) {
+        throwAbortError();
+      }
+      try {
+        routeFormParts = entriesAsRead(formParts, parsedFilename);
+      } catch (error) {
+        if (isSignalAbortedQuietly(signal)) {
+          throwAbortError();
+        }
+        throw nonRetryableAdapterErrorFrom(error);
+      }
+    }
+
     // The headers sent, as observers are to see them: exactly what the route receives -
     // repeated values joined as a server receives them, `Cookie` with `; `, an empty one
     // left out, and the mock's own `host`, form `content-type` and `content-length` in
@@ -575,23 +614,6 @@ export class MockAdapter implements HTTPAdapter {
       throwAbortError();
     }
 
-    // --- 2. Parse URL ---
-    // Strip host so routes match on path only — same behavior regardless of
-    // whether the client passed an absolute URL (https://api.test/users) or a
-    // path-only URL (/users). Routed as normalized (`/a/../b` is `/b`, `/café` is
-    // `/caf%C3%A9`), as the client normalizes the URL it sends.
-    const path = parsedURL.pathname;
-    const queryString = parsedURL.search.slice(1);
-
-    // --- 3. Route match ---
-    // A path whose percent-encoding does not decode (`/%E0%A4%A`) is answered `400`, as
-    // Fastify, on the same router, answers one: not routed, so no `/*` route sees it.
-    const isMalformedPath = !isDecodablePath(path);
-    // The router's own method type is a fixed list; a method it does not know finds no
-    // route, as an unregistered path does.
-    const match = isMalformedPath
-      ? null
-      : this.router.find(routeMethod as RouterHTTPMethod, path);
     // --- 4. Build MockRequest & invoke handler ---
     // A malformed path → default 400 (see `isMalformedPath`).
     // No registered route → default 404.
@@ -621,25 +643,6 @@ export class MockAdapter implements HTTPAdapter {
       const { handler, pattern } = match.store as MockRouteEntry;
       routePattern = pattern;
 
-      // A form as the route reads it, each filename as Node's parser reads it back (see
-      // `entriesAsRead`): renamed only for a route that runs, and only once the form as
-      // sent has been measured, since renaming a file reads its getters too. One that
-      // throws is refused as the form's other getters are, and a cancel one makes ends the
-      // request before the route runs.
-      let routeFormParts: Array<[string, FormDataEntryValue]> | undefined;
-      if (formParts !== undefined) {
-        try {
-          routeFormParts = entriesAsRead(formParts, parsedFilename);
-        } catch (error) {
-          if (isSignalAbortedQuietly(signal)) {
-            throwAbortError();
-          }
-          throw nonRetryableAdapterErrorFrom(error);
-        }
-        if (isSignalAbortedQuietly(signal)) {
-          throwAbortError();
-        }
-      }
       const formBody = routeFormParts
         ? extractFormData(routeFormParts)
         : undefined;

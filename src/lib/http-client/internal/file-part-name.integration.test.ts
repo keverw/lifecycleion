@@ -506,17 +506,47 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         }
         const refusing = new FormData();
         refusing.append('upload', new RefusesRename(['x'], '%22.txt'));
+        let refusedProgress = 0;
         await assert.rejects(
           mock.send({
             requestURL: '/upload',
             method: 'POST',
             headers: {},
             body: refusing,
+            onUploadProgress: () => {
+              refusedProgress++;
+            },
           }),
           (error) =>
             error._lifecycleion_non_retryable_http_adapter_error === true,
         );
         assert.equal(runs, 0);
+        // Refused before the upload starts.
+        assert.equal(refusedProgress, 0);
+
+        // Renamed for the route before the upload starts: a name the upload callback
+        // writes afterwards is neither sent nor read back.
+        class Renamable extends File {
+          name = 'r%22.txt';
+        }
+        let routedName;
+        mock.routes.post('/named', (req) => {
+          routedName = req.body.files.upload.name;
+          return { status: 200 };
+        });
+        const renamable = new Renamable(['x'], 'r%22.txt');
+        const named = new FormData();
+        named.append('upload', renamable);
+        await mock.send({
+          requestURL: '/named',
+          method: 'POST',
+          headers: {},
+          body: named,
+          onUploadProgress: () => {
+            renamable.name = 'a-longer-name.txt';
+          },
+        });
+        assert.equal(routedName, 'r".txt');
 
         // Renamed only for a route that runs: the default 404 and 400 read no filename.
         for (const [requestURL, status] of [

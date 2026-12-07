@@ -12561,20 +12561,89 @@ test("a zlib-headed deflate body within the replay limit waits on an inflater's 
   }
 });
 
-test('a deflate write held on the replay limit is settled when the decoder is destroyed', async () => {
+test('a deflate write held on the replay limit fails with the error the decoder is destroyed with', async () => {
   const inflate = new SniffingInflate();
   inflate.on('error', () => {});
-  let didCallBack = false;
+  const results: Array<Error | null | undefined> = [];
   // About 8 KiB: past the limit, so its rest waits on the trial.
-  inflate.write(zlibWithEmptyBlocks(1600), () => {
-    didCallBack = true;
+  inflate.write(zlibWithEmptyBlocks(1600), (error) => {
+    results.push(error);
   });
-  inflate.destroy();
+  const cancel = new Error('cancelled');
+  inflate.destroy(cancel);
   await new Promise((resolve) => inflate.once('close', resolve));
   await sleep(20);
 
-  expect(didCallBack).toBe(true);
+  expect(results).toEqual([cancel]);
   expect(inflate.writableLength).toBe(0);
+});
+
+test('a deflate write waiting on its inflater to drain fails with the error the decoder is destroyed with', async () => {
+  const defaultMark = getDefaultHighWaterMark(false);
+  setDefaultHighWaterMark(false, 512);
+  try {
+    const inflate = new SniffingInflate();
+    inflate.on('error', () => {});
+    inflate.on('data', () => {});
+    const body = zlib.deflateSync(Buffer.alloc(30_000, 'a'), { level: 0 });
+    // Enough to produce output, so the zlib reading is committed to.
+    await new Promise<void>((resolve) => {
+      inflate.once('data', () => {
+        resolve();
+      });
+      inflate.write(body.subarray(0, 100));
+    });
+
+    const results: Array<Error | null | undefined> = [];
+    inflate.write(body.subarray(100), (error) => {
+      results.push(error);
+    });
+    const cancel = new Error('cancelled');
+    inflate.destroy(cancel);
+    await new Promise((resolve) => inflate.once('close', resolve));
+    await sleep(20);
+
+    expect(results).toEqual([cancel]);
+    expect(inflate.writableLength).toBe(0);
+  } finally {
+    setDefaultHighWaterMark(false, defaultMark);
+  }
+});
+
+test('a raw deflate body replayed after the zlib reading fails is fed to the raw inflater with backpressure', async () => {
+  const defaultMark = getDefaultHighWaterMark(false);
+  setDefaultHighWaterMark(false, 512);
+  try {
+    const inflate = new SniffingInflate();
+    const output: Buffer[] = [];
+    inflate.on('data', (chunk: Buffer) => {
+      output.push(chunk);
+    });
+    // A non-final stored block of `A`, whose first two bytes (`78 01`) pass the zlib
+    // header check, then a final stored block of 900 bytes.
+    const tail = Buffer.alloc(900, 'b');
+    const raw = Buffer.concat([
+      Buffer.from([0x78, 0x01, 0x00, 0xfe, 0xff, 0x41]),
+      Buffer.from([0x01, 0x84, 0x03, 0x7b, 0xfc]),
+      tail,
+    ]);
+    const queuedAtCallback = await new Promise<number>((resolve) => {
+      inflate.write(raw, () => {
+        resolve(
+          (inflate as unknown as { inner: zlib.InflateRaw }).inner
+            .writableLength,
+        );
+      });
+    });
+    inflate.end();
+    await new Promise((resolve) => inflate.once('end', resolve));
+
+    // Called back once the raw inflater had taken the replay, not while it held it.
+    expect(queuedAtCallback).toBeLessThan(raw.length);
+    expect(Buffer.concat(output).toString()).toBe(`A${tail.toString()}`);
+  } finally {
+    setDefaultHighWaterMark(false, defaultMark);
+  }
 });
 
 test.each([
@@ -16396,57 +16465,87 @@ test('a sink of a class of its own a factory returns at once is destroyed when i
   expect(sink.isDestroyed).toBe(true);
 });
 
-test('a thenable factory answer with its own cancel field, followed to a sink by the adapter, is a started stream and is not retried', async () => {
-  let sends = 0;
-  const sinks: PassThrough[] = [];
-  const adapter: HTTPAdapter = {
-    getType: () => 'node',
-    send: async (request) => {
-      sends++;
-      // Awaited, as the built-in adapters await it: the thenable is followed to its sink.
-      await request.streamResponse?.(
-        {
-          status: 200,
-          headers: {},
-          url: request.requestURL,
-          attempt: request.attemptNumber ?? 1,
-          requestID: request.requestID ?? '',
-        },
-        { signal: new AbortController().signal },
-      );
-      // A failure after the sink opened, as a connection reset mid-body is.
-      throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
-    },
-  };
-  const builder = new HTTPClient({
-    adapter,
-    baseURL: 'http://x.test',
-    retryPolicy: { strategy: 'fixed', maxRetryAttempts: 2, delayMS: 1 },
-  })
-    .get('/file')
-    .streamResponse(() => {
-      const sink = new PassThrough();
-      sinks.push(sink);
-      const answer = {
-        cancel: true,
-        then(resolve: (value: PassThrough) => void): void {
+test.each([
+  ['a thenable whose prototype is refused', 'refused'],
+  ['a native promise whose own then is not callable', 'shadowed'],
+  ['a thenable whose then is a getter', 'getter'],
+] as const)(
+  'a factory answer with its own cancel field that the adapter follows to a sink is a started stream and is not retried: %s',
+  async (_label, shape) => {
+    let sends = 0;
+    let thenReads = 0;
+    const sinks: PassThrough[] = [];
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: async (request) => {
+        sends++;
+        // Awaited, as the built-in adapters await it: followed to its sink.
+        await request.streamResponse?.(
+          {
+            status: 200,
+            headers: {},
+            url: request.requestURL,
+            attempt: request.attemptNumber ?? 1,
+            requestID: request.requestID ?? '',
+          },
+          { signal: new AbortController().signal },
+        );
+        // A failure after the sink opened, as a connection reset mid-body is.
+        throw Object.assign(new Error('socket hang up'), {
+          code: 'ECONNRESET',
+        });
+      },
+    };
+    const builder = new HTTPClient({
+      adapter,
+      baseURL: 'http://x.test',
+      retryPolicy: { strategy: 'fixed', maxRetryAttempts: 2, delayMS: 1 },
+    })
+      .get('/file')
+      .streamResponse(() => {
+        const sink = new PassThrough();
+        sinks.push(sink);
+        const then = (resolve: (value: PassThrough) => void): void => {
           resolve(sink);
-        },
-      };
-      // Its prototype refused, so nothing tells it is a thenable before it is followed.
-      return new Proxy(answer, {
-        getPrototypeOf() {
-          throw new Error('not described');
-        },
-      }) as never;
-    });
+        };
+        switch (shape) {
+          case 'refused':
+            // Its prototype refused, so nothing tells it is a thenable before it is
+            // followed.
+            return new Proxy(
+              { cancel: true, then },
+              {
+                getPrototypeOf() {
+                  throw new Error('not described');
+                },
+              },
+            ) as never;
+          case 'shadowed':
+            // Followed through its slot by `await`, whatever its own `then`.
+            return Object.assign(Promise.resolve(sink), {
+              cancel: true,
+              then: undefined,
+            });
+          case 'getter':
+            return {
+              cancel: true,
+              get then() {
+                thenReads++;
+                return then;
+              },
+            } as never;
+        }
+      });
 
-  await builder.send();
+    await builder.send();
 
-  expect(sends).toBe(1);
-  expect(sinks).toHaveLength(1);
-  expect(builder.error?.code).toBe('stream_response_error');
-});
+    expect(sends).toBe(1);
+    expect(sinks).toHaveLength(1);
+    expect(builder.error?.code).toBe('stream_response_error');
+    // Read by the adapter's `await` alone.
+    expect(thenReads).toBe(shape === 'getter' ? 1 : 0);
+  },
+);
 
 test("a sink another realm's async factory hands over after its attempt was abandoned is destroyed when it arrives", async () => {
   const { adapter, sends } = factoryThenHangAdapter();
