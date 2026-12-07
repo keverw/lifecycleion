@@ -28,6 +28,7 @@ import {
   parsedFieldValue,
   parsedFilename,
 } from '../internal/multipart-format';
+import type { SentFilePart } from '../internal/multipart-format';
 import { utf8ByteLength } from '../internal/utf8-length';
 
 import {
@@ -537,8 +538,13 @@ export class MockAdapter implements HTTPAdapter {
       : body;
     delete materializedHeaders['content-length'];
     let bodyLength: number | undefined;
+    let sentFileParts: SentFilePart[] | undefined;
     try {
-      bodyLength = requestBodyLength(sentBody, routeMethod, formParts);
+      ({ length: bodyLength, sentFileParts } = requestBodyLength(
+        sentBody,
+        routeMethod,
+        formParts,
+      ));
     } catch (error) {
       // A cancel a file's `size` or `type` getter made before it threw is still the cancel.
       if (isSignalAbortedQuietly(signal)) {
@@ -558,41 +564,17 @@ export class MockAdapter implements HTTPAdapter {
     const path = parsedURL.pathname;
     const queryString = parsedURL.search.slice(1);
 
-    // --- 3. Route match ---
     // A path whose percent-encoding does not decode (`/%E0%A4%A`) is answered `400`, as
     // Fastify, on the same router, answers one: not routed, so no `/*` route sees it.
     const isMalformedPath = !isDecodablePath(path);
-    // The router's own method type is a fixed list; a method it does not know finds no
-    // route, as an unregistered path does.
-    const match = isMalformedPath
-      ? null
-      : this.router.find(routeMethod as RouterHTTPMethod, path);
 
     // A form as the route reads it, each filename as Node's parser reads it back (see
-    // `entriesAsRead`): read only for a route that runs, once the form as sent has been
-    // measured and before the upload starts, so no callback of the caller's runs between
-    // the two. Not for a request a getter read in measuring it cancelled. Renaming a file
-    // reads its getters too: one that throws is refused as the form's other getters are,
-    // and a cancel one makes is checked for below.
-    let routeFormParts: Array<[string, FormDataEntryValue]> | undefined;
-    const readRouteForm = (
-      parts: Array<[string, FormDataEntryValue]>,
-    ): void => {
-      if (isSignalAbortedQuietly(signal)) {
-        throwAbortError();
-      }
-      try {
-        routeFormParts = entriesAsRead(parts, parsedFilename);
-      } catch (error) {
-        if (isSignalAbortedQuietly(signal)) {
-          throwAbortError();
-        }
-        throw nonRetryableAdapterErrorFrom(error);
-      }
-    };
-    if (formParts !== undefined && match !== null) {
-      readRouteForm(formParts);
-    }
+    // `entriesAsRead`): made now, from what measuring the form read, so no getter of the
+    // caller's runs again and nothing the upload callback below changes reaches the route.
+    const routeFormParts =
+      formParts !== undefined && sentFileParts !== undefined
+        ? entriesAsRead(formParts, parsedFilename, sentFileParts)
+        : undefined;
 
     // The headers sent, as observers are to see them: exactly what the route receives -
     // repeated values joined as a server receives them, `Cookie` with `; `, an empty one
@@ -618,19 +600,13 @@ export class MockAdapter implements HTTPAdapter {
       throwAbortError();
     }
 
-    // The route that runs is the one registered now: that callback may have changed the
-    // routes. One it registered for a request that matched none above has its form read
-    // here.
+    // --- 3. Route match ---
+    // Looked up once that callback has run, as it may have changed the routes. The
+    // router's own method type is a fixed list; a method it does not know finds no route,
+    // as an unregistered path does.
     const route = isMalformedPath
       ? null
       : this.router.find(routeMethod as RouterHTTPMethod, path);
-    if (
-      formParts !== undefined &&
-      route !== null &&
-      routeFormParts === undefined
-    ) {
-      readRouteForm(formParts);
-    }
 
     // --- 4. Build MockRequest & invoke handler ---
     // A malformed path → default 400 (see `isMalformedPath`).
@@ -1757,32 +1733,39 @@ function extractFormData(
  * no body, `0` for a method Node frames a body for by default - any but `GET`, `HEAD`,
  * `DELETE`, `OPTIONS`, `TRACE` and `CONNECT` - as Node's `http` sends a bodiless `POST`,
  * and `undefined` for those. A form part the encoding cannot size (a `size` or `name`
- * getter that throws) is refused, as NodeAdapter refuses it.
+ * getter that throws) is refused, as NodeAdapter refuses it. With a form's length, what
+ * measuring it read of each file part, for the route's view of it.
  */
 function requestBodyLength(
   body: unknown,
   upperMethod: string,
   formParts: ReadonlyArray<[string, FormDataEntryValue]> | undefined,
-): number | undefined {
+): { length: number | undefined; sentFileParts?: SentFilePart[] } {
   if (typeof body === 'string') {
-    return utf8ByteLength(body);
+    return { length: utf8ByteLength(body) };
   }
 
   if (formParts !== undefined) {
     // The caller's form, not the route's mistake - the route has not run - but refused
     // the same way, as NodeAdapter refuses a part it cannot size: a retry reads it again.
     try {
-      return measureMultipartEntries(formParts, MOCK_FORM_BOUNDARY).totalSize;
+      const measured = measureMultipartEntries(formParts, MOCK_FORM_BOUNDARY);
+      return {
+        length: measured.totalSize,
+        sentFileParts: measured.sentFileParts,
+      };
     } catch (error) {
       throw nonRetryableAdapterErrorFrom(error);
     }
   }
 
   if (isRequestBodyBytes(body)) {
-    return readBinaryByteLength(body) ?? undefined;
+    return { length: readBinaryByteLength(body) ?? undefined };
   }
 
-  return isBodilessContentLengthSent(upperMethod) ? 0 : undefined;
+  return {
+    length: isBodilessContentLengthSent(upperMethod) ? 0 : undefined,
+  };
 }
 
 /**

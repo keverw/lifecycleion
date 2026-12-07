@@ -262,28 +262,43 @@ export function entriesAsSent(
 }
 
 /**
- * `entries` as {@link entriesAsSent} made them, each file under what `readFilename` reads
- * its name as - a server's parser - as `naming` lets it be renamed, even where that is the
- * name it has: a server receives a file of its own, so a name the caller changes later
- * is not read. For a view of the form as received, made once the form as sent has been
- * measured: a file here may be a plain `File` over a subclass's bytes.
+ * `entries` as {@link entriesAsSent} made them and a multipart measurement read them, each
+ * file under what `readFilename` reads the filename it was sent by as - a server's parser
+ * - as `naming` lets it be renamed, even where that is the name it has: a server receives
+ * a file of its own. Made from `sentFiles`, what the measurement read of each file part in
+ * order, and the file's own bytes and modification time, so none of the caller's getters
+ * runs again and a name the caller's file changes to later is not read. A file here may
+ * be a plain `File` over a subclass's bytes.
  */
 export function entriesAsRead(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
   readFilename: (sent: string) => string,
+  sentFiles: ReadonlyArray<{ filename: string; type: string }>,
   naming: FormNaming = formNaming(),
 ): Array<[string, FormDataEntryValue]> {
+  let fileIndex = 0;
   return entries.map(([key, value]): [string, FormDataEntryValue] => {
     if (typeof value === 'string') {
       return [key, value];
     }
 
-    const name: unknown = value.name;
-    const sent = sentFilePartName(name);
-    return [
-      key,
-      renamedFile(value, sent, readFilename(sent), naming, false, true),
-    ];
+    const sent = sentFiles[fileIndex];
+    fileIndex++;
+    const filename = readFilename(sent.filename);
+    switch (naming.renaming) {
+      case 'copy':
+        return [key, receivedFile(value, filename, sent.type)];
+      case 'in-place':
+        renameEntryFile(value, filename);
+        return [key, value];
+      case 'none':
+        return [
+          key,
+          naming.isAppendedFilenameReported
+            ? appendedUnder(value, filename)
+            : value,
+        ];
+    }
   });
 }
 
@@ -334,8 +349,7 @@ export function formAsSent(
  * `file`, reported as `name`, under `filename` as `naming` lets it be renamed (see
  * `entriesAsSent`). Renamed in place not where it has no name and is appended to another
  * form under a filename (`isReappended`): once that is read, Bun may report the name to
- * the caller's own `Blob` or `File`. Renamed to the name it already has as well where
- * `isRenamedWhenSame`, so it is not the caller's own file where `naming` can avoid that.
+ * the caller's own `Blob` or `File`.
  */
 function renamedFile(
   file: File,
@@ -343,9 +357,8 @@ function renamedFile(
   filename: string,
   naming: FormNaming,
   isReappended: boolean,
-  isRenamedWhenSame = false,
 ): File {
-  if (filename === name && !isRenamedWhenSame) {
+  if (filename === name) {
     return file;
   }
 
@@ -389,6 +402,30 @@ function appendedUnder(file: File, filename: string): File {
  */
 function renameEntryFile(file: File, filename: string): void {
   (file as { name: string }).name = filename;
+}
+
+/**
+ * A new `File` of the bytes `file` holds, named `filename`, of `type`, as a server receives
+ * it: read through the intrinsic `slice` and `lastModified`, so no getter of a subclass's
+ * runs. One whose modification time cannot be read that way takes the time it is made,
+ * as a parser gives a file it reads.
+ */
+function receivedFile(file: File, filename: string, type: string): File {
+  let lastModified: unknown;
+  try {
+    lastModified = Reflect.apply(
+      Reflect.getOwnPropertyDescriptor(File.prototype, 'lastModified')
+        ?.get as () => unknown,
+      file,
+      [],
+    );
+  } catch {
+    lastModified = undefined;
+  }
+  return new File([Blob.prototype.slice.call(file)], filename, {
+    type,
+    ...(typeof lastModified === 'number' ? { lastModified } : {}),
+  });
 }
 
 /**

@@ -476,64 +476,39 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         );
         assert.equal(runs, 0);
 
-        // Renaming a file for the route reads its getters: a cancel one makes is the
-        // cancel, with no route run, and one that throws is refused, not retried.
-        const renameController = new AbortController();
-        class CancelsWhenRenamed extends File {
+        // The route's form is made from what measuring the form read: a \`lastModified\`
+        // getter, which nothing sends, is not read, and one that throws refuses nothing,
+        // as NodeAdapter sends such a file.
+        let modifiedReads = 0;
+        class ThrowsModified extends File {
           get lastModified() {
-            renameController.abort();
-            return 0;
-          }
-        }
-        const cancelling = new FormData();
-        cancelling.append('upload', new CancelsWhenRenamed(['x'], '%22.txt'));
-        await assert.rejects(
-          mock.send({
-            requestURL: '/upload',
-            method: 'POST',
-            headers: {},
-            body: cancelling,
-            signal: renameController.signal,
-          }),
-          (error) => error.name === 'AbortError',
-        );
-        assert.equal(runs, 0);
-
-        class RefusesRename extends File {
-          get lastModified() {
+            modifiedReads++;
             throw new Error('lastModified unreadable');
           }
-        }
-        const refusing = new FormData();
-        refusing.append('upload', new RefusesRename(['x'], '%22.txt'));
-        let refusedProgress = 0;
-        await assert.rejects(
-          mock.send({
-            requestURL: '/upload',
-            method: 'POST',
-            headers: {},
-            body: refusing,
-            onUploadProgress: () => {
-              refusedProgress++;
-            },
-          }),
-          (error) =>
-            error._lifecycleion_non_retryable_http_adapter_error === true,
-        );
-        assert.equal(runs, 0);
-        // Refused before the upload starts.
-        assert.equal(refusedProgress, 0);
-
-        // Renamed for the route before the upload starts: a name the upload callback
-        // writes afterwards is neither sent nor read back.
-        class Renamable extends File {
-          name = 'r%22.txt';
         }
         let routedName;
         mock.routes.post('/named', (req) => {
           routedName = req.body.files.upload.name;
           return { status: 200 };
         });
+        const modified = new FormData();
+        modified.append('upload', new ThrowsModified(['x'], '%22.txt'));
+        const modifiedAnswer = await mock.send({
+          requestURL: '/named',
+          method: 'POST',
+          headers: {},
+          body: modified,
+        });
+        assert.equal(modifiedAnswer.status, 200);
+        assert.equal(modifiedReads, 0);
+        assert.equal(routedName, '".txt');
+
+        // Read back under the name it was sent by: a name the upload callback writes
+        // afterwards is not read, whether or not the name needed renaming, and whether
+        // the route matched before the callback or the callback registered it.
+        class Renamable extends File {
+          name = 'r%22.txt';
+        }
         const renamable = new Renamable(['x'], 'r%22.txt');
         const named = new FormData();
         named.append('upload', renamable);
@@ -548,7 +523,6 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         });
         assert.equal(routedName, 'r".txt');
 
-        // So is one whose name needs no renaming: the route reads the name it was sent by.
         class Plain extends File {
           name = 'plain.txt';
         }
@@ -566,24 +540,30 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         });
         assert.equal(routedName, 'plain.txt');
 
-        // Renamed only for a route that runs: the default 404 and 400 read no filename.
-        for (const [requestURL, status] of [
-          ['/missing', 404],
-          ['/%E0%A4%A', 400],
-        ]) {
-          const unrouted = new FormData();
-          unrouted.append('upload', new RefusesRename(['x'], '%22.txt'));
-          const answer = await mock.send({
-            requestURL,
-            method: 'POST',
-            headers: {},
-            body: unrouted,
-          });
-          assert.equal(answer.status, status);
-        }
+        const late = new Plain(['x'], 'plain.txt');
+        const lateForm = new FormData();
+        lateForm.append('upload', late);
+        let lateName;
+        const lateAnswer = await mock.send({
+          requestURL: '/late',
+          method: 'POST',
+          headers: {},
+          body: lateForm,
+          onUploadProgress: (event) => {
+            if (event.progress === 0) {
+              late.name = 'much-longer.txt';
+              mock.routes.post('/late', (req) => {
+                lateName = req.body.files.upload.name;
+                return { status: 201 };
+              });
+            }
+          },
+        });
+        assert.equal(lateAnswer.status, 201);
+        assert.equal(lateName, 'plain.txt');
 
-        // A cancel made while the form is measured ends the request before any file is
-        // renamed for the route.
+        // A cancel made while the form is measured ends the request, and no getter of
+        // the file is read for the route.
         const sizeController = new AbortController();
         let renameReads = 0;
         class CancelsWhenSized extends File {

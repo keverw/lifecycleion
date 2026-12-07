@@ -101,7 +101,10 @@ function formatStringPart(fieldName: string, value: string): string {
  * getter that throws, or a `type` that is not a string, is refused with a `TypeError` the
  * callers turn into {@link sourceReadFailure}.
  */
-function formatFilePartHeaders(fieldName: string, value: unknown): string {
+function formatFilePartHeaders(
+  fieldName: string,
+  value: unknown,
+): { head: string; sent: SentFilePart } {
   // A `File` named `''` is sent as `filename=""`, as browsers send it (a server reads it as
   // no file chosen); only a part with no name at all is `blob`.
   const partName = filePartNameToSend((value as File).name);
@@ -114,7 +117,18 @@ function formatFilePartHeaders(fieldName: string, value: unknown): string {
 
   const contentType = sanitizeContentType(type) || 'application/octet-stream';
 
-  return `Content-Disposition: form-data; name="${fieldName}"; ${formatFilename(filename)}\r\nContent-Type: ${contentType}\r\n\r\n`;
+  return {
+    head: `Content-Disposition: form-data; name="${fieldName}"; ${formatFilename(filename)}\r\nContent-Type: ${contentType}\r\n\r\n`,
+    sent: { filename, type },
+  };
+}
+
+/** A file part's filename and `type` as they were read to be sent. */
+export interface SentFilePart {
+  /** The filename sent, before the encoding: the last segment of its name, or `blob`. */
+  filename: string;
+  /** The file's `type` as read, before it is cleaned up for the `Content-Type`. */
+  type: string;
 }
 
 /** A form's multipart body as `measureMultipartEntries` sizes it. */
@@ -125,6 +139,8 @@ export interface MeasuredMultipart {
   partSizes: number[];
   /** Each part's head, in order: a string field's whole part, or a file part's headers. */
   partHeads: string[];
+  /** Each file part's filename and `type` as read for its head, in order. */
+  sentFileParts: SentFilePart[];
 }
 
 /**
@@ -149,6 +165,7 @@ export function measureMultipartEntries(
   let size = 0;
   const partSizes: number[] = [];
   const partHeads: string[] = [];
+  const sentFileParts: SentFilePart[] = [];
 
   for (const [name, value] of entries) {
     const fieldName = formatFieldName(name);
@@ -172,8 +189,9 @@ export function measureMultipartEntries(
       //   blank line
       //   raw file bytes
       //   trailing CRLF before the next boundary
-      const partHead = formatFilePartHeaders(fieldName, value);
+      const { head: partHead, sent } = formatFilePartHeaders(fieldName, value);
       partHeads.push(partHead);
+      sentFileParts.push(sent);
       size += utf8ByteLength(partHead);
       // Blob.size is already the exact byte length of the binary payload - for a real
       // `Blob`. A subclass's getter can answer anything, and a non-integer here would go
@@ -200,5 +218,5 @@ export function measureMultipartEntries(
     throw new RangeError('Request body is too large to measure exactly');
   }
 
-  return { totalSize: size, partSizes, partHeads };
+  return { totalSize: size, partSizes, partHeads, sentFileParts };
 }

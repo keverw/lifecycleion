@@ -4857,11 +4857,13 @@ describe('MockAdapter - routes changed by the upload callback', () => {
         requestURL: '/late',
         method: 'POST',
         body: form,
-        onUploadProgress: () => {
-          adapter.routes.post('/late', (req) => {
-            routedName = (req.body as MockFormData).files.upload?.name;
-            return { status: 201 };
-          });
+        onUploadProgress: (event) => {
+          if (event.progress === 0) {
+            adapter.routes.post('/late', (req) => {
+              routedName = (req.body as MockFormData).files.upload?.name;
+              return { status: 201 };
+            });
+          }
         },
       }),
     );

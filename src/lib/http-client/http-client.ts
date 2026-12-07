@@ -217,9 +217,10 @@ import { copyArrayValue } from '../internal/array-copy';
 import {
   adoptPromise,
   adoptResult,
+  followResult,
   UnreadableReturn,
 } from '../internal/adopt-promise';
-import { noop } from '../internal/promise-reactions';
+import { attachIntrinsicReactions } from '../internal/promise-reactions';
 import { isObjectLike } from '../internal/is-object-like';
 import { parseURL } from '../domain-utils/helpers';
 
@@ -3879,6 +3880,8 @@ export class BaseHTTPClient {
       // reaches none of the caller's, opens no sink beside a retry's, and does not make
       // the next attempt's upload look active to the settle wait.
       let isAbandoned = false;
+      // Set once the adapter's own send has settled, either way.
+      let isAdapterSettled = false;
 
       try {
         // Adopted, not awaited as it is: `HTTPAdapter` is a public extension point, and
@@ -3965,22 +3968,18 @@ export class BaseHTTPClient {
                     undefined,
                     args,
                   );
-                  // Followed here, once, as `NodeAdapter` follows an answer: a promise
-                  // or other thenable - a `Proxy` whose `get` trap answers one, an
-                  // inherited `then` - is adopted, and the adapter is handed the
-                  // client's own promise of what it settles with, so the answer the
-                  // client records is the one the adapter receives, and the caller's
-                  // `then` is neither read nor called a second time. Anything else is
-                  // the answer itself, handed over as it is.
-                  const adopted = adoptResult(returned);
-                  if (
-                    adopted === undefined ||
-                    adopted instanceof UnreadableReturn
-                  ) {
-                    // A `then` that cannot be read fails the adapter's read of it too:
-                    // no stream starts.
-                    const isAnswer =
-                      adopted === undefined && isObjectLike(returned);
+                  // Followed here, once, as `NodeAdapter` follows an answer (see
+                  // `followResult`): a native promise is handed over as it is, its slot
+                  // followed by both, and any other thenable - a `Proxy` whose `get`
+                  // trap answers one, an inherited `then` - as a promise of the
+                  // client's own, so the caller's `then` is read and called once. The
+                  // answer the client records is the one the adapter receives. One
+                  // that cannot be followed throws here, as a factory that threw does:
+                  // no stream starts. Anything else is the answer itself, handed over
+                  // as it is.
+                  const followed = followResult(returned);
+                  if (followed === undefined) {
+                    const isAnswer = isObjectLike(returned);
                     streamFactoryState = isAnswer ? 'answered' : 'none';
                     streamFactoryAnswer = isAnswer ? returned : undefined;
                     return returned as ReturnType<typeof streamResponse>;
@@ -3988,10 +3987,10 @@ export class BaseHTTPClient {
                   streamFactoryState = 'pending';
                   streamFactoryAnswer = undefined;
                   // Recorded before the adapter's own reaction runs. Once the attempt is
-                  // abandoned the state has been read, and a sink arriving then is torn
-                  // down at once.
+                  // over - abandoned, or settled by the adapter - its state has been
+                  // read, and a sink arriving then is torn down at once.
                   const recordAnswer = (answer: object | undefined): void => {
-                    if (isAbandoned) {
+                    if (isAbandoned || isAdapterSettled) {
                       if (answer !== undefined) {
                         tearDownStreamFactoryAnswer(answer);
                       }
@@ -4002,22 +4001,20 @@ export class BaseHTTPClient {
                       streamFactoryAnswer = answer;
                     }
                   };
-                  const forAdapter = adopted.then(
-                    (box) => {
-                      recordAnswer(
-                        isObjectLike(box.value) ? box.value : undefined,
-                      );
-                      return box.value;
-                    },
-                    (error: unknown) => {
-                      recordAnswer(undefined);
-                      throw error;
-                    },
-                  );
-                  // The adapter reports a rejection; one it never awaits is not left
-                  // unhandled by the client's own promise.
-                  forAdapter.then(undefined, noop);
-                  return forAdapter as ReturnType<typeof streamResponse>;
+                  try {
+                    attachIntrinsicReactions<unknown>(
+                      followed,
+                      (value) => {
+                        recordAnswer(isObjectLike(value) ? value : undefined);
+                      },
+                      () => {
+                        recordAnswer(undefined);
+                      },
+                    );
+                  } catch {
+                    // Not observable a second time: counted as a sink on its way.
+                  }
+                  return followed as ReturnType<typeof streamResponse>;
                 }
               : streamResponse,
           // attemptNumber and requestID are passed so NodeAdapter can populate
@@ -4145,6 +4142,12 @@ export class BaseHTTPClient {
         const adapterPromise = adoptPromise(
           Reflect.apply(send, adapter, [adapterRequest]),
         );
+        // A factory answer that arrives once the adapter has settled is one it will not
+        // write to (see the factory wrapper above).
+        const markAdapterSettled = (): void => {
+          isAdapterSettled = true;
+        };
+        void adapterPromise.then(markAdapterSettled, markAdapterSettled);
         // Raced against the attempt's own abort, so a timeout or a cancel ends the
         // attempt even when the adapter ignores its signal and never settles: awaited
         // bare, neither would end it, and `send()` would hang for good. See

@@ -12620,8 +12620,10 @@ test('a deflate write held while its reader is paused fails with the error the d
     // holds the next write's callback until it is read.
     const body = zlib.deflateSync(Buffer.alloc(4_000, 'a'), { level: 0 });
     inflate.write(body.subarray(0, 600));
-    await sleep(20);
-    expect(inflate.readableLength).toBeGreaterThanOrEqual(512);
+    // Waited on, not timed: zlib decodes on the thread pool.
+    while (inflate.readableLength < 512) {
+      await sleep(1);
+    }
     const results: Array<Error | null | undefined> = [];
     inflate.write(body.subarray(600, 700), (error) => {
       results.push(error);
@@ -16727,6 +16729,148 @@ test.each([
     expect(wrapperDestroys).toBe(0);
   },
 );
+
+test('a factory answer whose then cannot be read fails the factory call, so no adapter writes to it', async () => {
+  let sends = 0;
+  let writes = 0;
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) => {
+      sends++;
+      // Takes a sync answer as its writable, reading no `then` of it.
+      const sink = request.streamResponse?.(
+        {
+          status: 200,
+          headers: {},
+          url: request.requestURL,
+          attempt: request.attemptNumber ?? 1,
+          requestID: request.requestID ?? '',
+        },
+        { signal: new AbortController().signal },
+      ) as unknown as { write: (chunk: string) => void };
+      sink.write('x');
+      return Promise.reject(
+        Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+      );
+    },
+  };
+  const builder = new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    retryPolicy: { strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 },
+  })
+    .get('/file')
+    .streamResponse(
+      () =>
+        ({
+          write: () => {
+            writes++;
+          },
+          end: () => {},
+          get then(): never {
+            throw new Error('then unreadable');
+          },
+        }) as never,
+    );
+
+  await builder.send();
+
+  // No sink was handed over, so none started: the attempt is retried, and fails the
+  // same way.
+  expect(writes).toBe(0);
+  expect(sends).toBe(2);
+});
+
+test.each([
+  ['an async factory', 'async'],
+  ['a thenable', 'thenable'],
+] as const)(
+  "a sink handed over by %s has its then read once, by the factory's own resolution",
+  async (_label, shape) => {
+    let thenReads = 0;
+    const sink = Object.defineProperty(new PassThrough(), 'then', {
+      get() {
+        thenReads++;
+        return undefined;
+      },
+    });
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: async (request) => {
+        await request.streamResponse?.(
+          {
+            status: 200,
+            headers: {},
+            url: request.requestURL,
+            attempt: request.attemptNumber ?? 1,
+            requestID: request.requestID ?? '',
+          },
+          { signal: new AbortController().signal },
+        );
+        throw Object.assign(new Error('socket hang up'), {
+          code: 'ECONNRESET',
+        });
+      },
+    };
+    const builder = new HTTPClient({ adapter, baseURL: 'http://x.test' })
+      .get('/file')
+      .streamResponse(
+        shape === 'async'
+          ? // eslint-disable-next-line @typescript-eslint/require-await
+            async () => sink
+          : () =>
+              ({
+                then: (resolve: (value: PassThrough) => void) => {
+                  resolve(sink);
+                },
+              }) as unknown as PassThrough,
+      );
+
+    await builder.send();
+
+    expect(builder.error?.code).toBe('stream_response_error');
+    expect(thenReads).toBe(1);
+  },
+);
+
+test('a sink a factory hands over after the adapter already rejected is destroyed when it arrives', async () => {
+  let release: (() => void) | undefined;
+  let sink: PassThrough | undefined;
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) => {
+      void request.streamResponse?.(
+        {
+          status: 200,
+          headers: {},
+          url: request.requestURL,
+          attempt: request.attemptNumber ?? 1,
+          requestID: request.requestID ?? '',
+        },
+        { signal: new AbortController().signal },
+      );
+      return Promise.reject(
+        Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+      );
+    },
+  };
+  const builder = new HTTPClient({ adapter, baseURL: 'http://x.test' })
+    .get('/file')
+    .streamResponse(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      sink = new PassThrough();
+      return sink;
+    });
+
+  await builder.send();
+  expect(builder.error?.code).toBe('stream_response_error');
+
+  release?.();
+  await sleep(10);
+  expect(sink?.destroyed).toBe(true);
+});
 
 test("a sink another realm's async factory hands over after its attempt was abandoned is destroyed when it arrives", async () => {
   const { adapter, sends } = factoryThenHangAdapter();
