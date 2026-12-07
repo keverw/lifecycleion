@@ -284,8 +284,16 @@ export async function serializeMultipartFormData(
             break;
           }
 
-          beforeSourceRead?.();
           onSourceWait?.(true);
+
+          // After the wait is announced, whose listener may cancel, and just before the
+          // read: a throw here ends the wait it announced.
+          try {
+            beforeSourceRead?.();
+          } catch (error) {
+            onSourceWait?.(false);
+            throw error;
+          }
 
           let isDone: boolean;
           let chunk: Uint8Array | undefined;

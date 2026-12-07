@@ -42,7 +42,6 @@ import {
 import type { AdapterRequestFields } from '../internal/request-fields';
 import { adoptResult, UnreadableReturn } from '../../internal/adopt-promise';
 import { noop, observeRejection } from '../../internal/promise-reactions';
-import { addAbortListener } from 'node:events';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import * as tls from 'node:tls';
@@ -3355,7 +3354,10 @@ export class NodeAdapter implements HTTPAdapter {
             releaseResponseBody?.();
           };
 
-          abortListenerRemovers.push(listenForAbort(signal, onAbort));
+          signal.addEventListener('abort', onAbort, { once: true });
+          abortListenerRemovers.push(() => {
+            signal.removeEventListener('abort', onAbort);
+          });
           answerAbort = onAbort;
 
           // Aborted since the check before the request was made - by code that ran while
@@ -3480,9 +3482,9 @@ export class NodeAdapter implements HTTPAdapter {
         // The request the body writers write to, telling `hasStartedSending` of the first
         // `write()`: a header the writer sets before it - a form's `Content-Type` - sends
         // nothing. Each write first checks the signal, so a cancel whose `abort` event
-        // this request did not hear - stopped by a listener added before its own, on a
-        // signal that does not honor `addAbortListener`'s option - writes no more of the
-        // body: the writer fails with the abort, which `onBodyWriteFailure` answers.
+        // this request did not hear - stopped by a listener added before its own - writes
+        // no more of the body: the writer fails with the abort, which
+        // `onBodyWriteFailure` answers.
         const bodyWritable: RequestBodyWritable = {
           setHeader: (name, value) => {
             req.setHeader(name, value);
@@ -3653,54 +3655,6 @@ export class NodeAdapter implements HTTPAdapter {
  * bytes uncopied, free to change what a retry or a replay sends.
  */
 const DEFINED_SEND: unknown = Reflect.get(NodeAdapter.prototype, 'send');
-
-/**
- * Listens for `signal`'s abort, and returns what stops it listening. Through
- * `events.addAbortListener`, so a listener added before it that calls
- * `stopImmediatePropagation()` does not keep the request from hearing a cancel - one that
- * came mid-upload would otherwise leave the rest of the body to be written.
- *
- * `addAbortListener` is handed a view of the signal that reads `aborted` as `false` and
- * passes its listener, with the option that keeps it from being stopped, to the signal's
- * own `addEventListener`. It would otherwise read `signal.aborted` itself, and answer a
- * signal whose `aborted` reads truthy from a microtask without listening for the real
- * abort - a native signal with an own `aborted` of `'false'`, say. Reading the signal's
- * state is left to the request, which checks for an abort already in place itself, so
- * this needs no `AbortSignal` of its own realm: a signal from the host of a `vm` context
- * is heard the same way. Once stopped, it is not told of an abort.
- */
-function listenForAbort(signal: AbortSignal, listener: () => void): () => void {
-  let isListening = true;
-  const onAbort = (): void => {
-    if (isListening) {
-      listener();
-    }
-  };
-
-  const unabortedView = {
-    aborted: false,
-    addEventListener: (
-      type: string,
-      callback: () => void,
-      options?: AddEventListenerOptions,
-    ): void => {
-      signal.addEventListener(type, callback, options);
-    },
-    removeEventListener: (type: string, callback: () => void): void => {
-      signal.removeEventListener(type, callback);
-    },
-  };
-
-  const listening = addAbortListener(
-    unabortedView as unknown as AbortSignal,
-    onAbort,
-  );
-
-  return () => {
-    isListening = false;
-    listening[Symbol.dispose]();
-  };
-}
 
 /**
  * The request line's target: the path and query, as `fetch` and browsers send them. An

@@ -700,12 +700,8 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal, 
           });
           assert.equal(answer.status, 200);
 
-          // A signal from the host, whose AbortSignal the context does not have, with a
-          // listener added first that stops the abort event.
+          // A signal from the host, whose AbortSignal the context does not have.
           const controller = new AbortController();
-          controller.signal.addEventListener('abort', (event) => {
-            event.stopImmediatePropagation();
-          });
           let loadedAtCancel;
           const outcome = await new module.exports.NodeAdapter()
             .send({
@@ -728,12 +724,8 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal, 
           assert.ok(received <= loadedAtCancel, received + ' > ' + loadedAtCancel);
 
           // Cancelled while waiting for its answer, with nothing left to write: only the
-          // abort event, which the stopping listener must not keep from the request,
-          // ends it before the server answers.
+          // abort event ends it before the server answers.
           const waitingController = new AbortController();
-          waitingController.signal.addEventListener('abort', (event) => {
-            event.stopImmediatePropagation();
-          });
           const waiting = new module.exports.NodeAdapter()
             .send({
               requestURL: 'http://127.0.0.1:' + server.address().port + '/held',

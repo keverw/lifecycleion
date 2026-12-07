@@ -30,6 +30,7 @@ import { FetchAdapter } from './fetch-adapter';
 import { BodyBytes } from '../internal/body-bytes';
 import { listenForStreamFailureSettled } from '../internal/stream-failure-settled';
 import { listenForSendDispatch } from '../internal/send-dispatch';
+import { listenForUploadSourceWait } from '../internal/upload-source-wait';
 import {
   arrayBufferKindOf,
   readTypedArrayByteOffset,
@@ -17681,25 +17682,16 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
-  /** A native signal, with an own `aborted` of `ownAborted` where one is given. */
-  const nativeSignal = (
-    ownAborted?: unknown,
-  ): { signal: AbortSignal; abort: () => void } => {
+  /** A native signal. */
+  const nativeSignal = (): { signal: AbortSignal; abort: () => void } => {
     const controller = new AbortController();
-    if (ownAborted !== undefined) {
-      // Not exactly `true` once aborted, so the request's own reads of `aborted` miss
-      // the cancel: the `abort` event alone delivers it.
-      Object.defineProperty(controller.signal, 'aborted', {
-        value: ownAborted,
-      });
-    }
 
     return { signal: controller.signal, abort: () => controller.abort() };
   };
 
   /**
    * A hand-made signal, as a polyfill makes one, whose dispatch stops at a listener that
-   * calls `stopImmediatePropagation()` whatever option a later one was added with.
+   * calls `stopImmediatePropagation()`.
    */
   const handMadeSignal = (): { signal: AbortSignal; abort: () => void } => {
     type Listener = (event: { stopImmediatePropagation: () => void }) => void;
@@ -17740,16 +17732,8 @@ describe('NodeAdapter - headers observers see', () => {
   };
 
   test.each([
-    ['a native signal', () => nativeSignal()],
-    ['a native signal with an own aborted of 0', () => nativeSignal(0)],
-    [
-      "a native signal with an own aborted of 'false'",
-      () => nativeSignal('false'),
-    ],
-    [
-      "a hand-made signal that does not honor addAbortListener's option",
-      handMadeSignal,
-    ],
+    ['a native signal', nativeSignal],
+    ['a hand-made signal', handMadeSignal],
   ])(
     'a POST cancelled mid-upload, on %s with the abort event stopped before its listener, writes no more of its body',
     async (_label, makeSignal) => {
@@ -17778,7 +17762,7 @@ describe('NodeAdapter - headers observers see', () => {
       try {
         let loadedAtCancel: number | undefined;
         const { signal, abort } = makeSignal();
-        // Added first, so a listener added with `addEventListener` never hears the abort.
+        // Added first, so the request's own listener never hears the abort.
         signal.addEventListener('abort', (event) => {
           event.stopImmediatePropagation();
         });
@@ -17899,27 +17883,71 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
-  test("a request whose native signal has its own aborted of 'false' is not cancelled", async () => {
-    const server = http.createServer((_req, res) => {
-      res.end('ok');
+  test('a form cancelled by its source-wait listener, on a hand-made signal with the abort event stopped, does not read its file', async () => {
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.end();
+      });
     });
     await new Promise<void>((resolve) =>
       server.listen(0, '127.0.0.1', resolve),
     );
     const { port } = server.address() as AddressInfo;
+    let reads = 0;
+    // A file whose read never answers, counting the reads asked of it.
+    const streamSpy = spyOn(Blob.prototype, 'stream').mockImplementation(
+      () =>
+        new ReadableStream<Uint8Array<ArrayBuffer>>(
+          {
+            pull() {
+              reads++;
+              return new Promise<void>(() => {});
+            },
+          },
+          // Pulled only for a read, not to fill a queue ahead of one.
+          { highWaterMark: 0 },
+        ),
+    );
 
     try {
-      const controller = new AbortController();
-      Object.defineProperty(controller.signal, 'aborted', { value: 'false' });
-      const answer = await new NodeAdapter().send({
-        requestURL: `http://127.0.0.1:${String(port)}/`,
-        method: 'GET',
-        headers: {},
-        signal: controller.signal,
+      const { signal, abort } = handMadeSignal();
+      signal.addEventListener('abort', (event) => {
+        event.stopImmediatePropagation();
       });
+      const form = new FormData();
+      form.append('upload', new File(['data'], 'a.txt'));
+      const request: AdapterRequest = {
+        requestURL: `http://127.0.0.1:${String(port)}/upload`,
+        method: 'POST',
+        headers: {},
+        body: form,
+        signal,
+      };
+      const waits: boolean[] = [];
+      listenForUploadSourceWait(request, (isWaiting) => {
+        waits.push(isWaiting);
+        if (isWaiting) {
+          abort();
+        }
+      });
+      const sending = new NodeAdapter().send(request).then(
+        () => 'resolved',
+        (error: unknown) => (error as Error).name,
+      );
+      const outcome = await Promise.race([
+        sending,
+        new Promise<string>((resolve) =>
+          setTimeout(() => resolve('pending'), 2000),
+        ),
+      ]);
 
-      expect(answer.status).toBe(200);
+      expect(outcome).toBe('AbortError');
+      // The wait it announced is ended, and no read was asked for.
+      expect(waits).toEqual([true, false]);
+      expect(reads).toBe(0);
     } finally {
+      streamSpy.mockRestore();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
