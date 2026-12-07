@@ -217,10 +217,9 @@ import { copyArrayValue } from '../internal/array-copy';
 import {
   adoptPromise,
   adoptResult,
-  containNativePromise,
   UnreadableReturn,
 } from '../internal/adopt-promise';
-import { attachIntrinsicReactions } from '../internal/promise-reactions';
+import { noop } from '../internal/promise-reactions';
 import { isObjectLike } from '../internal/is-object-like';
 import { parseURL } from '../domain-utils/helpers';
 
@@ -3848,10 +3847,9 @@ export class BaseHTTPClient {
       // What the factory answered, so an attempt abandoned after it started a stream - a
       // sink, or one still on its way - is not retried either (see the catch below): a
       // retry would open a second sink for the request. A factory that threw, or answered
-      // `null` or a cancel, at once or through its promise, started none. What an answer
-      // is gets decided only once the attempt is abandoned (see
-      // `tearDownStreamFactoryAnswer`), so an attempt that is not reads nothing of it
-      // beside the adapter's own reads.
+      // `null` or a cancel, at once or through its promise, started none. The answer is
+      // recorded as the adapter receives it (see the factory wrapper below), and looked
+      // at only where the outcome turns on it.
       let streamFactoryState: StreamFactoryState = 'none';
       let streamFactoryAnswer: object | undefined;
       // The status the adapter announced to the factory, for the stream error an
@@ -3863,8 +3861,8 @@ export class BaseHTTPClient {
       // Whether the factory started a stream, or has a sink on its way. A factory that
       // declined opened no sink: a cancel answer, told by its own `cancel` data field
       // alone, never a getter of the caller's (a `Proxy`'s descriptor trap answers it, as
-      // it answers any read) - one that answered the adapter otherwise
-      // is read as the stream it may have started. Asked only where it decides the
+      // it answers any read) - one that answered the adapter otherwise is read as the
+      // stream it may have started. Asked only where it decides the
       // outcome, so the answer is not inspected on the paths that do not need it.
       const didStartStream = (): boolean => {
         return (
@@ -3967,26 +3965,59 @@ export class BaseHTTPClient {
                     undefined,
                     args,
                   );
-                  const watched = watchStreamFactoryAnswer(
-                    returned,
-                    (answer) => {
-                      // A promise's answer. Once the attempt is abandoned the state
-                      // has been read, and a sink arriving then is torn down at once.
-                      if (isAbandoned) {
-                        if (answer !== undefined) {
-                          tearDownStreamFactoryAnswer(answer);
-                        }
-                      } else if (answer === undefined) {
-                        streamFactoryState = 'none';
-                      } else {
-                        streamFactoryState = 'answered';
-                        streamFactoryAnswer = answer;
+                  // Followed here, once, as `NodeAdapter` follows an answer: a promise
+                  // or other thenable - a `Proxy` whose `get` trap answers one, an
+                  // inherited `then` - is adopted, and the adapter is handed the
+                  // client's own promise of what it settles with, so the answer the
+                  // client records is the one the adapter receives, and the caller's
+                  // `then` is neither read nor called a second time. Anything else is
+                  // the answer itself, handed over as it is.
+                  const adopted = adoptResult(returned);
+                  if (
+                    adopted === undefined ||
+                    adopted instanceof UnreadableReturn
+                  ) {
+                    // A `then` that cannot be read fails the adapter's read of it too:
+                    // no stream starts.
+                    const isAnswer =
+                      adopted === undefined && isObjectLike(returned);
+                    streamFactoryState = isAnswer ? 'answered' : 'none';
+                    streamFactoryAnswer = isAnswer ? returned : undefined;
+                    return returned as ReturnType<typeof streamResponse>;
+                  }
+                  streamFactoryState = 'pending';
+                  streamFactoryAnswer = undefined;
+                  // Recorded before the adapter's own reaction runs. Once the attempt is
+                  // abandoned the state has been read, and a sink arriving then is torn
+                  // down at once.
+                  const recordAnswer = (answer: object | undefined): void => {
+                    if (isAbandoned) {
+                      if (answer !== undefined) {
+                        tearDownStreamFactoryAnswer(answer);
                       }
+                    } else if (answer === undefined) {
+                      streamFactoryState = 'none';
+                    } else {
+                      streamFactoryState = 'answered';
+                      streamFactoryAnswer = answer;
+                    }
+                  };
+                  const forAdapter = adopted.then(
+                    (box) => {
+                      recordAnswer(
+                        isObjectLike(box.value) ? box.value : undefined,
+                      );
+                      return box.value;
+                    },
+                    (error: unknown) => {
+                      recordAnswer(undefined);
+                      throw error;
                     },
                   );
-                  streamFactoryState = watched.state;
-                  streamFactoryAnswer = watched.answer;
-                  return returned as ReturnType<typeof streamResponse>;
+                  // The adapter reports a rejection; one it never awaits is not left
+                  // unhandled by the client's own promise.
+                  forAdapter.then(undefined, noop);
+                  return forAdapter as ReturnType<typeof streamResponse>;
                 }
               : streamResponse,
           // attemptNumber and requestID are passed so NodeAdapter can populate
@@ -4966,9 +4997,14 @@ export class BaseHTTPClient {
             headers: Record<string, string | string[]>;
           },
         ) => {
+          // Status 0 already read with a redirect target, as `endAsStreamError` reports
+          // it: that answer, not a tag's.
+          const reportedAnswer = isRedirectTargetAnswered()
+            ? undefined
+            : answered;
           emitAttemptEnd({
             willRetry: false,
-            status: answered?.status ?? answeredStatus,
+            status: reportedAnswer?.status ?? answeredStatus,
           });
 
           const signalReason = getSignalCancelReason(cancelSignal);
@@ -4981,15 +5017,15 @@ export class BaseHTTPClient {
             // A cancel is the outcome, as the docs say a timeout is "instead": not both.
             wasTimeout: false,
             isRetriesExhausted: false,
-            ...(answered
+            ...(reportedAnswer
               ? {
                   answeredResponse: {
                     status: 0,
                     headers: {},
                     ...derivedRedirectFields(
                       sentRequest.requestURL,
-                      answered.status,
-                      answered.headers,
+                      reportedAnswer.status,
+                      reportedAnswer.headers,
                     ),
                   },
                 }
@@ -5010,7 +5046,7 @@ export class BaseHTTPClient {
               : {}),
             // A cancel before the adapter sent any of the hop's first attempt - from its
             // `0%` upload callback, say - leaves the hop as unsent as one before dispatch.
-            ...(answered === undefined &&
+            ...(reportedAnswer === undefined &&
             answeredRedirectReport === undefined &&
             isHopUnsent()
               ? { isHopUndispatched: true }
@@ -7423,64 +7459,28 @@ function stableUploadError(value: unknown): Error {
 
 /**
  * Where a `streamResponse` factory's answer stands: it started no stream (`none` - it threw,
- * or answered something other than an object, or its promise did, or rejected), its
- * answer is in hand (`answered`, not yet looked at), or it has not answered yet
- * (`pending` - a promise not yet settled, or a thenable the client does not follow).
+ * or answered something other than an object, or its promise or thenable did, or
+ * rejected), its answer is in hand (`answered`, not yet looked at), or it has not
+ * answered yet (`pending` - a promise or thenable not yet settled).
  */
 type StreamFactoryState = 'none' | 'pending' | 'answered';
 
 /**
  * Whether a factory's answer is a cancel by its own `cancel` data field being `true`: a
- * `cancel` getter is not called (see {@link watchStreamFactoryAnswer}), and one is no
- * cancel here. Nor is a promise or other thenable, asked only of an answer that has the
- * field.
+ * `cancel` getter is not called, and one is no cancel here. The answer is what the
+ * adapter received - a promise or other thenable the factory returned has already been
+ * followed to it - so its `then` is not asked about.
  */
 function isOwnCancelAnswer(answer: object): boolean {
   try {
     const descriptor = Reflect.getOwnPropertyDescriptor(answer, 'cancel');
-    if (
-      descriptor === undefined ||
-      !('value' in descriptor) ||
-      descriptor.value !== true
-    ) {
-      return false;
-    }
+    return (
+      descriptor !== undefined &&
+      'value' in descriptor &&
+      descriptor.value === true
+    );
   } catch {
     return false;
-  }
-
-  // A promise or other thenable is followed by an adapter that awaits it, whatever it
-  // carries beside: its `cancel` declines nothing, and what it fulfills with may be a
-  // sink. A native promise of any realm is followed through its slot, whatever its own
-  // `then`; anything else by a `then` it has, or may have.
-  return !containNativePromise(answer) && !mayHaveCallableThen(answer);
-}
-
-/**
- * Whether `value` has a callable `then`, found by its descriptor along the prototype
- * chain, so no getter of the caller's runs again: an accessor, whose value is unknown, or
- * a chain that cannot be walked, answers that it may.
- */
-function mayHaveCallableThen(value: object): boolean {
-  const visited = new Set<object>();
-  try {
-    let current: object | null = value;
-    while (current !== null) {
-      if (visited.has(current)) {
-        return true;
-      }
-      visited.add(current);
-      const descriptor = Reflect.getOwnPropertyDescriptor(current, 'then');
-      if (descriptor !== undefined) {
-        return (
-          !('value' in descriptor) || typeof descriptor.value === 'function'
-        );
-      }
-      current = Reflect.getPrototypeOf(current);
-    }
-    return false;
-  } catch {
-    return true;
   }
 }
 
@@ -7508,145 +7508,17 @@ function declinedFactoryReason(answer: object | undefined): string | undefined {
 }
 
 /**
- * Watch a `streamResponse` factory's answer, reading nothing of it: the adapter reads it -
- * once, as a cancel or a sink - and a second read of a getter could answer otherwise. An
- * object returned as it is is the answer at once; a plain native promise - an `async`
- * factory's, from this realm or another (a `vm` context's, an iframe's) - is observed
- * through the native `then`, and `onAnswer` is handed the object it fulfills with, or
- * `undefined` for anything else or a rejection. What is not a plain native promise is
- * classified only at abandonment (see `tearDownStreamFactoryAnswer`), where a thenable the
- * client does not follow is told apart: following it here too would call its `then`
- * twice.
- */
-function watchStreamFactoryAnswer(
-  returned: unknown,
-  onAnswer: (answer: object | undefined) => void,
-): { state: StreamFactoryState; answer?: object } {
-  if (!isObjectLike(returned)) {
-    return { state: 'none' };
-  }
-
-  let isPlainPromise = false;
-  let isRealmPromiseShape = false;
-  try {
-    const prototype = Reflect.getPrototypeOf(returned);
-    const isPromisePrototype = prototype === Promise.prototype;
-    isRealmPromiseShape =
-      !isPromisePrototype && isRootClassPrototype(prototype);
-    // Its own `then` and `constructor` asked only of what may be a promise: a sink - a
-    // `Proxy` whose descriptor traps refuse, say - is the answer without them.
-    if (isPromisePrototype || isRealmPromiseShape) {
-      const hasOwnOverride =
-        Object.hasOwn(returned, 'then') ||
-        Object.hasOwn(returned, 'constructor');
-      isPlainPromise = isPromisePrototype && !hasOwnOverride;
-      isRealmPromiseShape &&= !hasOwnOverride;
-    }
-  } catch {
-    // A proxy's trap threw: nothing here can tell what it is. Kept as the answer, so
-    // abandonment classifies it as it does any other (see `tearDownStreamFactoryAnswer`),
-    // destroying it where it is a sink.
-    return { state: 'answered', answer: returned };
-  }
-
-  // Shaped as another realm's plain promise: the native `then`'s brand check tells
-  // whether it is one, refusing anything else before reading any of it.
-  if (isRealmPromiseShape) {
-    try {
-      attachIntrinsicReactions<unknown>(
-        returned,
-        (value) => {
-          onAnswer(isObjectLike(value) ? value : undefined);
-        },
-        () => {
-          onAnswer(undefined);
-        },
-      );
-      return { state: 'pending' };
-    } catch {
-      return { state: 'answered', answer: returned };
-    }
-  }
-
-  if (!isPlainPromise) {
-    return { state: 'answered', answer: returned };
-  }
-
-  try {
-    attachIntrinsicReactions<unknown>(
-      returned,
-      (value) => {
-        onAnswer(isObjectLike(value) ? value : undefined);
-      },
-      // The adapter reports the factory's rejection; this only reads that it started
-      // nothing.
-      () => {
-        onAnswer(undefined);
-      },
-    );
-  } catch {
-    // Not observable through the native `then`; the adapter follows it alone.
-  }
-
-  return { state: 'pending' };
-}
-
-/**
- * Whether `prototype` is a class's own prototype that inherits straight from a realm's
- * `Object.prototype` - the shape of another realm's `Promise.prototype`, not a subclass's,
- * whose prototype inherits from a `Promise.prototype`. Read through descriptors only, so
- * no getter runs: its `constructor` a function whose own `prototype` is `prototype`.
- */
-function isRootClassPrototype(prototype: object | null): boolean {
-  if (prototype === null) {
-    return false;
-  }
-
-  const parent = Reflect.getPrototypeOf(prototype);
-  if (parent === null || Reflect.getPrototypeOf(parent) !== null) {
-    return false;
-  }
-
-  const constructor = Reflect.getOwnPropertyDescriptor(
-    prototype,
-    'constructor',
-  );
-  if (
-    constructor === undefined ||
-    !('value' in constructor) ||
-    typeof constructor.value !== 'function'
-  ) {
-    return false;
-  }
-
-  const ownPrototype = Reflect.getOwnPropertyDescriptor(
-    constructor.value,
-    'prototype',
-  );
-
-  return (
-    ownPrototype !== undefined &&
-    'value' in ownPrototype &&
-    ownPrototype.value === prototype
-  );
-}
-
-/**
  * Tear down what a `streamResponse` factory answered an abandoned attempt with, as
  * `NodeAdapter` does to a sink when a request is cancelled or times out mid-stream:
  * `destroy()`, best-effort. A cancel (`{ cancel: true }`) opened no sink and started no
- * stream (`none`); a thenable the client does not follow is left alone, its sink unknown
- * (`pending`). Read only here, once the adapter that ignored the abort is given up on.
+ * stream (`none`). Read only here, once the adapter that ignored the abort is given up
+ * on.
  */
 function tearDownStreamFactoryAnswer(answer: object): StreamFactoryState {
   // A decline told as the retry gate tells one (see `isOwnCancelAnswer`), never by a
   // getter of the caller's.
   if (isOwnCancelAnswer(answer)) {
     return 'none';
-  }
-
-  if (typeof readUnknownMember(answer, 'then') === 'function') {
-    return 'pending';
   }
 
   // Best-effort cleanup only; the attempt's own outcome is what is reported. An async

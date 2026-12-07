@@ -548,6 +548,24 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         });
         assert.equal(routedName, 'r".txt');
 
+        // So is one whose name needs no renaming: the route reads the name it was sent by.
+        class Plain extends File {
+          name = 'plain.txt';
+        }
+        const plain = new Plain(['x'], 'plain.txt');
+        const plainForm = new FormData();
+        plainForm.append('upload', plain);
+        await mock.send({
+          requestURL: '/named',
+          method: 'POST',
+          headers: {},
+          body: plainForm,
+          onUploadProgress: () => {
+            plain.name = 'a/longer/name.txt';
+          },
+        });
+        assert.equal(routedName, 'plain.txt');
+
         // Renamed only for a route that runs: the default 404 and 400 read no filename.
         for (const [requestURL, status] of [
           ['/missing', 404],

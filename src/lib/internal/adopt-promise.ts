@@ -492,7 +492,7 @@ export function adoptResult(
  * that `then`, its rejection contained, never through its own or inherited `then`. Reads
  * its `constructor` and species as any reaction would; anything else of it is not read.
  */
-export function containNativePromise(value: object): boolean {
+function containNativePromise(value: object): boolean {
   try {
     attachIntrinsicReactions(value, noop, noop);
     return true;

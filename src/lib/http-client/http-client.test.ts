@@ -4795,6 +4795,38 @@ describe('HTTPClient — adapter marker flags', () => {
     expect(response.headers).toEqual({});
   });
 
+  test('a status-0 answer flagging a redirect whose headers getter cancels and throws a tagged stream abort reports that answer', async () => {
+    const control: { cancel?: () => void } = {};
+    const adapter: HTTPAdapter = {
+      getType: () => 'node' as const,
+      send: (): Promise<AdapterResponse> =>
+        Promise.resolve({
+          status: 0,
+          wasRedirectDetected: true,
+          get headers(): Record<string, string> {
+            control.cancel?.();
+            throw markResponseStreamAbort(
+              Object.assign(new Error('cut'), { name: 'AbortError' }),
+              200,
+              {},
+            );
+          },
+          body: null,
+        }),
+    };
+    const attemptEnds: number[] = [];
+    const builder = new HTTPClient({ adapter, baseURL: 'https://a.test' })
+      .get('/file')
+      .onAttemptEnd((event) => attemptEnds.push(event.status));
+    control.cancel = () => builder.cancel('stop');
+    const response = await builder.send();
+
+    expect(response.isCancelled).toBe(true);
+    expect(attemptEnds).toEqual([0]);
+    expect(response.status).toBe(0);
+    expect(response.wasRedirectDetected).toBe(true);
+  });
+
   test('an XHR browser timeout over an answer is a timeout, whatever the cookie jar throws on it', async () => {
     class ThrowingJar extends CookieJar {
       public override processResponseHeaders(): void {

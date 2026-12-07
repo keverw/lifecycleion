@@ -133,10 +133,9 @@ import { parseURL, urlParserText } from '../../domain-utils/helpers';
  * without up to two. Each file is under the name it is sent by, the last segment of its
  * own (a nameless one as `blob`, one named `''` as `''` - as NodeAdapter sends it, where
  * Node's own `fetch` sends that part with no filename, read back as a string field), as
- * that parser reads it: the
- * form's own `File` where that is its name, and otherwise a plain `File` of that name over
- * the same bytes - which holds a `File` subclass's bytes, not what its own `stream()`
- * would send.
+ * that parser reads it, as a plain `File` of that name over the same bytes - which holds
+ * a `File` subclass's bytes, not what its own `stream()` would send - so a name the
+ * caller's file changes to once the request is sent is not the one the route reads.
  */
 export interface MockFormData {
   /** String fields from the multipart body - the last value of a repeated name */
@@ -570,24 +569,29 @@ export class MockAdapter implements HTTPAdapter {
       : this.router.find(routeMethod as RouterHTTPMethod, path);
 
     // A form as the route reads it, each filename as Node's parser reads it back (see
-    // `entriesAsRead`): renamed only for a route that runs, once the form as sent has been
+    // `entriesAsRead`): read only for a route that runs, once the form as sent has been
     // measured and before the upload starts, so no callback of the caller's runs between
     // the two. Not for a request a getter read in measuring it cancelled. Renaming a file
     // reads its getters too: one that throws is refused as the form's other getters are,
     // and a cancel one makes is checked for below.
     let routeFormParts: Array<[string, FormDataEntryValue]> | undefined;
-    if (formParts !== undefined && match !== null) {
+    const readRouteForm = (
+      parts: Array<[string, FormDataEntryValue]>,
+    ): void => {
       if (isSignalAbortedQuietly(signal)) {
         throwAbortError();
       }
       try {
-        routeFormParts = entriesAsRead(formParts, parsedFilename);
+        routeFormParts = entriesAsRead(parts, parsedFilename);
       } catch (error) {
         if (isSignalAbortedQuietly(signal)) {
           throwAbortError();
         }
         throw nonRetryableAdapterErrorFrom(error);
       }
+    };
+    if (formParts !== undefined && match !== null) {
+      readRouteForm(formParts);
     }
 
     // The headers sent, as observers are to see them: exactly what the route receives -
@@ -614,6 +618,20 @@ export class MockAdapter implements HTTPAdapter {
       throwAbortError();
     }
 
+    // The route that runs is the one registered now: that callback may have changed the
+    // routes. One it registered for a request that matched none above has its form read
+    // here.
+    const route = isMalformedPath
+      ? null
+      : this.router.find(routeMethod as RouterHTTPMethod, path);
+    if (
+      formParts !== undefined &&
+      route !== null &&
+      routeFormParts === undefined
+    ) {
+      readRouteForm(formParts);
+    }
+
     // --- 4. Build MockRequest & invoke handler ---
     // A malformed path → default 400 (see `isMalformedPath`).
     // No registered route → default 404.
@@ -636,11 +654,11 @@ export class MockAdapter implements HTTPAdapter {
       // Answered, as a route's answer is: the request reached the mock's server.
       notifySendDispatch(sendDispatchListener, true);
       mockResponse = { status: 400, body: { message: 'Bad Request' } };
-    } else if (match === null) {
+    } else if (route === null) {
       notifySendDispatch(sendDispatchListener, true);
       mockResponse = { status: 404, body: { message: 'Not Found' } };
     } else {
-      const { handler, pattern } = match.store as MockRouteEntry;
+      const { handler, pattern } = route.store as MockRouteEntry;
       routePattern = pattern;
 
       const formBody = routeFormParts
@@ -661,7 +679,7 @@ export class MockAdapter implements HTTPAdapter {
         // Copied into a plain object: the router's own is a null-prototype `NullObject`,
         // which a route echoing `req.params` as its body would refuse as an unsupported
         // type.
-        params: { ...match.params } as Record<string, string>,
+        params: { ...route.params } as Record<string, string>,
         query: qs.parse(queryString, { allowPrototypes: true }),
         headers: materializedHeaders,
         cookies: parseCookieHeader(materializedHeaders['cookie']),

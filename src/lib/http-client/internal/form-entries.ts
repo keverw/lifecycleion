@@ -262,10 +262,11 @@ export function entriesAsSent(
 }
 
 /**
- * `entries` as {@link entriesAsSent} made them, each file renamed to what `readFilename`
- * reads its name as - a server's parser - where that differs, as `naming` lets it be
- * renamed. For a view of the form as received, made once the form as sent has been
- * measured: a file renamed here may be a plain `File` over a subclass's bytes.
+ * `entries` as {@link entriesAsSent} made them, each file under what `readFilename` reads
+ * its name as - a server's parser - as `naming` lets it be renamed, even where that is the
+ * name it has: a server receives a file of its own, so a name the caller changes later
+ * is not read. For a view of the form as received, made once the form as sent has been
+ * measured: a file here may be a plain `File` over a subclass's bytes.
  */
 export function entriesAsRead(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -279,7 +280,10 @@ export function entriesAsRead(
 
     const name: unknown = value.name;
     const sent = sentFilePartName(name);
-    return [key, renamedFile(value, sent, readFilename(sent), naming, false)];
+    return [
+      key,
+      renamedFile(value, sent, readFilename(sent), naming, false, true),
+    ];
   });
 }
 
@@ -330,7 +334,8 @@ export function formAsSent(
  * `file`, reported as `name`, under `filename` as `naming` lets it be renamed (see
  * `entriesAsSent`). Renamed in place not where it has no name and is appended to another
  * form under a filename (`isReappended`): once that is read, Bun may report the name to
- * the caller's own `Blob` or `File`.
+ * the caller's own `Blob` or `File`. Renamed to the name it already has as well where
+ * `isRenamedWhenSame`, so it is not the caller's own file where `naming` can avoid that.
  */
 function renamedFile(
   file: File,
@@ -338,8 +343,9 @@ function renamedFile(
   filename: string,
   naming: FormNaming,
   isReappended: boolean,
+  isRenamedWhenSame = false,
 ): File {
-  if (filename === name) {
+  if (filename === name && !isRenamedWhenSame) {
     return file;
   }
 

@@ -12610,6 +12610,36 @@ test('a deflate write waiting on its inflater to drain fails with the error the 
   }
 });
 
+test('a deflate write held while its reader is paused fails with the error the decoder is destroyed with', async () => {
+  const defaultMark = getDefaultHighWaterMark(false);
+  setDefaultHighWaterMark(false, 512);
+  try {
+    const inflate = new SniffingInflate();
+    inflate.on('error', () => {});
+    // No reader: the first write's decoded bytes fill the readable side, so `Transform`
+    // holds the next write's callback until it is read.
+    const body = zlib.deflateSync(Buffer.alloc(4_000, 'a'), { level: 0 });
+    inflate.write(body.subarray(0, 600));
+    await sleep(20);
+    expect(inflate.readableLength).toBeGreaterThanOrEqual(512);
+    const results: Array<Error | null | undefined> = [];
+    inflate.write(body.subarray(600, 700), (error) => {
+      results.push(error);
+    });
+    await sleep(20);
+    expect(results).toEqual([]);
+
+    const cancel = new Error('cancelled');
+    inflate.destroy(cancel);
+    await new Promise((resolve) => inflate.once('close', resolve));
+
+    expect(results).toEqual([cancel]);
+    expect(inflate.writableLength).toBe(0);
+  } finally {
+    setDefaultHighWaterMark(false, defaultMark);
+  }
+});
+
 test('a raw deflate body replayed after the zlib reading fails is fed to the raw inflater with backpressure', async () => {
   const defaultMark = getDefaultHighWaterMark(false);
   setDefaultHighWaterMark(false, 512);
@@ -16469,6 +16499,7 @@ test.each([
   ['a thenable whose prototype is refused', 'refused'],
   ['a native promise whose own then is not callable', 'shadowed'],
   ['a thenable whose then is a getter', 'getter'],
+  ['a Proxy whose get trap alone answers then', 'proxy'],
 ] as const)(
   'a factory answer with its own cancel field that the adapter follows to a sink is a started stream and is not retried: %s',
   async (_label, shape) => {
@@ -16534,6 +16565,18 @@ test.each([
                 return then;
               },
             } as never;
+          case 'proxy':
+            // No `then` descriptor anywhere on its chain, only the trap's answer.
+            return new Proxy(
+              { cancel: true },
+              {
+                get(target, key, receiver) {
+                  return key === 'then'
+                    ? then
+                    : Reflect.get(target, key, receiver);
+                },
+              },
+            ) as never;
         }
       });
 
@@ -16544,6 +16587,144 @@ test.each([
     expect(builder.error?.code).toBe('stream_response_error');
     // Read by the adapter's `await` alone.
     expect(thenReads).toBe(shape === 'getter' ? 1 : 0);
+  },
+);
+
+test.each([
+  ['an object whose inherited then has a setter alone', 'setter'],
+  ['an object on the Promise prototype chain that is no promise', 'fake'],
+] as const)(
+  'a factory answer with its own cancel field is a decline with its reason, or refused as NodeAdapter refuses it: %s',
+  async (_label, shape) => {
+    let adapterError: unknown;
+    let sends = 0;
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: async (request) => {
+        sends++;
+        let answer: unknown;
+        try {
+          answer = await request.streamResponse?.(
+            {
+              status: 200,
+              headers: {},
+              url: request.requestURL,
+              attempt: request.attemptNumber ?? 1,
+              requestID: request.requestID ?? '',
+            },
+            { signal: new AbortController().signal },
+          );
+        } catch (error) {
+          adapterError = error;
+          throw new Error('factory refused');
+        }
+        if (
+          typeof answer === 'object' &&
+          answer !== null &&
+          (answer as { cancel?: unknown }).cancel === true
+        ) {
+          throw new DOMException('declined', 'AbortError');
+        }
+        throw new Error('expected a decline');
+      },
+    };
+    const builder = new HTTPClient({
+      adapter,
+      baseURL: 'http://x.test',
+      retryPolicy: { strategy: 'fixed', maxRetryAttempts: 2, delayMS: 1 },
+    })
+      .get('/file')
+      .streamResponse(() => {
+        const prototype =
+          shape === 'fake'
+            ? Promise.prototype
+            : Object.defineProperty({}, 'then', {
+                set(_value: unknown) {},
+              });
+        const answer: Record<string, unknown> = Object.create(prototype);
+        answer.cancel = true;
+        answer.reason = 'not wanted';
+        if (shape === 'fake') {
+          answer.then = undefined;
+        }
+        return answer as never;
+      });
+
+    const response = await builder.send();
+
+    if (shape === 'setter') {
+      expect(sends).toBe(1);
+      expect(response.isCancelled).toBe(true);
+      expect(builder.error?.cancelReason).toBe('not wanted');
+    } else {
+      // Its own `then` is not trusted and the native one refuses it: the adapter is
+      // handed a rejection, and no stream started, so the attempt is retried.
+      expect(sends).toBe(3);
+      expect(adapterError).toBeInstanceOf(TypeError);
+      expect(response.isCancelled).toBe(false);
+      expect(builder.error?.code).not.toBe('stream_response_error');
+    }
+  },
+);
+
+test.each([
+  ['a thenable whose then is a getter', 'getter'],
+  ['a native promise whose own then is not callable', 'shadowed'],
+] as const)(
+  'an attempt abandoned after the adapter followed the factory answer tears down only its sink, reading nothing again: %s',
+  async (_label, shape) => {
+    let thenReads = 0;
+    let wrapperDestroys = 0;
+    const sink = new PassThrough();
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: async (request) => {
+        await request.streamResponse?.(
+          {
+            status: 200,
+            headers: {},
+            url: request.requestURL,
+            attempt: request.attemptNumber ?? 1,
+            requestID: request.requestID ?? '',
+          },
+          { signal: new AbortController().signal },
+        );
+        // Ignores the abort, so the client gives up on it.
+        return new Promise<AdapterResponse>(() => {});
+      },
+    };
+    const builder = new HTTPClient({
+      adapter,
+      baseURL: 'http://x.test',
+      timeout: 30,
+    })
+      .get('/file')
+      .streamResponse(() => {
+        const then = (resolve: (value: PassThrough) => void): void => {
+          resolve(sink);
+        };
+        if (shape === 'getter') {
+          return {
+            get then() {
+              thenReads++;
+              return then;
+            },
+          } as never;
+        }
+        return Object.assign(Promise.resolve(sink), {
+          then: undefined,
+          destroy: () => {
+            wrapperDestroys++;
+          },
+        });
+      });
+
+    const response = await builder.send();
+
+    expect(response.isTimeout).toBe(true);
+    expect(sink.destroyed).toBe(true);
+    expect(thenReads).toBe(shape === 'getter' ? 1 : 0);
+    expect(wrapperDestroys).toBe(0);
   },
 );
 
@@ -16603,7 +16784,7 @@ test('a cancel during the abort grace destroys the sink the adapter that ignored
   expect(sink.destroyed).toBe(true);
 });
 
-test('a factory that answered null or a thenable the client does not follow decides whether an abandoned attempt is retried', async () => {
+test('a factory that answered null or a thenable decides whether an abandoned attempt is retried', async () => {
   // None started: the abandoned attempt is the timeout it is, and retried.
   const declined = factoryThenHangAdapter();
   const declinedBuilder = new HTTPClient({
@@ -16618,7 +16799,8 @@ test('a factory that answered null or a thenable the client does not follow deci
   expect(declined.sends()).toBe(2);
   expect(declinedBuilder.error?.code).toBe('timeout');
 
-  // A thenable's sink is unknown: counted as started, and left alone.
+  // A thenable is followed as a promise is: its sink counts as started, and is torn
+  // down with the abandoned attempt.
   const thenable = factoryThenHangAdapter();
   const sink = new PassThrough();
   const thenableBuilder = new HTTPClient({
@@ -16639,7 +16821,7 @@ test('a factory that answered null or a thenable the client does not follow deci
   await thenableBuilder.send();
   expect(thenable.sends()).toBe(1);
   expect(thenableBuilder.error?.code).toBe('stream_response_error');
-  expect(sink.destroyed).toBe(false);
+  expect(sink.destroyed).toBe(true);
 });
 
 test('a cookie jar that throws on a transport failure answered after the timer fired leaves it the retried timeout', async () => {

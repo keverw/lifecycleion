@@ -4828,3 +4828,44 @@ function sparseHeaderValue(length: number): string[] {
   value[length - 2] = 'x';
   return value;
 }
+
+describe('MockAdapter - routes changed by the upload callback', () => {
+  test('the route that runs is the one registered once the 0% upload callback has run', async () => {
+    const adapter = new MockAdapter();
+    let removedRuns = 0;
+    adapter.routes.get('/gone', () => {
+      removedRuns++;
+      return { status: 200 };
+    });
+
+    const cleared = await adapter.send(
+      makeAdapterRequest({
+        requestURL: '/gone',
+        onUploadProgress: () => {
+          adapter.routes.clear();
+        },
+      }),
+    );
+    expect(cleared.status).toBe(404);
+    expect(removedRuns).toBe(0);
+
+    const form = new FormData();
+    form.append('upload', new File(['x'], 'r%22.txt'));
+    let routedName: string | undefined;
+    const added = await adapter.send(
+      makeAdapterRequest({
+        requestURL: '/late',
+        method: 'POST',
+        body: form,
+        onUploadProgress: () => {
+          adapter.routes.post('/late', (req) => {
+            routedName = (req.body as MockFormData).files.upload?.name;
+            return { status: 201 };
+          });
+        },
+      }),
+    );
+    expect(added.status).toBe(201);
+    expect(routedName).toBe('r".txt');
+  });
+});

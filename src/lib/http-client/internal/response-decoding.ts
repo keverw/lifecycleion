@@ -752,9 +752,13 @@ abstract class InnerDecoderTransform<
   protected inner: Inner | undefined;
   private didInnerEnd = false;
   /** A write `writeInner` is handing on, waiting for the inner decoder's `drain`. */
-  private drainWait:
-    | { inner: Inner; resume: () => void; callback: TransformCallback }
-    | undefined;
+  private drainWait: { inner: Inner; resume: () => void } | undefined;
+  /**
+   * The callback of the write this stream has not finished, wherever it waits: on the
+   * inner decoder, held by a subclass, or held by `Transform` itself while this stream's
+   * reader is paused. Settles once.
+   */
+  private unfinishedWrite: ((error?: Error | null) => void) | undefined;
 
   /** Whether the inner decoder has ended - for a body read whole, or one it stopped short of. */
   protected get hasInnerEnded(): boolean {
@@ -766,18 +770,37 @@ abstract class InnerDecoderTransform<
     super._read(size);
   }
 
+  public override _write(
+    chunk: unknown,
+    encoding: BufferEncoding,
+    callback: (error?: Error | null) => void,
+  ): void {
+    let isSettled = false;
+    const settle = (error?: Error | null): void => {
+      if (isSettled) {
+        return;
+      }
+      isSettled = true;
+      if (this.unfinishedWrite === settle) {
+        this.unfinishedWrite = undefined;
+      }
+      callback(error);
+    };
+    this.unfinishedWrite = settle;
+    super._write(chunk, encoding, settle);
+  }
+
   public override _destroy(
     error: Error | null,
     callback: (error?: Error | null) => void,
   ): void {
-    // A write waiting on a `drain` that will not come now is settled, failed as a write
-    // the stream had not taken yet is, and lets go of its bytes.
+    // A write that will not finish now - waiting on a `drain` that will not come, or on a
+    // reader that will not read again - is settled, failed as a write the stream had not
+    // taken yet is, and lets go of its bytes.
     const wait = this.drainWait;
     this.drainWait = undefined;
-    if (wait !== undefined) {
-      wait.inner.off('drain', wait.resume);
-      wait.callback(destroyedWriteError(error));
-    }
+    wait?.inner.off('drain', wait.resume);
+    this.unfinishedWrite?.(destroyedWriteError(error));
     this.inner?.destroy();
     callback(error);
   }
@@ -819,7 +842,7 @@ abstract class InnerDecoderTransform<
         index++;
 
         if (!inner.write(piece)) {
-          this.drainWait = { inner, resume, callback };
+          this.drainWait = { inner, resume };
           inner.once('drain', resume);
           return;
         }
@@ -996,13 +1019,11 @@ export class SniffingInflate extends InnerDecoderTransform<
     error: Error | null,
     callback: (error?: Error | null) => void,
   ): void {
-    // A held write is settled, not left to an inflater that is gone: it fails, as a write
-    // the stream had not taken yet does, and its bytes are dropped, as are the trial's.
-    const held = this.heldWrite;
+    // A held write is not left to an inflater that is gone: its bytes are dropped, as are
+    // the trial's, and the base class fails the write.
     this.heldWrite = undefined;
     this.trialInput = undefined;
     this.unprocessedTrialWrites = 0;
-    held?.callback(destroyedWriteError(error));
     super._destroy(error, callback);
   }
 
