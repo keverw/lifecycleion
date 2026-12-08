@@ -1566,13 +1566,17 @@ function rawSetCookies(headers: Headers): string[] | undefined {
         continue;
       }
       const values: unknown = Reflect.get(fields, name);
-      if (
-        !Array.isArray(values) ||
-        !values.every((field) => typeof field === 'string')
-      ) {
+      if (!Array.isArray(values)) {
         return undefined;
       }
-      setCookies.push(...values);
+      // Copied by index, each checked as it is copied.
+      for (let index = 0; index < values.length; index++) {
+        const field: unknown = values[index];
+        if (typeof field !== 'string') {
+          return undefined;
+        }
+        setCookies.push(field);
+      }
     }
     return setCookies;
   } catch {

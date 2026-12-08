@@ -1277,6 +1277,22 @@ describe('extractFetchHeaders', () => {
     expect(extractFetchHeaders(headers)['set-cookie']).toEqual([field]);
   });
 
+  test("takes every raw() Set-Cookie field by index, whatever the array's iterator yields", () => {
+    const fields = ['a=1', 'b=2'];
+    Object.defineProperty(fields, Symbol.iterator, {
+      value: function* () {
+        yield 'a=1';
+      },
+    });
+    const headers = new Headers();
+    Object.defineProperty(headers, 'getSetCookie', { value: undefined });
+    Object.defineProperty(headers, 'raw', {
+      value: () => ({ 'set-cookie': fields }),
+    });
+
+    expect(extractFetchHeaders(headers)['set-cookie']).toEqual(['a=1', 'b=2']);
+  });
+
   test("takes node-fetch 2's raw() Set-Cookie under the name's own case", () => {
     const field = 'sid=abc; Path=/';
     const headers = new Headers([['set-cookie', field]]);

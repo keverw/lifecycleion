@@ -98,7 +98,7 @@ type LRUCacheChangeEvent<K, V> =
 
 `byteSize` tracks stored value sizes only. It does not attempt to account for key storage, `Map` overhead, or other runtime-specific object overhead beyond the built-in estimator's approximations.
 
-The built-in estimator is runtime-aware. If a Node/Bun-style global `Buffer` implementation is available, `Buffer` values use their actual byte length. In browser-only runtimes without `Buffer`, buffer-specific detection is skipped and other built-in estimation rules apply instead.
+The built-in estimator measures any typed array, `DataView` or `ArrayBuffer` by its actual byte length. A `Buffer` is a typed array, so it is measured the same way in every runtime, a browser polyfill's included.
 
 If neither `defaultTtl` nor `customTtl` is provided, entries do not expire.
 
