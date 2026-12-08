@@ -713,6 +713,34 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         });
         assert.equal(cleared.status, 404);
         assert.equal(copiedRuns, 0);
+        // Nor is a copy that fails refused once it cleared the routes: the request finds
+        // none, as any request would.
+        mock.routes.post('/copied', () => {
+          copiedRuns++;
+          return { status: 201 };
+        });
+        const hiding = new FormData();
+        hiding.append(
+          'upload',
+          new Proxy(new File(['x'], 'h.txt'), {
+            get(target, key) {
+              if (typeof key === 'symbol' && key !== Symbol.toStringTag) {
+                mock.routes.clear();
+                return undefined;
+              }
+              const value = Reflect.get(target, key);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          }),
+        );
+        const hidden = await mock.send({
+          requestURL: '/copied',
+          method: 'POST',
+          headers: {},
+          body: hiding,
+        });
+        assert.equal(hidden.status, 404);
+        assert.equal(copiedRuns, 0);
         process.exit(0);
       `,
     );

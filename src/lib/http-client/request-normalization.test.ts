@@ -69,6 +69,7 @@ import {
   parseContentLength,
 } from './internal/response-limit';
 import { sleep } from '../sleep';
+import { markResponseStreamAbort } from './internal/adapter-error';
 import {
   matchesCORSCredentialsList,
   matchesDomainList,
@@ -16374,11 +16375,20 @@ const streamInfo = (request: AdapterRequest) => ({
 });
 
 test.each([
-  ['an isTransportError', { isTransportError: true }],
-  ['a streamed isTransportError', { isTransportError: true, isStreamed: true }],
+  ['an isTransportError', { isTransportError: true }, false],
+  [
+    'a streamed isTransportError',
+    { isTransportError: true, isStreamed: true },
+    false,
+  ],
+  [
+    'an isTransportError after the timer fired',
+    { isTransportError: true },
+    true,
+  ],
 ] as const)(
-  'a retryable answer %s once the stream factory was called is not retried',
-  async (_label, flags) => {
+  'a transport failure answered as %s once the stream factory was called is the cut stream, not retried',
+  async (_label, flags, isLate) => {
     let sends = 0;
     let sinks = 0;
     const adapter: HTTPAdapter = {
@@ -16388,25 +16398,134 @@ test.each([
         await request.streamResponse?.(streamInfo(request), {
           signal: new AbortController().signal,
         });
+        if (isLate) {
+          // Past the timer, within the grace it waits for an answer.
+          await sleep(80);
+        }
         return { status: 0, headers: {}, body: null, ...flags };
       },
     };
-    await new HTTPClient({
+    const cookieJar = new CookieJar();
+    const builder = new HTTPClient({
       adapter,
       baseURL: 'http://x.test',
+      cookieJar,
+      timeout: isLate ? 30 : 0,
       retryPolicy: { strategy: 'fixed', maxRetryAttempts: 2, delayMS: 1 },
     })
       .get('/file')
       .streamResponse(() => {
         sinks++;
         return new PassThrough();
-      })
-      .send();
+      });
+    const response = await builder.send();
 
     expect(sends).toBe(1);
     expect(sinks).toBe(1);
+    expect(builder.error?.code).toBe('stream_response_error');
+    expect(response.status).toBe(200);
+    expect(response.isStreamError).toBe(true);
+    expect(response.isTimeout).toBe(isLate);
+    // The `Set-Cookie` the factory was announced, not the answer's empty headers.
+    expect(cookieJar.getCookieHeaderString('http://x.test/file')).toBe('a=1');
   },
 );
+
+test('a redirect answered once the stream factory was called is delivered, not followed', async () => {
+  let sends = 0;
+  let sinks = 0;
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: async (request) => {
+      sends++;
+      await request.streamResponse?.(streamInfo(request), {
+        signal: new AbortController().signal,
+      });
+      return { status: 307, headers: { location: '/next' }, body: null };
+    },
+  };
+  const response = await new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    followRedirects: true,
+  })
+    .get('/file')
+    .streamResponse(() => {
+      sinks++;
+      return new PassThrough();
+    })
+    .send();
+
+  expect(sends).toBe(1);
+  expect(sinks).toBe(1);
+  expect(response.status).toBe(307);
+});
+
+test('a tagged stream abort named AbortError is no decline where the cookie jar throws', async () => {
+  const builder = new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: async (request) => {
+        await request.streamResponse?.(streamInfo(request), {
+          signal: new AbortController().signal,
+        });
+        throw markResponseStreamAbort(
+          Object.assign(new Error('body cut'), { name: 'AbortError' }),
+          200,
+          { 'set-cookie': 'a=1' },
+        );
+      },
+    },
+    baseURL: 'http://x.test',
+    cookieJar: failingJar(),
+  })
+    .get('/file')
+    .streamResponse(() => new PassThrough());
+
+  const response = await builder.send();
+
+  // The jar's failure, as for the same tagged failure under any other name.
+  expect(response.isCancelled).toBe(false);
+  expect(builder.error?.code).toBe('adapter_error');
+});
+
+test('a factory call the adapter makes in its own reaction to its rejection, before the client sees it, still reaches the factory', async () => {
+  let sends = 0;
+  let sinks = 0;
+  const adapter: HTTPAdapter = {
+    getType: () => 'node',
+    send: (request) => {
+      sends++;
+      const rejected = Promise.reject(
+        Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+      );
+      // Registered before the client's, so it runs first.
+      rejected.catch(() => {
+        void request.streamResponse?.(streamInfo(request), {
+          signal: new AbortController().signal,
+        });
+      });
+      return rejected;
+    },
+  };
+  const builder = new HTTPClient({
+    adapter,
+    baseURL: 'http://x.test',
+    retryPolicy: { strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 },
+  })
+    .get('/file')
+    .streamResponse(() => {
+      sinks++;
+      return new PassThrough();
+    });
+
+  await builder.send();
+
+  // That call counts: the attempt is not retried.
+  expect(sends).toBe(1);
+  expect(sinks).toBe(1);
+  expect(builder.error?.code).toBe('stream_response_error');
+});
 
 test.each([
   ['rejected', 'reject'],

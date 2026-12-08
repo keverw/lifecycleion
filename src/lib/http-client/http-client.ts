@@ -3794,6 +3794,9 @@ export class BaseHTTPClient {
       // after the attempt's timer fired: only the timer's own `AbortError` surfacing while
       // the answer is read makes it a timeout, retried only where a timeout is.
       let didAdapterResolve = false;
+      // Set as a transport failure answered once the stream factory was called is thrown
+      // to the catch below, which ends it as the cut stream (see `isCutStreamAnswer`).
+      let isCutStreamAnswerThrown = false;
       // Whether a built-in adapter has handed the request on (see the listener set
       // below), and `undefined` for any other adapter, whose sends are not known.
       let wasSendDispatched: boolean | undefined;
@@ -4415,13 +4418,19 @@ export class BaseHTTPClient {
         // `_buildResponse` reads as one, nor a redirect the adapter detected, which is
         // the answer `redirect_disabled` reports, or with redirects on
         // `redirect_unsupported` below.
-        const isLateTransportFailure =
-          isTimedOut &&
+        const isTransportFailureAnswer =
           (adapterResponse.isTransportError === true ||
             (adapterResponse.status === 0 &&
               adapterResponse.isStreamError !== true &&
               adapterResponse.wasRedirectDetected !== true)) &&
           adapterResponse.isRetryable !== false;
+        const isLateTransportFailure = isTimedOut && isTransportFailureAnswer;
+        // Once the stream factory was called, a transport failure answered is the
+        // rejection it stands for (see the catch below): the cut stream, reported with
+        // the status and `Set-Cookie` announced to the factory, not this answer's empty
+        // ones, and never re-sent.
+        const isCutStreamAnswer =
+          didCallStreamFactory && isTransportFailureAnswer;
 
         // Store Set-Cookie before retry/backoff so the next attempt matches browsers
         // and curl (cookies from error responses apply to follow-up requests). A late
@@ -4443,7 +4452,7 @@ export class BaseHTTPClient {
           adapterResponse.wasRedirectDetected === true &&
           adapterResponse.status === 0;
 
-        if (cookieJar && !isAnswerFromRedirectTarget) {
+        if (cookieJar && !isAnswerFromRedirectTarget && !isCutStreamAnswer) {
           didJarSeeAnswer = true;
           try {
             // A copy: the jar is the caller's code, and whatever it does to the record
@@ -4471,6 +4480,16 @@ export class BaseHTTPClient {
             adapterResponse.isTransportError === true &&
             adapterResponse.wasDefinitelyNotSent === true;
           throw timeoutController.signal.reason;
+        }
+
+        if (isCutStreamAnswer) {
+          isCutStreamAnswerThrown = true;
+          throw (
+            adapterResponse.errorCause ??
+            new Error(
+              'Response stream failed: the adapter answered a transport failure after the stream factory was called',
+            )
+          );
         }
 
         clearTimeout(timeoutID);
@@ -4736,9 +4755,14 @@ export class BaseHTTPClient {
         // the attempt's request, so an item one of them changes in place does not reach
         // the next hop. Built only for a redirect that is followed, the one answer that
         // reads them.
-        const redirectRequestHeaders = this._isRedirectToFollow(adapterResponse)
-          ? this._redirectRequestHeaders(sentRequest, attemptRequest)
-          : undefined;
+        // Not once a stream is committed (see `isStreamCommitted`): the next hop would
+        // send the request again and call the factory for a second sink. The 3xx is
+        // delivered as it is.
+        const redirectRequestHeaders =
+          !isStreamCommitted(adapterResponse) &&
+          this._isRedirectToFollow(adapterResponse)
+            ? this._redirectRequestHeaders(sentRequest, attemptRequest)
+            : undefined;
 
         return {
           adapterResponse,
@@ -4832,6 +4856,7 @@ export class BaseHTTPClient {
           isFactoryCancel ||
           (didCallStreamFactory &&
             isAbortError(error) &&
+            !tags.isStreamAbort &&
             !tags.isStreamFactoryError &&
             !tags.isFlaggedAdapterFailure &&
             !didAdapterResolve &&
@@ -5071,8 +5096,12 @@ export class BaseHTTPClient {
           );
 
         // An attempt given up on once its factory was called is that cut stream, not a
-        // timeout to retry: the factory may have opened a sink.
-        if (isAbandoned && didCallStreamFactory && !isCancelOutcome()) {
+        // timeout to retry: the factory may have opened a sink. So is a transport failure
+        // answered then.
+        if (
+          ((isAbandoned && didCallStreamFactory) || isCutStreamAnswerThrown) &&
+          !isCancelOutcome()
+        ) {
           return endAsCutStream();
         }
 

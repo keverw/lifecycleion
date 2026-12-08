@@ -569,7 +569,9 @@ export interface AttemptEndEvent {
    *   a real transport, which pairs that flag with the non-retryable `495`;
    *   reachable from `MockAdapter` and custom adapters.
    * - `stream_error` — the body failed after headers arrived, so the server
-   *   received the request and the outcome is unknown.
+   *   received the request and the outcome is unknown, or the adapter had called the
+   *   `streamResponse` factory, whatever it then answered: part of the body may be in
+   *   the caller's sink, and a retry would open a second.
    * - `non_idempotent_method` — a non-idempotent method (`POST`, `PATCH`, any method
    *   but `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` and `DELETE`) with no proof the request
    *   went undelivered. Set `retryNonIdempotentMethods` to allow it.

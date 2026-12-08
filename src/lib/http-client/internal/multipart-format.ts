@@ -8,6 +8,7 @@
 import { filePartNameToSend } from './form-entries';
 import { isByteCount } from './progress';
 import { utf8ByteLength } from './utf8-length';
+import { trimSpacesAndTabs } from '../../internal/ascii-text';
 
 /**
  * Escape a field name or filename for its quoted Content-Disposition parameter, as the
@@ -120,7 +121,7 @@ function formatFilePartHeaders(
   return {
     head: `Content-Disposition: form-data; name="${fieldName}"; ${formatFilename(filename)}\r\nContent-Type: ${contentType}\r\n\r\n`,
     // As a server's parser reads the header back: without its surrounding whitespace.
-    sent: { filename, type: contentType.replace(/^[\t ]+|[\t ]+$/g, '') },
+    sent: { filename, type: trimSpacesAndTabs(contentType) },
   };
 }
 

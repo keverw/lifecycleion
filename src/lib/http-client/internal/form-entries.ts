@@ -1,4 +1,3 @@
-import { asciiLowercase } from '../../internal/ascii-text';
 import { isPlainRecord } from './plain-record';
 
 /**
@@ -269,7 +268,11 @@ export function entriesAsSent(
  * a file of its own. Made from `sentFiles`, what the measurement read of each file part in
  * order, and the file's own bytes and modification time, so none of the caller's getters
  * runs again and a name the caller's file changes to later is not read. A file here may
- * be a plain `File` over a subclass's bytes.
+ * be a plain `File` over a subclass's bytes. Where `naming` makes a copy, the copy takes
+ * the part's `Content-Type` as its `type`. Where it renames the form's own file in place
+ * or hands back the caller's, the file keeps its own `type`: Bun's own readers of a file
+ * (`new Response(file)`, `structuredClone`, another form) read its type from its bytes,
+ * where a property set over it would not reach them.
  */
 export function entriesAsRead(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -291,7 +294,6 @@ export function entriesAsRead(
         return [key, receivedFile(value, filename, sent.type)];
       case 'in-place':
         renameEntryFile(value, filename);
-        retypeEntryFile(value, sent.type);
         return [key, value];
       case 'none':
         return [
@@ -301,29 +303,6 @@ export function entriesAsRead(
             : value,
         ];
     }
-  });
-}
-
-/**
- * `type` as the `File` constructor keeps it: empty where it holds a character outside
- * U+0020 to U+007E, lowercased otherwise. Done here, not by a `Blob` made with it, which
- * Bun gives a `;charset=utf-8` of its own for a text type.
- */
-function normalizedBlobType(type: string): string {
-  return /[^\u0020-\u007E]/u.test(type) ? '' : asciiLowercase(type);
-}
-
-/**
- * Gives a `File` a form's `entries()` handed out the `type` a server reads for it, as an
- * own property over the built-in getter: that `File` is the form's own, not the caller's
- * (see `renameEntryFile`), and a copy made to retype it would rename the caller's too.
- */
-function retypeEntryFile(file: File, type: string): void {
-  Object.defineProperty(file, 'type', {
-    value: normalizedBlobType(type),
-    configurable: true,
-    enumerable: false,
-    writable: false,
   });
 }
 

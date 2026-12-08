@@ -134,10 +134,11 @@ import { parseURL, urlParserText } from '../../domain-utils/helpers';
  * without up to two. Each file is under the name it is sent by, the last segment of its
  * own (a nameless one as `blob`, one named `''` as `''` - as NodeAdapter sends it, where
  * Node's own `fetch` sends that part with no filename, read back as a string field), as
- * that parser reads it, with the `Content-Type` it was sent with as its `type`: on Node a
- * plain `File` of that name over the same bytes - which holds a `File` subclass's bytes,
- * not what its own `stream()` would send - so a name the caller's file changes to once the
- * request is sent is not the one the route reads.
+ * that parser reads it. On Node, a plain `File` of that name over the same bytes - which
+ * holds a `File` subclass's bytes, not what its own `stream()` would send - with the
+ * `Content-Type` it was sent with as its `type`, so a name the caller's file changes to
+ * once the request is sent is not the one the route reads. On Bun, the form's own file
+ * under that name, keeping its own `type`.
  */
 export interface MockFormData {
   /** String fields from the multipart body - the last value of a repeated name */
@@ -624,7 +625,11 @@ export class MockAdapter implements HTTPAdapter {
         if (isSignalAbortedQuietly(signal)) {
           throwAbortError();
         }
-        throw nonRetryableAdapterErrorFrom(error);
+        // Refused only for a route that still runs: the copy may have changed the routes.
+        route = findRoute();
+        if (route !== null) {
+          throw nonRetryableAdapterErrorFrom(error);
+        }
       }
       // Copying a file reads it through its own members, which a `Proxy` answers: a cancel
       // or a change to the routes made meanwhile counts, as one made before the upload does.
