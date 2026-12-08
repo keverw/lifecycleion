@@ -16406,6 +16406,7 @@ test.each([
       },
     };
     const cookieJar = new CookieJar();
+    const ends: Array<{ status: number; reason: unknown }> = [];
     const builder = new HTTPClient({
       adapter,
       baseURL: 'http://x.test',
@@ -16417,6 +16418,12 @@ test.each([
       .streamResponse(() => {
         sinks++;
         return new PassThrough();
+      })
+      .onAttemptEnd((event) => {
+        ends.push({
+          status: event.status,
+          reason: event.retrySuppressedReason,
+        });
       });
     const response = await builder.send();
 
@@ -16428,8 +16435,119 @@ test.each([
     expect(response.isTimeout).toBe(isLate);
     // The `Set-Cookie` the factory was announced, not the answer's empty headers.
     expect(cookieJar.getCookieHeaderString('http://x.test/file')).toBe('a=1');
+    // Reported with the announced status, which no policy retries: no reason.
+    expect(ends).toEqual([{ status: 200, reason: undefined }]);
   },
 );
+
+test.each([
+  [
+    'a vetoed transport failure stays its own network_error',
+    { isTransportError: true, isRetryable: false },
+    'network_error',
+  ],
+  [
+    'an explicit stream failure that also flags a transport failure keeps its code',
+    {
+      isTransportError: true,
+      isStreamError: true,
+      streamErrorCode: 'stream_write_error',
+    },
+    'stream_write_error',
+  ],
+] as const)(
+  'once the stream factory was called, %s',
+  async (_label, flags, code) => {
+    let sends = 0;
+    const builder = new HTTPClient({
+      adapter: {
+        getType: () => 'node',
+        send: async (request) => {
+          sends++;
+          await request.streamResponse?.(streamInfo(request), {
+            signal: new AbortController().signal,
+          });
+          return { status: 0, headers: {}, body: null, ...flags };
+        },
+      },
+      baseURL: 'http://x.test',
+      retryPolicy: { strategy: 'fixed', maxRetryAttempts: 2, delayMS: 1 },
+    })
+      .get('/file')
+      .streamResponse(() => new PassThrough());
+
+    await builder.send();
+
+    expect(sends).toBe(1);
+    expect(builder.error?.code).toBe(code);
+  },
+);
+
+test("a transport failure's tagged errorCause supplies none of the cut stream's headers", async () => {
+  const cause = markResponseStreamAbort(new Error('upstream'), 502, {
+    'set-cookie': 'upstream=1',
+  });
+  const cookieJar = new CookieJar();
+  const builder = new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: async (request) => {
+        await request.streamResponse?.(streamInfo(request), {
+          signal: new AbortController().signal,
+        });
+        return {
+          status: 0,
+          headers: {},
+          body: null,
+          isTransportError: true,
+          errorCause: cause,
+        };
+      },
+    },
+    baseURL: 'http://x.test',
+    cookieJar,
+  })
+    .get('/file')
+    .streamResponse(() => new PassThrough());
+
+  const response = await builder.send();
+
+  expect(builder.error?.code).toBe('stream_response_error');
+  expect(response.status).toBe(200);
+  expect(cookieJar.getCookieHeaderString('http://x.test/file')).toBe('a=1');
+});
+
+test('a redirect answered once the stream factory was called is redirect_disabled with redirects off, and its body checked where it is delivered', async () => {
+  for (const isFollowing of [false, true]) {
+    const builder = new HTTPClient({
+      adapter: {
+        getType: () => 'node',
+        send: async (request) => {
+          await request.streamResponse?.(streamInfo(request), {
+            signal: new AbortController().signal,
+          });
+          return {
+            status: 307,
+            headers: { location: '/next' },
+            body: new Uint8Array(64),
+          };
+        },
+      },
+      baseURL: 'http://x.test',
+      followRedirects: isFollowing,
+      maxResponseBytes: 16,
+    })
+      .get('/file')
+      .streamResponse(() => new PassThrough());
+
+    const response = await builder.send();
+
+    expect(response.isFailed).toBe(true);
+    expect(builder.error?.code).toBe(
+      isFollowing ? 'response_too_large' : 'redirect_disabled',
+    );
+  }
+});
 
 test('a redirect answered once the stream factory was called is delivered, not followed', async () => {
   let sends = 0;

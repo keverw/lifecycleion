@@ -4871,3 +4871,25 @@ describe('MockAdapter - routes changed by the upload callback', () => {
     expect(routedName).toBe('r".txt');
   });
 });
+
+describe('MockAdapter - a routed file type', () => {
+  test("a routed file's type is the one the runtime's own readers of it see", async () => {
+    const adapter = new MockAdapter();
+    let routed: File | undefined;
+    adapter.routes.post('/typed', (req) => {
+      routed = (req.body as MockFormData).files.upload;
+      return { status: 200 };
+    });
+    const form = new FormData();
+    form.append('upload', new File(['x'], 'x.bin'));
+
+    await adapter.send(
+      makeAdapterRequest({ requestURL: '/typed', method: 'POST', body: form }),
+    );
+
+    const file = routed as File;
+    expect(file.type).toBe(
+      new Response(file).headers.get('content-type') ?? '',
+    );
+  });
+});

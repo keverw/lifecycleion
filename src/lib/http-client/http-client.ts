@@ -4307,10 +4307,14 @@ export class BaseHTTPClient {
         // A redirect, whose body is not the request's answer: one followed is handed only to
         // its redirect-phase observers, and one not followed ends as a synthetic status-0
         // answer (`unfollowedRedirectAnswer`), as a browser's manual redirect shows none.
+        // Not one delivered as it is: with redirects on, a 3xx answered once the stream
+        // factory was called is not followed (see `isStreamCommitted`), so its body is
+        // the answer's and is checked as any is.
         const isRedirectAnswer =
           adapterResponse.isTransportError !== true &&
           REDIRECT_STATUS_CODES.has(adapterResponse.status) &&
-          locationHeader(adapterResponse.headers) !== undefined;
+          locationHeader(adapterResponse.headers) !== undefined &&
+          !(this._config.followRedirects && didCallStreamFactory);
 
         if (adapterResponse.isStreamed !== true && !isNullish(answeredBody)) {
           if (adapterResponse.isTransportError === true) {
@@ -4429,8 +4433,12 @@ export class BaseHTTPClient {
         // rejection it stands for (see the catch below): the cut stream, reported with
         // the status and `Set-Cookie` announced to the factory, not this answer's empty
         // ones, and never re-sent.
+        // An explicit stream failure keeps its own code, though it flags a transport
+        // failure as well.
         const isCutStreamAnswer =
-          didCallStreamFactory && isTransportFailureAnswer;
+          didCallStreamFactory &&
+          isTransportFailureAnswer &&
+          adapterResponse.isStreamError !== true;
 
         // Store Set-Cookie before retry/backoff so the next attempt matches browsers
         // and curl (cookies from error responses apply to follow-up requests). A late
@@ -4484,11 +4492,13 @@ export class BaseHTTPClient {
 
         if (isCutStreamAnswer) {
           isCutStreamAnswerThrown = true;
-          throw (
-            adapterResponse.errorCause ??
-            new Error(
-              'Response stream failed: the adapter answered a transport failure after the stream factory was called',
-            )
+          // A fresh error, the answer's own cause only its `cause`: that cause is the
+          // adapter's diagnostic, and the catch reads no tags off it for this attempt.
+          throw new Error(
+            'Response stream failed: the adapter answered a transport failure after the stream factory was called',
+            adapterResponse.errorCause !== undefined
+              ? { cause: adapterResponse.errorCause }
+              : undefined,
           );
         }
 

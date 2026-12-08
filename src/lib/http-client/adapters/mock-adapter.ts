@@ -615,6 +615,8 @@ export class MockAdapter implements HTTPAdapter {
       formParts !== undefined &&
       sentFileParts !== undefined
     ) {
+      let didCopyFail = false;
+      let copyError: unknown;
       try {
         routeFormParts = entriesAsRead(
           formParts,
@@ -622,21 +624,20 @@ export class MockAdapter implements HTTPAdapter {
           sentFileParts,
         );
       } catch (error) {
-        if (isSignalAbortedQuietly(signal)) {
-          throwAbortError();
-        }
-        // Refused only for a route that still runs: the copy may have changed the routes.
-        route = findRoute();
-        if (route !== null) {
-          throw nonRetryableAdapterErrorFrom(error);
-        }
+        didCopyFail = true;
+        copyError = error;
       }
       // Copying a file reads it through its own members, which a `Proxy` answers: a cancel
-      // or a change to the routes made meanwhile counts, as one made before the upload does.
+      // or a change to the routes made meanwhile counts, as one made before the upload
+      // does. One decision from here: a cancel, the route that runs now, or none. A copy
+      // that failed is refused only for a route that still runs.
       if (isSignalAbortedQuietly(signal)) {
         throwAbortError();
       }
       route = findRoute();
+      if (didCopyFail && route !== null) {
+        throw nonRetryableAdapterErrorFrom(copyError);
+      }
     }
 
     // --- 4. Build MockRequest & invoke handler ---

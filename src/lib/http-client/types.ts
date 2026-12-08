@@ -570,8 +570,10 @@ export interface AttemptEndEvent {
    *   reachable from `MockAdapter` and custom adapters.
    * - `stream_error` — the body failed after headers arrived, so the server
    *   received the request and the outcome is unknown, or the adapter had called the
-   *   `streamResponse` factory, whatever it then answered: part of the body may be in
-   *   the caller's sink, and a retry would open a second.
+   *   `streamResponse` factory and then delivered an answer whose status the policy
+   *   would retry: part of the body may be in the caller's sink, and a retry would open
+   *   a second. A transport failure answered then is reported with the status the
+   *   factory was announced, which carries no reason.
    * - `non_idempotent_method` — a non-idempotent method (`POST`, `PATCH`, any method
    *   but `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` and `DELETE`) with no proof the request
    *   went undelivered. Set `retryNonIdempotentMethods` to allow it.

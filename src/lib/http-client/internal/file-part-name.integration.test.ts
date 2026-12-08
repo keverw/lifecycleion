@@ -741,6 +741,53 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         });
         assert.equal(hidden.status, 404);
         assert.equal(copiedRuns, 0);
+        // One decision after a copy that failed: the signal is read and the route looked
+        // up once, so a route a signal's getter registers on a later read never runs
+        // without the form's files.
+        let readsAfterCopy = -1;
+        const watched = new AbortController().signal;
+        Object.defineProperty(watched, 'aborted', {
+          get() {
+            if (readsAfterCopy >= 0) {
+              readsAfterCopy++;
+              if (readsAfterCopy === 2) {
+                mock.routes.post('/copied', () => {
+                  copiedRuns++;
+                  return { status: 201 };
+                });
+              }
+            }
+            return false;
+          },
+        });
+        mock.routes.post('/copied', () => {
+          copiedRuns++;
+          return { status: 201 };
+        });
+        const replaced = new FormData();
+        replaced.append(
+          'upload',
+          new Proxy(new File(['x'], 'r.txt'), {
+            get(target, key) {
+              if (typeof key === 'symbol' && key !== Symbol.toStringTag) {
+                mock.routes.clear();
+                readsAfterCopy = 0;
+                return undefined;
+              }
+              const value = Reflect.get(target, key);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          }),
+        );
+        const replacedAnswer = await mock.send({
+          requestURL: '/copied',
+          method: 'POST',
+          headers: {},
+          body: replaced,
+          signal: watched,
+        });
+        assert.equal(replacedAnswer.status, 404);
+        assert.equal(copiedRuns, 0);
         process.exit(0);
       `,
     );
