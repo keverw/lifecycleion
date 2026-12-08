@@ -4165,16 +4165,20 @@ describe('FetchAdapter - body chunk types and sizes', () => {
   });
 
   test('a chunk that is not a Uint8Array fails the body read as arrayBuffer() does, not as zeros', async () => {
-    // How the unlimited path fails for the same stream where `arrayBuffer()` follows the
-    // Fetch standard (Node's undici, browsers): it rejects with a `TypeError`.
-    (globalThis as any).fetch = () => {
-      const response = new Response('', { status: 200 });
-      Object.defineProperty(response, 'arrayBuffer', {
-        value: () =>
-          Promise.reject(new TypeError('Received non-Uint8Array chunk')),
-      });
-      return Promise.resolve(response);
-    };
+    // With no limit as well: the stream is read the same way, and fails as the Fetch
+    // standard's `arrayBuffer()` (Node's undici, browsers) does, with a `TypeError`.
+    (globalThis as any).fetch = () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue('abc');
+              controller.close();
+            },
+          }),
+          { status: 200 },
+        ),
+      );
     const unlimited = await new FetchAdapter().send({
       requestURL: 'https://local.test/data',
       method: 'GET',
@@ -4608,13 +4612,16 @@ describe('FetchAdapter - body chunk types and sizes', () => {
   });
 
   test.each([
-    ['an iterable', 100, [0x41, 0x42, 0x43]],
-    ['an iterable', 4096, [0x41, 0x42, 0x43]],
-    ['a web stream', 100, [0x41, 0x42, 0x43]],
-    ['a web stream', 4096, [0x41, 0x42, 0x43]],
+    ['an iterable', 100, 1_000_000],
+    ['an iterable', 4096, 1_000_000],
+    ['a web stream', 100, 1_000_000],
+    ['a web stream', 4096, 1_000_000],
+    ['an iterable', 4096, undefined],
+    ['a web stream', 4096, undefined],
   ])(
-    '%s body that refills one buffer of %i bytes for each chunk is read as %j',
-    async (source, chunkBytes, expected) => {
+    '%s body that refills one buffer of %i bytes for each chunk is read as each fill (maxResponseBytes %p)',
+    async (source, chunkBytes, maxResponseBytes) => {
+      const expected = [0x41, 0x42, 0x43];
       // Every chunk is copied as it is read, whatever its size.
       const shared = new Uint8Array(chunkBytes);
       const fills = [0x41, 0x42, 0x43];
@@ -4662,7 +4669,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
         requestURL: 'https://local.test/data',
         method: 'GET',
         headers: {},
-        maxResponseBytes: 1_000_000,
+        ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
       });
 
       const read = response.body as Uint8Array;
@@ -5217,12 +5224,13 @@ describe('FetchAdapter - a declared length over the limit in a browser', () => {
   test.each([
     ['default', 'OK', undefined, 1],
     ['cors', 'OK', undefined, 1],
-    ['basic', undefined, 'response_too_large', 0],
+    // A service worker forwarding a decoded cross-origin body hands the page a `basic` one.
+    ['basic', 'OK', undefined, 1],
   ])(
     'a streamed %s response with no Content-Encoding is read as %p (refused as %p)',
     async (type, text, code, expectedReads) => {
       // A `fetch` wrapper that rebuilds a decoded cross-origin response reports it as
-      // `default`, its coding hidden; only a same-origin one shows every header.
+      // `default`, its coding hidden.
       (globalThis as any).window = {};
       (globalThis as any).document = {};
       const reads = streamedFetch(type);

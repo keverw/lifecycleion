@@ -6999,7 +6999,7 @@ describe('XHRAdapter - a cancel at a followed redirect, and a body declared past
     expect(events).toEqual(['upload 0', 'upload 1']);
   });
 
-  test('a same-origin body whose Content-Length is past the limit is refused as its headers arrive', async () => {
+  test('a body with an identity Content-Encoding whose Content-Length is past the limit is refused as its headers arrive', async () => {
     const response = await withPageOrigin('https://api.test', async () => {
       const promise = new XHRAdapter().send({
         requestURL: 'https://api.test/data',
@@ -7010,7 +7010,10 @@ describe('XHRAdapter - a cancel at a followed redirect, and a body declared past
 
       // A browser shows the URL with the headers.
       lastXHR.responseURL = 'https://api.test/data';
-      lastXHR.simulateHeadersReceived(200, 'content-length: 10\r\n');
+      lastXHR.simulateHeadersReceived(
+        200,
+        'content-encoding: identity\r\ncontent-length: 10\r\n',
+      );
       expect(lastXHR.abortCalled).toBe(true);
       return await promise;
     });
@@ -7025,6 +7028,14 @@ describe('XHRAdapter - a cancel at a followed redirect, and a body declared past
       'GET',
       200,
       'content-encoding: gzip\r\ncontent-length: 10\r\n',
+    ],
+    // A service worker can forward a decoded cross-origin body under its encoded length,
+    // the coding hidden: same-origin, it is measured by its bytes instead.
+    [
+      'a same-origin body with no Content-Encoding',
+      'GET',
+      200,
+      'content-length: 10\r\n',
     ],
     ['a HEAD answer', 'HEAD', 200, 'content-length: 10\r\n'],
     ['a 304', 'GET', 304, 'content-length: 10\r\n'],
@@ -7392,7 +7403,10 @@ describe("XHRAdapter - the adapter's own abort after a refused body", () => {
         xhr.abortCalled = true;
         xhr.simulateAbort();
       };
-      xhr.simulateHeadersReceived(200, 'content-length: 10\r\n');
+      xhr.simulateHeadersReceived(
+        200,
+        'content-encoding: identity\r\ncontent-length: 10\r\n',
+      );
       return await promise;
     });
 

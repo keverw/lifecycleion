@@ -1041,8 +1041,9 @@ export class XHRAdapter implements HTTPAdapter {
        * send, and any other ends the upload - and the send too, for a body whose
        * `Content-Length` says up front it is past `maxResponseBytes`, as FetchAdapter
        * refuses one before reading it, so it is not downloaded first. Only where that
-       * length counts the body itself (see `isKnownUncodedBody`), and only for an answer
-       * with a body: a `HEAD`'s `Content-Length` is the `GET`'s.
+       * length counts the body itself - a `Content-Encoding` of `identity` (or empty) it
+       * can read - and only for an answer with a body: a `HEAD`'s `Content-Length` is the
+       * `GET`'s.
        */
       const onAnswered = (answer: AnsweredHeaders): void => {
         if (
@@ -1065,7 +1066,14 @@ export class XHRAdapter implements HTTPAdapter {
         // The same decision the download's bytes would come to (see `isBodyKnownUncoded`).
         isBodyKnownUncoded = isKnownUncodedBody(answer, answeringURL);
 
-        if (!isBodyKnownUncoded) {
+        // Refused up front only by a `Content-Encoding` the adapter can read: a same-origin
+        // response with none may still come from a service worker that forwarded a decoded
+        // cross-origin body under its encoded `Content-Length`, the coding hidden. Its bytes
+        // are decoded ones, so the download still stops once they pass the limit.
+        if (
+          !isBodyKnownUncoded ||
+          answer.headers['content-encoding'] === undefined
+        ) {
           return;
         }
 

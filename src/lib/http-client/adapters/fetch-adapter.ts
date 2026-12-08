@@ -670,11 +670,12 @@ const ABORTED_READ = Symbol('aborted read');
  * The response body's bytes, `null` for a response that carries none, or
  * {@link RESPONSE_TOO_LARGE} once the body passes `maxResponseBytes`.
  *
- * With a limit, the body is read chunk by chunk and counted as it arrives, so a body over
- * it is cancelled - the rest neither downloaded nor held - rather than buffered whole by
- * `arrayBuffer()` and refused afterwards. Without one, or without a `body` that is a web
- * stream or async-iterable (a test double, an XHR-based polyfill), it is read whole
- * through `arrayBuffer()`, and checked after where there is a limit.
+ * A `body` that is a web stream or async-iterable is read chunk by chunk, each chunk copied
+ * as it arrives, so a source that refills one buffer cannot change the body, and, with a
+ * limit, one over it is cancelled - the rest neither downloaded nor held - rather than
+ * buffered whole by `arrayBuffer()` and refused afterwards. Without one (a test double, an
+ * XHR-based polyfill), it is read whole through `arrayBuffer()`, and checked after where
+ * there is a limit.
  */
 async function readResponseBody(
   method: string,
@@ -699,10 +700,6 @@ async function readResponseBody(
     return null;
   }
 
-  if (maxResponseBytes === Number.POSITIVE_INFINITY) {
-    return await readWholeBody(response, body, maxResponseBytes, signal);
-  }
-
   // Read through a reader only where the body is a web stream. A polyfilled `fetch`
   // (node-fetch, cross-fetch) hands over a Node `Readable`, which has no `getReader`, and
   // a test double may hand over anything: those that are not async-iterable either are
@@ -719,20 +716,18 @@ async function readResponseBody(
   // its `Content-Length` counts what `fetch` hands over, which is the decoded body: so
   // not when a coding is applied, nor when one may be hidden. A browser exposes
   // `Content-Encoding` on a cross-origin (`cors`) response only when the server lists it
-  // in `Access-Control-Expose-Headers`, so its absence there proves nothing - in a
-  // browser, only a same-origin (`basic`) response shows every header: a `fetch` wrapper
-  // that rebuilds a decoded `cors` response as a `new Response` reports it as `default`,
-  // the encoded `Content-Length` kept and the coding still hidden. Nor does its absence
-  // prove anything from an XHR-based polyfill (whatwg-fetch), which reads its headers
-  // through XHR - hidden the same way - while reporting `type` as `default`, and which
-  // hands over no stream: a body that is not streamed is measured once read.
+  // in `Access-Control-Expose-Headers`, so in a browser its absence proves nothing, on
+  // any response type: a `fetch` wrapper that rebuilds a decoded `cors` response as a
+  // `new Response` reports it as `default`, and a service worker that forwards one hands
+  // the page a `basic` response, each with the encoded `Content-Length` kept and the
+  // coding hidden. Nor does its absence prove anything on a `cors` response elsewhere, or
+  // from an XHR-based polyfill (whatwg-fetch), which reads its headers through XHR -
+  // hidden the same way - while reporting `type` as `default`, and which hands over no
+  // stream. Those are measured by the bytes read.
   const contentEncoding = answered.headers['content-encoding'];
   const isIdentityEncoded =
     contentEncoding === undefined
-      ? isStreamed &&
-        (isBrowserEnvironmentQuietly()
-          ? answered.type === 'basic'
-          : answered.type !== 'cors')
+      ? isStreamed && answered.type !== 'cors' && !isBrowserEnvironmentQuietly()
       : isIdentityContentEncoding(contentEncoding);
   const declaredLength = isIdentityEncoded
     ? declaredContentLength(answered.headers)
@@ -1048,13 +1043,13 @@ async function readBodyWithin(
     // once every so many of them, counted over the whole body so bytes between them do
     // not put the wait off, as a browser holds a timer set from a timer's callback to at
     // least 4 ms past a few levels, which a wait after each one would add up. Chunks
-    // with bytes need none: the limit bounds them (a body with no limit is read whole, not
-    // here), and ones that all come from microtasks are a body already in memory, whose
-    // read is work as parsing it would be. A wait on every so many of a real download's
+    // with bytes need none: the limit, where there is one, bounds them, and ones that
+    // all come from microtasks are a body already in memory, whose read is work as
+    // parsing it would be. A wait on every so many of a real download's
     // would hold it on a timer a hidden tab throttles to a second or more.
     if (byteLength === 0) {
       // A chunk over a detached buffer, or past the end of a shrunk resizable one, also
-      // reads as empty: it throws instead, as the unlimited path's `arrayBuffer()` does,
+      // reads as empty: it throws instead, as the runtime's `arrayBuffer()` does,
       // rather than leave the body short and delivered as a success.
       assertTypedArrayInBounds(chunk as Uint8Array);
       emptyChunks += 1;
