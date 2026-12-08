@@ -65,6 +65,8 @@ import { isErrorValue, toError as normalizeError } from '../../to-error';
 // Members of a body or a thrown error read guarded, for the same reason adapter marker
 // reads are.
 import { readUnknownMember } from '../../internal/read-member';
+import { isObjectLike } from '../../internal/is-object-like';
+import { utf8ByteLength } from '../internal/utf8-length';
 import { callQuietly } from '../../internal/call-quietly';
 import { adoptPromise } from '../../internal/adopt-promise';
 import {
@@ -674,8 +676,7 @@ const ABORTED_READ = Symbol('aborted read');
  * copied as it arrives, so a source that refills one buffer cannot change the body, and,
  * with a limit, one over it is cancelled - the rest neither downloaded nor held - rather
  * than buffered whole by `arrayBuffer()` and refused afterwards. Any other (a test
- * double, an XHR-based polyfill), or a polyfill's Node `Readable` under guards of its own
- * (see `hasPolyfillBodyGuards`), is read whole through `arrayBuffer()`, and checked after
+ * double, an XHR-based polyfill) is read whole through `arrayBuffer()`, and checked after
  * where there is a limit.
  */
 async function readResponseBody(
@@ -701,14 +702,13 @@ async function readResponseBody(
     return null;
   }
 
-  // A body a `fetch` wrapper has already read from - part of it, its reader let go, or a
-  // polyfill's Node `Readable` read directly, which its `bodyUsed` does not show - fails
+  // A body a `fetch` wrapper has already read from - part of it, its reader let go - fails
   // as `arrayBuffer()` fails it, rather than delivering what is left of it as the whole.
-  // What is left is let go of, so its connection does not stay open.
-  if (
-    readUnknownMember(response, 'bodyUsed') === true ||
-    readUnknownMember(body, 'readableDidRead') === true
-  ) {
+  // What is left is let go of, so its connection does not stay open. Only as `bodyUsed`
+  // shows it: a Node `Readable`'s own `readableDidRead` stays set after a wrapper that
+  // peeked at its start puts those bytes back with `unshift()`, so it cannot tell a
+  // stream missing bytes from a whole one.
+  if (readUnknownMember(response, 'bodyUsed') === true) {
     cancelBodyQuietly(body);
     throw new TypeError('FetchAdapter response body has already been read');
   }
@@ -755,14 +755,17 @@ async function readResponseBody(
     // A Node `Readable` is async-iterable: read it a chunk at a time as well, so a body
     // over the limit is neither read whole first nor left holding its socket, and each
     // chunk is copied as it is read. Iterated through the method read above, not read
-    // again by `for await`. Unless the polyfill is configured with guards of its own -
-    // node-fetch's `size` or body `timeout`, which only its own read enforces: then its
-    // `arrayBuffer()` reads it, and the limit is checked after.
-    if (typeof iterate === 'function' && !hasPolyfillBodyGuards(response)) {
-      const iterable: AsyncIterable<unknown> = {
-        [Symbol.asyncIterator]: () =>
-          Reflect.apply(iterate, body, []) as AsyncIterator<unknown>,
-      };
+    // again by `for await`. The body guards a polyfill is configured with, which its own
+    // `arrayBuffer()` would enforce, are enforced here as it reads (see
+    // `withPolyfillBodyGuards`).
+    if (typeof iterate === 'function') {
+      const iterable = withPolyfillBodyGuards(
+        {
+          [Symbol.asyncIterator]: () =>
+            Reflect.apply(iterate, body, []) as AsyncIterator<unknown>,
+        },
+        response,
+      );
       // Text taken as well, as its UTF-8 bytes: a `Readable` given an encoding yields
       // strings, which node-fetch 3's own `arrayBuffer()` joins and encodes as UTF-8.
       return await readBodyWithin(
@@ -1293,26 +1296,98 @@ function abortReasonOf(signal: AbortSignal | undefined): unknown {
 }
 
 /**
+ * `source` held to the body guards a polyfilled `fetch`'s response carries, as its own
+ * `arrayBuffer()` holds the body to them: node-fetch's `size` (v2 and v3), the most bytes
+ * of body, and its body `timeout` (v2), the most milliseconds the read may take from its
+ * start. Each a positive number when the caller set one, and `0` or absent when not; read
+ * guarded, so a getter that throws reads as none. A body past either fails the read, as
+ * node-fetch fails it. `source` as it is where neither is set.
+ */
+function withPolyfillBodyGuards(
+  source: AsyncIterable<unknown>,
+  response: Response,
+): AsyncIterable<unknown> {
+  const guard = (key: string): number | undefined => {
+    const value = readUnknownMember(response, key);
+    return typeof value === 'number' && value > 0 ? value : undefined;
+  };
+  const maxBytes = guard('size');
+  const timeout = guard('timeout');
+
+  if (maxBytes === undefined && timeout === undefined) {
+    return source;
+  }
+
+  return {
+    [Symbol.asyncIterator]: () => {
+      const iterator = source[Symbol.asyncIterator]();
+      let bytes = 0;
+      let deadline: number | undefined;
+
+      const nextWithin = async (): Promise<IteratorResult<unknown>> => {
+        if (timeout === undefined) {
+          return await iterator.next();
+        }
+
+        deadline ??= Date.now() + timeout;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            iterator.next(),
+            new Promise<never>((_resolve, reject) => {
+              timer = setTimeout(
+                () => {
+                  reject(
+                    new Error(
+                      `FetchAdapter response body timeout (over ${timeout}ms)`,
+                    ),
+                  );
+                },
+                Math.max(0, (deadline as number) - Date.now()),
+              );
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      return {
+        next: async () => {
+          const step = await nextWithin();
+
+          if (maxBytes !== undefined && isObjectLike(step) && !step.done) {
+            const chunk: unknown = step.value;
+            bytes +=
+              typeof chunk === 'string'
+                ? utf8ByteLength(chunk)
+                : isUint8ArrayValue(chunk)
+                  ? (readBinaryByteLength(chunk) ?? 0)
+                  : 0;
+
+            if (bytes > maxBytes) {
+              throw new Error(
+                `FetchAdapter response body over its size limit: ${maxBytes}`,
+              );
+            }
+          }
+
+          return step;
+        },
+        return: (value?: unknown) =>
+          typeof iterator.return === 'function'
+            ? iterator.return(value)
+            : Promise.resolve({ done: true, value }),
+      };
+    },
+  };
+}
+
+/**
  * Let go of a body that will not be read, ignoring one that refuses: a web stream, or the
  * reader it is locked to, is cancelled, and a polyfilled `fetch`'s Node `Readable` - which
  * has no `cancel` - is destroyed, so its socket is not held with the body unread.
  */
-/**
- * Whether a polyfilled `fetch`'s response carries body guards only its own `arrayBuffer()`
- * enforces: node-fetch's `size` (v2 and v3) or body `timeout` (v2), each a positive
- * number when the caller set one and `0` when not. Read guarded: a getter that throws
- * reads as none.
- */
-function hasPolyfillBodyGuards(response: Response): boolean {
-  for (const key of ['size', 'timeout']) {
-    const value = readUnknownMember(response, key);
-    if (typeof value === 'number' && value > 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function cancelBodyQuietly(body: unknown): void {
   if (!body) {
     return;
