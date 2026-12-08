@@ -105,7 +105,7 @@ function formatStringPart(fieldName: string, value: string): string {
 function formatFilePartHeaders(
   fieldName: string,
   value: unknown,
-): { head: string; sent: SentFilePart } {
+): { head: string; sent: Omit<SentFilePart, 'size'> } {
   // A `File` named `''` is sent as `filename=""`, as browsers send it (a server reads it as
   // no file chosen); only a part with no name at all is `blob`.
   const partName = filePartNameToSend((value as File).name);
@@ -131,6 +131,8 @@ export interface SentFilePart {
   filename: string;
   /** The part's `Content-Type`, as a server's parser gives it to the file it reads. */
   type: string;
+  /** The bytes the part was measured at: its `Content-Length` share. */
+  size: number;
 }
 
 /** A form's multipart body as `measureMultipartEntries` sizes it. */
@@ -193,7 +195,6 @@ export function measureMultipartEntries(
       //   trailing CRLF before the next boundary
       const { head: partHead, sent } = formatFilePartHeaders(fieldName, value);
       partHeads.push(partHead);
-      sentFileParts.push(sent);
       size += utf8ByteLength(partHead);
       // Blob.size is already the exact byte length of the binary payload - for a real
       // `Blob`. A subclass's getter can answer anything, and a non-integer here would go
@@ -207,6 +208,7 @@ export function measureMultipartEntries(
       }
 
       partSizes.push(partSize);
+      sentFileParts.push({ ...sent, size: partSize });
       size += partSize;
       size += utf8ByteLength('\r\n');
     }

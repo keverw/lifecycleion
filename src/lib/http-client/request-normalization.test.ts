@@ -16483,6 +16483,97 @@ test.each([
   },
 );
 
+test('an explicit stream failure that also flags a transport failure, answered after the timer fired, keeps its code and is not retried', async () => {
+  let sends = 0;
+  const builder = new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: async () => {
+        sends++;
+        await sleep(80);
+        return {
+          status: 200,
+          headers: {},
+          body: null,
+          isTransportError: true,
+          isStreamError: true,
+          streamErrorCode: 'stream_write_error',
+        };
+      },
+    },
+    baseURL: 'http://x.test',
+    timeout: 30,
+    retryPolicy: { strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 },
+  }).get('/file');
+
+  const response = await builder.send();
+
+  expect(sends).toBe(1);
+  expect(builder.error?.code).toBe('stream_write_error');
+  expect(response.isTimeout).toBe(true);
+});
+
+test("a transport failure answered after the timer fired, once the stream factory was called, keeps the adapter's cause", async () => {
+  const cause = Object.assign(new Error('socket hang up'), {
+    code: 'ECONNRESET',
+  });
+  const builder = new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: async (request) => {
+        await request.streamResponse?.(streamInfo(request), {
+          signal: new AbortController().signal,
+        });
+        await sleep(80);
+        return {
+          status: 0,
+          headers: {},
+          body: null,
+          isTransportError: true,
+          errorCause: cause,
+        };
+      },
+    },
+    baseURL: 'http://x.test',
+    timeout: 30,
+  })
+    .get('/file')
+    .streamResponse(() => new PassThrough());
+
+  const response = await builder.send();
+
+  expect(builder.error?.code).toBe('stream_response_error');
+  expect(response.isTimeout).toBe(true);
+  expect(builder.error?.cause).toBe(cause);
+});
+
+test('a cancel once the stream factory was announced an answer reports that status to onAttemptEnd', async () => {
+  const statuses: number[] = [];
+  const controller = new AbortController();
+  const builder = new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: async (request) => {
+        await request.streamResponse?.(streamInfo(request), {
+          signal: new AbortController().signal,
+        });
+        controller.abort('stop');
+        throw request.signal?.reason;
+      },
+    },
+    baseURL: 'http://x.test',
+  })
+    .get('/file')
+    .signal(controller.signal)
+    .streamResponse(() => new PassThrough())
+    .onAttemptEnd((event) => statuses.push(event.status));
+
+  const response = await builder.send();
+
+  expect(response.isCancelled).toBe(true);
+  expect(statuses).toEqual([200]);
+});
+
 test("a transport failure's tagged errorCause supplies none of the cut stream's headers", async () => {
   const cause = markResponseStreamAbort(new Error('upstream'), 502, {
     'set-cookie': 'upstream=1',

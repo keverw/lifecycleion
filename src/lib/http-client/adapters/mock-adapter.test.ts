@@ -1374,7 +1374,6 @@ describe('MockAdapter.send() — low-level contract', () => {
     const sent = body?.files.nested;
     expect(sent?.name).toBe('q1.csv');
     expect(sent?.type).toBe('text/csv');
-    expect(sent?.lastModified).toBe(5);
     expect(await sent?.text()).toBe('csv');
     expect(body?.allFiles.many.map((file) => file.name)).toEqual([
       'q1.csv',
@@ -4891,5 +4890,33 @@ describe('MockAdapter - a routed file type', () => {
     expect(file.type).toBe(
       new Response(file).headers.get('content-type') ?? '',
     );
+  });
+});
+
+describe('MockAdapter - a simulated transport failure', () => {
+  test("reads none of the response's own fields, so a throwing body getter leaves it the retried network failure", async () => {
+    const adapter = new MockAdapter();
+    let runs = 0;
+    adapter.routes.get('/flaky', () => {
+      runs++;
+      return runs === 1
+        ? {
+            status: 200,
+            transportError: true,
+            get body(): never {
+              throw new Error('body unreadable');
+            },
+          }
+        : { status: 200, body: 'ok' };
+    });
+    const client = new HTTPClient({
+      adapter,
+      retryPolicy: { strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 },
+    });
+
+    const response = await client.get('/flaky').send<string>();
+
+    expect(runs).toBe(2);
+    expect(response.status).toBe(200);
   });
 });

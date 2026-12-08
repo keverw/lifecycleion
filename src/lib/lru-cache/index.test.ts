@@ -2298,3 +2298,18 @@ test('an entry that expires at the epoch itself is expired once the clock passes
     Date.now = originalNow;
   }
 });
+
+test('a prototype sized as an object and later relinked onto ArrayBuffer.prototype has a buffer of it measured as one', () => {
+  const prototype = {};
+  const cache = new LRUCache<string, object>(10, { maxSize: 50 });
+  cache.set('object', Object.create(prototype) as object);
+
+  Object.setPrototypeOf(prototype, ArrayBuffer.prototype);
+  cache.set(
+    'buffer',
+    Object.setPrototypeOf(new ArrayBuffer(1_024), prototype) as object,
+  );
+
+  // Its 1,024 bytes, over the limit: the chain walked for the object is walked again.
+  expect(cache.has('buffer')).toBe(false);
+});

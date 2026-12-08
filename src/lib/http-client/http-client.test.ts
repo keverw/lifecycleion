@@ -421,6 +421,32 @@ describe('HTTPClient — basic HTTP methods', () => {
     expect(capturedURL).toBe('https://cdn.test/api/users');
   });
 
+  test('browser fetch resolves a same-scheme URL with no slashes against the document, as the browser does', async () => {
+    (globalThis as Record<string, unknown>).window = {
+      location: { href: 'https://app.test/dir/page' },
+    };
+    (globalThis as Record<string, unknown>).document = {
+      baseURI: 'https://app.test/dir/page',
+    };
+
+    let capturedURL: string | undefined;
+    globalThis.fetch = ((
+      url: string | URL | Request,
+      _init?: RequestInit,
+    ): Promise<Response> => {
+      capturedURL =
+        typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+      return Promise.resolve(new Response('ok'));
+    }) as unknown as typeof fetch;
+
+    const response = await new HTTPClient()
+      .get('https:/reports/daily')
+      .send<string>();
+
+    expect(response.status).toBe(200);
+    expect(capturedURL).toBe('https://app.test/reports/daily');
+  });
+
   test('browser fetch resolves protocol-relative paths against the page scheme', async () => {
     (globalThis as Record<string, unknown>).window = {
       location: { href: 'https://app.test/shell/index.html' },

@@ -456,7 +456,14 @@ export function buildURL(
       }
     }
   } else {
-    url = tryAbsoluteWebHref(path) ?? path;
+    // In a browser, a URL not written `scheme://` is left as written, for the page's base
+    // to resolve as `fetch` and XHR resolve it (see `resolveAbsoluteURLForRuntime`):
+    // `https:/reports` names the page's host there, not the host `reports` it would be
+    // read as on its own.
+    url =
+      (isWrittenAbsolute || getBrowserResolutionBase() === undefined
+        ? tryAbsoluteWebHref(path)
+        : null) ?? path;
   }
 
   if (params && Object.keys(params).length > 0) {
@@ -841,6 +848,16 @@ export function resolveAbsoluteURLForRuntime(
   baseURL: string | undefined,
   isBrowserRuntime: boolean,
 ): string {
+  // With no baseURL, a browser resolves a URL not written `scheme://` against the page's
+  // base, its scheme included (see `resolveBrowserRequestURL`): read on its own first,
+  // `https:/reports` would name a host `reports` instead.
+  if (isBrowserRuntime && !baseURL && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    const fromPage = resolveBrowserRequestURL(url);
+    if (fromPage !== undefined) {
+      return fromPage;
+    }
+  }
+
   const resolved = resolveAbsoluteURL(url, baseURL);
 
   if (

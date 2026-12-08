@@ -531,6 +531,44 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         });
         assert.equal(routedType, 'text/plain');
 
+        // Stamped when it is read, as Node's parser stamps it: a part carries no
+        // modification time.
+        let routedModified;
+        mock.routes.post('/stamped', (req) => {
+          routedModified = req.body.files.upload.lastModified;
+          return { status: 200 };
+        });
+        const stamped = new FormData();
+        stamped.append('upload', new File(['x'], 's.txt', { lastModified: 5 }));
+        await mock.send({
+          requestURL: '/stamped',
+          method: 'POST',
+          headers: {},
+          body: stamped,
+        });
+        assert.ok(routedModified > 5, String(routedModified));
+
+        // Refused where its bytes are not the size it was measured at, as NodeAdapter's
+        // writer refuses it, rather than delivered under a Content-Length it does not fit.
+        class Oversized extends File {
+          get size() {
+            return 100;
+          }
+        }
+        const oversized = new FormData();
+        oversized.append('upload', new Oversized(['x'], 'o.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/stamped',
+            method: 'POST',
+            headers: {},
+            body: oversized,
+          }),
+          (error) =>
+            error._lifecycleion_non_retryable_http_adapter_error === true &&
+            /did not match its Content-Length/.test(error.message),
+        );
+
 
         // A file whose bytes the route's copy cannot read - a Proxy over a File that
         // hides the File's internal symbols, which NodeAdapter still sends through its

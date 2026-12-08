@@ -1,4 +1,5 @@
 import { safeHandleCallback } from '../safe-handle-callback';
+import { MAX_PROTOTYPE_DEPTH } from '../internal/prototype-depth';
 import {
   hasBufferTagInChainFrom,
   readBinaryByteLength,
@@ -1015,12 +1016,13 @@ export class LRUCache<K, V> {
 }
 
 /**
- * The prototypes `mayBeBuffer` has found carry no buffer's tag in their chain, so the
- * instances of a class are walked once, not each time one is sized. Weak, so a class let
- * go is not kept. A chain changed after it was walked is not walked again: the answer only
- * picks how an estimate is made.
+ * The prototypes `mayBeBuffer` has found carry no buffer's tag in their chain, each with
+ * the chain it walked, so the instances of a class have their tags read once, not each
+ * time one is sized. A hit checks the chain still links the same prototypes - a short run
+ * of `getPrototypeOf` - and a chain relinked since, onto `ArrayBuffer.prototype` say, is
+ * walked again. Weak, so a class let go is not kept.
  */
-const prototypesWithoutBufferTag = new WeakSet<object>();
+const prototypesWithoutBufferTag = new WeakMap<object, readonly object[]>();
 
 /**
  * The prototypes whose chain `mayBeBuffer` could not walk to its end - one that throws
@@ -1050,8 +1052,12 @@ function mayBeBuffer(value: object): boolean {
     return false;
   }
 
-  if (prototypesWithoutBufferTag.has(prototype as object)) {
-    return false;
+  const walkedChain = prototypesWithoutBufferTag.get(prototype as object);
+  if (walkedChain !== undefined) {
+    if (isChainStill(prototype as object, walkedChain)) {
+      return false;
+    }
+    prototypesWithoutBufferTag.delete(prototype as object);
   }
 
   if (prototypesWithUnwalkedChain.has(prototype as object)) {
@@ -1065,12 +1071,52 @@ function mayBeBuffer(value: object): boolean {
   // of its prototype.
   const hasTag = hasBufferTagInChainFrom(prototype as object);
   if (hasTag === false) {
-    prototypesWithoutBufferTag.add(prototype as object);
+    const chain = chainLinksFrom(prototype as object);
+    if (chain !== undefined) {
+      prototypesWithoutBufferTag.set(prototype as object, chain);
+    }
   } else if (hasTag === null) {
     prototypesWithUnwalkedChain.add(prototype as object);
   }
 
   return hasTag !== false;
+}
+
+/**
+ * The prototypes `prototype` links to, in order, `undefined` where the chain cannot be
+ * read to its end within {@link MAX_PROTOTYPE_DEPTH}.
+ */
+function chainLinksFrom(prototype: object): object[] | undefined {
+  const links: object[] = [];
+  try {
+    let link = Object.getPrototypeOf(prototype) as object | null;
+    while (link !== null) {
+      if (links.length === MAX_PROTOTYPE_DEPTH) {
+        return undefined;
+      }
+      links.push(link);
+      link = Object.getPrototypeOf(link) as object | null;
+    }
+  } catch {
+    return undefined;
+  }
+  return links;
+}
+
+/** Whether `prototype` still links to exactly `links`, in order, and then to `null`. */
+function isChainStill(prototype: object, links: readonly object[]): boolean {
+  try {
+    let link = Object.getPrototypeOf(prototype) as object | null;
+    for (const expected of links) {
+      if (link !== expected) {
+        return false;
+      }
+      link = Object.getPrototypeOf(link) as object | null;
+    }
+    return link === null;
+  } catch {
+    return false;
+  }
 }
 
 /**

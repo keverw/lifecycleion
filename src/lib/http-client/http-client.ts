@@ -4423,11 +4423,13 @@ export class BaseHTTPClient {
         // whether or not `isTransportError` says so: not a stream error, which
         // `_buildResponse` reads as one, nor a redirect the adapter detected, which is
         // the answer `redirect_disabled` reports, or with redirects on
-        // `redirect_unsupported` below.
+        // `redirect_unsupported` below. Nor an explicit stream failure, which keeps its
+        // own code, though it flags a transport failure as well: answered late, it is the
+        // body the timer cut, with `isTimeout`, and never re-sent.
         const isTransportFailureAnswer =
+          adapterResponse.isStreamError !== true &&
           (adapterResponse.isTransportError === true ||
             (adapterResponse.status === 0 &&
-              adapterResponse.isStreamError !== true &&
               adapterResponse.wasRedirectDetected !== true)) &&
           adapterResponse.isRetryable !== false;
         const isLateTransportFailure = isTimedOut && isTransportFailureAnswer;
@@ -4435,12 +4437,14 @@ export class BaseHTTPClient {
         // rejection it stands for (see the catch below): the cut stream, reported with
         // the status and `Set-Cookie` announced to the factory, not this answer's empty
         // ones, and never re-sent.
-        // An explicit stream failure keeps its own code, though it flags a transport
-        // failure as well.
         const isCutStreamAnswer =
-          didCallStreamFactory &&
-          isTransportFailureAnswer &&
-          adapterResponse.isStreamError !== true;
+          didCallStreamFactory && isTransportFailureAnswer;
+        if (isCutStreamAnswer) {
+          // Ended as the cut stream in the catch below, whether in time or late, with the
+          // adapter's own `errorCause` as its cause.
+          isCutStreamAnswerThrown = true;
+          cutStreamAnswerCause = adapterResponse.errorCause;
+        }
 
         // Store Set-Cookie before retry/backoff so the next attempt matches browsers
         // and curl (cookies from error responses apply to follow-up requests). A late
@@ -4493,8 +4497,6 @@ export class BaseHTTPClient {
         }
 
         if (isCutStreamAnswer) {
-          isCutStreamAnswerThrown = true;
-          cutStreamAnswerCause = adapterResponse.errorCause;
           // A fresh error carries it to the catch, which reads no tags off the answer's
           // own `errorCause` for this attempt: that cause is reported as it is (see
           // `endAsStreamError`), the adapter's diagnostic, not this attempt's metadata.
@@ -4980,7 +4982,13 @@ export class BaseHTTPClient {
             : answered;
           emitAttemptEnd({
             willRetry: false,
-            status: reportedAnswer?.status ?? answeredStatus,
+            // With no answer read, that announced to the stream factory, whose headers
+            // had arrived.
+            status:
+              reportedAnswer?.status ??
+              (answeredRedirectReport === undefined && didCallStreamFactory
+                ? streamFactoryStatus
+                : answeredStatus),
           });
 
           const signalReason = getSignalCancelReason(cancelSignal);

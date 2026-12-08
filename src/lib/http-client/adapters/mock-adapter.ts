@@ -136,9 +136,10 @@ import { parseURL, urlParserText } from '../../domain-utils/helpers';
  * Node's own `fetch` sends that part with no filename, read back as a string field), as
  * that parser reads it. On Node, a plain `File` of that name over the same bytes - which
  * holds a `File` subclass's bytes, not what its own `stream()` would send - with the
- * `Content-Type` it was sent with as its `type`, so a name the caller's file changes to
- * once the request is sent is not the one the route reads. On Bun, the form's own file
- * under that name, keeping its own `type`.
+ * `Content-Type` it was sent with as its `type` and the time it was read as its
+ * `lastModified`, so a name the caller's file changes to once the request is sent is not
+ * the one the route reads. On Bun, the form's own file under that name, keeping its own
+ * `type` and `lastModified`.
  */
 export interface MockFormData {
   /** String fields from the multipart body - the last value of a repeated name */
@@ -1885,19 +1886,48 @@ function unwrapCaptured<T>(captured: CapturedRead<T>): T {
 }
 
 /**
+ * The fields of a response a simulated transport failure never produced, so never read
+ * for one (see `snapshotMockResponse`).
+ */
+const MOCK_RESPONSE_ONLY_FIELDS: ReadonlySet<string> = new Set([
+  'status',
+  'body',
+  'headers',
+  'contentType',
+  'cookies',
+]);
+
+/**
  * The route's answer with each field read once, into a plain object: only the fields it
- * has, so an absent one stays absent.
+ * has, so an absent one stays absent. `transportError` is read first: a simulated
+ * transport failure produced no response, so the response's own fields are not read at
+ * all, and a getter among them that throws does not turn the failure a test simulates
+ * into another.
  */
 function snapshotMockResponse(response: MockResponse): MockResponse {
   const snapshot: Record<string, unknown> = {};
+  const transportError: unknown = response.transportError;
+  const isTransportFailure =
+    transportError !== undefined &&
+    transportError !== null &&
+    transportError !== false;
 
   // Every field the answer is checked against (see `MOCK_RESPONSE_FIELDS`), so a field
   // that passes the check is one the snapshot keeps.
   for (const field of MOCK_RESPONSE_FIELDS) {
+    if (
+      (isTransportFailure && MOCK_RESPONSE_ONLY_FIELDS.has(field)) ||
+      field === 'transportError'
+    ) {
+      continue;
+    }
     const value: unknown = response[field as keyof MockResponse];
     if (value !== undefined) {
       defineEntry(snapshot, field, value);
     }
+  }
+  if (transportError !== undefined) {
+    defineEntry(snapshot, 'transportError', transportError);
   }
 
   return snapshot as unknown as MockResponse;

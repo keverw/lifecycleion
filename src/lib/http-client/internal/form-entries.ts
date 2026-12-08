@@ -277,7 +277,7 @@ export function entriesAsSent(
 export function entriesAsRead(
   entries: ReadonlyArray<[string, FormDataEntryValue]>,
   readFilename: (sent: string) => string,
-  sentFiles: ReadonlyArray<{ filename: string; type: string }>,
+  sentFiles: ReadonlyArray<{ filename: string; type: string; size: number }>,
   naming: FormNaming = formNaming(),
 ): Array<[string, FormDataEntryValue]> {
   let fileIndex = 0;
@@ -291,7 +291,7 @@ export function entriesAsRead(
     const filename = readFilename(sent.filename);
     switch (naming.renaming) {
       case 'copy':
-        return [key, receivedFile(value, filename, sent.type)];
+        return [key, receivedFile(value, filename, sent)];
       case 'in-place':
         renameEntryFile(value, filename);
         return [key, value];
@@ -410,26 +410,25 @@ function renameEntryFile(file: File, filename: string): void {
 
 /**
  * A new `File` of the bytes `file` holds, named `filename`, of `type`, as a server receives
- * it: read through the intrinsic `slice` and `lastModified`, so no getter of a subclass's
- * runs. One whose modification time cannot be read that way takes the time it is made,
- * as a parser gives a file it reads.
+ * it: read through the intrinsic `slice`, so no getter of a subclass's runs, and stamped
+ * with the time it is made, as a parser stamps a file it reads - a multipart part carries
+ * no modification time. Refused, as NodeAdapter's writer refuses it, where those bytes
+ * are not the `size` the part was measured at.
  */
-function receivedFile(file: File, filename: string, type: string): File {
-  let lastModified: unknown;
-  try {
-    lastModified = Reflect.apply(
-      Reflect.getOwnPropertyDescriptor(File.prototype, 'lastModified')
-        ?.get as () => unknown,
-      file,
-      [],
-    );
-  } catch {
-    lastModified = undefined;
-  }
-  return new File([Blob.prototype.slice.call(file)], filename, {
-    type,
-    ...(typeof lastModified === 'number' ? { lastModified } : {}),
+function receivedFile(
+  file: File,
+  filename: string,
+  sent: { type: string; size: number },
+): File {
+  const received = new File([Blob.prototype.slice.call(file)], filename, {
+    type: sent.type,
   });
+  if (received.size !== sent.size) {
+    throw new Error(
+      `Request body source did not match its Content-Length: part expected ${String(sent.size)} bytes, received ${String(received.size)}`,
+    );
+  }
+  return received;
 }
 
 /**
