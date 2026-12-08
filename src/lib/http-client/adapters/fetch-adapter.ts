@@ -65,8 +65,6 @@ import { isErrorValue, toError as normalizeError } from '../../to-error';
 // Members of a body or a thrown error read guarded, for the same reason adapter marker
 // reads are.
 import { readUnknownMember } from '../../internal/read-member';
-import { isObjectLike } from '../../internal/is-object-like';
-import { utf8ByteLength } from '../internal/utf8-length';
 import { callQuietly } from '../../internal/call-quietly';
 import { adoptPromise } from '../../internal/adopt-promise';
 import {
@@ -668,6 +666,9 @@ const YIELD_DUE: unique symbol = Symbol('yield due');
 /** What a body read waiting on its next chunk is answered with by an abort. */
 const ABORTED_READ = Symbol('aborted read');
 
+/** What a body read waiting on its next chunk is answered with once its deadline passes. */
+const DEADLINE_PASSED = Symbol('deadline passed');
+
 /**
  * The response body's bytes, `null` for a response that carries none, or
  * {@link RESPONSE_TOO_LARGE} once the body passes `maxResponseBytes`.
@@ -757,15 +758,12 @@ async function readResponseBody(
     // chunk is copied as it is read. Iterated through the method read above, not read
     // again by `for await`. The body guards a polyfill is configured with, which its own
     // `arrayBuffer()` would enforce, are enforced here as it reads (see
-    // `withPolyfillBodyGuards`).
+    // `polyfillBodyGuards`).
     if (typeof iterate === 'function') {
-      const iterable = withPolyfillBodyGuards(
-        {
-          [Symbol.asyncIterator]: () =>
-            Reflect.apply(iterate, body, []) as AsyncIterator<unknown>,
-        },
-        response,
-      );
+      const iterable: AsyncIterable<unknown> = {
+        [Symbol.asyncIterator]: () =>
+          Reflect.apply(iterate, body, []) as AsyncIterator<unknown>,
+      };
       // Text taken as well, as its UTF-8 bytes: a `Readable` given an encoding yields
       // strings, which node-fetch 3's own `arrayBuffer()` joins and encodes as UTF-8.
       return await readBodyWithin(
@@ -776,6 +774,7 @@ async function readResponseBody(
         },
         true,
         signal,
+        polyfillBodyGuards(response),
       );
     }
 
@@ -1024,9 +1023,33 @@ async function readBodyWithin(
   cancel: () => void,
   isTextChunkAccepted: boolean,
   signal: AbortSignal | undefined,
+  guards: PolyfillBodyGuards = {},
 ): Promise<Uint8Array | typeof RESPONSE_TOO_LARGE> {
+  // The tighter of the client's limit and a polyfill's own `size` decides, counted on the
+  // bytes kept - text as its UTF-8, a pair split across chunks once - so how the body is
+  // chunked never changes which one fails it. Past the polyfill's, the read fails as the
+  // polyfill's own read fails it, not as `response_too_large`.
+  const isPolyfillSizeTighter =
+    guards.maxBytes !== undefined && guards.maxBytes < maxResponseBytes;
+  const limit = isPolyfillSizeTighter
+    ? (guards.maxBytes as number)
+    : maxResponseBytes;
+  const tooLarge = (): typeof RESPONSE_TOO_LARGE => {
+    if (isPolyfillSizeTighter) {
+      throw new Error(
+        `FetchAdapter response body over its size limit: ${limit}`,
+      );
+    }
+    return RESPONSE_TOO_LARGE;
+  };
+  // A polyfill's body `timeout`, from the start of the read: checked on every step,
+  // whether or not it was waited on, and ending a wait still pending when it passes.
+  const deadline =
+    guards.timeoutMS === undefined ? undefined : Date.now() + guards.timeoutMS;
+  const isPastDeadline = (): boolean =>
+    deadline !== undefined && Date.now() >= deadline;
   // Kept as read, a small chunk copied (see `BodyBytes`).
-  const body = new BodyBytes(maxResponseBytes);
+  const body = new BodyBytes(limit);
   let loadedBytes = 0;
   let emptyChunks = 0;
   let encoder: TextEncoder | undefined;
@@ -1078,9 +1101,9 @@ async function readBodyWithin(
 
     loadedBytes += byteLength;
 
-    if (loadedBytes > maxResponseBytes) {
+    if (loadedBytes > limit) {
       letGo();
-      return RESPONSE_TOO_LARGE;
+      return tooLarge();
     }
 
     body.append(chunk as Uint8Array, byteLength);
@@ -1111,6 +1134,7 @@ async function readBodyWithin(
   // is asked to `return()`. One per wait, dropped once it is over, so a long body holds
   // nothing per chunk it has read.
   let wakeOnAbort: (() => void) | undefined;
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   const stopWatching = letGoOnAbort(signal, () => {
     letGo();
     wakeOnAbort?.();
@@ -1130,7 +1154,8 @@ async function readBodyWithin(
 
     for (;;) {
       let value: unknown;
-      let settled: { value: unknown } | typeof ABORTED_READ;
+      let settled:
+        { value: unknown } | typeof ABORTED_READ | typeof DEADLINE_PASSED;
 
       // An abort while no chunk was awaited - during a wait for timers - finds none to
       // end.
@@ -1141,22 +1166,37 @@ async function readBodyWithin(
         // too. Adopted, and handed both outcomes, so a `next()` left behind by an abort
         // that later rejects is observed; one that throws rejects the wait.
         const readingIterator = iterator;
-        settled = await new Promise<{ value: unknown } | typeof ABORTED_READ>(
-          (resolve, reject) => {
-            wakeOnAbort = () => resolve(ABORTED_READ);
-            adoptPromise(readingIterator.next()).then(resolve, reject);
-          },
-        );
+        settled = await new Promise<
+          { value: unknown } | typeof ABORTED_READ | typeof DEADLINE_PASSED
+        >((resolve, reject) => {
+          wakeOnAbort = () => resolve(ABORTED_READ);
+          if (deadline !== undefined) {
+            deadlineTimer = setTimeout(
+              () => resolve(DEADLINE_PASSED),
+              Math.max(0, deadline - Date.now()),
+            );
+          }
+          adoptPromise(readingIterator.next()).then(resolve, reject);
+        });
       } catch (error) {
         isIteratorEnded = true;
         throw error;
       } finally {
         wakeOnAbort = undefined;
+        clearTimeout(deadlineTimer);
       }
 
       // Left waiting: the iterator is asked to `return()` below.
       if (settled === ABORTED_READ) {
         throw makeAbortError();
+      }
+
+      // Left waiting, or answered past it - a chunk or the end already there when asked
+      // for does not outrun it.
+      if (settled === DEADLINE_PASSED || isPastDeadline()) {
+        throw new Error(
+          `FetchAdapter response body timeout (over ${guards.timeoutMS}ms)`,
+        );
       }
 
       try {
@@ -1192,9 +1232,9 @@ async function readBodyWithin(
         // Refused before it is joined or encoded when it has more UTF-16 units than the
         // limit has bytes left: UTF-8 takes at least a byte for each, so it is over the
         // limit whatever it encodes to, and a large one is not encoded only to be refused.
-        if (heldUnit.length + value.length > maxResponseBytes - loadedBytes) {
+        if (heldUnit.length + value.length > limit - loadedBytes) {
           letGo();
-          return RESPONSE_TOO_LARGE;
+          return tooLarge();
         }
 
         let text = heldUnit + value;
@@ -1214,9 +1254,9 @@ async function readBodyWithin(
         // Measured as UTF-8 before it is encoded, as the units alone cannot tell: up to
         // three bytes each, so text that fits by its units may still be past the limit,
         // and is not encoded only to be refused.
-        if (isAnsweredBodyOverLimit(text, maxResponseBytes - loadedBytes)) {
+        if (isAnsweredBodyOverLimit(text, limit - loadedBytes)) {
           letGo();
-          return RESPONSE_TOO_LARGE;
+          return tooLarge();
         }
 
         value = encodeText(text);
@@ -1295,91 +1335,30 @@ function abortReasonOf(signal: AbortSignal | undefined): unknown {
   return reason === undefined ? makeAbortError() : reason;
 }
 
+/** A polyfill's own body guards, as `readBodyWithin` enforces them. */
+interface PolyfillBodyGuards {
+  /** The most bytes of body. */
+  maxBytes?: number;
+  /** The most milliseconds the read may take from its start. */
+  timeoutMS?: number;
+}
+
 /**
- * `source` held to the body guards a polyfilled `fetch`'s response carries, as its own
- * `arrayBuffer()` holds the body to them: node-fetch's `size` (v2 and v3), the most bytes
- * of body, and its body `timeout` (v2), the most milliseconds the read may take from its
- * start. Each a positive number when the caller set one, and `0` or absent when not; read
- * guarded, so a getter that throws reads as none. A body past either fails the read, as
- * node-fetch fails it. `source` as it is where neither is set.
+ * The body guards a polyfilled `fetch`'s response carries, which its own `arrayBuffer()`
+ * would enforce: node-fetch's `size` (v2 and v3) and body `timeout` (v2), each a positive
+ * number when the caller set one and `0` or absent when not. Read guarded, so a getter
+ * that throws reads as none.
  */
-function withPolyfillBodyGuards(
-  source: AsyncIterable<unknown>,
-  response: Response,
-): AsyncIterable<unknown> {
+function polyfillBodyGuards(response: Response): PolyfillBodyGuards {
   const guard = (key: string): number | undefined => {
     const value = readUnknownMember(response, key);
     return typeof value === 'number' && value > 0 ? value : undefined;
   };
   const maxBytes = guard('size');
-  const timeout = guard('timeout');
-
-  if (maxBytes === undefined && timeout === undefined) {
-    return source;
-  }
-
+  const timeoutMS = guard('timeout');
   return {
-    [Symbol.asyncIterator]: () => {
-      const iterator = source[Symbol.asyncIterator]();
-      let bytes = 0;
-      let deadline: number | undefined;
-
-      const nextWithin = async (): Promise<IteratorResult<unknown>> => {
-        if (timeout === undefined) {
-          return await iterator.next();
-        }
-
-        deadline ??= Date.now() + timeout;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          return await Promise.race([
-            iterator.next(),
-            new Promise<never>((_resolve, reject) => {
-              timer = setTimeout(
-                () => {
-                  reject(
-                    new Error(
-                      `FetchAdapter response body timeout (over ${timeout}ms)`,
-                    ),
-                  );
-                },
-                Math.max(0, (deadline as number) - Date.now()),
-              );
-            }),
-          ]);
-        } finally {
-          clearTimeout(timer);
-        }
-      };
-
-      return {
-        next: async () => {
-          const step = await nextWithin();
-
-          if (maxBytes !== undefined && isObjectLike(step) && !step.done) {
-            const chunk: unknown = step.value;
-            bytes +=
-              typeof chunk === 'string'
-                ? utf8ByteLength(chunk)
-                : isUint8ArrayValue(chunk)
-                  ? (readBinaryByteLength(chunk) ?? 0)
-                  : 0;
-
-            if (bytes > maxBytes) {
-              throw new Error(
-                `FetchAdapter response body over its size limit: ${maxBytes}`,
-              );
-            }
-          }
-
-          return step;
-        },
-        return: (value?: unknown) =>
-          typeof iterator.return === 'function'
-            ? iterator.return(value)
-            : Promise.resolve({ done: true, value }),
-      };
-    },
+    ...(maxBytes !== undefined ? { maxBytes } : {}),
+    ...(timeoutMS !== undefined ? { timeoutMS } : {}),
   };
 }
 

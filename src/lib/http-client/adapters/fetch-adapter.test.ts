@@ -5285,6 +5285,132 @@ describe("FetchAdapter - a polyfill's or wrapper's body", () => {
     expect(state.destroyed).toBe(1);
   });
 
+  test("the tighter of the client's limit and node-fetch's size decides, however the body is chunked", async () => {
+    for (const chunks of [
+      [new Uint8Array(10)],
+      [new Uint8Array(5), new Uint8Array(5)],
+    ]) {
+      polyfillFetch(chunks, { size: 8 });
+      expect((await send(4)).streamErrorCode).toBe('response_too_large');
+      polyfillFetch(chunks, { size: 4 });
+      expect((await send(8)).streamErrorCode).toBe('stream_response_error');
+    }
+  });
+
+  test("node-fetch's size counts a surrogate pair split across text chunks once, as its UTF-8", async () => {
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        size: 4,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            await Promise.resolve();
+            yield '\uD83D';
+            yield '\uDE00';
+          },
+        },
+        arrayBuffer: () => Promise.reject(new Error('not read whole')),
+      });
+
+    const response = await send();
+
+    expect(new TextDecoder().decode(response.body as Uint8Array)).toBe('😀');
+  });
+
+  test("node-fetch's body timeout holds when every chunk is ready, through the end", async () => {
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        timeout: 10,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            // Each chunk ready the moment it is asked for, the time spent between them.
+            for (let index = 0; index < 4; index++) {
+              const until = Date.now() + 8;
+              while (Date.now() < until) {
+                // Busy, as work between reads is.
+              }
+              await Promise.resolve();
+              yield new Uint8Array([index]);
+            }
+          },
+        },
+        arrayBuffer: () => Promise.reject(new Error('not read whole')),
+      });
+
+    const response = await send();
+
+    expect(response.isStreamError).toBe(true);
+    expect((response.errorCause as Error).message).toContain('over 10ms');
+  });
+
+  test("a body failed by node-fetch's size is asked to return(), so its source is let go of", async () => {
+    let didFinish = false;
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        size: 1,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            try {
+              await Promise.resolve();
+              yield new Uint8Array(2);
+              yield new Uint8Array(2);
+            } finally {
+              didFinish = true;
+            }
+          },
+        },
+        arrayBuffer: () => Promise.reject(new Error('not read whole')),
+      });
+
+    await send();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(didFinish).toBe(true);
+  });
+
+  test('a cancel leaves no node-fetch body timeout running', async () => {
+    const pending = new Set<unknown>();
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    (globalThis as any).setTimeout = (fn: () => void, ms?: number) => {
+      const id = realSet(() => {
+        pending.delete(id);
+        fn();
+      }, ms);
+      if ((ms ?? 0) >= 1000) {
+        pending.add(id);
+      }
+      return id;
+    };
+    (globalThis as any).clearTimeout = (id: any) => {
+      pending.delete(id);
+      realClear(id);
+    };
+    try {
+      polyfillFetch([new Uint8Array(1), 'stall'], { timeout: 60_000 });
+      const controller = new AbortController();
+      const sending = new FetchAdapter().send({
+        requestURL: 'https://local.test/data',
+        method: 'GET',
+        headers: {},
+        signal: controller.signal,
+      });
+      await new Promise((resolve) => realSet(resolve, 5));
+      controller.abort();
+      await sending.catch(() => {});
+
+      expect(pending.size).toBe(0);
+    } finally {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+    }
+  });
+
   test("a body that refills one buffer under node-fetch's guards is read as each fill", async () => {
     const shared = new Uint8Array(4096);
     const fills = [0x41, 0x42, 0x43];
