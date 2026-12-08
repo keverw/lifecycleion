@@ -415,7 +415,8 @@ function renameEntryFile(file: File, filename: string): void {
  * no modification time. Refused, as NodeAdapter's writer refuses it, where those bytes
  * are what is sent - the file streams through the built-in `stream()` - and are not the
  * `size` the part was measured at. A file with a `stream()` of its own sends what that
- * produces, which only sending reads: its bytes here are the ones it holds.
+ * produces: its bytes here are the ones it holds, for a caller to replace with what its
+ * `stream()` produces (see MockAdapter's `withStreamedFiles`).
  */
 function receivedFile(
   file: File,
@@ -425,7 +426,7 @@ function receivedFile(
   const received = new File([Blob.prototype.slice.call(file)], filename, {
     type: sent.type,
   });
-  if (received.size !== sent.size && streamsItsOwnBytes(file)) {
+  if (received.size !== sent.size && streamsHeldBytes(file)) {
     throw new Error(
       `Request body source did not match its Content-Length: part expected ${String(sent.size)} bytes, received ${String(received.size)}`,
     );
@@ -437,7 +438,7 @@ function receivedFile(
  * Whether `file` streams through the built-in `Blob.prototype.stream`, so the bytes it
  * holds are the ones sent. A `stream` that cannot be read is taken as its own.
  */
-function streamsItsOwnBytes(file: File): boolean {
+export function streamsHeldBytes(file: File): boolean {
   try {
     return Reflect.get(file, 'stream') === Blob.prototype.stream;
   } catch {

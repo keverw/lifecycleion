@@ -568,25 +568,73 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
             error._lifecycleion_non_retryable_http_adapter_error === true &&
             /did not match its Content-Length/.test(error.message),
         );
-        // Not one with a stream() of its own, whose bytes NodeAdapter sends and which
-        // match its size: the route is handed the bytes it holds.
-        class Generated extends File {
+        // One with a stream() of its own is sent as what that produces, as NodeAdapter
+        // sends it: the route is handed those bytes, held to the size it reported.
+        let routedText;
+        mock.routes.post('/generated', async (req) => {
+          routedText = await req.body.files.upload.text();
+          return { status: 200 };
+        });
+        const generatedFile = (text, size) => {
+          class Generated extends File {
+            get size() {
+              return size;
+            }
+            stream() {
+              return new Blob([text]).stream();
+            }
+          }
+          const form = new FormData();
+          form.append('upload', new Generated([], 'g.txt'));
+          return form;
+        };
+        const generatedAnswer = await mock.send({
+          requestURL: '/generated',
+          method: 'POST',
+          headers: {},
+          body: generatedFile('hello', 5),
+        });
+        assert.equal(generatedAnswer.status, 200);
+        assert.equal(routedText, 'hello');
+        for (const [text, size] of [
+          ['hey', 5],
+          ['hello world', 5],
+        ]) {
+          await assert.rejects(
+            mock.send({
+              requestURL: '/generated',
+              method: 'POST',
+              headers: {},
+              body: generatedFile(text, size),
+            }),
+            (error) =>
+              error._lifecycleion_non_retryable_http_adapter_error === true &&
+              /did not match its Content-Length/.test(error.message),
+          );
+        }
+        // A cancel ends a stream that never finishes.
+        class Endless extends File {
           get size() {
             return 5;
           }
           stream() {
-            return new Blob(['hello']).stream();
+            return new ReadableStream({ pull() {} });
           }
         }
-        const generated = new FormData();
-        generated.append('upload', new Generated(['x'], 'g.txt'));
-        const generatedAnswer = await mock.send({
-          requestURL: '/stamped',
-          method: 'POST',
-          headers: {},
-          body: generated,
-        });
-        assert.equal(generatedAnswer.status, 200);
+        const endless = new FormData();
+        endless.append('upload', new Endless([], 'e.txt'));
+        const endlessController = new AbortController();
+        setTimeout(() => endlessController.abort(), 20);
+        await assert.rejects(
+          mock.send({
+            requestURL: '/generated',
+            method: 'POST',
+            headers: {},
+            body: endless,
+            signal: endlessController.signal,
+          }),
+          (error) => error.name === 'AbortError',
+        );
 
 
         // A file whose bytes the route's copy cannot read - a Proxy over a File that

@@ -1,4 +1,5 @@
 import { markBuiltInMockAdapter } from '../internal/built-in-adapter';
+import { callQuietly } from '../../internal/call-quietly';
 import {
   notifySendDispatch,
   readSendDispatchListener,
@@ -18,6 +19,7 @@ import {
 } from '../internal/cookie-text';
 import {
   entriesAsRead,
+  streamsHeldBytes,
   entriesAsSent,
   formEntries,
   isFormData,
@@ -134,9 +136,10 @@ import { parseURL, urlParserText } from '../../domain-utils/helpers';
  * without up to two. Each file is under the name it is sent by, the last segment of its
  * own (a nameless one as `blob`, one named `''` as `''` - as NodeAdapter sends it, where
  * Node's own `fetch` sends that part with no filename, read back as a string field), as
- * that parser reads it. On Node, a plain `File` of that name over the same bytes - which
- * holds a `File` subclass's bytes, not what its own `stream()` would send - with the
- * `Content-Type` it was sent with as its `type` and the time it was read as its
+ * that parser reads it. On Node, a plain `File` of that name over the bytes it is sent as -
+ * the ones it holds, or what a `File` subclass's own `stream()` produces, read before the
+ * route runs - with the `Content-Type` it was sent with as its `type` and the time it was
+ * read as its
  * `lastModified`, so a name the caller's file changes to once the request is sent is not
  * the one the route reads. On Bun, the form's own file under that name, keeping its own
  * `type` and `lastModified`.
@@ -619,18 +622,21 @@ export class MockAdapter implements HTTPAdapter {
       let didCopyFail = false;
       let copyError: unknown;
       try {
-        routeFormParts = entriesAsRead(
+        // A file with a `stream()` of its own is sent as what that produces, so the route
+        // is handed those bytes, read now, before it runs, as NodeAdapter reads them.
+        routeFormParts = await withStreamedFiles(
           formParts,
-          parsedFilename,
+          entriesAsRead(formParts, parsedFilename, sentFileParts),
           sentFileParts,
+          (pending) => awaitAbortable(pending, signal, new WeakSet()),
         );
       } catch (error) {
         didCopyFail = true;
         copyError = error;
       }
-      // Copying a file reads it through its own members, which a `Proxy` answers: a cancel
-      // or a change to the routes made meanwhile counts, as one made before the upload
-      // does. One decision from here: a cancel, the route that runs now, or none. A copy
+      // Copying a file reads it through its own members, which a `Proxy` answers, and a
+      // `stream()` of its own runs: a cancel or a change to the routes made meanwhile
+      // counts, as one made before the upload does. One decision from here: a cancel, the route that runs now, or none. A copy
       // that failed is refused only for a route that still runs.
       if (isSignalAbortedQuietly(signal)) {
         throwAbortError();
@@ -2146,6 +2152,98 @@ function throwAbortError(
     });
   }
   throw error;
+}
+
+/** What one read of a stream's reader settles with. */
+type StreamRead = Awaited<
+  ReturnType<ReadableStreamDefaultReader<unknown>['read']>
+>;
+
+/**
+ * `routeParts` - the route's view of `sentParts` (see `entriesAsRead`) - with each file
+ * that has a `stream()` of its own replaced by a `File` of the bytes that stream produces,
+ * under the routed file's name and type: what NodeAdapter sends for it. Refused, in
+ * NodeAdapter's words, where those bytes are not the size the part was measured at, a
+ * stream past it stopped there. Each read goes through `wait`, so a cancel ends it.
+ */
+async function withStreamedFiles(
+  sentParts: ReadonlyArray<[string, FormDataEntryValue]>,
+  routeParts: Array<[string, FormDataEntryValue]>,
+  sentFiles: readonly SentFilePart[],
+  wait: (pending: Promise<StreamRead>) => Promise<PromiseResultBox<StreamRead>>,
+): Promise<Array<[string, FormDataEntryValue]>> {
+  let fileIndex = 0;
+  for (const [index, [, value]] of sentParts.entries()) {
+    if (typeof value === 'string') {
+      continue;
+    }
+    const expected = sentFiles[fileIndex].size;
+    fileIndex++;
+    if (streamsHeldBytes(value)) {
+      continue;
+    }
+
+    const routed = routeParts[index][1] as File;
+    const bytes = await readStreamedBytes(value, expected, wait);
+    routeParts[index] = [
+      routeParts[index][0],
+      new File([bytes], routed.name, {
+        type: routed.type,
+      }),
+    ];
+  }
+  return routeParts;
+}
+
+/** The bytes `file`'s own `stream()` produces, refused unless exactly `expected`. */
+async function readStreamedBytes(
+  file: File,
+  expected: number,
+  wait: (pending: Promise<StreamRead>) => Promise<PromiseResultBox<StreamRead>>,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = (file.stream() as ReadableStream<unknown>).getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  try {
+    for (;;) {
+      const { value: result } = await wait(reader.read());
+      if (result.done) {
+        break;
+      }
+      const chunk: unknown = result.value;
+      if (!ArrayBuffer.isView(chunk)) {
+        throw new TypeError(
+          'Request body part stream produced a chunk that is not bytes',
+        );
+      }
+      const copy = new Uint8Array(chunk.byteLength);
+      copy.set(
+        new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+      );
+      received += copy.byteLength;
+      if (received > expected) {
+        throw new Error(
+          `Request body source did not match its Content-Length: part expected ${String(expected)} bytes, produced more`,
+        );
+      }
+      chunks.push(copy);
+    }
+  } catch (error) {
+    callQuietly(readUnknownMember(reader, 'cancel'), reader);
+    throw error;
+  }
+  if (received !== expected) {
+    throw new Error(
+      `Request body source did not match its Content-Length: part expected ${String(expected)} bytes, received ${String(received)}`,
+    );
+  }
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 
 /**
