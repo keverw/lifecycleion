@@ -1848,9 +1848,14 @@ describe('XHRAdapter', () => {
     expect(response.headers['set-cookie']).toBeUndefined();
   });
 
-  test.each(['error', 'timeout', 'abort', 'cancel'] as const)(
-    'a redirect the XHR shows only after the headers ends a send that fails by %s as that redirect',
-    async (failure) => {
+  test.each(
+    (['error', 'timeout', 'abort', 'cancel'] as const).flatMap((failure) => [
+      [failure, false] as const,
+      [failure, true] as const,
+    ]),
+  )(
+    'a redirect the XHR shows only late ends a send that fails by %s as that redirect (no headers read first: %p)',
+    async (failure, isWithoutHeaders) => {
       const controller = new AbortController();
       const promise = new XHRAdapter().send({
         requestURL: 'https://api.test/start',
@@ -1859,8 +1864,11 @@ describe('XHRAdapter', () => {
         signal: controller.signal,
       });
 
-      // Read with no URL, then shown before the failure.
-      lastXHR.simulateHeadersReceived(200, 'set-cookie: sid=other-site\r\n');
+      // Read with no URL, then shown before the failure - or, from an XHR that fires no
+      // event before it, shown with no answer read at all.
+      if (!isWithoutHeaders) {
+        lastXHR.simulateHeadersReceived(200, 'set-cookie: sid=other-site\r\n');
+      }
       lastXHR.responseURL = 'https://other.test/landing';
       if (failure === 'error') {
         lastXHR.simulateError();

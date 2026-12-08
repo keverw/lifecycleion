@@ -715,6 +715,22 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
           });
           assert.equal(sharedAnswer.status, 200);
         }
+        // A file with no stream() - jsdom's File has none - is handed over unread.
+        class Streamless extends File {
+          get stream() {
+            return undefined;
+          }
+        }
+        const streamless = new FormData();
+        streamless.append('upload', new Streamless(['held'], 'n.txt'));
+        const streamlessAnswer = await mock.send({
+          requestURL: '/generated',
+          method: 'POST',
+          headers: {},
+          body: streamless,
+        });
+        assert.equal(streamlessAnswer.status, 200);
+        assert.equal(routedText, 'held');
         // Only Uint8Array chunks, as NodeAdapter's writer takes them.
         class Wide extends File {
           get size() {

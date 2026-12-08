@@ -2165,7 +2165,8 @@ type StreamRead = Awaited<
  * `stream()`, or a `File` subclass's own - before the route runs. Refused, in NodeAdapter's
  * words, where those bytes cannot be read (a file on disk changed since it was opened) or
  * are not the size the part was measured at, a stream past it stopped there. Each read goes
- * through `wait`, so a cancel ends it.
+ * through `wait`, so a cancel ends it. A file with no `stream()` - jsdom's - is left as it
+ * was read back.
  */
 async function withStreamedFiles(
   sentParts: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -2181,6 +2182,11 @@ async function withStreamedFiles(
     }
     const expected = sentFiles[fileIndex].size;
     fileIndex++;
+    // A runtime whose files have no `stream()` (jsdom's) sends none through NodeAdapter
+    // either: the route is handed the file as it was read back, unread.
+    if (typeof readUnknownMember(value, 'stream') !== 'function') {
+      continue;
+    }
 
     const routed = routeParts[index][1] as File;
     const chunks = await readStreamedChunks(value, expected, wait, isCancelled);

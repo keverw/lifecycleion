@@ -4349,11 +4349,13 @@ export class BaseHTTPClient {
           locationHeader(adapterResponse.headers) !== undefined &&
           !(this._config.followRedirects && didCallStreamFactory);
 
+        // Nor does a streamed answer, whose body went to the caller's sink.
         if (
           bodyReadFailure !== undefined &&
           !isRedirectAnswer &&
           adapterResponse.isTransportError !== true &&
-          adapterResponse.isStreamError !== true
+          adapterResponse.isStreamError !== true &&
+          adapterResponse.isStreamed !== true
         ) {
           throw bodyReadFailure.error;
         }

@@ -438,6 +438,8 @@ export class XHRAdapter implements HTTPAdapter {
           if (didSettle) {
             return;
           }
+        } else if (settleRedirectShownWithoutAnswer()) {
+          return;
         }
 
         // A malformed status ended the send, by that read or before it: settled, the XHR
@@ -1129,6 +1131,31 @@ export class XHRAdapter implements HTTPAdapter {
       };
 
       /**
+       * A redirect the XHR shows by its URL with no answer read - a polyfill that fires no
+       * state or progress event before a terminal one - ending the send as that redirect,
+       * as one shown after the headers does (see `withRedirectShownSinceRead`). Whether it
+       * did. A read that throws shows none.
+       */
+      const settleRedirectShownWithoutAnswer = (): boolean => {
+        let responseURL = '';
+        try {
+          const reportedURL: unknown = xhr.responseURL;
+          responseURL = typeof reportedURL === 'string' ? reportedURL : '';
+          if (
+            responseURL === '' ||
+            compareResponseURL(responseURL, dispatchedURL).kind !== 'redirected'
+          ) {
+            return false;
+          }
+        } catch {
+          return false;
+        }
+
+        settleFollowedRedirect(responseURL);
+        return true;
+      };
+
+      /**
        * The answer, read the first time there is one and acted on as it is (see
        * `onAnswered`), by every listener that reads it on its way in. A read that throws
        * captures nothing: the request ends as it would have.
@@ -1418,7 +1445,10 @@ export class XHRAdapter implements HTTPAdapter {
             answeredAtHeaders === undefined
               ? undefined
               : withRedirectShownSinceRead(answeredAtHeaders);
-          if (didSettle) {
+          if (
+            didSettle ||
+            (answered === undefined && settleRedirectShownWithoutAnswer())
+          ) {
             return;
           }
 
@@ -1505,12 +1535,15 @@ export class XHRAdapter implements HTTPAdapter {
         }
 
         // Or one the XHR shows only now (see `withRedirectShownSinceRead`), which ends the
-        // send as that redirect: the status and headers read are the final page's.
+        // send as that redirect: the status and headers read are the final page's. With
+        // no answer read, one its URL alone shows.
         if (answer !== undefined) {
           answer = withRedirectShownSinceRead(answer);
           if (didSettle) {
             return;
           }
+        } else if (settleRedirectShownWithoutAnswer()) {
+          return;
         }
 
         // An answer, as on `load`: the upload ended with it, wherever the download got to.

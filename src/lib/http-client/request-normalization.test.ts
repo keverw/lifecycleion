@@ -16578,6 +16578,7 @@ test.each([
   ['a redirect to follow', 302, { location: '/next' }, 200, undefined],
   ['a transport failure', 0, {}, 0, 'network_error'],
   ['an answer that delivers its body', 200, {}, 200, 'adapter_error'],
+  ['a streamed answer', 201, {}, 201, undefined],
 ] as const)(
   'an answer whose body getter throws fails on it only where the body is delivered: %s',
   async (_label, status, headers, finalStatus, code) => {
@@ -16585,11 +16586,15 @@ test.each([
       public status: number;
       public headers: Record<string, string>;
       public isTransportError?: boolean;
+      public isStreamed?: boolean;
       constructor() {
         this.status = status;
         this.headers = { ...headers };
         if (status === 0) {
           this.isTransportError = true;
+        }
+        if (status === 201) {
+          this.isStreamed = true;
         }
       }
       public get body(): never {
