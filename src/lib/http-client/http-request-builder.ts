@@ -4,7 +4,10 @@ import { isNullish } from '../internal/is-nullish';
 import { hasOwnToStringTagInChain } from '../internal/binary-view';
 import { describeValue } from '../internal/describe-value';
 import { generateID } from '../id-helpers';
-import { validateMaxResponseBytes, validateRequestTimeoutMS } from './consts';
+import {
+  validateMaxResponseBytes,
+  validateRequestTimeoutMS,
+} from './internal/request-limits';
 import { snapshotRetryPolicyOptions } from './internal/retry-policy-options';
 import { defineEntry } from '../internal/define-entry';
 import {

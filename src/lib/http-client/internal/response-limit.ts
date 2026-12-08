@@ -8,7 +8,7 @@ import {
   markNonRetryableAdapterError,
   nonRetryableAdapterErrorFrom,
 } from './adapter-error';
-import { validateMaxResponseBytes } from '../consts';
+import { validateMaxResponseBytes } from './request-limits';
 import type { AdapterRequest, AdapterResponse } from '../types';
 import { derivedRedirectFields } from '../utils';
 import { readBinaryByteLength } from '../../internal/binary-view';

@@ -97,6 +97,8 @@ import {
 import {
   resolveRequestTimeoutMS,
   resolveMaxResponseBytes,
+} from './internal/request-limits';
+import {
   ADAPTER_TYPES,
   DEFAULT_REQUEST_ID_HEADER,
   DEFAULT_REQUEST_ATTEMPT_HEADER,

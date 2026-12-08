@@ -1,10 +1,9 @@
 import { expect, test } from 'bun:test';
+import { DEFAULT_TIMEOUT_MS, MAX_TIMER_MS } from '../consts';
 import {
-  DEFAULT_TIMEOUT_MS,
-  MAX_TIMER_MS,
   resolveRequestTimeoutMS,
   validateRequestTimeoutMS,
-} from './consts';
+} from './request-limits';
 
 test.each([undefined, null])(
   'nullish HTTP timeout %s selects the configured default',
