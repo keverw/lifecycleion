@@ -1277,6 +1277,17 @@ describe('extractFetchHeaders', () => {
     expect(extractFetchHeaders(headers)['set-cookie']).toEqual([field]);
   });
 
+  test("takes node-fetch 2's raw() Set-Cookie under the name's own case", () => {
+    const field = 'sid=abc; Path=/';
+    const headers = new Headers([['set-cookie', field]]);
+    Object.defineProperty(headers, 'getSetCookie', { value: undefined });
+    Object.defineProperty(headers, 'raw', {
+      value: () => ({ 'Set-Cookie': [field] }),
+    });
+
+    expect(extractFetchHeaders(headers)['set-cookie']).toEqual([field]);
+  });
+
   test.each(['/files/Project, /summary.pdf', '/a, /a', ', /b'])(
     'keeps a Location fetch joined whole, as fetch follows it: %s',
     (location) => {

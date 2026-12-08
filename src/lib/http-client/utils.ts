@@ -1555,17 +1555,26 @@ function rawSetCookies(headers: Headers): string[] | undefined {
       return undefined;
     }
     const fields: unknown = Reflect.apply(raw, headers, []);
-    const setCookie: unknown =
-      typeof fields === 'object' && fields !== null
-        ? Reflect.get(fields, 'set-cookie')
-        : undefined;
-    if (setCookie === undefined) {
-      return [];
+    if (typeof fields !== 'object' || fields === null) {
+      return undefined;
     }
-    return Array.isArray(setCookie) &&
-      setCookie.every((field) => typeof field === 'string')
-      ? [...setCookie]
-      : undefined;
+    // node-fetch 2 keeps the name as it was first set (`Set-Cookie`), so matched in any
+    // case.
+    const setCookies: string[] = [];
+    for (const name of Object.keys(fields)) {
+      if (asciiLowercase(name) !== 'set-cookie') {
+        continue;
+      }
+      const values: unknown = Reflect.get(fields, name);
+      if (
+        !Array.isArray(values) ||
+        !values.every((field) => typeof field === 'string')
+      ) {
+        return undefined;
+      }
+      setCookies.push(...values);
+    }
+    return setCookies;
   } catch {
     return undefined;
   }
