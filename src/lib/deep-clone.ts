@@ -238,7 +238,9 @@ function cloneValue<T>(obj: T, state: CloneState): T {
 
   // A plain object - on this realm's `Object.prototype` or none - that is no error: none
   // of the checks below could tell it as anything else, so it skips them all. An error
-  // moved onto either prototype is still one to `Error.isError`, and goes on to them.
+  // moved onto either prototype is still one to `Error.isError`, and goes on to them
+  // (not a `DOMException` on Bun, whose `Error.isError` does not count one: the docs
+  // promise an error's fields only on its own prototype).
   const prototype = Reflect.getPrototypeOf(obj);
   // A `JSON.rawJSON` value - frozen, with no prototype - is returned as it is, as a
   // primitive is: copied, it would lose the slot that makes `JSON.stringify` write its

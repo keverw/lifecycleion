@@ -708,8 +708,13 @@ async function readResponseBody(
   // What is left is let go of, so its connection does not stay open. Only as `bodyUsed`
   // shows it: a Node `Readable`'s own `readableDidRead` stays set after a wrapper that
   // peeked at its start puts those bytes back with `unshift()`, so it cannot tell a
-  // stream missing bytes from a whole one.
-  if (readUnknownMember(response, 'bodyUsed') === true) {
+  // stream missing bytes from a whole one. A `Readable` that has already ended - read to
+  // its end, by a wrapper or by an earlier send of the same response - is caught by its
+  // `readableEnded`, which a peek put back never sets.
+  if (
+    readUnknownMember(response, 'bodyUsed') === true ||
+    readUnknownMember(body, 'readableEnded') === true
+  ) {
     cancelBodyQuietly(body);
     throw new TypeError('FetchAdapter response body has already been read');
   }
@@ -745,13 +750,19 @@ async function readResponseBody(
       : isIdentityContentEncoding(contentEncoding);
   // Nor where a polyfill's Node `Readable` decodes its bytes as text - a wrapper's
   // `setEncoding('utf16le')`, say - which this read encodes as UTF-8, a count of its own:
-  // that body is measured by the bytes read.
+  // that body is measured by the bytes read. So is one in object mode, which may yield
+  // text a wrapper decoded with no `readableEncoding` set.
   const textEncoding =
     typeof iterate === 'function'
       ? readUnknownMember(body, 'readableEncoding')
       : undefined;
+  const isObjectMode =
+    typeof iterate === 'function' &&
+    readUnknownMember(body, 'readableObjectMode') === true;
   const declaredLength =
-    isIdentityEncoded && (textEncoding === undefined || textEncoding === null)
+    isIdentityEncoded &&
+    !isObjectMode &&
+    (textEncoding === undefined || textEncoding === null)
       ? declaredContentLength(answered.headers)
       : undefined;
 
@@ -828,16 +839,33 @@ async function readResponseBody(
   }
 
   // Cancelled, not awaited: the cancel settles once the stream has let go, and the
-  // answer here does not depend on when that is.
-  return await readBodyWithin(
-    readerChunks(reader),
-    maxResponseBytes,
-    () => {
-      cancelBodyQuietly(reader);
-    },
-    false,
-    signal,
-  );
+  // answer here does not depend on when that is. The reader's lock is released on every
+  // exit, as `arrayBuffer()` leaves the stream unlocked.
+  try {
+    return await readBodyWithin(
+      readerChunks(reader),
+      maxResponseBytes,
+      () => {
+        cancelBodyQuietly(reader);
+      },
+      false,
+      signal,
+    );
+  } finally {
+    releaseReaderQuietly(reader);
+  }
+}
+
+/** Releases a reader's lock, a reader without `releaseLock`, or one that throws, aside. */
+function releaseReaderQuietly(reader: unknown): void {
+  try {
+    const releaseLock = readUnknownMember(reader, 'releaseLock');
+    if (typeof releaseLock === 'function') {
+      Reflect.apply(releaseLock, reader, []);
+    }
+  } catch {
+    // Nothing to release.
+  }
 }
 
 /**
@@ -1068,11 +1096,14 @@ async function readBodyWithin(
     return RESPONSE_TOO_LARGE;
   };
   // A polyfill's body `timeout`, from the start of the read: checked on every step,
-  // whether or not it was waited on, and ending a wait still pending when it passes.
+  // whether or not it was waited on, and ending a wait still pending when it passes. On
+  // the monotonic clock, so a system clock change does not move it.
   const deadline =
-    guards.timeoutMS === undefined ? undefined : Date.now() + guards.timeoutMS;
+    guards.timeoutMS === undefined
+      ? undefined
+      : performance.now() + guards.timeoutMS;
   const isPastDeadline = (): boolean =>
-    deadline !== undefined && Date.now() >= deadline;
+    deadline !== undefined && performance.now() >= deadline;
   // Kept as read, a small chunk copied (see `BodyBytes`).
   const body = new BodyBytes(limit);
   let loadedBytes = 0;
@@ -1198,7 +1229,7 @@ async function readBodyWithin(
           if (deadline !== undefined) {
             deadlineTimer = setTimeout(
               () => resolve(DEADLINE_PASSED),
-              Math.max(0, deadline - Date.now()),
+              Math.max(0, deadline - performance.now()),
             );
           }
           adoptPromise(readingIterator.next()).then(resolve, reject);

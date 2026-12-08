@@ -1521,6 +1521,17 @@ export function extractFetchHeaders(
       result['set-cookie'] = setCookies;
     }
   } else {
+    // node-fetch keeps each field apart in `raw()`, so none is ambiguous.
+    const rawFields = rawSetCookies(headers);
+
+    if (rawFields !== undefined) {
+      if (rawFields.length > 0) {
+        result['set-cookie'] = rawFields;
+      }
+
+      return result;
+    }
+
     // Legacy Headers implementations can combine cookie lines: an ambiguous one is
     // dropped (see `isAmbiguousSetCookieLine`).
     const raw = headers.get('set-cookie');
@@ -1531,6 +1542,33 @@ export function extractFetchHeaders(
   }
 
   return result;
+}
+
+/**
+ * A node-fetch `Headers`' `Set-Cookie` fields, each its own, from its `raw()`, or
+ * `undefined` where there is no `raw()` or it answers with no array of strings.
+ */
+function rawSetCookies(headers: Headers): string[] | undefined {
+  try {
+    const raw: unknown = Reflect.get(headers, 'raw');
+    if (typeof raw !== 'function') {
+      return undefined;
+    }
+    const fields: unknown = Reflect.apply(raw, headers, []);
+    const setCookie: unknown =
+      typeof fields === 'object' && fields !== null
+        ? Reflect.get(fields, 'set-cookie')
+        : undefined;
+    if (setCookie === undefined) {
+      return [];
+    }
+    return Array.isArray(setCookie) &&
+      setCookie.every((field) => typeof field === 'string')
+      ? [...setCookie]
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

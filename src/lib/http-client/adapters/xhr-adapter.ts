@@ -1935,8 +1935,8 @@ function readResponseBody(
  * line, as Node keeps it: lines of their own are known to be separate values, which
  * joining them would make ambiguous. A repeated `Location` keeps its
  * first value that is not empty: the first such line's, whole, when the XHR gives
- * each on a line of its own (the first line when all are empty), and otherwise the
- * first of one the XHR joined, as FetchAdapter keeps it.
+ * each on a line of its own (the first line when all are empty). A single line, joined
+ * or not, is kept whole, as FetchAdapter keeps it: a comma in it may be part of the URL.
  *
  * Note: browsers unconditionally block `Set-Cookie` and `Set-Cookie2` from
  * `getAllResponseHeaders()` per the XHR spec, so the `set-cookie` array

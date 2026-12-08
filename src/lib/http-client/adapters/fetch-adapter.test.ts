@@ -5243,6 +5243,55 @@ describe("FetchAdapter - a polyfill's or wrapper's body", () => {
       ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
     });
 
+  test('a Readable that has already ended fails as a used body', async () => {
+    const state = polyfillFetch(
+      [new Uint8Array(2)],
+      {},
+      { readableEnded: true },
+    );
+
+    const response = await send();
+
+    expect(response.streamErrorCode).toBe('stream_response_error');
+    expect((response.errorCause as Error).message).toContain(
+      'already been read',
+    );
+    expect(state.pulled).toBe(0);
+    expect(state.destroyed).toBe(1);
+  });
+
+  test('an object-mode Readable is measured by the bytes read, not its Content-Length', async () => {
+    const { Readable } = await import('node:stream');
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers({ 'content-length': '8' }),
+        body: Readable.from(['abcd']),
+        arrayBuffer: () => Promise.reject(new Error('not read whole')),
+      });
+
+    const response = await send(4);
+
+    expect(response.streamErrorCode).toBeUndefined();
+    expect(new TextDecoder().decode(response.body as Uint8Array)).toBe('abcd');
+  });
+
+  test('the body timeout is not moved by a system clock change', async () => {
+    polyfillFetch([new Uint8Array(1), new Uint8Array(1)], { timeout: 1000 });
+    const realNow = Date.now;
+    let skew = 0;
+    Date.now = () => realNow() + (skew += 10_000);
+
+    try {
+      const response = await send();
+
+      expect(response.streamErrorCode).toBeUndefined();
+      expect((response.body as Uint8Array).byteLength).toBe(2);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   test.each([[undefined], [100]])(
     "node-fetch's size guard fails a body past it as it is read (maxResponseBytes %p)",
     async (maxResponseBytes) => {
@@ -6860,5 +6909,27 @@ describe('FetchAdapter: a form', () => {
 
     expect(rejection).toBe('stopped');
     expect(fetchCalls).toBe(0);
+  });
+});
+
+describe('FetchAdapter - a web stream body', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  test('its reader lock is released once read', async () => {
+    const answer = new Response('abc');
+    (globalThis as any).fetch = () => Promise.resolve(answer);
+
+    const response = await new FetchAdapter().send({
+      requestURL: 'https://local.test/data',
+      method: 'GET',
+      headers: {},
+    });
+
+    expect(new TextDecoder().decode(response.body as Uint8Array)).toBe('abc');
+    expect(answer.body?.locked).toBe(false);
   });
 });

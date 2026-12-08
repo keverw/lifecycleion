@@ -1266,6 +1266,17 @@ describe('assertSupportedAdapterRuntimeAndConfig', () => {
 });
 
 describe('extractFetchHeaders', () => {
+  test("takes node-fetch's raw() Set-Cookie fields, each whole", () => {
+    const field = 'sid=abc; Path=/reports,archive';
+    const headers = new Headers([['set-cookie', field]]);
+    Object.defineProperty(headers, 'getSetCookie', { value: undefined });
+    Object.defineProperty(headers, 'raw', {
+      value: () => ({ 'set-cookie': [field] }),
+    });
+
+    expect(extractFetchHeaders(headers)['set-cookie']).toEqual([field]);
+  });
+
   test.each(['/files/Project, /summary.pdf', '/a, /a', ', /b'])(
     'keeps a Location fetch joined whole, as fetch follows it: %s',
     (location) => {
