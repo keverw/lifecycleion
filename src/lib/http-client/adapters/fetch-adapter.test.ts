@@ -6107,7 +6107,8 @@ describe('FetchAdapter - a polyfill body that is a Node stream', () => {
       Promise.resolve({
         status: 200,
         headers: new Headers({ 'content-length': '100' }),
-        body: Readable.from([new Uint8Array(100)]),
+        // A byte stream, as node-fetch's is: `Readable.from` is in object mode otherwise.
+        body: Readable.from([new Uint8Array(100)], { objectMode: false }),
         arrayBuffer: () => {
           reads++;
           return Promise.resolve(new ArrayBuffer(100));
@@ -6119,6 +6120,56 @@ describe('FetchAdapter - a polyfill body that is a Node stream', () => {
     expect(response.streamErrorCode).toBe('response_too_large');
     expect(reads).toBe(0);
   });
+
+  test('fails as a used body once a wrapper has read it to its end', async () => {
+    const { Readable } = await import('node:stream');
+    const body = Readable.from([new Uint8Array(5)]);
+    for await (const _chunk of body) {
+      // Read to its end.
+    }
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        body,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
+      });
+
+    const response = await send();
+
+    expect(response.streamErrorCode).toBe('stream_response_error');
+    expect((response.errorCause as Error).message).toContain(
+      'already been read',
+    );
+  });
+
+  test.each([['an encoding'], ['object mode']])(
+    'is measured by the bytes read, not its Content-Length, when it yields text (%s)',
+    async (kind) => {
+      const { Readable } = await import('node:stream');
+      const body =
+        kind === 'object mode'
+          ? Readable.from(['hello'])
+          : Readable.from([Buffer.from('hello', 'utf16le')], {
+              objectMode: false,
+            }).setEncoding('utf16le');
+      (globalThis as any).fetch = () =>
+        Promise.resolve({
+          status: 200,
+          headers: new Headers({ 'content-length': '10' }),
+          body,
+          arrayBuffer: () =>
+            Promise.resolve(new TextEncoder().encode('hello').buffer),
+        });
+
+      const response = await send(5);
+
+      expect(response.streamErrorCode).toBeUndefined();
+      expect(new TextDecoder().decode(response.body as Uint8Array)).toBe(
+        'hello',
+      );
+    },
+  );
 
   test('is checked against the limit once read when it declares no length', async () => {
     const { Readable } = await import('node:stream');

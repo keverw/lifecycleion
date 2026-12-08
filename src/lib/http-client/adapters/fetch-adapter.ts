@@ -700,8 +700,13 @@ async function readResponseBody(
 
   // A body a `fetch` wrapper has already read from - part of it, its reader let go - fails
   // as `arrayBuffer()` fails it, rather than delivering what is left of it as the whole.
-  // What is left is let go of, so its connection does not stay open.
-  if (readUnknownMember(response, 'bodyUsed') === true) {
+  // What is left is let go of, so its connection does not stay open. A Node `Readable` a
+  // wrapper read to its end leaves node-fetch's `bodyUsed` unset: its `readableEnded`
+  // says so instead.
+  if (
+    readUnknownMember(response, 'bodyUsed') === true ||
+    readUnknownMember(body, 'readableEnded') === true
+  ) {
     cancelBodyQuietly(body);
     throw new TypeError('FetchAdapter response body has already been read');
   }
@@ -736,9 +741,17 @@ async function readResponseBody(
     contentEncoding === undefined
       ? isStreamed && answered.type !== 'cors' && !isBrowserEnvironmentQuietly()
       : isIdentityContentEncoding(contentEncoding);
-  const declaredLength = isIdentityEncoded
-    ? declaredContentLength(answered.headers)
-    : undefined;
+  // Nor for a Node `Readable` that yields text - one a wrapper gave an encoding
+  // (`setEncoding('utf16le')`), or one in object mode - which `arrayBuffer()` hands over
+  // as UTF-8, a count of its own.
+  const isText =
+    typeof iterate === 'function' &&
+    ((readUnknownMember(body, 'readableEncoding') ?? null) !== null ||
+      readUnknownMember(body, 'readableObjectMode') === true);
+  const declaredLength =
+    isIdentityEncoded && !isText
+      ? declaredContentLength(answered.headers)
+      : undefined;
 
   if (declaredLength !== undefined && declaredLength > maxResponseBytes) {
     cancelBodyQuietly(body);
