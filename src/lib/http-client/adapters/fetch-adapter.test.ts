@@ -4616,7 +4616,6 @@ describe('FetchAdapter - body chunk types and sizes', () => {
     ['an iterable', 4096, 1_000_000],
     ['a web stream', 100, 1_000_000],
     ['a web stream', 4096, 1_000_000],
-    ['an iterable', 4096, undefined],
     ['a web stream', 4096, undefined],
   ])(
     '%s body that refills one buffer of %i bytes for each chunk is read as each fill (maxResponseBytes %p)',
@@ -5194,6 +5193,66 @@ describe('FetchAdapter - a declared length over the limit', () => {
     expect(response.streamErrorCode).toBe('response_too_large');
     expect(reads).toBe(0);
   });
+});
+
+describe('FetchAdapter - a body to read with no limit', () => {
+  test("a polyfill's Node-style iterable body is read through its own arrayBuffer(), so its configured guards hold", async () => {
+    let iterated = 0;
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        body: {
+          async *[Symbol.asyncIterator]() {
+            iterated++;
+            await Promise.resolve();
+            yield new Uint8Array([1]);
+          },
+        },
+        // As node-fetch's own read refuses a body past its `size` option.
+        arrayBuffer: () =>
+          Promise.reject(new Error('content size over limit: 2')),
+      });
+
+    const response = await new FetchAdapter().send({
+      requestURL: 'https://local.test/data',
+      method: 'GET',
+      headers: {},
+    });
+
+    expect(iterated).toBe(0);
+    expect(response.isStreamError).toBe(true);
+    expect((response.errorCause as Error).message).toBe(
+      'content size over limit: 2',
+    );
+  });
+
+  test.each([[undefined], [100]])(
+    'a body already partly read by a fetch wrapper fails rather than delivering the rest (maxResponseBytes %p)',
+    async (maxResponseBytes) => {
+      (globalThis as any).fetch = async () => {
+        const response = new Response('AB');
+        const reader = (
+          response.body as ReadableStream<Uint8Array>
+        ).getReader();
+        await reader.read();
+        reader.releaseLock();
+        return response;
+      };
+
+      const response = await new FetchAdapter().send({
+        requestURL: 'https://local.test/data',
+        method: 'GET',
+        headers: {},
+        ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toBeNull();
+      expect(response.isStreamError).toBe(true);
+      expect(response.errorCause).toBeInstanceOf(TypeError);
+    },
+  );
 });
 
 describe('FetchAdapter - a declared length over the limit in a browser', () => {

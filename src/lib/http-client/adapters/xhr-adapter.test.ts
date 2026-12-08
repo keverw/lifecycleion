@@ -7078,6 +7078,27 @@ describe('XHRAdapter - a cancel at a followed redirect, and a body declared past
     },
   );
 
+  test('a same-origin body with no Content-Encoding declared past the limit stops once its bytes pass it', async () => {
+    const response = await withPageOrigin('https://api.test', async () => {
+      const promise = new XHRAdapter().send({
+        requestURL: 'https://api.test/data',
+        method: 'GET',
+        headers: {},
+        maxResponseBytes: 4,
+      });
+
+      lastXHR.responseURL = 'https://api.test/data';
+      lastXHR.simulateHeadersReceived(200, 'content-length: 10\r\n');
+      expect(lastXHR.abortCalled).toBe(false);
+      lastXHR.simulateDownloadProgress(5, 10);
+      expect(lastXHR.abortCalled).toBe(true);
+      return await promise;
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.streamErrorCode).toBe('response_too_large');
+  });
+
   test('a cross-origin body with no exposed coding is not refused on its Content-Length', async () => {
     await withPageOrigin('https://app.test', async () => {
       const promise = new XHRAdapter().send({

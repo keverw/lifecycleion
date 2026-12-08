@@ -1063,17 +1063,19 @@ export class XHRAdapter implements HTTPAdapter {
           return;
         }
 
+        // Refused up front only by a `Content-Encoding` the adapter can read: a same-origin
+        // response with none may still come from a service worker that forwarded a decoded
+        // cross-origin body under its encoded `Content-Length`, the coding hidden. Left
+        // undecided, so the download's bytes decide it as they pass the limit: a decoded
+        // body's, they stop it there.
+        if (answer.headers['content-encoding'] === undefined) {
+          return;
+        }
+
         // The same decision the download's bytes would come to (see `isBodyKnownUncoded`).
         isBodyKnownUncoded = isKnownUncodedBody(answer, answeringURL);
 
-        // Refused up front only by a `Content-Encoding` the adapter can read: a same-origin
-        // response with none may still come from a service worker that forwarded a decoded
-        // cross-origin body under its encoded `Content-Length`, the coding hidden. Its bytes
-        // are decoded ones, so the download still stops once they pass the limit.
-        if (
-          !isBodyKnownUncoded ||
-          answer.headers['content-encoding'] === undefined
-        ) {
+        if (!isBodyKnownUncoded) {
           return;
         }
 

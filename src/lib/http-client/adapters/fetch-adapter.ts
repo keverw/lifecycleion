@@ -670,12 +670,13 @@ const ABORTED_READ = Symbol('aborted read');
  * The response body's bytes, `null` for a response that carries none, or
  * {@link RESPONSE_TOO_LARGE} once the body passes `maxResponseBytes`.
  *
- * A `body` that is a web stream or async-iterable is read chunk by chunk, each chunk copied
- * as it arrives, so a source that refills one buffer cannot change the body, and, with a
- * limit, one over it is cancelled - the rest neither downloaded nor held - rather than
- * buffered whole by `arrayBuffer()` and refused afterwards. Without one (a test double, an
- * XHR-based polyfill), it is read whole through `arrayBuffer()`, and checked after where
- * there is a limit.
+ * A `body` that is a web stream - or, under a limit, async-iterable - is read chunk by
+ * chunk, each chunk copied as it arrives, so a source that refills one buffer cannot
+ * change the body, and, with a limit, one over it is cancelled - the rest neither
+ * downloaded nor held - rather than buffered whole by `arrayBuffer()` and refused
+ * afterwards. Any other (a test double, an XHR-based polyfill, a polyfill's Node
+ * `Readable` with no limit) is read whole through `arrayBuffer()`, and checked after
+ * where there is a limit.
  */
 async function readResponseBody(
   method: string,
@@ -698,6 +699,12 @@ async function readResponseBody(
     // its socket until the server closed it.
     cancelBodyQuietly(body);
     return null;
+  }
+
+  // A body a `fetch` wrapper has already read from - part of it, its reader let go - fails
+  // as `arrayBuffer()` fails it, rather than delivering what is left of it as the whole.
+  if (readUnknownMember(response, 'bodyUsed') === true) {
+    throw new TypeError('FetchAdapter response body has already been read');
   }
 
   // Read through a reader only where the body is a web stream. A polyfilled `fetch`
@@ -739,10 +746,12 @@ async function readResponseBody(
   }
 
   if (typeof getReader !== 'function') {
-    // A Node `Readable` is async-iterable: read it a chunk at a time as well, so a body
-    // over the limit is neither read whole first nor left holding its socket. Iterated
-    // through the method read above, not read again by `for await`.
-    if (typeof iterate === 'function') {
+    // A Node `Readable` is async-iterable: under a limit, read it a chunk at a time as
+    // well, so a body over the limit is neither read whole first nor left holding its
+    // socket. Iterated through the method read above, not read again by `for await`. With
+    // no limit, the polyfill's own `arrayBuffer()` reads it, so the guards it is configured
+    // with - node-fetch's `size` and body `timeout` - still hold.
+    if (typeof iterate === 'function' && Number.isFinite(maxResponseBytes)) {
       const iterable: AsyncIterable<unknown> = {
         [Symbol.asyncIterator]: () =>
           Reflect.apply(iterate, body, []) as AsyncIterator<unknown>,
