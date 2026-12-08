@@ -3671,6 +3671,14 @@ export class BaseHTTPClient {
       // adapter reports, so it is never retried or followed as a failed decode.
       // Declared before the timer, which reads it.
       let didCallStreamFactory = false;
+      // Whether an answer leaves part of a body in the caller's hands, so it is never
+      // replayed: once the stream factory was called - the sink it may have opened is the
+      // adapter's, and a retry would open a second - or for a stream failure, except one
+      // where only the body failed and none of it reached the caller (see
+      // `isStatusOnlyStreamError`), whose status asks for a retry as a readable body's would.
+      const isStreamCommitted = (answer: AdapterResponse): boolean =>
+        didCallStreamFactory ||
+        (answer.isStreamError === true && !isStatusOnlyStreamError(answer));
       // A late transport failure's proof that nothing was sent, carried past the timeout
       // it is rethrown as, so the catch path below may replay any method on it as the
       // answer path does.
@@ -3853,6 +3861,9 @@ export class BaseHTTPClient {
       // reaches none of the caller's, opens no sink beside a retry's, and does not make
       // the next attempt's upload look active to the settle wait.
       let isAbandoned = false;
+      // Set as the adapter's own send settles, either way, or throws: the factory hook is
+      // dead from then on too.
+      let isAdapterSettled = false;
 
       try {
         // Adopted, not awaited as it is: `HTTPAdapter` is a public extension point, and
@@ -3912,8 +3923,10 @@ export class BaseHTTPClient {
           streamResponse:
             typeof streamResponse === 'function'
               ? (...args: Parameters<typeof streamResponse>) => {
-                  // A cancel, as the factory's own `null` is: no sink is opened.
-                  if (isAbandoned) {
+                  // A cancel, as the factory's own `null` is: no sink is opened for an
+                  // attempt that is over - given up on, or settled by its adapter, which
+                  // a retry may already have replaced.
+                  if (isAbandoned || isAdapterSettled) {
                     return null;
                   }
                   didCallStreamFactory = true;
@@ -4062,9 +4075,22 @@ export class BaseHTTPClient {
         if (isBodySent) {
           params.latestUpload.outcome = undefined;
         }
-        const adapterPromise = adoptPromise(
-          Reflect.apply(send, adapter, [adapterRequest]),
-        );
+        const markAdapterSettled = (): void => {
+          isAdapterSettled = true;
+        };
+        let sent: ReturnType<HTTPAdapter['send']>;
+        try {
+          sent = Reflect.apply(send, adapter, [adapterRequest]);
+        } catch (error) {
+          markAdapterSettled();
+          throw error;
+        }
+        // Marked by the reaction that observes the settlement, before any reaction to the
+        // adopted promise - a factory's answer included - runs.
+        const adapterPromise = adoptPromise(sent, {
+          onSettled: markAdapterSettled,
+          onObservationFailure: markAdapterSettled,
+        });
         // Raced against the attempt's own abort, so a timeout or a cancel ends the
         // attempt even when the adapter ignores its signal and never settles: awaited
         // bare, neither would end it, and `send()` would hang for good. See
@@ -4522,24 +4548,19 @@ export class BaseHTTPClient {
           !cancelSignal.aborted
             ? adapterResponse.isRetryable === false
               ? ('adapter_veto' as const)
-              : adapterResponse.isStreamError &&
-                  !isStatusOnlyStreamError(adapterResponse)
+              : isStreamCommitted(adapterResponse)
                 ? ('stream_error' as const)
                 : !isMethodReplayable
                   ? ('non_idempotent_method' as const)
                   : undefined
             : undefined;
 
-        // Check if should retry based on status code.
-        // Stream failures are terminal even when status is retryable (e.g. 0). Except
-        // where only the body failed and none of it reached the caller - see
-        // `isStatusOnlyStreamError` - so its status asks for a retry as it would with a
-        // readable body.
+        // Check if should retry based on status code. Not once a stream is committed (see
+        // `isStreamCommitted`), even when the status is retryable (e.g. 0).
         if (
           policy &&
           adapterResponse.isRetryable !== false &&
-          (!adapterResponse.isStreamError ||
-            isStatusOnlyStreamError(adapterResponse)) &&
+          !isStreamCommitted(adapterResponse) &&
           isMethodReplayable &&
           RETRYABLE_STATUS_CODES.has(adapterResponse.status) &&
           !cancelSignal.aborted
@@ -4804,6 +4825,17 @@ export class BaseHTTPClient {
         // is, and a setup failure reports its status. The tag alone is not the gate - the
         // factory's own markers are, as the stream-abort marker is above.
         const isFactoryCancel = tags.factoryCancelValue !== undefined;
+        // Or a decline a custom adapter reported without the tag: an `AbortError` of its
+        // own once the factory was called (see the AbortError branch below), unless the
+        // attempt's timer fired, whose abort it may be answering.
+        const isFactoryDecline =
+          isFactoryCancel ||
+          (didCallStreamFactory &&
+            isAbortError(error) &&
+            !tags.isStreamFactoryError &&
+            !tags.isFlaggedAdapterFailure &&
+            !didAdapterResolve &&
+            !isTimedOut);
         const factoryAnsweredResponse =
           abortedResponse === undefined &&
           (isFactoryCancel || tags.isStreamFactoryError)
@@ -4850,13 +4882,13 @@ export class BaseHTTPClient {
             // failure is not reported. (On the resolved path a whole answer's jar failure
             // is the answered response's adapter_error, timer or not - except a transport
             // failure answered after the timer fired, which is the timeout there too.)
-            // A factory's own cancel is a cancel too, and a timeout the runtime's own XHR
+            // A factory's own decline is a cancel too, and a timeout the runtime's own XHR
             // fired over the answer is a timeout, as it is below.
             if (
               !isCancelOutcome() &&
               !isTimedOut &&
               !tags.isXHRBrowserTimeout &&
-              !isFactoryCancel
+              !isFactoryDecline
             ) {
               // The jar threw on headers the server did send, so this ends as the
               // answered response's adapter_error, named for the jar, as on the

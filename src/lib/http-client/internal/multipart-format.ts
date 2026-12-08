@@ -119,7 +119,8 @@ function formatFilePartHeaders(
 
   return {
     head: `Content-Disposition: form-data; name="${fieldName}"; ${formatFilename(filename)}\r\nContent-Type: ${contentType}\r\n\r\n`,
-    sent: { filename, type: contentType },
+    // As a server's parser reads the header back: without its surrounding whitespace.
+    sent: { filename, type: contentType.replace(/^[\t ]+|[\t ]+$/g, '') },
   };
 }
 

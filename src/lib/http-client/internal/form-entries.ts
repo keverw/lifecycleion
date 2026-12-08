@@ -1,3 +1,4 @@
+import { asciiLowercase } from '../../internal/ascii-text';
 import { isPlainRecord } from './plain-record';
 
 /**
@@ -290,6 +291,7 @@ export function entriesAsRead(
         return [key, receivedFile(value, filename, sent.type)];
       case 'in-place':
         renameEntryFile(value, filename);
+        retypeEntryFile(value, sent.type);
         return [key, value];
       case 'none':
         return [
@@ -299,6 +301,29 @@ export function entriesAsRead(
             : value,
         ];
     }
+  });
+}
+
+/**
+ * `type` as the `File` constructor keeps it: empty where it holds a character outside
+ * U+0020 to U+007E, lowercased otherwise. Done here, not by a `Blob` made with it, which
+ * Bun gives a `;charset=utf-8` of its own for a text type.
+ */
+function normalizedBlobType(type: string): string {
+  return /[^\u0020-\u007E]/u.test(type) ? '' : asciiLowercase(type);
+}
+
+/**
+ * Gives a `File` a form's `entries()` handed out the `type` a server reads for it, as an
+ * own property over the built-in getter: that `File` is the form's own, not the caller's
+ * (see `renameEntryFile`), and a copy made to retype it would rename the caller's too.
+ */
+function retypeEntryFile(file: File, type: string): void {
+  Object.defineProperty(file, 'type', {
+    value: normalizedBlobType(type),
+    configurable: true,
+    enumerable: false,
+    writable: false,
   });
 }
 

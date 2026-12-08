@@ -134,9 +134,10 @@ import { parseURL, urlParserText } from '../../domain-utils/helpers';
  * without up to two. Each file is under the name it is sent by, the last segment of its
  * own (a nameless one as `blob`, one named `''` as `''` - as NodeAdapter sends it, where
  * Node's own `fetch` sends that part with no filename, read back as a string field), as
- * that parser reads it, as a plain `File` of that name over the same bytes - which holds
- * a `File` subclass's bytes, not what its own `stream()` would send - so a name the
- * caller's file changes to once the request is sent is not the one the route reads.
+ * that parser reads it, with the `Content-Type` it was sent with as its `type`: on Node a
+ * plain `File` of that name over the same bytes - which holds a `File` subclass's bytes,
+ * not what its own `stream()` would send - so a name the caller's file changes to once the
+ * request is sent is not the one the route reads.
  */
 export interface MockFormData {
   /** String fields from the multipart body - the last value of a repeated name */
@@ -596,9 +597,11 @@ export class MockAdapter implements HTTPAdapter {
     // Looked up once that callback has run, as it may have changed the routes. The
     // router's own method type is a fixed list; a method it does not know finds no route,
     // as an unregistered path does.
-    const route = isMalformedPath
-      ? null
-      : this.router.find(routeMethod as RouterHTTPMethod, path);
+    const findRoute = () =>
+      isMalformedPath
+        ? null
+        : this.router.find(routeMethod as RouterHTTPMethod, path);
+    let route = findRoute();
 
     // A form as the route reads it, each filename as Node's parser reads it back (see
     // `entriesAsRead`): made only for a route that runs, from what measuring the form
@@ -623,6 +626,12 @@ export class MockAdapter implements HTTPAdapter {
         }
         throw nonRetryableAdapterErrorFrom(error);
       }
+      // Copying a file reads it through its own members, which a `Proxy` answers: a cancel
+      // or a change to the routes made meanwhile counts, as one made before the upload does.
+      if (isSignalAbortedQuietly(signal)) {
+        throwAbortError();
+      }
+      route = findRoute();
     }
 
     // --- 4. Build MockRequest & invoke handler ---

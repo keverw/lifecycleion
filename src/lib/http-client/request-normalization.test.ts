@@ -15956,8 +15956,8 @@ test("a retry interceptor's URL and body changes are sent on a same-origin redir
   expect(sentToTarget[1]?.body).toBe(JSON.stringify({ a: 1, token: 'SECRET' }));
 });
 
-test('an attempt abandoned after its stream factory was called is a stream error, not a retried timeout', async () => {
-  for (const isAsyncFactory of [false, true]) {
+test('an attempt abandoned after its stream factory was called is a stream error, not a retried timeout, whatever the factory answered', async () => {
+  for (const answer of ['sink', 'async sink', 'decline'] as const) {
     let sends = 0;
     const adapter: HTTPAdapter = {
       getType: () => 'node',
@@ -15987,9 +15987,12 @@ test('an attempt abandoned after its stream factory was called is a stream error
     })
       .get('/file')
       .streamResponse(() => {
+        if (answer === 'decline') {
+          return null;
+        }
         const sink = new PassThrough();
         sinks.push(sink);
-        return isAsyncFactory ? Promise.resolve(sink) : sink;
+        return answer === 'async sink' ? Promise.resolve(sink) : sink;
       })
       .onAttemptEnd((event) => {
         ends.push({ willRetry: event.willRetry, status: event.status });
@@ -15998,13 +16001,16 @@ test('an attempt abandoned after its stream factory was called is a stream error
     const response = await builder.send();
 
     expect(sends).toBe(1);
-    expect(sinks).toHaveLength(1);
+    expect(sinks).toHaveLength(answer === 'decline' ? 0 : 1);
     expect(ends).toEqual([{ willRetry: false, status: 200 }]);
     expect(response.status).toBe(200);
     expect(response.isStreamError).toBe(true);
     expect(response.isTimeout).toBe(true);
     expect(response.isFailed).toBe(true);
     expect(builder.error?.code).toBe('stream_response_error');
+    // The sink is the adapter's to tear down: the client leaves it as it is.
+    expect(sinks[0]?.destroyed ?? false).toBe(false);
+    sinks[0]?.destroy();
   }
 });
 
@@ -16359,10 +16365,122 @@ test('a safelisted header a retry interceptor adds on a cross-origin hop is kept
   expect(sentToTarget[1]?.headers).not.toHaveProperty('authorization');
 });
 
-/**
- * An adapter that calls the stream factory once headers "arrive", then ignores its abort
- * and never settles.
- */
+const streamInfo = (request: AdapterRequest) => ({
+  status: 200,
+  headers: { 'set-cookie': 'a=1' },
+  url: request.requestURL,
+  attempt: request.attemptNumber ?? 1,
+  requestID: request.requestID ?? '',
+});
+
+test.each([
+  ['an isTransportError', { isTransportError: true }],
+  ['a streamed isTransportError', { isTransportError: true, isStreamed: true }],
+] as const)(
+  'a retryable answer %s once the stream factory was called is not retried',
+  async (_label, flags) => {
+    let sends = 0;
+    let sinks = 0;
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: async (request) => {
+        sends++;
+        await request.streamResponse?.(streamInfo(request), {
+          signal: new AbortController().signal,
+        });
+        return { status: 0, headers: {}, body: null, ...flags };
+      },
+    };
+    await new HTTPClient({
+      adapter,
+      baseURL: 'http://x.test',
+      retryPolicy: { strategy: 'fixed', maxRetryAttempts: 2, delayMS: 1 },
+    })
+      .get('/file')
+      .streamResponse(() => {
+        sinks++;
+        return new PassThrough();
+      })
+      .send();
+
+    expect(sends).toBe(1);
+    expect(sinks).toBe(1);
+  },
+);
+
+test.each([
+  ['rejected', 'reject'],
+  ['thrown synchronously', 'throw'],
+] as const)(
+  'a stream factory callback kept from an attempt %s opens no sink once a retry has run',
+  async (_label, failure) => {
+    let sends = 0;
+    let kept: AdapterRequest['streamResponse'];
+    const sinks: PassThrough[] = [];
+    // Not `async`, so a throw is synchronous.
+    const adapter: HTTPAdapter = {
+      getType: () => 'node',
+      send: (request) => {
+        sends++;
+        if (sends > 1) {
+          return Promise.resolve({ status: 200, headers: {}, body: null });
+        }
+        kept = request.streamResponse;
+        const error = Object.assign(new Error('socket hang up'), {
+          code: 'ECONNRESET',
+        });
+        if (failure === 'throw') {
+          throw error;
+        }
+        return Promise.reject(error);
+      },
+    };
+    const response = await new HTTPClient({
+      adapter,
+      baseURL: 'http://x.test',
+      retryPolicy: { strategy: 'fixed', maxRetryAttempts: 1, delayMS: 1 },
+    })
+      .get('/file')
+      .streamResponse(() => {
+        const sink = new PassThrough();
+        sinks.push(sink);
+        return sink;
+      })
+      .send();
+    expect(response.status).toBe(200);
+
+    const late = kept?.(streamInfo({ requestURL: '/file' } as AdapterRequest), {
+      signal: new AbortController().signal,
+    });
+
+    expect(late).toBeNull();
+    expect(sinks).toHaveLength(0);
+  },
+);
+
+test("a custom adapter's untagged decline is a cancel even where the cookie jar throws on its answer", async () => {
+  const builder = new HTTPClient({
+    adapter: {
+      getType: () => 'node',
+      send: async (request) => {
+        await request.streamResponse?.(streamInfo(request), {
+          signal: new AbortController().signal,
+        });
+        throw Object.assign(new Error('declined'), { name: 'AbortError' });
+      },
+    },
+    baseURL: 'http://x.test',
+    cookieJar: failingJar(),
+  })
+    .get('/file')
+    .streamResponse(() => null);
+
+  const response = await builder.send();
+
+  expect(response.isCancelled).toBe(true);
+  expect(builder.error?.code).toBe('cancelled');
+});
+
 test.each([
   ['a thenable whose prototype is refused', 'refused'],
   ['a native promise whose own then is not callable', 'shadowed'],

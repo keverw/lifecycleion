@@ -518,6 +518,19 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
           body: untyped,
         });
         assert.equal(routedType, 'application/octet-stream');
+        const spaced = new FormData();
+        spaced.append(
+          'upload',
+          new File(['x'], 'x.txt', { type: '  text/plain  ' }),
+        );
+        await mock.send({
+          requestURL: '/typed',
+          method: 'POST',
+          headers: {},
+          body: spaced,
+        });
+        assert.equal(routedType, 'text/plain');
+
 
         // A file whose bytes the route's copy cannot read - a Proxy over a File that
         // hides the File's internal symbols, which NodeAdapter still sends through its
@@ -650,6 +663,56 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         );
         assert.equal(renameReads, 0);
         assert.equal(runs, 0);
+
+        // Copying a file for the route reads it through its own members: a Proxy whose
+        // trap cancels the request, or clears the routes, while it is copied is heard
+        // before the route runs.
+        let copiedRuns = 0;
+        // Measuring the form reads no symbol through the Proxy; copying it does.
+        const trapForm = (onCopy) => {
+          let isArmed = true;
+          const form = new FormData();
+          form.append(
+            'upload',
+            new Proxy(new File(['x'], 'c.txt'), {
+              get(target, key) {
+                if (isArmed && typeof key === 'symbol') {
+                  isArmed = false;
+                  onCopy();
+                }
+                const value = Reflect.get(target, key);
+                return typeof value === 'function' ? value.bind(target) : value;
+              },
+            }),
+          );
+          return form;
+        };
+        const copyController = new AbortController();
+        const cancelling = trapForm(() => copyController.abort());
+        mock.routes.post('/copied', () => {
+          copiedRuns++;
+          return { status: 201 };
+        });
+        await assert.rejects(
+          mock.send({
+            requestURL: '/copied',
+            method: 'POST',
+            headers: {},
+            body: cancelling,
+            signal: copyController.signal,
+          }),
+          (error) => error.name === 'AbortError',
+        );
+        assert.equal(copiedRuns, 0);
+        const clearing = trapForm(() => mock.routes.clear());
+        const cleared = await mock.send({
+          requestURL: '/copied',
+          method: 'POST',
+          headers: {},
+          body: clearing,
+        });
+        assert.equal(cleared.status, 404);
+        assert.equal(copiedRuns, 0);
         process.exit(0);
       `,
     );
