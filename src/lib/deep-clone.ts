@@ -995,7 +995,9 @@ function cloneError(source: Error, state: CloneState): Error {
     base = new Error();
   }
 
-  for (const key of Reflect.ownKeys(base)) {
+  // Its string-keyed properties only, the ones the error's own copy replaces: a symbol
+  // may hold the instance's backing state, as jsdom's `DOMException` keeps it.
+  for (const key of Object.getOwnPropertyNames(base)) {
     Reflect.deleteProperty(base, key);
   }
 

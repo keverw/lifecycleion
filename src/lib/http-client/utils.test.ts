@@ -1293,6 +1293,18 @@ describe('extractFetchHeaders', () => {
     expect(extractFetchHeaders(headers)['set-cookie']).toEqual(['a=1', 'b=2']);
   });
 
+  test('skips a hole in a raw() Set-Cookie array, keeping the fields around it', () => {
+    // eslint-disable-next-line no-sparse-arrays
+    const fields = ['a=1', , 'b=2'];
+    const headers = new Headers();
+    Object.defineProperty(headers, 'getSetCookie', { value: undefined });
+    Object.defineProperty(headers, 'raw', {
+      value: () => ({ 'set-cookie': fields }),
+    });
+
+    expect(extractFetchHeaders(headers)['set-cookie']).toEqual(['a=1', 'b=2']);
+  });
+
   test("takes node-fetch 2's raw() Set-Cookie under the name's own case", () => {
     const field = 'sid=abc; Path=/';
     const headers = new Headers([['set-cookie', field]]);

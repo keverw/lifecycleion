@@ -1571,8 +1571,11 @@ function rawSetCookies(headers: Headers): string[] | undefined {
       }
       // Copied by index, each checked as it is copied: `for...of` would copy what the
       // array's iterator yields instead.
-      // eslint-disable-next-line unicorn/no-for-loop
       for (let index = 0; index < values.length; index++) {
+        // A hole is skipped, as an own entry only is a field.
+        if (!Object.hasOwn(values, index)) {
+          continue;
+        }
         const field: unknown = values[index];
         if (typeof field !== 'string') {
           return undefined;
