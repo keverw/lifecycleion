@@ -69,6 +69,8 @@ import {
   buildURL,
   extractHostname,
   isAbsoluteWebURL,
+  isSlashlessWebURL,
+  isWrittenWithAuthority,
   isBrowserEnvironment,
   isCrossOrigin,
   mergeObservedHeaders,
@@ -1119,12 +1121,12 @@ export class BaseHTTPClient {
     //   - path-only inputs -> http://localhost/..., as a baseURL joins them: a first
     //     segment with a colon (`items:batchGet`) included
     //   - protocol-relative //host/... inputs -> http://host/...
-    // A `scheme://` input, or an http(s) URL the parser reads alone (`http:host/x`), is
-    // read as it is with no baseURL: a non-http(s) one fails validation later.
+    // A `scheme://` input is read as it is with no baseURL: a non-http(s) one fails
+    // validation later, as one naming http(s) without its `//` does (see below).
     const effectiveBaseURL =
       this._config.baseURL ??
       (this._adapterType === 'mock'
-        ? !/^[a-z][a-z0-9+\-.]*:\/\//i.test(path) && !isAbsoluteWebURL(path)
+        ? !isWrittenWithAuthority(path) && !isAbsoluteWebURL(path)
           ? MOCK_ADAPTER_DEFAULT_BASE_URL
           : undefined
         : undefined);
@@ -1454,10 +1456,16 @@ export class BaseHTTPClient {
         // One written `scheme://`, or any URL once a baseURL is set, is not one a baseURL
         // could resolve, so its refusal names the URL itself (an invalid port or host,
         // another scheme), not a baseURL.
+        // One naming http(s) without its `//` (`https:/reports`) is refused whatever the
+        // adapter or baseURL, as written, before a base or the page could read it either
+        // way (see `isSlashlessWebURL`).
+        if (isSlashlessWebURL(path)) {
+          throw new Error(slashlessURLMessage('Request URL'));
+        }
+
         if (!isAbsoluteWebURL(url)) {
           throw new Error(
-            !isNullish(this._config.baseURL) ||
-              /^[a-z][a-z0-9+.-]*:\/\//i.test(url)
+            !isNullish(this._config.baseURL) || isWrittenWithAuthority(url)
               ? `[HTTPClient] Request URL is not a valid absolute http(s) URL.`
               : `[HTTPClient] Request URL could not be resolved to an absolute http(s) URL. ` +
                   `Set a baseURL with an http(s) scheme or pass an absolute URL.`,
@@ -6560,6 +6568,12 @@ export class BaseHTTPClient {
   }
 
   private _assertInterceptorResolvedURL(requestURL: string): void {
+    if (isSlashlessWebURL(requestURL)) {
+      throw new Error(
+        slashlessURLMessage('Interceptor rewrote requestURL to a URL that'),
+      );
+    }
+
     if (isAbsoluteWebURL(requestURL)) {
       return;
     }
@@ -7442,6 +7456,14 @@ function stableUploadError(value: unknown): Error {
     defineHiddenValue(wrapped, 'stack', stack, true);
   }
   return wrapped;
+}
+
+/**
+ * The refusal of a URL naming http(s) without its `//` (see `isSlashlessWebURL`), `subject`
+ * naming where it came from.
+ */
+function slashlessURLMessage(subject: string): string {
+  return `[HTTPClient] ${subject} names http: or https: without the // after it (https:/host or https:host); write https://host/... for another host, or a path for this one.`;
 }
 
 /** How a wait on the previous attempt's upload ended. */

@@ -568,6 +568,25 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
             error._lifecycleion_non_retryable_http_adapter_error === true &&
             /did not match its Content-Length/.test(error.message),
         );
+        // Not one with a stream() of its own, whose bytes NodeAdapter sends and which
+        // match its size: the route is handed the bytes it holds.
+        class Generated extends File {
+          get size() {
+            return 5;
+          }
+          stream() {
+            return new Blob(['hello']).stream();
+          }
+        }
+        const generated = new FormData();
+        generated.append('upload', new Generated(['x'], 'g.txt'));
+        const generatedAnswer = await mock.send({
+          requestURL: '/stamped',
+          method: 'POST',
+          headers: {},
+          body: generated,
+        });
+        assert.equal(generatedAnswer.status, 200);
 
 
         // A file whose bytes the route's copy cannot read - a Proxy over a File that

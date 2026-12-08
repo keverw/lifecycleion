@@ -421,30 +421,71 @@ describe('HTTPClient — basic HTTP methods', () => {
     expect(capturedURL).toBe('https://cdn.test/api/users');
   });
 
-  test('browser fetch resolves a same-scheme URL with no slashes against the document, as the browser does', async () => {
-    (globalThis as Record<string, unknown>).window = {
-      location: { href: 'https://app.test/dir/page' },
-    };
-    (globalThis as Record<string, unknown>).document = {
-      baseURI: 'https://app.test/dir/page',
-    };
+  test('a URL naming https without its // is refused before anything is sent, on a page, with MockAdapter, and with a baseURL alike', async () => {
+    for (const setup of [
+      'page',
+      'mock',
+      'mock on a page',
+      'baseURL',
+    ] as const) {
+      if (setup === 'page' || setup === 'mock on a page') {
+        (globalThis as Record<string, unknown>).window = {
+          location: { href: 'https://app.test/dir/page' },
+        };
+        (globalThis as Record<string, unknown>).document = {
+          baseURI: 'https://app.test/dir/page',
+        };
+      }
+      let sends = 0;
+      globalThis.fetch = (() => {
+        sends++;
+        return Promise.resolve(new Response('ok'));
+      }) as unknown as typeof fetch;
+      const mock = new MockAdapter();
+      mock.routes.get('/*', () => {
+        sends++;
+        return { status: 200 };
+      });
 
-    let capturedURL: string | undefined;
-    globalThis.fetch = ((
-      url: string | URL | Request,
-      _init?: RequestInit,
-    ): Promise<Response> => {
-      capturedURL =
-        typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
-      return Promise.resolve(new Response('ok'));
-    }) as unknown as typeof fetch;
+      for (const url of [
+        'https:/reports/daily',
+        'http:reports',
+        ' HTTPS:\t/x',
+      ]) {
+        const builder = new HTTPClient({
+          ...(setup.startsWith('mock') ? { adapter: mock } : {}),
+          ...(setup === 'baseURL' ? { baseURL: 'https://api.test' } : {}),
+        }).get(url);
+        await builder.send();
 
-    const response = await new HTTPClient()
-      .get('https:/reports/daily')
-      .send<string>();
+        expect(builder.error?.code).toBe('request_setup_error');
+        expect(builder.error?.cause?.message).toContain('without the //');
+      }
+      expect(sends).toBe(0);
+      delete (globalThis as Record<string, unknown>).window;
+      delete (globalThis as Record<string, unknown>).document;
+    }
+  });
 
-    expect(response.status).toBe(200);
-    expect(capturedURL).toBe('https://app.test/reports/daily');
+  test('an interceptor that rewrites requestURL to https without its // is refused before the adapter runs', async () => {
+    const mock = new MockAdapter();
+    let runs = 0;
+    mock.routes.get('/*', () => {
+      runs++;
+      return { status: 200 };
+    });
+    const client = new HTTPClient({ adapter: mock });
+    client.addRequestInterceptor((request) => ({
+      ...request,
+      requestURL: 'https:/reports/daily',
+    }));
+
+    const builder = client.get('/start');
+    await builder.send();
+
+    // The interceptor's mistake, as any URL it rewrites that cannot be sent.
+    expect(runs).toBe(0);
+    expect(builder.error?.code).toBe('interceptor_error');
   });
 
   test('browser fetch resolves protocol-relative paths against the page scheme', async () => {

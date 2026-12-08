@@ -91,6 +91,31 @@ function tryAbsoluteWebHref(path: string): string | null {
 }
 
 /**
+ * Whether `url` is written `scheme://`: the one spelling read as an absolute URL whatever
+ * base it might be resolved against, so never joined to a `baseURL`.
+ */
+export function isWrittenWithAuthority(url: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(url);
+}
+
+/**
+ * Whether `url` names the `http:` or `https:` scheme without the `//` that follows it
+ * (`https:/reports`, `http:host`), as the URL parser reads it: leading spaces and control
+ * characters dropped, tabs and line breaks ignored, and a `\` read as a `/`. A runtime
+ * reads such a URL differently by where it runs - on its own a host (`https://reports/`),
+ * against a page that page's host - so `HTTPClient` refuses one as the typo it almost
+ * always is rather than send it either way.
+ */
+export function isSlashlessWebURL(url: string): boolean {
+  let start = 0;
+  while (start < url.length && url.charCodeAt(start) <= 0x20) {
+    start++;
+  }
+  const text = url.slice(start, start + 64).replace(/[\t\n\r]/g, '');
+  return /^https?:/i.test(text) && !/^https?:[/\\]{2}/i.test(text);
+}
+
+/**
  * Whether `url` is an absolute http(s) URL on its own, as a request is sent: `''`, a
  * relative path and a protocol-relative `//host` are not (see {@link tryAbsoluteWebHref}).
  */
@@ -431,7 +456,7 @@ export function buildURL(
   // `scheme://` is never joined, so one that is not a valid http(s) URL
   // (`http://h:99999/x`, `ftp://files.test/a`) is refused as it is with no base, not
   // sent to the base host with its text as a path.
-  const isWrittenAbsolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(path);
+  const isWrittenAbsolute = isWrittenWithAuthority(path);
 
   if (baseURL && !isWrittenAbsolute && !path.startsWith('//')) {
     if (path === '' || path.startsWith('?') || path.startsWith('#')) {
@@ -456,14 +481,7 @@ export function buildURL(
       }
     }
   } else {
-    // In a browser, a URL not written `scheme://` is left as written, for the page's base
-    // to resolve as `fetch` and XHR resolve it (see `resolveAbsoluteURLForRuntime`):
-    // `https:/reports` names the page's host there, not the host `reports` it would be
-    // read as on its own.
-    url =
-      (isWrittenAbsolute || getBrowserResolutionBase() === undefined
-        ? tryAbsoluteWebHref(path)
-        : null) ?? path;
+    url = tryAbsoluteWebHref(path) ?? path;
   }
 
   if (params && Object.keys(params).length > 0) {
@@ -848,16 +866,6 @@ export function resolveAbsoluteURLForRuntime(
   baseURL: string | undefined,
   isBrowserRuntime: boolean,
 ): string {
-  // With no baseURL, a browser resolves a URL not written `scheme://` against the page's
-  // base, its scheme included (see `resolveBrowserRequestURL`): read on its own first,
-  // `https:/reports` would name a host `reports` instead.
-  if (isBrowserRuntime && !baseURL && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
-    const fromPage = resolveBrowserRequestURL(url);
-    if (fromPage !== undefined) {
-      return fromPage;
-    }
-  }
-
   const resolved = resolveAbsoluteURL(url, baseURL);
 
   if (
