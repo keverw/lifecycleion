@@ -16574,6 +16574,53 @@ test('a cancel once the stream factory was announced an answer reports that stat
   expect(statuses).toEqual([200]);
 });
 
+test.each([
+  ['a redirect to follow', 302, { location: '/next' }, 200, undefined],
+  ['a transport failure', 0, {}, 0, 'network_error'],
+  ['an answer that delivers its body', 200, {}, 200, 'adapter_error'],
+] as const)(
+  'an answer whose body getter throws fails on it only where the body is delivered: %s',
+  async (_label, status, headers, finalStatus, code) => {
+    class Answer {
+      public status: number;
+      public headers: Record<string, string>;
+      public isTransportError?: boolean;
+      constructor() {
+        this.status = status;
+        this.headers = { ...headers };
+        if (status === 0) {
+          this.isTransportError = true;
+        }
+      }
+      public get body(): never {
+        throw new Error('body unreadable');
+      }
+    }
+    let sends = 0;
+    const builder = new HTTPClient({
+      adapter: {
+        getType: () => 'node',
+        send: (request) => {
+          sends++;
+          return Promise.resolve(
+            request.requestURL.endsWith('/next')
+              ? { status: 200, headers: {}, body: null }
+              : (new Answer() as unknown as AdapterResponse),
+          );
+        },
+      },
+      baseURL: 'http://x.test',
+      followRedirects: true,
+    }).get('/start');
+
+    const response = await builder.send();
+
+    expect(response.status).toBe(finalStatus);
+    expect(builder.error?.code).toBe(code);
+    expect(sends).toBe(status === 302 ? 2 : 1);
+  },
+);
+
 test("a transport failure's tagged errorCause supplies none of the cut stream's headers", async () => {
   const cause = markResponseStreamAbort(new Error('upstream'), 502, {
     'set-cookie': 'upstream=1',

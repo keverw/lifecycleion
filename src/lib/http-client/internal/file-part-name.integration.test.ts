@@ -662,6 +662,59 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
           }),
           (error) => error.name === 'AbortError',
         );
+        // Every file is read as NodeAdapter's writer reads it, before the route runs: one
+        // on disk changed since it was opened fails as it would on the wire.
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const diskPath = path.join(
+          fs.mkdtempSync(path.join(os.tmpdir(), 'mock-disk-')),
+          'upload.txt',
+        );
+        fs.writeFileSync(diskPath, 'hello');
+        const onDisk = await fs.openAsBlob(diskPath);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        fs.writeFileSync(diskPath, 'changed!');
+        const diskForm = new FormData();
+        diskForm.append('upload', onDisk, 'upload.txt');
+        let diskRuns = 0;
+        mock.routes.post('/disk', () => {
+          diskRuns++;
+          return { status: 200 };
+        });
+        await assert.rejects(
+          mock.send({
+            requestURL: '/disk',
+            method: 'POST',
+            headers: {},
+            body: diskForm,
+          }),
+          (error) =>
+            error._lifecycleion_non_retryable_http_adapter_error === true,
+        );
+        assert.equal(diskRuns, 0);
+        // And lets go of the stream it read, so the same one can be read again.
+        const shared = new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        });
+        class SharedStream extends File {
+          stream() {
+            return shared;
+          }
+        }
+        for (let send = 0; send < 2; send++) {
+          const sharedForm = new FormData();
+          sharedForm.append('upload', new SharedStream([], 's.txt'));
+          const sharedAnswer = await mock.send({
+            requestURL: '/generated',
+            method: 'POST',
+            headers: {},
+            body: sharedForm,
+          });
+          assert.equal(sharedAnswer.status, 200);
+        }
         // Only Uint8Array chunks, as NodeAdapter's writer takes them.
         class Wide extends File {
           get size() {

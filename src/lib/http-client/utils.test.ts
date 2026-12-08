@@ -5,6 +5,7 @@ import { HTTPClient } from './http-client';
 import { MockAdapter } from './adapters/mock-adapter';
 import {
   assertSupportedAdapterRuntimeAndConfig,
+  isSlashlessWebURL,
   buildURL,
   decodeWireLocation,
   derivedRedirectFields,
@@ -2427,4 +2428,15 @@ test('a buffer-like array a nested getter answers is bounded by the params depth
   expect(() => buildURL(undefined, 'https://a.test/x', params)).toThrow(
     RangeError,
   );
+});
+
+describe('isSlashlessWebURL', () => {
+  test('reads the characters the URL parser keeps, however many tabs and line breaks sit among them', () => {
+    const tabs = '\t'.repeat(64);
+    expect(isSlashlessWebURL(`https:${tabs}//example.com/`)).toBe(false);
+    expect(isSlashlessWebURL(`ht${tabs}tps:/example.com/`)).toBe(true);
+    expect(isSlashlessWebURL(' https:\\\\example.com/')).toBe(false);
+    expect(isSlashlessWebURL('http:host')).toBe(true);
+    expect(isSlashlessWebURL('/path')).toBe(false);
+  });
 });

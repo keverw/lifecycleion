@@ -107,11 +107,19 @@ export function isWrittenWithAuthority(url: string): boolean {
  * always is rather than send it either way.
  */
 export function isSlashlessWebURL(url: string): boolean {
-  let start = 0;
-  while (start < url.length && url.charCodeAt(start) <= 0x20) {
-    start++;
+  // The first 8 characters the parser keeps - enough for `https://` - however many tabs
+  // and line breaks sit among them.
+  let index = 0;
+  while (index < url.length && url.charCodeAt(index) <= 0x20) {
+    index++;
   }
-  const text = url.slice(start, start + 64).replace(/[\t\n\r]/g, '');
+  let text = '';
+  for (; index < url.length && text.length < 8; index++) {
+    const char = url[index];
+    if (char !== '\t' && char !== '\n' && char !== '\r') {
+      text += char;
+    }
+  }
   return /^https?:/i.test(text) && !/^https?:[/\\]{2}/i.test(text);
 }
 

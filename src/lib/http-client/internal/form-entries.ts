@@ -412,38 +412,18 @@ function renameEntryFile(file: File, filename: string): void {
  * A new `File` of the bytes `file` holds, named `filename`, of `type`, as a server receives
  * it: read through the intrinsic `slice`, so no getter of a subclass's runs, and stamped
  * with the time it is made, as a parser stamps a file it reads - a multipart part carries
- * no modification time. Refused, as NodeAdapter's writer refuses it, where those bytes
- * are what is sent - the file streams through the built-in `stream()` - and are not the
- * `size` the part was measured at. A file with a `stream()` of its own sends what that
- * produces: its bytes here are the ones it holds, for a caller to replace with what its
- * `stream()` produces (see MockAdapter's `withStreamedFiles`).
+ * no modification time. Its bytes are the ones it holds: a caller that hands the file to
+ * a route replaces them with what the file's `stream()` sends (see MockAdapter's
+ * `withStreamedFiles`).
  */
 function receivedFile(
   file: File,
   filename: string,
-  sent: { type: string; size: number },
+  sent: { type: string },
 ): File {
-  const received = new File([Blob.prototype.slice.call(file)], filename, {
+  return new File([Blob.prototype.slice.call(file)], filename, {
     type: sent.type,
   });
-  if (received.size !== sent.size && streamsHeldBytes(file)) {
-    throw new Error(
-      `Request body source did not match its Content-Length: part expected ${String(sent.size)} bytes, received ${String(received.size)}`,
-    );
-  }
-  return received;
-}
-
-/**
- * Whether `file` streams through the built-in `Blob.prototype.stream`, so the bytes it
- * holds are the ones sent. A `stream` that cannot be read is taken as its own.
- */
-export function streamsHeldBytes(file: File): boolean {
-  try {
-    return Reflect.get(file, 'stream') === Blob.prototype.stream;
-  } catch {
-    return false;
-  }
 }
 
 /**

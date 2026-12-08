@@ -7462,7 +7462,7 @@ describe('HTTPClient — redirect', () => {
         return answer;
       },
     ];
-    for (const answer of answers) {
+    for (const [index, answer] of answers.entries()) {
       const client = new HTTPClient({
         adapter: {
           getType: () => 'node',
@@ -7475,7 +7475,11 @@ describe('HTTPClient — redirect', () => {
       const builder = client.get('/start');
       const response = await builder.send();
 
-      expect(builder.error?.code).toBe('adapter_error');
+      // A body that cannot be read fails only an answer that delivers it: a redirect not
+      // followed delivers none, and is refused as the redirect it is.
+      expect(builder.error?.code).toBe(
+        index === answers.length - 1 ? 'redirect_disabled' : 'adapter_error',
+      );
       expect(response.wasRedirectDetected).toBe(true);
       expect(response.detectedRedirectURL).toBe(
         'https://example.com/adapter-target',

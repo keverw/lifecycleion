@@ -19,7 +19,6 @@ import {
 } from '../internal/cookie-text';
 import {
   entriesAsRead,
-  streamsHeldBytes,
   entriesAsSent,
   formEntries,
   isFormData,
@@ -137,13 +136,11 @@ import { parseURL, urlParserText } from '../../domain-utils/helpers';
  * without up to two. Each file is under the name it is sent by, the last segment of its
  * own (a nameless one as `blob`, one named `''` as `''` - as NodeAdapter sends it, where
  * Node's own `fetch` sends that part with no filename, read back as a string field), as
- * that parser reads it. On Node, a plain `File` of that name over the bytes it is sent as -
- * the ones it holds, or what a `File` subclass's own `stream()` produces, read before the
- * route runs - with the `Content-Type` it was sent with as its `type` and the time it was
- * read as its
- * `lastModified`, so a name the caller's file changes to once the request is sent is not
- * the one the route reads. On Bun, the form's own file under that name, keeping its own
- * `type` and `lastModified`.
+ * that parser reads it: a plain `File` of that name over the bytes its `stream()` sends -
+ * the built-in one or a `File` subclass's own - read before the route runs, with the time
+ * it was read as its `lastModified` and, on Node, the `Content-Type` it was sent with as
+ * its `type` (on Bun, its own). A name the caller's file changes to once the request is
+ * sent is not the one the route reads.
  */
 export interface MockFormData {
   /** String fields from the multipart body - the last value of a repeated name */
@@ -2163,10 +2160,12 @@ type StreamRead = Awaited<
 
 /**
  * `routeParts` - the route's view of `sentParts` (see `entriesAsRead`) - with each file
- * that has a `stream()` of its own replaced by a `File` of the bytes that stream produces,
- * under the routed file's name and type: what NodeAdapter sends for it. Refused, in
- * NodeAdapter's words, where those bytes are not the size the part was measured at, a
- * stream past it stopped there. Each read goes through `wait`, so a cancel ends it.
+ * replaced by a `File` of the bytes its `stream()` produces, under the routed file's name
+ * and type: what NodeAdapter sends for it, read as its writer reads it - the built-in
+ * `stream()`, or a `File` subclass's own - before the route runs. Refused, in NodeAdapter's
+ * words, where those bytes cannot be read (a file on disk changed since it was opened) or
+ * are not the size the part was measured at, a stream past it stopped there. Each read goes
+ * through `wait`, so a cancel ends it.
  */
 async function withStreamedFiles(
   sentParts: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -2182,9 +2181,6 @@ async function withStreamedFiles(
     }
     const expected = sentFiles[fileIndex].size;
     fileIndex++;
-    if (streamsHeldBytes(value)) {
-      continue;
-    }
 
     const routed = routeParts[index][1] as File;
     const chunks = await readStreamedChunks(value, expected, wait, isCancelled);
@@ -2199,13 +2195,14 @@ async function withStreamedFiles(
 }
 
 /**
- * The bytes `file`'s own `stream()` produces, as the chunks it produced - each copied once,
- * through a plain view, so a chunk changed afterwards changes nothing - refused unless
- * exactly `expected`, as NodeAdapter's writer reads them: only `Uint8Array` chunks, from
- * any realm, and a chunk that would go past `expected` refused before it is copied.
- * Yields to the event loop on an empty chunk, and every {@link STREAM_READS_PER_YIELD}
- * reads, so a stream that answers from microtasks alone cannot starve a timeout or a
- * cancel: `isCancelled` is asked after each yield.
+ * The bytes `file`'s `stream()` produces, refused unless exactly `expected`, as
+ * NodeAdapter's writer reads them: only `Uint8Array` chunks, from any realm, and a chunk
+ * that would go past `expected` refused before it is copied. Copied as they arrive into
+ * blocks of up to {@link STREAM_BLOCK_BYTES}, so what is held follows the bytes read, not
+ * how finely the stream split them, and a chunk changed afterwards changes nothing. Yields
+ * to the event loop on an empty chunk, and every {@link STREAM_READS_PER_YIELD} reads, so a
+ * stream that answers from microtasks alone cannot starve a timeout or a cancel:
+ * `isCancelled` is asked after each yield. The reader's lock is let go on every exit.
  */
 async function readStreamedChunks(
   file: File,
@@ -2214,7 +2211,9 @@ async function readStreamedChunks(
   isCancelled: () => boolean,
 ): Promise<Uint8Array<ArrayBuffer>[]> {
   const reader = (file.stream() as ReadableStream<unknown>).getReader();
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const blocks: Uint8Array<ArrayBuffer>[] = [];
+  let block: Uint8Array<ArrayBuffer> | undefined;
+  let filled = 0;
   let received = 0;
   let readsSinceYield = 0;
   try {
@@ -2232,14 +2231,28 @@ async function readStreamedChunks(
       assertTypedArrayInBounds(chunk);
       const bytes = plainBytesView(chunk);
       readsSinceYield++;
-      if (bytes.byteLength > 0) {
-        if (bytes.byteLength > expected - received) {
-          throw new Error(
-            `Request body source did not match its Content-Length: part expected ${String(expected)} bytes, produced more`,
+      if (bytes.byteLength > expected - received) {
+        throw new Error(
+          `Request body source did not match its Content-Length: part expected ${String(expected)} bytes, produced more`,
+        );
+      }
+      let offset = 0;
+      while (offset < bytes.byteLength) {
+        if (block === undefined || filled === block.byteLength) {
+          block = new Uint8Array(
+            Math.min(STREAM_BLOCK_BYTES, expected - received),
           );
+          blocks.push(block);
+          filled = 0;
         }
-        chunks.push(bytes.slice());
-        received += bytes.byteLength;
+        const count = Math.min(
+          bytes.byteLength - offset,
+          block.byteLength - filled,
+        );
+        block.set(bytes.subarray(offset, offset + count), filled);
+        filled += count;
+        received += count;
+        offset += count;
       }
       if (bytes.byteLength === 0 || readsSinceYield >= STREAM_READS_PER_YIELD) {
         readsSinceYield = 0;
@@ -2252,14 +2265,23 @@ async function readStreamedChunks(
   } catch (error) {
     callQuietly(readUnknownMember(reader, 'cancel'), reader);
     throw error;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // A read still pending keeps the lock; the stream is cancelled already.
+    }
   }
   if (received !== expected) {
     throw new Error(
       `Request body source did not match its Content-Length: part expected ${String(expected)} bytes, received ${String(received)}`,
     );
   }
-  return chunks;
+  return blocks;
 }
+
+/** The most bytes of a file's stream copied into one block. */
+const STREAM_BLOCK_BYTES = 64 * 1024;
 
 /** How many reads of a file's own `stream()` run between yields to the event loop. */
 const STREAM_READS_PER_YIELD = 64;

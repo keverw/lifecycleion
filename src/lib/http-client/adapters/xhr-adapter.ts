@@ -431,6 +431,15 @@ export class XHRAdapter implements HTTPAdapter {
           // Nothing more was read to carry out.
         }
 
+        // A redirect shown only now, read before `abort()` resets the URL: the send ends as
+        // that redirect.
+        if (answeredAtHeaders !== undefined) {
+          withRedirectShownSinceRead(answeredAtHeaders);
+          if (didSettle) {
+            return;
+          }
+        }
+
         // A malformed status ended the send, by that read or before it: settled, the XHR
         // stopped with it.
         if (didEndOnMalformedStatus) {
@@ -1404,18 +1413,27 @@ export class XHRAdapter implements HTTPAdapter {
           // Unless the headers had arrived: then the server answered, and what failed is the
           // body, so it is the stream error FetchAdapter reports for one - a redirect the
           // browser had followed reported as the redirect, as on `load`.
-          if (answeredAtHeaders !== undefined) {
+          // A redirect the XHR shows only now is that redirect (see `settleAborted`).
+          const answered =
+            answeredAtHeaders === undefined
+              ? undefined
+              : withRedirectShownSinceRead(answeredAtHeaders);
+          if (didSettle) {
+            return;
+          }
+
+          if (answered !== undefined) {
             // The upload ended with the answer already, where it was acted on as it was
             // read: ended here as on every answered exit all the same.
-            if (!endUploadWithAnswer(answeredAtHeaders)) {
+            if (!endUploadWithAnswer(answered)) {
               return;
             }
 
             resolve(
               streamErrorAnswer(
                 withUserinfoOf(answeringURL, resolvedRequestURL),
-                answeredAtHeaders.status,
-                attributedHeaders(answeredAtHeaders),
+                answered.status,
+                attributedHeaders(answered),
                 'stream_response_error',
                 new Error('XHR network error'),
               ),
@@ -1484,6 +1502,15 @@ export class XHRAdapter implements HTTPAdapter {
         if (followedRedirectURL !== undefined) {
           settleFollowedRedirect(followedRedirectURL);
           return;
+        }
+
+        // Or one the XHR shows only now (see `withRedirectShownSinceRead`), which ends the
+        // send as that redirect: the status and headers read are the final page's.
+        if (answer !== undefined) {
+          answer = withRedirectShownSinceRead(answer);
+          if (didSettle) {
+            return;
+          }
         }
 
         // An answer, as on `load`: the upload ended with it, wherever the download got to.

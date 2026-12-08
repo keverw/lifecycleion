@@ -1848,6 +1848,38 @@ describe('XHRAdapter', () => {
     expect(response.headers['set-cookie']).toBeUndefined();
   });
 
+  test.each(['error', 'timeout', 'abort', 'cancel'] as const)(
+    'a redirect the XHR shows only after the headers ends a send that fails by %s as that redirect',
+    async (failure) => {
+      const controller = new AbortController();
+      const promise = new XHRAdapter().send({
+        requestURL: 'https://api.test/start',
+        method: 'GET',
+        headers: {},
+        signal: controller.signal,
+      });
+
+      // Read with no URL, then shown before the failure.
+      lastXHR.simulateHeadersReceived(200, 'set-cookie: sid=other-site\r\n');
+      lastXHR.responseURL = 'https://other.test/landing';
+      if (failure === 'error') {
+        lastXHR.simulateError();
+      } else if (failure === 'timeout') {
+        lastXHR.simulateTimeout();
+      } else if (failure === 'abort') {
+        lastXHR.simulateAbort();
+      } else {
+        controller.abort();
+      }
+
+      const answer = await promise;
+
+      expect(answer.status).toBe(0);
+      expect(answer.wasRedirectDetected).toBe(true);
+      expect(answer.detectedRedirectURL).toBe('https://other.test/landing');
+    },
+  );
+
   test('a cancel once the XHR shows a URL it was redirected to carries out no Set-Cookie', async () => {
     const controller = new AbortController();
     const promise = new XHRAdapter().send({
@@ -1861,17 +1893,10 @@ describe('XHRAdapter', () => {
     lastXHR.responseURL = 'https://other.test/landing';
     controller.abort();
 
-    let failure: unknown;
-    try {
-      await promise;
-    } catch (error) {
-      failure = error;
-    }
-
-    const headers = (failure as Record<PropertyKey, unknown>)[
-      STREAM_ABORT_HEADERS_KEY
-    ] as Record<string, unknown> | undefined;
-    expect(headers?.['set-cookie']).toBeUndefined();
+    // Ended as the redirect it shows, which carries no headers of the page it led to.
+    const answer = await promise;
+    expect(answer.wasRedirectDetected).toBe(true);
+    expect(answer.headers['set-cookie']).toBeUndefined();
   });
 
   test('an answer at load from an XHR that shows no URL reports no Set-Cookie, and keeps it once the URL shown is the one requested', async () => {

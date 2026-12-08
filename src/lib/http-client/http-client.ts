@@ -412,6 +412,9 @@ const ADAPTER_RESPONSE_FLAGS: readonly AdapterResponseFlag[] =
       ADAPTER_RESPONSE_FIELD_KINDS[field] === 'flag',
   );
 
+/** A `body` field whose read threw, held until the answer shows it is needed. */
+const UNREAD_BODY: unique symbol = Symbol('unread body');
+
 /** Status and headers of an answer whose reading then failed. */
 interface AnsweredResponse extends AdapterRedirectFields {
   status: number;
@@ -4238,6 +4241,20 @@ export class BaseHTTPClient {
           sentRequest.method,
           candidateStatus,
         );
+        // A `body` that cannot be read is held, not thrown, until the answer shows it is
+        // needed: a redirect to follow, or a failure reported on its own, delivers none.
+        let bodyReadFailure: { error: unknown } | undefined;
+        const readAnswerField = (key: PropertyKey): unknown => {
+          if (key !== 'body') {
+            return Reflect.get(rawAdapterResponse, key);
+          }
+          try {
+            return Reflect.get(rawAdapterResponse, key);
+          } catch (error) {
+            bodyReadFailure = { error };
+            return UNREAD_BODY;
+          }
+        };
         for (const key of Reflect.ownKeys(rawAdapterResponse)) {
           if (
             key === 'requestBodySettled' ||
@@ -4253,11 +4270,14 @@ export class BaseHTTPClient {
           if (
             Object.getOwnPropertyDescriptor(rawAdapterResponse, key)?.enumerable
           ) {
-            defineEntry(
-              adapterResponse as unknown as Record<string, unknown>,
-              key,
-              Reflect.get(rawAdapterResponse, key),
-            );
+            const value = readAnswerField(key);
+            if (value !== UNREAD_BODY) {
+              defineEntry(
+                adapterResponse as unknown as Record<string, unknown>,
+                key,
+                value,
+              );
+            }
           }
         }
         // The other answer fields are read through the receiver when they are not own
@@ -4274,8 +4294,11 @@ export class BaseHTTPClient {
             !(key === 'body' && isBodilessAnswer) &&
             !Object.hasOwn(adapterResponse, key)
           ) {
-            const value: unknown = Reflect.get(rawAdapterResponse, key);
-            if (answerFieldOf(rawAdapterResponse, key, value) !== undefined) {
+            const value: unknown = readAnswerField(key);
+            if (
+              value !== UNREAD_BODY &&
+              answerFieldOf(rawAdapterResponse, key, value) !== undefined
+            ) {
               defineEntry(
                 adapterResponse as unknown as Record<string, unknown>,
                 key,
@@ -4325,6 +4348,15 @@ export class BaseHTTPClient {
           REDIRECT_STATUS_CODES.has(adapterResponse.status) &&
           locationHeader(adapterResponse.headers) !== undefined &&
           !(this._config.followRedirects && didCallStreamFactory);
+
+        if (
+          bodyReadFailure !== undefined &&
+          !isRedirectAnswer &&
+          adapterResponse.isTransportError !== true &&
+          adapterResponse.isStreamError !== true
+        ) {
+          throw bodyReadFailure.error;
+        }
 
         if (adapterResponse.isStreamed !== true && !isNullish(answeredBody)) {
           if (adapterResponse.isTransportError === true) {
