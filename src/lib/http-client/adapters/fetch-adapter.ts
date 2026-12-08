@@ -45,7 +45,6 @@ import { isTLSCertificateError } from '../internal/tls-error-utils';
 import {
   RESPONSE_TOO_LARGE,
   hasResponseBody,
-  isAnsweredBodyOverLimit,
   isIdentityContentEncoding,
   tooLargeAnswer,
   streamErrorAnswer,
@@ -89,7 +88,6 @@ import {
   hasAuthorizationHeader,
 } from '../internal/transport-refusal';
 import { RESPONSE_DECODE_ERROR_KEY } from '../consts';
-import { isHighSurrogate } from '../../internal/surrogates';
 import { isBunRuntime } from '../../internal/is-bun-runtime';
 import { parseURL, urlParserText } from '../../domain-utils/helpers';
 import { compareResponseURL } from '../internal/response-url';
@@ -666,18 +664,15 @@ const YIELD_DUE: unique symbol = Symbol('yield due');
 /** What a body read waiting on its next chunk is answered with by an abort. */
 const ABORTED_READ = Symbol('aborted read');
 
-/** What a body read waiting on its next chunk is answered with once its deadline passes. */
-const DEADLINE_PASSED = Symbol('deadline passed');
-
 /**
  * The response body's bytes, `null` for a response that carries none, or
  * {@link RESPONSE_TOO_LARGE} once the body passes `maxResponseBytes`.
  *
- * A `body` that is a web stream or async-iterable is read chunk by chunk, each chunk
+ * A `body` that is a web stream is read chunk by chunk, each chunk
  * copied as it arrives, so a source that refills one buffer cannot change the body, and,
  * with a limit, one over it is cancelled - the rest neither downloaded nor held - rather
- * than buffered whole by `arrayBuffer()` and refused afterwards. Any other (a test
- * double, an XHR-based polyfill) is read whole through `arrayBuffer()`, and checked after
+ * than buffered whole by `arrayBuffer()` and refused afterwards. Any other (a polyfill's,
+ * a test double's) is read whole through `arrayBuffer()`, and checked after
  * where there is a limit.
  */
 async function readResponseBody(
@@ -705,24 +700,17 @@ async function readResponseBody(
 
   // A body a `fetch` wrapper has already read from - part of it, its reader let go - fails
   // as `arrayBuffer()` fails it, rather than delivering what is left of it as the whole.
-  // What is left is let go of, so its connection does not stay open. Only as `bodyUsed`
-  // shows it: a Node `Readable`'s own `readableDidRead` stays set after a wrapper that
-  // peeked at its start puts those bytes back with `unshift()`, so it cannot tell a
-  // stream missing bytes from a whole one. A `Readable` that has already ended - read to
-  // its end, by a wrapper or by an earlier send of the same response - is caught by its
-  // `readableEnded`, which a peek put back never sets.
-  if (
-    readUnknownMember(response, 'bodyUsed') === true ||
-    readUnknownMember(body, 'readableEnded') === true
-  ) {
+  // What is left is let go of, so its connection does not stay open.
+  if (readUnknownMember(response, 'bodyUsed') === true) {
     cancelBodyQuietly(body);
     throw new TypeError('FetchAdapter response body has already been read');
   }
 
   // Read through a reader only where the body is a web stream. A polyfilled `fetch`
   // (node-fetch, cross-fetch) hands over a Node `Readable`, which has no `getReader`, and
-  // a test double may hand over anything: those that are not async-iterable either are
-  // read whole and checked after. Each member read once, here, and used below.
+  // a test double may hand over anything: those are read whole and checked after. A
+  // `Readable` is async-iterable, which says it is a stream of the bytes on the wire, as a
+  // web stream does (see below). Each member read once, here, and used below.
   const getReader = readUnknownMember(body, 'getReader');
   const iterate =
     typeof getReader === 'function'
@@ -748,74 +736,20 @@ async function readResponseBody(
     contentEncoding === undefined
       ? isStreamed && answered.type !== 'cors' && !isBrowserEnvironmentQuietly()
       : isIdentityContentEncoding(contentEncoding);
-  // Nor where a polyfill's Node `Readable` decodes its bytes as text - a wrapper's
-  // `setEncoding('utf16le')`, say - which this read encodes as UTF-8, a count of its own:
-  // that body is measured by the bytes read. So is one in object mode, which may yield
-  // text a wrapper decoded with no `readableEncoding` set.
-  const textEncoding =
-    typeof iterate === 'function'
-      ? readUnknownMember(body, 'readableEncoding')
-      : undefined;
-  const isObjectMode =
-    typeof iterate === 'function' &&
-    readUnknownMember(body, 'readableObjectMode') === true;
-  const declaredLength =
-    isIdentityEncoded &&
-    !isObjectMode &&
-    (textEncoding === undefined || textEncoding === null)
-      ? declaredContentLength(answered.headers)
-      : undefined;
+  const declaredLength = isIdentityEncoded
+    ? declaredContentLength(answered.headers)
+    : undefined;
 
-  // A polyfill's own guards, for its Node `Readable` (see `polyfillBodyGuards`): its
-  // `size` held to the declared length as well, under the same rule the read applies -
-  // the tighter of it and the client's limit decides, and its error with it.
-  const guards =
-    typeof getReader !== 'function' && typeof iterate === 'function'
-      ? polyfillBodyGuards(response)
-      : {};
-
-  if (declaredLength !== undefined) {
-    const isPolyfillSizeTighter =
-      guards.maxBytes !== undefined && guards.maxBytes < maxResponseBytes;
-    const limit = isPolyfillSizeTighter
-      ? (guards.maxBytes as number)
-      : maxResponseBytes;
-
-    if (declaredLength > limit) {
-      cancelBodyQuietly(body);
-      if (isPolyfillSizeTighter) {
-        throw polyfillSizeError(limit);
-      }
-      return RESPONSE_TOO_LARGE;
-    }
+  if (declaredLength !== undefined && declaredLength > maxResponseBytes) {
+    cancelBodyQuietly(body);
+    return RESPONSE_TOO_LARGE;
   }
 
   if (typeof getReader !== 'function') {
-    // A Node `Readable` is async-iterable: read it a chunk at a time as well, so a body
-    // over the limit is neither read whole first nor left holding its socket, and each
-    // chunk is copied as it is read. Iterated through the method read above, not read
-    // again by `for await`. The body guards a polyfill is configured with, which its own
-    // `arrayBuffer()` would enforce, are enforced here as it reads (see
-    // `polyfillBodyGuards`).
-    if (typeof iterate === 'function') {
-      const iterable: AsyncIterable<unknown> = {
-        [Symbol.asyncIterator]: () =>
-          Reflect.apply(iterate, body, []) as AsyncIterator<unknown>,
-      };
-      // Text taken as well, as its UTF-8 bytes: a `Readable` given an encoding yields
-      // strings, which node-fetch 3's own `arrayBuffer()` joins and encodes as UTF-8.
-      return await readBodyWithin(
-        iterable,
-        maxResponseBytes,
-        () => {
-          cancelBodyQuietly(body);
-        },
-        true,
-        signal,
-        guards,
-      );
-    }
-
+    // Any other body - a polyfill's Node `Readable` (node-fetch), an XHR-based polyfill's,
+    // a test double's - is read through the response's own `arrayBuffer()`, as with any
+    // `fetch`, so the polyfill's own bookkeeping (its `bodyUsed`, an error it recorded, its
+    // `size` and body `timeout`) holds. Checked against the limit once read.
     return await readWholeBody(response, body, maxResponseBytes, signal);
   }
 
@@ -848,7 +782,6 @@ async function readResponseBody(
       () => {
         cancelBodyQuietly(reader);
       },
-      false,
       signal,
     );
   } finally {
@@ -1060,14 +993,12 @@ function letGoOnAbort(
 }
 
 /**
- * A body read a chunk at a time - a web stream's, through its reader, or a polyfilled
- * `fetch`'s async-iterable Node `Readable` - counted as it comes, and let go through
+ * A web stream's body read a chunk at a time, through its reader, counted as it comes, and let go through
  * `cancel` the moment it passes the limit: counted before the chunk is kept, so a body
  * over the limit is never held whole.
  *
  * Each chunk must be a `Uint8Array`, from any realm, told and measured by its internal
- * slot rather than by the `byteLength` it reports - or, where `isTextChunkAccepted`, a
- * string, taken as its UTF-8 bytes. Anything else is refused with the `TypeError` the
+ * slot rather than by the `byteLength` it reports. Anything else is refused with the `TypeError` the
  * Fetch standard's `arrayBuffer()` rejects with for the same stream, and the body let go:
  * an `ArrayBuffer` or `DataView` chunk would be counted but joined as zeros, and one with
  * no `byteLength` would turn the count to `NaN`, which no limit is under.
@@ -1076,47 +1007,13 @@ async function readBodyWithin(
   source: AsyncIterable<unknown>,
   maxResponseBytes: number,
   cancel: () => void,
-  isTextChunkAccepted: boolean,
   signal: AbortSignal | undefined,
-  guards: PolyfillBodyGuards = {},
 ): Promise<Uint8Array | typeof RESPONSE_TOO_LARGE> {
-  // The tighter of the client's limit and a polyfill's own `size` decides, counted on the
-  // bytes kept - text as its UTF-8, a pair split across chunks once - so how the body is
-  // chunked never changes which one fails it. Past the polyfill's, the read fails as the
-  // polyfill's own read fails it, not as `response_too_large`.
-  const isPolyfillSizeTighter =
-    guards.maxBytes !== undefined && guards.maxBytes < maxResponseBytes;
-  const limit = isPolyfillSizeTighter
-    ? (guards.maxBytes as number)
-    : maxResponseBytes;
-  const tooLarge = (): typeof RESPONSE_TOO_LARGE => {
-    if (isPolyfillSizeTighter) {
-      throw polyfillSizeError(limit);
-    }
-    return RESPONSE_TOO_LARGE;
-  };
-  // A polyfill's body `timeout`, from the start of the read: checked on every step,
-  // whether or not it was waited on, and ending a wait still pending when it passes. On
-  // the monotonic clock, so a system clock change does not move it.
-  const deadline =
-    guards.timeoutMS === undefined
-      ? undefined
-      : performance.now() + guards.timeoutMS;
-  const isPastDeadline = (): boolean =>
-    deadline !== undefined && performance.now() >= deadline;
   // Kept as read, a small chunk copied (see `BodyBytes`).
+  const limit = maxResponseBytes;
   const body = new BodyBytes(limit);
   let loadedBytes = 0;
   let emptyChunks = 0;
-  let encoder: TextEncoder | undefined;
-  // A string chunk's last UTF-16 unit, held for the next chunk when it is the first half
-  // of a surrogate pair, so a pair split across two is encoded as the one character it is,
-  // as the text joined and then encoded would be. One left with nothing after it to pair
-  // with is encoded alone, as U+FFFD.
-  let heldUnit = '';
-  const encodeText = (text: string): Uint8Array =>
-    (encoder ??= new TextEncoder()).encode(text);
-
   /**
    * Counts and keeps one chunk: `RESPONSE_TOO_LARGE` once the body passes the limit, the
    * body let go, or `YIELD_DUE` when the timers are to be let run before the next one.
@@ -1159,7 +1056,7 @@ async function readBodyWithin(
 
     if (loadedBytes > limit) {
       letGo();
-      return tooLarge();
+      return RESPONSE_TOO_LARGE;
     }
 
     body.append(chunk as Uint8Array, byteLength);
@@ -1190,7 +1087,6 @@ async function readBodyWithin(
   // is asked to `return()`. One per wait, dropped once it is over, so a long body holds
   // nothing per chunk it has read.
   let wakeOnAbort: (() => void) | undefined;
-  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   const stopWatching = letGoOnAbort(signal, () => {
     letGo();
     wakeOnAbort?.();
@@ -1210,8 +1106,7 @@ async function readBodyWithin(
 
     for (;;) {
       let value: unknown;
-      let settled:
-        { value: unknown } | typeof ABORTED_READ | typeof DEADLINE_PASSED;
+      let settled: { value: unknown } | typeof ABORTED_READ;
 
       // An abort while no chunk was awaited - during a wait for timers - finds none to
       // end.
@@ -1222,37 +1117,22 @@ async function readBodyWithin(
         // too. Adopted, and handed both outcomes, so a `next()` left behind by an abort
         // that later rejects is observed; one that throws rejects the wait.
         const readingIterator = iterator;
-        settled = await new Promise<
-          { value: unknown } | typeof ABORTED_READ | typeof DEADLINE_PASSED
-        >((resolve, reject) => {
-          wakeOnAbort = () => resolve(ABORTED_READ);
-          if (deadline !== undefined) {
-            deadlineTimer = setTimeout(
-              () => resolve(DEADLINE_PASSED),
-              Math.max(0, deadline - performance.now()),
-            );
-          }
-          adoptPromise(readingIterator.next()).then(resolve, reject);
-        });
+        settled = await new Promise<{ value: unknown } | typeof ABORTED_READ>(
+          (resolve, reject) => {
+            wakeOnAbort = () => resolve(ABORTED_READ);
+            adoptPromise(readingIterator.next()).then(resolve, reject);
+          },
+        );
       } catch (error) {
         isIteratorEnded = true;
         throw error;
       } finally {
         wakeOnAbort = undefined;
-        clearTimeout(deadlineTimer);
       }
 
       // Left waiting: the iterator is asked to `return()` below.
       if (settled === ABORTED_READ) {
         throw makeAbortError();
-      }
-
-      // Left waiting, or answered past it - a chunk or the end already there when asked
-      // for does not outrun it.
-      if (settled === DEADLINE_PASSED || isPastDeadline()) {
-        throw new Error(
-          `FetchAdapter response body timeout (over ${guards.timeoutMS}ms)`,
-        );
       }
 
       try {
@@ -1284,53 +1164,6 @@ async function readBodyWithin(
 
       throwIfAborted();
 
-      if (isTextChunkAccepted && typeof value === 'string') {
-        // Refused before it is joined or encoded when it has more UTF-16 units than the
-        // limit has bytes left: UTF-8 takes at least a byte for each, so it is over the
-        // limit whatever it encodes to, and a large one is not encoded only to be refused.
-        if (heldUnit.length + value.length > limit - loadedBytes) {
-          letGo();
-          return tooLarge();
-        }
-
-        let text = heldUnit + value;
-        heldUnit = '';
-
-        if (isHighSurrogate(text.charCodeAt(text.length - 1))) {
-          heldUnit = text.slice(-1);
-          text = text.slice(0, -1);
-
-          // Text all held for the chunk after: no empty chunk, which counts toward a
-          // yield. One that arrived empty still counts, held unit or not.
-          if (text === '' && value !== '') {
-            continue;
-          }
-        }
-
-        // Measured as UTF-8 before it is encoded, as the units alone cannot tell: up to
-        // three bytes each, so text that fits by its units may still be past the limit,
-        // and is not encoded only to be refused.
-        if (isAnsweredBodyOverLimit(text, limit - loadedBytes)) {
-          letGo();
-          return tooLarge();
-        }
-
-        value = encodeText(text);
-      } else if (
-        heldUnit !== '' &&
-        // An empty chunk of bytes leaves the half held, as an empty text chunk does: it
-        // ends no pair. It still counts toward a yield, below.
-        !(isUint8ArrayValue(value) && readBinaryByteLength(value) === 0)
-      ) {
-        // Never empty, as U+FFFD, so it never asks for the yield.
-        const held = encodeText(heldUnit);
-        heldUnit = '';
-
-        if (take(held) === RESPONSE_TOO_LARGE) {
-          return RESPONSE_TOO_LARGE;
-        }
-      }
-
       const outcome = take(value);
 
       if (outcome === RESPONSE_TOO_LARGE) {
@@ -1353,10 +1186,6 @@ async function readBodyWithin(
           wakeOnAbort = undefined;
         }
       }
-    }
-
-    if (heldUnit !== '' && take(encodeText(heldUnit)) === RESPONSE_TOO_LARGE) {
-      return RESPONSE_TOO_LARGE;
     }
 
     // A cancel can end the stream as if finished; what it read is not the whole body.
@@ -1389,38 +1218,6 @@ function endIteratorQuietly(iterator: AsyncIterator<unknown>): void {
 function abortReasonOf(signal: AbortSignal | undefined): unknown {
   const reason = readUnknownMember(signal, 'reason');
   return reason === undefined ? makeAbortError() : reason;
-}
-
-/** The read's failure past a polyfill's own `size`, as node-fetch's own read fails it. */
-function polyfillSizeError(limit: number): Error {
-  return new Error(`FetchAdapter response body over its size limit: ${limit}`);
-}
-
-/** A polyfill's own body guards, as `readBodyWithin` enforces them. */
-interface PolyfillBodyGuards {
-  /** The most bytes of body. */
-  maxBytes?: number;
-  /** The most milliseconds the read may take from its start. */
-  timeoutMS?: number;
-}
-
-/**
- * The body guards a polyfilled `fetch`'s response carries, which its own `arrayBuffer()`
- * would enforce: node-fetch's `size` (v2 and v3) and body `timeout` (v2), each a positive
- * number when the caller set one and `0` or absent when not. Read guarded, so a getter
- * that throws reads as none.
- */
-function polyfillBodyGuards(response: Response): PolyfillBodyGuards {
-  const guard = (key: string): number | undefined => {
-    const value = readUnknownMember(response, key);
-    return typeof value === 'number' && value > 0 ? value : undefined;
-  };
-  const maxBytes = guard('size');
-  const timeoutMS = guard('timeout');
-  return {
-    ...(maxBytes !== undefined ? { maxBytes } : {}),
-    ...(timeoutMS !== undefined ? { timeoutMS } : {}),
-  };
 }
 
 /**

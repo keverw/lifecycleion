@@ -4358,27 +4358,6 @@ describe('FetchAdapter - body chunk types and sizes', () => {
     },
   );
 
-  test("a polyfilled fetch's Readable that yields text is still read as its UTF-8 bytes", async () => {
-    const { Readable } = await import('node:stream');
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        type: 'basic',
-        headers: new Headers(),
-        body: Readable.from(['hé', 'llo']),
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    const response = await new FetchAdapter().send({
-      requestURL: 'https://local.test/data',
-      method: 'GET',
-      headers: {},
-      maxResponseBytes: 100,
-    });
-
-    expect(decoder.decode(response.body as Uint8Array)).toBe('héllo');
-  });
-
   test('a body whose iterator cannot be had leaves no listener on the signal', async () => {
     const controller = new AbortController();
     let listeners = 0;
@@ -4422,201 +4401,9 @@ describe('FetchAdapter - body chunk types and sizes', () => {
     expect(listeners).toBe(0);
   });
 
-  test("an iterated body left early settles without waiting on the iterator's return()", async () => {
-    // A polyfill's iterator whose `return()` never settles: past the limit, or aborted
-    // as a chunk arrives, the send still answers at once, and asks it to return.
-    const controller = new AbortController();
-    let returnCalls = 0;
-    const body = (yieldChunk: () => void) => ({
-      [Symbol.asyncIterator]: () => ({
-        next: () => {
-          yieldChunk();
-          return Promise.resolve({
-            done: false,
-            value: new Uint8Array([1, 2]),
-          });
-        },
-        return: () => {
-          returnCalls++;
-          return new Promise<never>(() => {});
-        },
-      }),
-    });
-    const send = (yieldChunk: () => void, signal?: AbortSignal) => {
-      (globalThis as any).fetch = () =>
-        Promise.resolve({
-          status: 200,
-          type: 'basic',
-          headers: new Headers(),
-          body: body(yieldChunk),
-          arrayBuffer: () => Promise.reject(new Error('not read whole')),
-        });
-
-      return new FetchAdapter().send({
-        requestURL: 'https://local.test/data',
-        method: 'GET',
-        headers: {},
-        maxResponseBytes: 1,
-        ...(signal ? { signal } : {}),
-      });
-    };
-    // Only to tell a hang from an answer: an answer arrives before it either way.
-    const settles = <T>(promise: Promise<T>) =>
-      Promise.race([
-        promise.then(
-          (value) => ({ value }),
-          (error: unknown) => ({ error }),
-        ),
-        new Promise<'hung'>((resolve) =>
-          setTimeout(() => resolve('hung'), 2000),
-        ),
-      ]);
-
-    const tooLarge = await settles(send(() => {}));
-    expect(tooLarge).not.toBe('hung');
-    expect(
-      (tooLarge as { value: { streamErrorCode?: string } }).value
-        .streamErrorCode,
-    ).toBe('response_too_large');
-
-    const aborted = await settles(
-      send(() => controller.abort(), controller.signal),
-    );
-    expect(aborted).not.toBe('hung');
-    expect((aborted as { error: Error }).error.name).toBe('AbortError');
-    expect(returnCalls).toBe(2);
-  });
-
-  test('an abort while an iterated body read is stalled settles the send and asks the iterator to return()', async () => {
-    // A polyfill's body whose `next()` never settles once started, with no `cancel` or a
-    // `cancel` that does not end the read: the abort alone must end the wait.
-    for (const hasCancel of [false, true]) {
-      const controller = new AbortController();
-      let returnCalls = 0;
-      let cancelCalls = 0;
-      let nextStarted: () => void = () => {};
-      const started = new Promise<void>((resolve) => {
-        nextStarted = resolve;
-      });
-      const body = {
-        [Symbol.asyncIterator]: () => ({
-          next: () => {
-            nextStarted();
-            return new Promise<never>(() => {});
-          },
-          return: () => {
-            returnCalls++;
-            return Promise.resolve({ done: true, value: undefined });
-          },
-        }),
-        ...(hasCancel
-          ? {
-              cancel: () => {
-                cancelCalls++;
-              },
-            }
-          : {}),
-      };
-      (globalThis as any).fetch = () =>
-        Promise.resolve({
-          status: 200,
-          type: 'basic',
-          headers: new Headers(),
-          body,
-          arrayBuffer: () => Promise.reject(new Error('not read whole')),
-        });
-
-      const sent = new FetchAdapter()
-        .send({
-          requestURL: 'https://local.test/data',
-          method: 'GET',
-          headers: {},
-          maxResponseBytes: 100,
-          signal: controller.signal,
-        })
-        .then(
-          () => 'answered',
-          (error: unknown) => (error as Error).name,
-        );
-
-      await started;
-      controller.abort();
-
-      // Only to tell a hang from an answer: an answer arrives before it either way.
-      const outcome = await Promise.race([
-        sent,
-        new Promise<'hung'>((resolve) =>
-          setTimeout(() => resolve('hung'), 2000),
-        ),
-      ]);
-
-      expect({ hasCancel, outcome, returnCalls, cancelCalls }).toEqual({
-        hasCancel,
-        outcome: 'AbortError',
-        returnCalls: 1,
-        cancelCalls: hasCancel ? 1 : 0,
-      });
-    }
-  });
-
-  test('an abort from within an iterated body read settles the send and asks the iterator to return()', async () => {
-    // A polyfill's `next()` that aborts the signal itself, then never settles: the abort
-    // lands before the wait on that `next()` has begun.
-    const controller = new AbortController();
-    let returnCalls = 0;
-    const body = {
-      [Symbol.asyncIterator]: () => ({
-        next: () => {
-          controller.abort();
-          return new Promise<never>(() => {});
-        },
-        return: () => {
-          returnCalls++;
-          return Promise.resolve({ done: true, value: undefined });
-        },
-      }),
-      destroy: () => {},
-    };
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        type: 'basic',
-        headers: new Headers(),
-        body,
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    const sent = new FetchAdapter()
-      .send({
-        requestURL: 'https://local.test/data',
-        method: 'GET',
-        headers: {},
-        maxResponseBytes: 100,
-        signal: controller.signal,
-      })
-      .then(
-        () => 'answered',
-        (error: unknown) => (error as Error).name,
-      );
-
-    // Only to tell a hang from an answer: an answer arrives before it either way.
-    const outcome = await Promise.race([
-      sent,
-      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 2000)),
-    ]);
-
-    expect({ outcome, returnCalls }).toEqual({
-      outcome: 'AbortError',
-      returnCalls: 1,
-    });
-  });
-
   test.each([
-    ['an iterable', 100, 1_000_000],
-    ['an iterable', 4096, 1_000_000],
     ['a web stream', 100, 1_000_000],
     ['a web stream', 4096, 1_000_000],
-    ['an iterable', 4096, undefined],
     ['a web stream', 4096, undefined],
   ])(
     '%s body that refills one buffer of %i bytes for each chunk is read as each fill (maxResponseBytes %p)',
@@ -4627,17 +4414,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
       const fills = [0x41, 0x42, 0x43];
       let body: unknown;
 
-      if (source === 'an iterable') {
-        body = {
-          async *[Symbol.asyncIterator]() {
-            for (const byte of fills) {
-              await Promise.resolve();
-              shared.fill(byte);
-              yield shared;
-            }
-          },
-        };
-      } else {
+      {
         let pulls = 0;
         body = new ReadableStream(
           {
@@ -4679,229 +4456,6 @@ describe('FetchAdapter - body chunk types and sizes', () => {
       );
     },
   );
-
-  test('a text chunk whose UTF-16 units are exactly the bytes the limit has left is read', async () => {
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        type: 'basic',
-        headers: new Headers(),
-        body: {
-          *[Symbol.asyncIterator]() {
-            yield 'a'.repeat(600);
-            yield 'b'.repeat(400);
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    const response = await new FetchAdapter().send({
-      requestURL: 'https://local.test/data',
-      method: 'GET',
-      headers: {},
-      maxResponseBytes: 1000,
-    });
-
-    expect(response.streamErrorCode).toBeUndefined();
-    expect((response.body as Uint8Array).length).toBe(1000);
-  });
-
-  test('a text chunk with more UTF-16 units than the limit has bytes left is refused before it is encoded', async () => {
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        type: 'basic',
-        headers: new Headers(),
-        body: {
-          *[Symbol.asyncIterator]() {
-            yield 'a'.repeat(600);
-            yield 'b'.repeat(1_000_000);
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-    const encode = spyOn(TextEncoder.prototype, 'encode');
-
-    try {
-      const response = await new FetchAdapter().send({
-        requestURL: 'https://local.test/data',
-        method: 'GET',
-        headers: {},
-        maxResponseBytes: 1000,
-      });
-
-      expect(response.streamErrorCode).toBe('response_too_large');
-      expect(encode.mock.calls.map(([text]) => text?.length)).toEqual([600]);
-    } finally {
-      encode.mockRestore();
-    }
-  });
-
-  test('a text chunk within the limit by its UTF-16 units but past it as UTF-8 is refused before it is encoded', async () => {
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        type: 'basic',
-        headers: new Headers(),
-        body: {
-          *[Symbol.asyncIterator]() {
-            yield 'a'.repeat(600);
-            // 300 units, within the 400 bytes left; 900 bytes as UTF-8.
-            yield '\u20ac'.repeat(300);
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-    const encode = spyOn(TextEncoder.prototype, 'encode');
-
-    try {
-      const response = await new FetchAdapter().send({
-        requestURL: 'https://local.test/data',
-        method: 'GET',
-        headers: {},
-        maxResponseBytes: 1000,
-      });
-
-      expect(response.streamErrorCode).toBe('response_too_large');
-      expect(encode.mock.calls.map(([text]) => text?.length)).toEqual([600]);
-    } finally {
-      encode.mockRestore();
-    }
-  });
-
-  test('a text chunk that is only a held high surrogate is not counted as an empty chunk', async () => {
-    const pairs = 128;
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        type: 'basic',
-        headers: new Headers(),
-        body: {
-          *[Symbol.asyncIterator]() {
-            for (let index = 0; index < pairs; index++) {
-              yield '\uD83D';
-              yield '\uDE00';
-            }
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-    const timers = spyOn(globalThis, 'setTimeout');
-
-    try {
-      timers.mockClear();
-      const response = await new FetchAdapter().send({
-        requestURL: 'https://local.test/data',
-        method: 'GET',
-        headers: {},
-        maxResponseBytes: 1000,
-      });
-
-      expect((response.body as Uint8Array).length).toBe(pairs * 4);
-      // No yield for empty chunks: every chunk carried text.
-      expect(timers.mock.calls.filter(([, delay]) => delay === 0)).toHaveLength(
-        0,
-      );
-    } finally {
-      timers.mockRestore();
-    }
-  });
-
-  test.each([
-    ['text', (): unknown => ''],
-    ['bytes', (): unknown => new Uint8Array(0)],
-  ])(
-    'empty %s chunks after a held high surrogate still count toward a yield',
-    async (_label, emptyChunk) => {
-      (globalThis as any).fetch = () =>
-        Promise.resolve({
-          status: 200,
-          type: 'basic',
-          headers: new Headers(),
-          body: {
-            *[Symbol.asyncIterator]() {
-              yield '\uD83D';
-              for (let index = 0; index < 256; index++) {
-                yield emptyChunk();
-              }
-            },
-          },
-          arrayBuffer: () => Promise.reject(new Error('not read whole')),
-        });
-      const timers = spyOn(globalThis, 'setTimeout');
-
-      try {
-        timers.mockClear();
-        const response = await new FetchAdapter().send({
-          requestURL: 'https://local.test/data',
-          method: 'GET',
-          headers: {},
-          maxResponseBytes: 1000,
-        });
-
-        // The held half, unpaired, is U+FFFD.
-        expect([...(response.body as Uint8Array)]).toEqual([0xef, 0xbf, 0xbd]);
-        expect(
-          timers.mock.calls.filter(([, delay]) => delay === 0).length,
-        ).toBeGreaterThan(0);
-      } finally {
-        timers.mockRestore();
-      }
-    },
-  );
-
-  test('a surrogate pair split across two text chunks is read as the one character it is', async () => {
-    /** The body of an iterable yielding `chunks`, read under `maxResponseBytes`. */
-    async function read(chunks: unknown[], maxResponseBytes: number) {
-      (globalThis as any).fetch = () =>
-        Promise.resolve({
-          status: 200,
-          type: 'basic',
-          headers: new Headers(),
-          body: {
-            *[Symbol.asyncIterator]() {
-              yield* chunks;
-            },
-          },
-          arrayBuffer: () => Promise.reject(new Error('not read whole')),
-        });
-
-      const response = await new FetchAdapter().send({
-        requestURL: 'https://local.test/data',
-        method: 'GET',
-        headers: {},
-        maxResponseBytes,
-      });
-
-      return response.streamErrorCode ?? [...(response.body ?? [])];
-    }
-
-    // U+1F600, four bytes, as joined text encodes it: not refused at four.
-    expect(await read(['\uD83D', '\uDE00'], 4)).toEqual([
-      0xf0, 0x9f, 0x98, 0x80,
-    ]);
-    expect(await read(['a\uD83D', '\uDE00b'], 100)).toEqual([
-      0x61, 0xf0, 0x9f, 0x98, 0x80, 0x62,
-    ]);
-    // A half with nothing to pair with is U+FFFD, as joined text encodes it: at the end,
-    // and before a chunk of bytes.
-    expect(await read(['a\uD83D'], 100)).toEqual([0x61, 0xef, 0xbf, 0xbd]);
-    expect(await read(['\uD83D', new Uint8Array([1])], 100)).toEqual([
-      0xef, 0xbf, 0xbd, 1,
-    ]);
-    expect(await read(['\uD83D', 'x'], 100)).toEqual([0xef, 0xbf, 0xbd, 0x78]);
-    // An empty chunk of bytes between the halves, as an empty text chunk, leaves the pair
-    // whole; one after a half with nothing to pair with leaves it U+FFFD.
-    expect(await read(['\uD83D', new Uint8Array(0), '\uDE00'], 4)).toEqual([
-      0xf0, 0x9f, 0x98, 0x80,
-    ]);
-    expect(await read(['\uD83D', '', '\uDE00'], 4)).toEqual([
-      0xf0, 0x9f, 0x98, 0x80,
-    ]);
-    expect(await read(['\uD83D', new Uint8Array(0)], 100)).toEqual([
-      0xef, 0xbf, 0xbd,
-    ]);
-  });
 
   test('a body whose iterator fails is let go of', async () => {
     const shapes: Array<[string, () => AsyncIterator<unknown>]> = [
@@ -5058,10 +4612,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
     },
   );
 
-  test.each([
-    ['Symbol.asyncIterator', Symbol.asyncIterator],
-    ['getReader', 'getReader'],
-  ] as const)(
+  test.each([['getReader', 'getReader']] as const)(
     'a body whose %s getter answers once is read through the method it answered',
     async (_name, key) => {
       const { Readable } = await import('node:stream');
@@ -5194,394 +4745,6 @@ describe('FetchAdapter - a declared length over the limit', () => {
     expect(response.streamErrorCode).toBe('response_too_large');
     expect(reads).toBe(0);
   });
-});
-
-describe("FetchAdapter - a polyfill's or wrapper's body", () => {
-  /**
-   * A node-fetch-style answer: a Node-style iterable body yielding `chunks` (one that is
-   * `'stall'` never arrives), its guards set, and an `arrayBuffer()` never to be used.
-   */
-  function polyfillFetch(
-    chunks: Array<Uint8Array | 'stall'>,
-    guards: { size?: number; timeout?: number },
-    extra: Record<string, unknown> = {},
-  ) {
-    const state = { pulled: 0, destroyed: 0 };
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        headers: new Headers(),
-        size: 0,
-        timeout: 0,
-        ...guards,
-        body: {
-          ...extra,
-          async *[Symbol.asyncIterator]() {
-            for (const chunk of chunks) {
-              state.pulled++;
-              if (chunk === 'stall') {
-                await new Promise(() => {});
-              }
-              await Promise.resolve();
-              yield chunk;
-            }
-          },
-          destroy() {
-            state.destroyed++;
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-    return state;
-  }
-
-  const send = (maxResponseBytes?: number) =>
-    new FetchAdapter().send({
-      requestURL: 'https://local.test/data',
-      method: 'GET',
-      headers: {},
-      ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
-    });
-
-  test('a Readable that has already ended fails as a used body', async () => {
-    const state = polyfillFetch(
-      [new Uint8Array(2)],
-      {},
-      { readableEnded: true },
-    );
-
-    const response = await send();
-
-    expect(response.streamErrorCode).toBe('stream_response_error');
-    expect((response.errorCause as Error).message).toContain(
-      'already been read',
-    );
-    expect(state.pulled).toBe(0);
-    expect(state.destroyed).toBe(1);
-  });
-
-  test('an object-mode Readable is measured by the bytes read, not its Content-Length', async () => {
-    const { Readable } = await import('node:stream');
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        headers: new Headers({ 'content-length': '8' }),
-        body: Readable.from(['abcd']),
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    const response = await send(4);
-
-    expect(response.streamErrorCode).toBeUndefined();
-    expect(new TextDecoder().decode(response.body as Uint8Array)).toBe('abcd');
-  });
-
-  test('the body timeout is not moved by a system clock change', async () => {
-    polyfillFetch([new Uint8Array(1), new Uint8Array(1)], { timeout: 1000 });
-    const realNow = Date.now;
-    let skew = 0;
-    Date.now = () => realNow() + (skew += 10_000);
-
-    try {
-      const response = await send();
-
-      expect(response.streamErrorCode).toBeUndefined();
-      expect((response.body as Uint8Array).byteLength).toBe(2);
-    } finally {
-      Date.now = realNow;
-    }
-  });
-
-  test.each([[undefined], [100]])(
-    "node-fetch's size guard fails a body past it as it is read (maxResponseBytes %p)",
-    async (maxResponseBytes) => {
-      const state = polyfillFetch(
-        [new Uint8Array(2), new Uint8Array(2), new Uint8Array(2)],
-        { size: 3 },
-      );
-
-      const response = await send(maxResponseBytes);
-
-      expect(response.isStreamError).toBe(true);
-      expect(response.streamErrorCode).toBe('stream_response_error');
-      expect((response.errorCause as Error).message).toContain('size limit: 3');
-      expect(state.pulled).toBe(2);
-      expect(state.destroyed).toBe(1);
-    },
-  );
-
-  test("the client's limit still stops a body read under node-fetch's guards as it passes it", async () => {
-    const state = polyfillFetch(
-      [new Uint8Array(3), new Uint8Array(3), new Uint8Array(3), 'stall'],
-      { size: 1000, timeout: 60_000 },
-    );
-
-    const response = await send(5);
-
-    expect(response.streamErrorCode).toBe('response_too_large');
-    expect(state.pulled).toBe(2);
-  });
-
-  test("node-fetch's body timeout fails a read that takes longer, from its start", async () => {
-    const state = polyfillFetch([new Uint8Array([1]), 'stall'], {
-      timeout: 30,
-    });
-
-    const response = await send();
-
-    expect(response.isStreamError).toBe(true);
-    expect((response.errorCause as Error).message).toContain('over 30ms');
-    expect(state.destroyed).toBe(1);
-  });
-
-  test("the tighter of the client's limit and node-fetch's size decides, however the body is chunked", async () => {
-    for (const chunks of [
-      [new Uint8Array(10)],
-      [new Uint8Array(5), new Uint8Array(5)],
-    ]) {
-      polyfillFetch(chunks, { size: 8 });
-      expect((await send(4)).streamErrorCode).toBe('response_too_large');
-      polyfillFetch(chunks, { size: 4 });
-      expect((await send(8)).streamErrorCode).toBe('stream_response_error');
-    }
-  });
-
-  test.each([[true], [false]])(
-    "the tighter of the client's limit and node-fetch's size decides with a Content-Length too (declared: %p)",
-    async (isDeclared) => {
-      const answer = (size: number) => {
-        let pulled = 0;
-        (globalThis as any).fetch = () =>
-          Promise.resolve({
-            status: 200,
-            headers: new Headers(isDeclared ? { 'content-length': '10' } : {}),
-            size,
-            body: {
-              async *[Symbol.asyncIterator]() {
-                pulled++;
-                await Promise.resolve();
-                yield new Uint8Array(10);
-              },
-              destroy() {},
-            },
-            arrayBuffer: () => Promise.reject(new Error('not read whole')),
-          });
-        return () => pulled;
-      };
-
-      let pulled = answer(4);
-      expect((await send(8)).streamErrorCode).toBe('stream_response_error');
-      expect(pulled()).toBe(isDeclared ? 0 : 1);
-      pulled = answer(8);
-      expect((await send(4)).streamErrorCode).toBe('response_too_large');
-      expect(pulled()).toBe(isDeclared ? 0 : 1);
-    },
-  );
-
-  test('a Node Readable decoding its body as text is measured by the bytes read, not its Content-Length', async () => {
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        headers: new Headers({ 'content-length': '10' }),
-        size: 8,
-        body: {
-          // As a wrapper's `setEncoding('utf16le')` leaves it: 10 bytes read as `hello`.
-          readableEncoding: 'utf16le',
-          async *[Symbol.asyncIterator]() {
-            await Promise.resolve();
-            yield 'hello';
-          },
-          destroy() {},
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    const response = await send(32);
-
-    expect(new TextDecoder().decode(response.body as Uint8Array)).toBe('hello');
-  });
-
-  test("node-fetch's size counts a surrogate pair split across text chunks once, as its UTF-8", async () => {
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        headers: new Headers(),
-        size: 4,
-        body: {
-          async *[Symbol.asyncIterator]() {
-            await Promise.resolve();
-            yield '\uD83D';
-            yield '\uDE00';
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    const response = await send();
-
-    expect(new TextDecoder().decode(response.body as Uint8Array)).toBe('😀');
-  });
-
-  test("node-fetch's body timeout holds when every chunk is ready, through the end", async () => {
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        headers: new Headers(),
-        timeout: 10,
-        body: {
-          async *[Symbol.asyncIterator]() {
-            // Each chunk ready the moment it is asked for, the time spent between them.
-            for (let index = 0; index < 4; index++) {
-              const until = Date.now() + 8;
-              while (Date.now() < until) {
-                // Busy, as work between reads is.
-              }
-              await Promise.resolve();
-              yield new Uint8Array([index]);
-            }
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    const response = await send();
-
-    expect(response.isStreamError).toBe(true);
-    expect((response.errorCause as Error).message).toContain('over 10ms');
-  });
-
-  test("a body failed by node-fetch's size is asked to return(), so its source is let go of", async () => {
-    let didFinish = false;
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        headers: new Headers(),
-        size: 1,
-        body: {
-          async *[Symbol.asyncIterator]() {
-            try {
-              await Promise.resolve();
-              yield new Uint8Array(2);
-              yield new Uint8Array(2);
-            } finally {
-              didFinish = true;
-            }
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    await send();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(didFinish).toBe(true);
-  });
-
-  test('a cancel leaves no node-fetch body timeout running', async () => {
-    const pending = new Set<unknown>();
-    const realSet = globalThis.setTimeout;
-    const realClear = globalThis.clearTimeout;
-    (globalThis as any).setTimeout = (fn: () => void, ms?: number) => {
-      const id = realSet(() => {
-        pending.delete(id);
-        fn();
-      }, ms);
-      if ((ms ?? 0) >= 1000) {
-        pending.add(id);
-      }
-      return id;
-    };
-    (globalThis as any).clearTimeout = (id: any) => {
-      pending.delete(id);
-      realClear(id);
-    };
-    try {
-      polyfillFetch([new Uint8Array(1), 'stall'], { timeout: 60_000 });
-      const controller = new AbortController();
-      const sending = new FetchAdapter().send({
-        requestURL: 'https://local.test/data',
-        method: 'GET',
-        headers: {},
-        signal: controller.signal,
-      });
-      await new Promise((resolve) => realSet(resolve, 5));
-      controller.abort();
-      await sending.catch(() => {});
-
-      expect(pending.size).toBe(0);
-    } finally {
-      globalThis.setTimeout = realSet;
-      globalThis.clearTimeout = realClear;
-    }
-  });
-
-  test("a body that refills one buffer under node-fetch's guards is read as each fill", async () => {
-    const shared = new Uint8Array(4096);
-    const fills = [0x41, 0x42, 0x43];
-    (globalThis as any).fetch = () =>
-      Promise.resolve({
-        status: 200,
-        headers: new Headers(),
-        size: 32 * 1024,
-        timeout: 60_000,
-        body: {
-          async *[Symbol.asyncIterator]() {
-            for (const byte of fills) {
-              await Promise.resolve();
-              shared.fill(byte);
-              yield shared;
-            }
-          },
-        },
-        arrayBuffer: () => Promise.reject(new Error('not read whole')),
-      });
-
-    const read = (await send(16 * 1024)).body as Uint8Array;
-
-    expect([read[0], read[4096], read[8192]]).toEqual(fills);
-  });
-
-  test('a Node Readable whose peeked start was put back with unshift() is read whole, though its readableDidRead is set', async () => {
-    polyfillFetch([new Uint8Array([97, 98])], {}, { readableDidRead: true });
-
-    const response = await send();
-
-    expect([...(response.body as Uint8Array)]).toEqual([97, 98]);
-  });
-
-  test.each([[undefined], [100]])(
-    'a web stream a wrapper read from fails rather than delivering the rest, and is let go of (maxResponseBytes %p)',
-    async (maxResponseBytes) => {
-      let letGo = 0;
-      (globalThis as any).fetch = async () => {
-        const response = new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(new Uint8Array([65]));
-              controller.enqueue(new Uint8Array([66]));
-            },
-            cancel() {
-              letGo++;
-            },
-          }),
-        );
-        const reader = (
-          response.body as ReadableStream<Uint8Array>
-        ).getReader();
-        await reader.read();
-        reader.releaseLock();
-        return response;
-      };
-
-      const response = await send(maxResponseBytes);
-
-      expect(response.status).toBe(200);
-      expect(response.body).toBeNull();
-      expect(response.isStreamError).toBe(true);
-      expect(response.errorCause).toBeInstanceOf(TypeError);
-      expect(letGo).toBe(1);
-    },
-  );
 });
 
 describe('FetchAdapter - a declared length over the limit in a browser', () => {
@@ -5974,34 +5137,6 @@ describe('FetchAdapter - a body that only fails to decode', () => {
       server.close();
     }
   });
-});
-
-test('a bounded body read takes an iterator result that is a function object, as for await does', async () => {
-  const step = (isDone: boolean, value?: Uint8Array) =>
-    Object.assign(() => undefined, { done: isDone, value });
-  const steps = [step(false, new Uint8Array([1, 2])), step(true)];
-  (globalThis as any).fetch = () =>
-    Promise.resolve({
-      status: 200,
-      type: 'basic',
-      headers: new Headers(),
-      body: {
-        [Symbol.asyncIterator]: () => ({
-          next: () => Promise.resolve(steps.shift()),
-        }),
-      },
-      arrayBuffer: () => Promise.reject(new Error('not read whole')),
-    });
-
-  const response = await new FetchAdapter().send({
-    requestURL: 'https://local.test/data',
-    method: 'GET',
-    headers: {},
-    maxResponseBytes: 100,
-  });
-
-  expect(response.isStreamError).toBeUndefined();
-  expect([...(response.body as Uint8Array)]).toEqual([1, 2]);
 });
 
 test('a body whose Content-Length understates it is read no further than the limit', async () => {
@@ -6931,5 +6066,71 @@ describe('FetchAdapter - a web stream body', () => {
 
     expect(new TextDecoder().decode(response.body as Uint8Array)).toBe('abc');
     expect(answer.body?.locked).toBe(false);
+  });
+});
+
+describe('FetchAdapter - a polyfill body that is a Node stream', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const send = (maxResponseBytes?: number) =>
+    new FetchAdapter().send({
+      requestURL: 'https://local.test/data',
+      method: 'GET',
+      headers: {},
+      ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
+    });
+
+  test("is read through the response's own arrayBuffer(), so an error it recorded fails the read", async () => {
+    const { Readable } = await import('node:stream');
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        body: Readable.from([new Uint8Array([1, 2, 3])]),
+        arrayBuffer: () => Promise.reject(new Error('premature close')),
+      });
+
+    const response = await send();
+
+    expect(response.isStreamError).toBe(true);
+    expect((response.errorCause as Error).message).toBe('premature close');
+  });
+
+  test('is refused before it is read when its Content-Length is over the limit', async () => {
+    const { Readable } = await import('node:stream');
+    let reads = 0;
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers({ 'content-length': '100' }),
+        body: Readable.from([new Uint8Array(100)]),
+        arrayBuffer: () => {
+          reads++;
+          return Promise.resolve(new ArrayBuffer(100));
+        },
+      });
+
+    const response = await send(10);
+
+    expect(response.streamErrorCode).toBe('response_too_large');
+    expect(reads).toBe(0);
+  });
+
+  test('is checked against the limit once read when it declares no length', async () => {
+    const { Readable } = await import('node:stream');
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers(),
+        body: Readable.from([new Uint8Array(100)]),
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(100)),
+      });
+
+    expect((await send(10)).streamErrorCode).toBe('response_too_large');
+    expect(((await send(100)).body as Uint8Array).byteLength).toBe(100);
   });
 });
