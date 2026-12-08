@@ -2165,8 +2165,8 @@ type StreamRead = Awaited<
  * `stream()`, or a `File` subclass's own - before the route runs. Refused, in NodeAdapter's
  * words, where those bytes cannot be read (a file on disk changed since it was opened) or
  * are not the size the part was measured at, a stream past it stopped there. Each read goes
- * through `wait`, so a cancel ends it. A file with no `stream()` - jsdom's - is left as it
- * was read back.
+ * through `wait`, so a cancel ends it. Each is typed as its part was sent. A file with no
+ * `stream()` - jsdom's - is left as it was read back.
  */
 async function withStreamedFiles(
   sentParts: ReadonlyArray<[string, FormDataEntryValue]>,
@@ -2180,27 +2180,35 @@ async function withStreamedFiles(
     if (typeof value === 'string') {
       continue;
     }
-    const expected = sentFiles[fileIndex].size;
+    const sent = sentFiles[fileIndex];
     fileIndex++;
     // Read once, as NodeAdapter's writer reads it: a getter that throws fails the upload.
     // A runtime whose files have no `stream()` (jsdom's) sends none through NodeAdapter
-    // either: the route is handed the file as it was read back, unread.
+    // either: the route is handed the file as it was read back, unread. One there that is
+    // not a function fails the upload, as NodeAdapter fails opening it.
     const stream: unknown = Reflect.get(value, 'stream');
-    if (typeof stream !== 'function') {
+    if (stream === undefined) {
       continue;
+    }
+    if (typeof stream !== 'function') {
+      throw new TypeError(
+        'Request body part has a stream that is not a function',
+      );
     }
 
     const routed = routeParts[index][1] as File;
     const chunks = await readStreamedChunks(
       () => Reflect.apply(stream, value, []) as unknown,
-      expected,
+      sent.size,
       wait,
       isCancelled,
     );
+    // Typed as the part was sent - `application/octet-stream` for a file with none - as a
+    // server's parser reads it.
     routeParts[index] = [
       routeParts[index][0],
       new File(chunks, routed.name, {
-        type: routed.type,
+        type: sent.type,
       }),
     ];
   }

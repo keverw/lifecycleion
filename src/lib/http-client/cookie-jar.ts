@@ -1456,6 +1456,12 @@ export class CookieJar {
       return false;
     }
 
+    // RFC 6265bis §5.7, as for a `Set-Cookie`: one with `SameSite=None` and no `Secure`
+    // is refused whole, so a jar saved before that rule held cannot restore one.
+    if (input.sameSite === 'None' && input.secure !== true) {
+      return false;
+    }
+
     if (!this.hasWritableNameAndValue(input)) {
       return false;
     }

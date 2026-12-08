@@ -1,46 +1,30 @@
 import { concatChunks } from './concat-chunks';
 import {
-  fixedUnsharedByteLength,
   readTypedArrayBuffer,
   readTypedArrayByteOffset,
 } from '../../internal/binary-view';
 
-/** The size of a block small chunks are copied into. */
+/** The size of a block chunks are copied into, unless what is left of one is larger. */
 const BLOCK_BYTES = 16 * 1024;
-
-/**
- * The smallest chunk kept as it is rather than copied. Below it, the object a kept chunk
- * costs would weigh against its bytes; above it, a chunk is copied once, by the join.
- */
-const KEEP_BYTES = 4 * 1024;
 
 /** The most bytes of a chunk copied by index, where a view over them would cost more. */
 const INDEX_COPY_BYTES = 64;
 
 /**
- * A response body's bytes, kept as each chunk is read and joined once by
+ * A response body's bytes, each chunk copied as it is read and joined once by
  * {@link concatChunks} - or, for a body that fills exactly one of its own blocks, handed
- * back as that block. A chunk of {@link KEEP_BYTES} or more that spans at least half
- * the fixed, unshared buffer it is a view over is kept as it is, so its bytes are copied
- * once, by the join. Any other is copied into a block shared with the chunks around it -
- * what is left of it past the block it starts in going into one of its own size - so what
- * is held follows the bytes read, not how finely the server split them nor how much of a
- * larger buffer each piece is a view over: at most about twice the body's size, and the
- * join, which copies it once more, brings the peak to about three times. A body
- * sent in one-byte chunks holds about its own size, not one array per byte, and one handed
- * over as small views over a socket's read buffer does not hold the rest of each buffer.
- * Blocks are added only as bytes arrive, whatever length the body declares. The first is
- * the size of the first chunk copied into it, so a body of one small chunk fills it
- * exactly and is that block, copied once; each after is as large as what has been read so
- * far, up to {@link BLOCK_BYTES}, or as what is left of the chunk being copied, whichever
- * is larger.
- *
- * A chunk kept as it is must not change before the join: the runtime's streams hand over
- * each chunk in memory of its own. Over a source that refills one buffer for each chunk,
- * then, what is read depends on whether each chunk is copied or kept (see above): one
- * copied as it is read holds the bytes it was handed, and one kept as it is reads as the
- * buffer's last fill, as every chunk does through the runtime's own `arrayBuffer()` and a
- * Node stream's consumers. One whose buffer is detached by then fails the join.
+ * back as that block. A chunk is copied into a block shared with the chunks around it -
+ * what is left of it past the block it starts in going into one of its own size - so the
+ * body holds the bytes each chunk had when it was read: a source that refills one buffer
+ * for each chunk, or a thread writing shared memory, cannot change it afterwards, and
+ * what is held follows the bytes read, not how finely the server split them nor how much
+ * of a larger buffer each piece is a view over. A body sent in one-byte chunks holds
+ * about its own size, not one array per byte. At most about twice the body's size is
+ * held, and the join, which copies it once more, brings the peak to about three times. Blocks are added only as bytes arrive, whatever length the
+ * body declares. The first is the size of the first chunk, so a body of one chunk fills
+ * it exactly and is that block, copied once; each after is as large as what has been
+ * read so far, up to {@link BLOCK_BYTES}, or as what is left of the chunk being copied,
+ * whichever is larger.
  */
 export class BodyBytes {
   private readonly parts: Uint8Array[] = [];
@@ -64,13 +48,6 @@ export class BodyBytes {
   public append(chunk: Uint8Array, byteLength: number): void {
     if (byteLength > this.maxBytes - this.written) {
       throw new RangeError('BodyBytes cannot hold more than its maxBytes');
-    }
-
-    if (byteLength >= KEEP_BYTES && isKeptAsIs(chunk, byteLength)) {
-      this.endPart();
-      this.parts.push(chunk);
-      this.written += byteLength;
-      return;
     }
 
     let offset = 0;
@@ -110,8 +87,7 @@ export class BodyBytes {
   /**
    * The bytes appended, as a plain `Uint8Array` spanning an `ArrayBuffer` of its own.
    * A body that fills exactly one of this body's own blocks is that block; any other is
-   * joined by {@link concatChunks} into a copy, so a chunk kept as it is cannot change the
-   * body through its producer reusing that memory once the body is delivered.
+   * joined by {@link concatChunks} into a copy.
    */
   public bytes(): Uint8Array {
     this.endPart();
@@ -153,7 +129,7 @@ export class BodyBytes {
     }
   }
 
-  /** Starts a block for `pending` more bytes of a small chunk. */
+  /** Starts a block for `pending` more bytes of a chunk. */
   private startBlock(pending: number): void {
     const isFirst = this.block === undefined && this.parts.length === 0;
     this.endPart();
@@ -173,17 +149,4 @@ export class BodyBytes {
     this.blockStart = 0;
     this.filled = 0;
   }
-}
-
-/**
- * Whether `chunk` may be kept as it is: over a fixed, unshared `ArrayBuffer`, whose
- * `byteLength` bytes are at least half of it, measured through the intrinsic getters, so
- * keeping the chunk holds no more than twice what it counts. A chunk over shared or
- * resizable memory is copied as it is read instead, as another thread could write it, or
- * other code resize it, before the join.
- */
-function isKeptAsIs(chunk: Uint8Array, byteLength: number): boolean {
-  const bufferBytes = fixedUnsharedByteLength(readTypedArrayBuffer(chunk));
-
-  return bufferBytes !== null && byteLength * 2 >= bufferBytes;
 }

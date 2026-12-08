@@ -4890,6 +4890,8 @@ describe('MockAdapter - a routed file type', () => {
     expect(file.type).toBe(
       new Response(file).headers.get('content-type') ?? '',
     );
+    // As the part was sent: a file with no type goes out as application/octet-stream.
+    expect(file.type).toBe('application/octet-stream');
   });
 });
 

@@ -217,6 +217,44 @@ describe('CookieJar', () => {
         new TypeError('CookieJar.fromJSON: data.cookies has no array length'),
       );
     });
+    test('skips a SameSite=None cookie without Secure, as a Set-Cookie would be refused', () => {
+      jar.fromJSON({
+        cookies: [
+          {
+            name: 'loose',
+            value: '1',
+            domain: 'example.com',
+            path: '/',
+            sameSite: 'None',
+            createdAt: Date.now(),
+          },
+          {
+            name: 'tight',
+            value: '1',
+            domain: 'example.com',
+            path: '/',
+            sameSite: 'None',
+            secure: true,
+            createdAt: Date.now(),
+          },
+        ],
+      } as never);
+
+      expect(
+        jar.getCookiesFor('http://example.com/').map((cookie) => cookie.name),
+      ).toEqual([]);
+      expect(jar.getAllCookies().map((cookie) => cookie.name)).toEqual([
+        'tight',
+      ]);
+      expect(
+        jar.setCookie({
+          name: 'loose',
+          value: '1',
+          domain: 'example.com',
+          sameSite: 'None',
+        }),
+      ).toBe(false);
+    });
   });
 
   describe('setCookie validation', () => {

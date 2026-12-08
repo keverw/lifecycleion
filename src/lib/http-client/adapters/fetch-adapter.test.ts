@@ -4609,14 +4609,13 @@ describe('FetchAdapter - body chunk types and sizes', () => {
 
   test.each([
     ['an iterable', 100, [0x41, 0x42, 0x43]],
-    ['an iterable', 4096, [0x43, 0x43, 0x43]],
+    ['an iterable', 4096, [0x41, 0x42, 0x43]],
     ['a web stream', 100, [0x41, 0x42, 0x43]],
-    ['a web stream', 4096, [0x43, 0x43, 0x43]],
+    ['a web stream', 4096, [0x41, 0x42, 0x43]],
   ])(
     '%s body that refills one buffer of %i bytes for each chunk is read as %j',
     async (source, chunkBytes, expected) => {
-      // A small chunk is copied as it is read; one of 4 KiB or more that is all of its
-      // buffer is kept as it is, so it is read as the buffer's last fill.
+      // Every chunk is copied as it is read, whatever its size.
       const shared = new Uint8Array(chunkBytes);
       const fills = [0x41, 0x42, 0x43];
       let body: unknown;
@@ -5188,6 +5187,62 @@ describe('FetchAdapter - a declared length over the limit', () => {
     expect(response.streamErrorCode).toBe('response_too_large');
     expect(reads).toBe(0);
   });
+});
+
+describe('FetchAdapter - a declared length over the limit in a browser', () => {
+  /** A streamed answer of `OK` under the encoded length of a gzipped body. */
+  function streamedFetch(type: string) {
+    let reads = 0;
+    (globalThis as any).fetch = () => {
+      const response = new Response('OK', {
+        status: 200,
+        headers: { 'content-length': '24' },
+      });
+      Object.defineProperty(response, 'type', { value: type });
+      const body = response.body as ReadableStream<Uint8Array>;
+      Object.defineProperty(response, 'body', {
+        value: {
+          getReader() {
+            reads++;
+            return body.getReader();
+          },
+          cancel() {},
+        },
+      });
+      return Promise.resolve(response);
+    };
+    return () => reads;
+  }
+
+  test.each([
+    ['default', 'OK', undefined, 1],
+    ['cors', 'OK', undefined, 1],
+    ['basic', undefined, 'response_too_large', 0],
+  ])(
+    'a streamed %s response with no Content-Encoding is read as %p (refused as %p)',
+    async (type, text, code, expectedReads) => {
+      // A `fetch` wrapper that rebuilds a decoded cross-origin response reports it as
+      // `default`, its coding hidden; only a same-origin one shows every header.
+      (globalThis as any).window = {};
+      (globalThis as any).document = {};
+      const reads = streamedFetch(type);
+
+      const response = await new FetchAdapter().send({
+        requestURL: 'https://other-origin.test/data',
+        method: 'GET',
+        headers: {},
+        maxResponseBytes: 8,
+      });
+
+      expect(response.streamErrorCode as string | undefined).toBe(code);
+      expect(
+        text === undefined
+          ? undefined
+          : new TextDecoder().decode(response.body as Uint8Array),
+      ).toBe(text);
+      expect(reads()).toBe(expectedReads);
+    },
+  );
 });
 
 describe('FetchAdapter - request body copy', () => {

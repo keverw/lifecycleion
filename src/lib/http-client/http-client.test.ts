@@ -7126,6 +7126,30 @@ describe('HTTPClient — redirect', () => {
     }
   });
 
+  test('a lazy redirect target that throws is not read for an answer that is no redirect', async () => {
+    class LazyAnswer {
+      public readonly status = 200;
+      public readonly headers = { 'content-type': 'text/plain' };
+      public readonly body = new TextEncoder().encode('ok');
+      public get detectedRedirectURL(): string {
+        throw new Error('no redirect target');
+      }
+    }
+    const adapter: HTTPAdapter = {
+      getType: () => 'fetch',
+      send: (): Promise<AdapterResponse> =>
+        Promise.resolve(new LazyAnswer() as unknown as AdapterResponse),
+    };
+    const client = new HTTPClient({ adapter, baseURL: 'https://example.com' });
+    const builder = client.get('/ok');
+    const response = await builder.send();
+
+    expect(builder.error).toBeNull();
+    expect(response.status).toBe(200);
+    expect(response.body).toBe('ok');
+    expect(response.detectedRedirectURL).toBeUndefined();
+  });
+
   test('a redirect whose body cannot be decoded reports the target as the server wrote it', async () => {
     const adapter: HTTPAdapter = {
       getType: () => 'node',

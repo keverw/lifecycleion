@@ -476,12 +476,13 @@ interface AnswerRedirectReport {
  * (`reportedRedirectTarget`): no userinfo on a target of another origin than the URL it
  * answered, nor that URL's own userinfo. Anything but a string - a `URL` object from a
  * plain-JS adapter - is unset rather than handed on unchecked, as is an empty one or one
- * of HTTP whitespace alone, which names no target. Beside a `false` flag the target is not
- * read at all.
+ * of HTTP whitespace alone, which names no target. The target is not read at all beside a
+ * `false` flag, nor beside an unset one on a status that is no redirect.
  */
 function readAnswerRedirectReport(
   answer: object,
   requestURL: string,
+  status: number,
   report: AnswerRedirectReport,
 ): void {
   const flag = answerFieldOf(
@@ -493,9 +494,11 @@ function readAnswerRedirectReport(
     report.wasRedirectDetected = flag;
   }
 
-  // Not read beside a `false`: such a target stands for nothing (see
-  // `resolvedRedirectReport`), so a getter that throws for it cannot fail the answer.
-  if (flag === false) {
+  // Read only where it can be reported: beside a `true`, or, with the flag unset, a
+  // redirect status. Beside a `false`, or an unset flag on any other status, a target
+  // stands for nothing (see `resolvedRedirectReport`), so a getter that throws for it -
+  // a lazy one on the adapter's own class - cannot fail the answer.
+  if (flag !== true && (flag === false || !REDIRECT_STATUS_CODES.has(status))) {
     return;
   }
 
@@ -4201,6 +4204,7 @@ export class BaseHTTPClient {
         readAnswerRedirectReport(
           rawAdapterResponse,
           sentRequest.requestURL,
+          candidateStatus,
           redirectReport,
         );
         const headers = answerFieldOf(

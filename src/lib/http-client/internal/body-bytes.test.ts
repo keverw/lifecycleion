@@ -125,16 +125,19 @@ describe('BodyBytes', () => {
     }
   });
 
-  test('a chunk of 4 KiB or more is kept as it is, copied only by the join', () => {
-    const kept = counting(15_000);
-    const body = new BodyBytes(100_000);
-    body.append(counting(10), 10);
-    body.append(kept, kept.length);
-    // Seen by the join: the chunk was kept, not copied as it was appended.
-    kept[0] = 200;
+  test.each([100, 4096, 15_000])(
+    'a chunk of %i bytes is copied as it is appended, so a later write to it does not reach the join',
+    (length) => {
+      const chunk = counting(length);
+      const body = new BodyBytes(100_000);
+      body.append(counting(10), 10);
+      body.append(chunk, chunk.length);
+      // As a source that refills one buffer for each chunk would.
+      chunk[0] = 200;
 
-    expect(body.bytes()[10]).toBe(200);
-  });
+      expect(body.bytes()[10]).toBe(0);
+    },
+  );
 
   test('a large chunk over a SharedArrayBuffer is copied as it is appended, so a later write does not reach the join', () => {
     const shared = new Uint8Array(new SharedArrayBuffer(8 * 1024));
@@ -150,7 +153,7 @@ describe('BodyBytes', () => {
   });
 
   test('a large chunk that is copied goes into one block of its own size, not many small ones', () => {
-    // A 4 MiB view over a 64 MiB buffer, too little of it to keep, after a few bytes.
+    // A 4 MiB view over a 64 MiB buffer, after a few bytes.
     const read = new Uint8Array(64 * 1024 * 1024);
     read.set(counting(4 * 1024 * 1024));
     const piece = read.subarray(0, 4 * 1024 * 1024);

@@ -731,6 +731,25 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         });
         assert.equal(streamlessAnswer.status, 200);
         assert.equal(routedText, 'held');
+        // A stream there that is not a function fails the upload, as NodeAdapter's does.
+        class NullStream extends File {
+          get stream() {
+            return null;
+          }
+        }
+        const nullStream = new FormData();
+        nullStream.append('upload', new NullStream(['held'], 'z.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/generated',
+            method: 'POST',
+            headers: {},
+            body: nullStream,
+          }),
+          (error) =>
+            error._lifecycleion_non_retryable_http_adapter_error === true &&
+            /stream that is not a function/.test(error.message),
+        );
         // A stream getter that throws - an attachment gone missing - fails the upload.
         class Missing extends File {
           get stream() {

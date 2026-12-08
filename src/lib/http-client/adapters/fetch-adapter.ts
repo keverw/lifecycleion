@@ -719,14 +719,20 @@ async function readResponseBody(
   // its `Content-Length` counts what `fetch` hands over, which is the decoded body: so
   // not when a coding is applied, nor when one may be hidden. A browser exposes
   // `Content-Encoding` on a cross-origin (`cors`) response only when the server lists it
-  // in `Access-Control-Expose-Headers`, so its absence there proves nothing. Nor does it
-  // from an XHR-based polyfill (whatwg-fetch), which reads its headers through XHR -
-  // hidden the same way - while reporting `type` as `default`, and which hands over no
-  // stream: a body that is not streamed is measured once read.
+  // in `Access-Control-Expose-Headers`, so its absence there proves nothing - in a
+  // browser, only a same-origin (`basic`) response shows every header: a `fetch` wrapper
+  // that rebuilds a decoded `cors` response as a `new Response` reports it as `default`,
+  // the encoded `Content-Length` kept and the coding still hidden. Nor does its absence
+  // prove anything from an XHR-based polyfill (whatwg-fetch), which reads its headers
+  // through XHR - hidden the same way - while reporting `type` as `default`, and which
+  // hands over no stream: a body that is not streamed is measured once read.
   const contentEncoding = answered.headers['content-encoding'];
   const isIdentityEncoded =
     contentEncoding === undefined
-      ? isStreamed && answered.type !== 'cors'
+      ? isStreamed &&
+        (isBrowserEnvironmentQuietly()
+          ? answered.type === 'basic'
+          : answered.type !== 'cors')
       : isIdentityContentEncoding(contentEncoding);
   const declaredLength = isIdentityEncoded
     ? declaredContentLength(answered.headers)
