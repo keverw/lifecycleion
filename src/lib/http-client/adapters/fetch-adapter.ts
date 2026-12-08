@@ -670,12 +670,12 @@ const ABORTED_READ = Symbol('aborted read');
  * The response body's bytes, `null` for a response that carries none, or
  * {@link RESPONSE_TOO_LARGE} once the body passes `maxResponseBytes`.
  *
- * A `body` that is a web stream - or, under a limit, async-iterable - is read chunk by
- * chunk, each chunk copied as it arrives, so a source that refills one buffer cannot
- * change the body, and, with a limit, one over it is cancelled - the rest neither
- * downloaded nor held - rather than buffered whole by `arrayBuffer()` and refused
- * afterwards. Any other (a test double, an XHR-based polyfill, a polyfill's Node
- * `Readable` with no limit) is read whole through `arrayBuffer()`, and checked after
+ * A `body` that is a web stream or async-iterable is read chunk by chunk, each chunk
+ * copied as it arrives, so a source that refills one buffer cannot change the body, and,
+ * with a limit, one over it is cancelled - the rest neither downloaded nor held - rather
+ * than buffered whole by `arrayBuffer()` and refused afterwards. Any other (a test
+ * double, an XHR-based polyfill), or a polyfill's Node `Readable` under guards of its own
+ * (see `hasPolyfillBodyGuards`), is read whole through `arrayBuffer()`, and checked after
  * where there is a limit.
  */
 async function readResponseBody(
@@ -701,9 +701,15 @@ async function readResponseBody(
     return null;
   }
 
-  // A body a `fetch` wrapper has already read from - part of it, its reader let go - fails
+  // A body a `fetch` wrapper has already read from - part of it, its reader let go, or a
+  // polyfill's Node `Readable` read directly, which its `bodyUsed` does not show - fails
   // as `arrayBuffer()` fails it, rather than delivering what is left of it as the whole.
-  if (readUnknownMember(response, 'bodyUsed') === true) {
+  // What is left is let go of, so its connection does not stay open.
+  if (
+    readUnknownMember(response, 'bodyUsed') === true ||
+    readUnknownMember(body, 'readableDidRead') === true
+  ) {
+    cancelBodyQuietly(body);
     throw new TypeError('FetchAdapter response body has already been read');
   }
 
@@ -746,12 +752,13 @@ async function readResponseBody(
   }
 
   if (typeof getReader !== 'function') {
-    // A Node `Readable` is async-iterable: under a limit, read it a chunk at a time as
-    // well, so a body over the limit is neither read whole first nor left holding its
-    // socket. Iterated through the method read above, not read again by `for await`. With
-    // no limit, the polyfill's own `arrayBuffer()` reads it, so the guards it is configured
-    // with - node-fetch's `size` and body `timeout` - still hold.
-    if (typeof iterate === 'function' && Number.isFinite(maxResponseBytes)) {
+    // A Node `Readable` is async-iterable: read it a chunk at a time as well, so a body
+    // over the limit is neither read whole first nor left holding its socket, and each
+    // chunk is copied as it is read. Iterated through the method read above, not read
+    // again by `for await`. Unless the polyfill is configured with guards of its own -
+    // node-fetch's `size` or body `timeout`, which only its own read enforces: then its
+    // `arrayBuffer()` reads it, and the limit is checked after.
+    if (typeof iterate === 'function' && !hasPolyfillBodyGuards(response)) {
       const iterable: AsyncIterable<unknown> = {
         [Symbol.asyncIterator]: () =>
           Reflect.apply(iterate, body, []) as AsyncIterator<unknown>,
@@ -1290,6 +1297,22 @@ function abortReasonOf(signal: AbortSignal | undefined): unknown {
  * reader it is locked to, is cancelled, and a polyfilled `fetch`'s Node `Readable` - which
  * has no `cancel` - is destroyed, so its socket is not held with the body unread.
  */
+/**
+ * Whether a polyfilled `fetch`'s response carries body guards only its own `arrayBuffer()`
+ * enforces: node-fetch's `size` (v2 and v3) or body `timeout` (v2), each a positive
+ * number when the caller set one and `0` when not. Read guarded: a getter that throws
+ * reads as none.
+ */
+function hasPolyfillBodyGuards(response: Response): boolean {
+  for (const key of ['size', 'timeout']) {
+    const value = readUnknownMember(response, key);
+    if (typeof value === 'number' && value > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function cancelBodyQuietly(body: unknown): void {
   if (!body) {
     return;
