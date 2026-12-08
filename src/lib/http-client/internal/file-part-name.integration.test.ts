@@ -731,6 +731,25 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
         });
         assert.equal(streamlessAnswer.status, 200);
         assert.equal(routedText, 'held');
+        // A stream getter that throws - an attachment gone missing - fails the upload.
+        class Missing extends File {
+          get stream() {
+            throw new Error('attachment missing');
+          }
+        }
+        const missing = new FormData();
+        missing.append('upload', new Missing(['held'], 'm.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/generated',
+            method: 'POST',
+            headers: {},
+            body: missing,
+          }),
+          (error) =>
+            error._lifecycleion_non_retryable_http_adapter_error === true &&
+            /attachment missing/.test(error.message),
+        );
         // Only Uint8Array chunks, as NodeAdapter's writer takes them.
         class Wide extends File {
           get size() {

@@ -2182,14 +2182,21 @@ async function withStreamedFiles(
     }
     const expected = sentFiles[fileIndex].size;
     fileIndex++;
+    // Read once, as NodeAdapter's writer reads it: a getter that throws fails the upload.
     // A runtime whose files have no `stream()` (jsdom's) sends none through NodeAdapter
     // either: the route is handed the file as it was read back, unread.
-    if (typeof readUnknownMember(value, 'stream') !== 'function') {
+    const stream: unknown = Reflect.get(value, 'stream');
+    if (typeof stream !== 'function') {
       continue;
     }
 
     const routed = routeParts[index][1] as File;
-    const chunks = await readStreamedChunks(value, expected, wait, isCancelled);
+    const chunks = await readStreamedChunks(
+      () => Reflect.apply(stream, value, []) as unknown,
+      expected,
+      wait,
+      isCancelled,
+    );
     routeParts[index] = [
       routeParts[index][0],
       new File(chunks, routed.name, {
@@ -2201,7 +2208,7 @@ async function withStreamedFiles(
 }
 
 /**
- * The bytes `file`'s `stream()` produces, refused unless exactly `expected`, as
+ * The bytes the stream `openStream` opens (a file's `stream()`) produces, refused unless exactly `expected`, as
  * NodeAdapter's writer reads them: only `Uint8Array` chunks, from any realm, and a chunk
  * that would go past `expected` refused before it is copied. Copied as they arrive into
  * blocks of up to {@link STREAM_BLOCK_BYTES}, so what is held follows the bytes read, not
@@ -2211,12 +2218,12 @@ async function withStreamedFiles(
  * `isCancelled` is asked after each yield. The reader's lock is let go on every exit.
  */
 async function readStreamedChunks(
-  file: File,
+  openStream: () => unknown,
   expected: number,
   wait: (pending: Promise<StreamRead>) => Promise<PromiseResultBox<StreamRead>>,
   isCancelled: () => boolean,
 ): Promise<Uint8Array<ArrayBuffer>[]> {
-  const reader = (file.stream() as ReadableStream<unknown>).getReader();
+  const reader = (openStream() as ReadableStream<unknown>).getReader();
   const blocks: Uint8Array<ArrayBuffer>[] = [];
   let block: Uint8Array<ArrayBuffer> | undefined;
   let filled = 0;
