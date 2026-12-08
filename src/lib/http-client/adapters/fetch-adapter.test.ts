@@ -5329,6 +5329,29 @@ describe("FetchAdapter - a polyfill's or wrapper's body", () => {
     },
   );
 
+  test('a Node Readable decoding its body as text is measured by the bytes read, not its Content-Length', async () => {
+    (globalThis as any).fetch = () =>
+      Promise.resolve({
+        status: 200,
+        headers: new Headers({ 'content-length': '10' }),
+        size: 8,
+        body: {
+          // As a wrapper's `setEncoding('utf16le')` leaves it: 10 bytes read as `hello`.
+          readableEncoding: 'utf16le',
+          async *[Symbol.asyncIterator]() {
+            await Promise.resolve();
+            yield 'hello';
+          },
+          destroy() {},
+        },
+        arrayBuffer: () => Promise.reject(new Error('not read whole')),
+      });
+
+    const response = await send(32);
+
+    expect(new TextDecoder().decode(response.body as Uint8Array)).toBe('hello');
+  });
+
   test("node-fetch's size counts a surrogate pair split across text chunks once, as its UTF-8", async () => {
     (globalThis as any).fetch = () =>
       Promise.resolve({

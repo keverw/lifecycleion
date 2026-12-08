@@ -743,9 +743,17 @@ async function readResponseBody(
     contentEncoding === undefined
       ? isStreamed && answered.type !== 'cors' && !isBrowserEnvironmentQuietly()
       : isIdentityContentEncoding(contentEncoding);
-  const declaredLength = isIdentityEncoded
-    ? declaredContentLength(answered.headers)
-    : undefined;
+  // Nor where a polyfill's Node `Readable` decodes its bytes as text - a wrapper's
+  // `setEncoding('utf16le')`, say - which this read encodes as UTF-8, a count of its own:
+  // that body is measured by the bytes read.
+  const textEncoding =
+    typeof iterate === 'function'
+      ? readUnknownMember(body, 'readableEncoding')
+      : undefined;
+  const declaredLength =
+    isIdentityEncoded && (textEncoding === undefined || textEncoding === null)
+      ? declaredContentLength(answered.headers)
+      : undefined;
 
   // A polyfill's own guards, for its Node `Readable` (see `polyfillBodyGuards`): its
   // `size` held to the declared length as well, under the same rule the read applies -
