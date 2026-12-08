@@ -16515,6 +16515,8 @@ test("a transport failure's tagged errorCause supplies none of the cut stream's 
   expect(builder.error?.code).toBe('stream_response_error');
   expect(response.status).toBe(200);
   expect(cookieJar.getCookieHeaderString('http://x.test/file')).toBe('a=1');
+  // The adapter's own error is the public cause, as a rejection with it would be.
+  expect(builder.error?.cause).toBe(cause);
 });
 
 test('a redirect answered once the stream factory was called is redirect_disabled with redirects off, and its body checked where it is delivered', async () => {

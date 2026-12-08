@@ -3797,6 +3797,8 @@ export class BaseHTTPClient {
       // Set as a transport failure answered once the stream factory was called is thrown
       // to the catch below, which ends it as the cut stream (see `isCutStreamAnswer`).
       let isCutStreamAnswerThrown = false;
+      // And that answer's `errorCause`, the cause the cut stream reports.
+      let cutStreamAnswerCause: Error | undefined;
       // Whether a built-in adapter has handed the request on (see the listener set
       // below), and `undefined` for any other adapter, whose sends are not known.
       let wasSendDispatched: boolean | undefined;
@@ -4492,13 +4494,12 @@ export class BaseHTTPClient {
 
         if (isCutStreamAnswer) {
           isCutStreamAnswerThrown = true;
-          // A fresh error, the answer's own cause only its `cause`: that cause is the
-          // adapter's diagnostic, and the catch reads no tags off it for this attempt.
+          cutStreamAnswerCause = adapterResponse.errorCause;
+          // A fresh error carries it to the catch, which reads no tags off the answer's
+          // own `errorCause` for this attempt: that cause is reported as it is (see
+          // `endAsStreamError`), the adapter's diagnostic, not this attempt's metadata.
           throw new Error(
             'Response stream failed: the adapter answered a transport failure after the stream factory was called',
-            adapterResponse.errorCause !== undefined
-              ? { cause: adapterResponse.errorCause }
-              : undefined,
           );
         }
 
@@ -5047,7 +5048,13 @@ export class BaseHTTPClient {
           taggedHeaders: Record<string, string | string[]>,
           isStreamed: boolean,
         ) => {
-          const streamCause = normalizeError(error);
+          // A transport failure answered as the cut stream reports the adapter's own
+          // `errorCause`, not the error that carried it here (see `isCutStreamAnswer`).
+          const streamCause = normalizeError(
+            isCutStreamAnswerThrown && cutStreamAnswerCause !== undefined
+              ? cutStreamAnswerCause
+              : error,
+          );
           // Not over an answer read as status 0 with a redirect - the page a redirect led
           // to: that answer is reported, as far as it was read, with the redirect it
           // showed, rather than what a tag or the factory's announcement carries, which
