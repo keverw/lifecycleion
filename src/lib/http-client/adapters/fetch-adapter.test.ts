@@ -5297,6 +5297,38 @@ describe("FetchAdapter - a polyfill's or wrapper's body", () => {
     }
   });
 
+  test.each([[true], [false]])(
+    "the tighter of the client's limit and node-fetch's size decides with a Content-Length too (declared: %p)",
+    async (isDeclared) => {
+      const answer = (size: number) => {
+        let pulled = 0;
+        (globalThis as any).fetch = () =>
+          Promise.resolve({
+            status: 200,
+            headers: new Headers(isDeclared ? { 'content-length': '10' } : {}),
+            size,
+            body: {
+              async *[Symbol.asyncIterator]() {
+                pulled++;
+                await Promise.resolve();
+                yield new Uint8Array(10);
+              },
+              destroy() {},
+            },
+            arrayBuffer: () => Promise.reject(new Error('not read whole')),
+          });
+        return () => pulled;
+      };
+
+      let pulled = answer(4);
+      expect((await send(8)).streamErrorCode).toBe('stream_response_error');
+      expect(pulled()).toBe(isDeclared ? 0 : 1);
+      pulled = answer(8);
+      expect((await send(4)).streamErrorCode).toBe('response_too_large');
+      expect(pulled()).toBe(isDeclared ? 0 : 1);
+    },
+  );
+
   test("node-fetch's size counts a surrogate pair split across text chunks once, as its UTF-8", async () => {
     (globalThis as any).fetch = () =>
       Promise.resolve({

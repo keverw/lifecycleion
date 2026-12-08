@@ -747,9 +747,28 @@ async function readResponseBody(
     ? declaredContentLength(answered.headers)
     : undefined;
 
-  if (declaredLength !== undefined && declaredLength > maxResponseBytes) {
-    cancelBodyQuietly(body);
-    return RESPONSE_TOO_LARGE;
+  // A polyfill's own guards, for its Node `Readable` (see `polyfillBodyGuards`): its
+  // `size` held to the declared length as well, under the same rule the read applies -
+  // the tighter of it and the client's limit decides, and its error with it.
+  const guards =
+    typeof getReader !== 'function' && typeof iterate === 'function'
+      ? polyfillBodyGuards(response)
+      : {};
+
+  if (declaredLength !== undefined) {
+    const isPolyfillSizeTighter =
+      guards.maxBytes !== undefined && guards.maxBytes < maxResponseBytes;
+    const limit = isPolyfillSizeTighter
+      ? (guards.maxBytes as number)
+      : maxResponseBytes;
+
+    if (declaredLength > limit) {
+      cancelBodyQuietly(body);
+      if (isPolyfillSizeTighter) {
+        throw polyfillSizeError(limit);
+      }
+      return RESPONSE_TOO_LARGE;
+    }
   }
 
   if (typeof getReader !== 'function') {
@@ -774,7 +793,7 @@ async function readResponseBody(
         },
         true,
         signal,
-        polyfillBodyGuards(response),
+        guards,
       );
     }
 
@@ -1036,9 +1055,7 @@ async function readBodyWithin(
     : maxResponseBytes;
   const tooLarge = (): typeof RESPONSE_TOO_LARGE => {
     if (isPolyfillSizeTighter) {
-      throw new Error(
-        `FetchAdapter response body over its size limit: ${limit}`,
-      );
+      throw polyfillSizeError(limit);
     }
     return RESPONSE_TOO_LARGE;
   };
@@ -1333,6 +1350,11 @@ function endIteratorQuietly(iterator: AsyncIterator<unknown>): void {
 function abortReasonOf(signal: AbortSignal | undefined): unknown {
   const reason = readUnknownMember(signal, 'reason');
   return reason === undefined ? makeAbortError() : reason;
+}
+
+/** The read's failure past a polyfill's own `size`, as node-fetch's own read fails it. */
+function polyfillSizeError(limit: number): Error {
+  return new Error(`FetchAdapter response body over its size limit: ${limit}`);
 }
 
 /** A polyfill's own body guards, as `readBodyWithin` enforces them. */
