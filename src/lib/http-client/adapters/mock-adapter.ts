@@ -69,6 +69,7 @@ import {
   arrayBufferKindOf,
   assertTypedArrayInBounds,
   plainBytesView,
+  isUint8ArrayValue,
   readBinaryByteLength,
   typedArrayNameOf,
 } from '../../internal/binary-view';
@@ -629,6 +630,7 @@ export class MockAdapter implements HTTPAdapter {
           entriesAsRead(formParts, parsedFilename, sentFileParts),
           sentFileParts,
           (pending) => awaitAbortable(pending, signal, new WeakSet()),
+          () => isSignalAbortedQuietly(signal),
         );
       } catch (error) {
         didCopyFail = true;
@@ -2171,6 +2173,7 @@ async function withStreamedFiles(
   routeParts: Array<[string, FormDataEntryValue]>,
   sentFiles: readonly SentFilePart[],
   wait: (pending: Promise<StreamRead>) => Promise<PromiseResultBox<StreamRead>>,
+  isCancelled: () => boolean,
 ): Promise<Array<[string, FormDataEntryValue]>> {
   let fileIndex = 0;
   for (const [index, [, value]] of sentParts.entries()) {
@@ -2184,10 +2187,10 @@ async function withStreamedFiles(
     }
 
     const routed = routeParts[index][1] as File;
-    const bytes = await readStreamedBytes(value, expected, wait);
+    const chunks = await readStreamedChunks(value, expected, wait, isCancelled);
     routeParts[index] = [
       routeParts[index][0],
-      new File([bytes], routed.name, {
+      new File(chunks, routed.name, {
         type: routed.type,
       }),
     ];
@@ -2195,15 +2198,25 @@ async function withStreamedFiles(
   return routeParts;
 }
 
-/** The bytes `file`'s own `stream()` produces, refused unless exactly `expected`. */
-async function readStreamedBytes(
+/**
+ * The bytes `file`'s own `stream()` produces, as the chunks it produced - each copied once,
+ * through a plain view, so a chunk changed afterwards changes nothing - refused unless
+ * exactly `expected`, as NodeAdapter's writer reads them: only `Uint8Array` chunks, from
+ * any realm, and a chunk that would go past `expected` refused before it is copied.
+ * Yields to the event loop on an empty chunk, and every {@link STREAM_READS_PER_YIELD}
+ * reads, so a stream that answers from microtasks alone cannot starve a timeout or a
+ * cancel: `isCancelled` is asked after each yield.
+ */
+async function readStreamedChunks(
   file: File,
   expected: number,
   wait: (pending: Promise<StreamRead>) => Promise<PromiseResultBox<StreamRead>>,
-): Promise<Uint8Array<ArrayBuffer>> {
+  isCancelled: () => boolean,
+): Promise<Uint8Array<ArrayBuffer>[]> {
   const reader = (file.stream() as ReadableStream<unknown>).getReader();
-  const chunks: Uint8Array[] = [];
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
   let received = 0;
+  let readsSinceYield = 0;
   try {
     for (;;) {
       const { value: result } = await wait(reader.read());
@@ -2211,22 +2224,30 @@ async function readStreamedBytes(
         break;
       }
       const chunk: unknown = result.value;
-      if (!ArrayBuffer.isView(chunk)) {
+      if (!isUint8ArrayValue(chunk)) {
         throw new TypeError(
-          'Request body part stream produced a chunk that is not bytes',
+          'Request body source produced a chunk that is not a Uint8Array',
         );
       }
-      const copy = new Uint8Array(chunk.byteLength);
-      copy.set(
-        new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
-      );
-      received += copy.byteLength;
-      if (received > expected) {
-        throw new Error(
-          `Request body source did not match its Content-Length: part expected ${String(expected)} bytes, produced more`,
-        );
+      assertTypedArrayInBounds(chunk);
+      const bytes = plainBytesView(chunk);
+      readsSinceYield++;
+      if (bytes.byteLength > 0) {
+        if (bytes.byteLength > expected - received) {
+          throw new Error(
+            `Request body source did not match its Content-Length: part expected ${String(expected)} bytes, produced more`,
+          );
+        }
+        chunks.push(bytes.slice());
+        received += bytes.byteLength;
       }
-      chunks.push(copy);
+      if (bytes.byteLength === 0 || readsSinceYield >= STREAM_READS_PER_YIELD) {
+        readsSinceYield = 0;
+        await sleep(0);
+        if (isCancelled()) {
+          throw new InternalMockAbortError();
+        }
+      }
     }
   } catch (error) {
     callQuietly(readUnknownMember(reader, 'cancel'), reader);
@@ -2237,14 +2258,11 @@ async function readStreamedBytes(
       `Request body source did not match its Content-Length: part expected ${String(expected)} bytes, received ${String(received)}`,
     );
   }
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+  return chunks;
 }
+
+/** How many reads of a file's own `stream()` run between yields to the event loop. */
+const STREAM_READS_PER_YIELD = 64;
 
 /**
  * `value` adopted, or the caller's cancel, whichever comes first. A refusal of the caller's

@@ -635,6 +635,60 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
           }),
           (error) => error.name === 'AbortError',
         );
+        // As does a timer, for a stream that always has another empty chunk ready.
+        class AlwaysReady extends File {
+          get size() {
+            return 5;
+          }
+          stream() {
+            return new ReadableStream({
+              pull(controller) {
+                controller.enqueue(new Uint8Array(0));
+              },
+            });
+          }
+        }
+        const alwaysReady = new FormData();
+        alwaysReady.append('upload', new AlwaysReady([], 'a.txt'));
+        const readyController = new AbortController();
+        setTimeout(() => readyController.abort(), 1);
+        await assert.rejects(
+          mock.send({
+            requestURL: '/generated',
+            method: 'POST',
+            headers: {},
+            body: alwaysReady,
+            signal: readyController.signal,
+          }),
+          (error) => error.name === 'AbortError',
+        );
+        // Only Uint8Array chunks, as NodeAdapter's writer takes them.
+        class Wide extends File {
+          get size() {
+            return 2;
+          }
+          stream() {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint16Array([1]));
+                controller.close();
+              },
+            });
+          }
+        }
+        const wide = new FormData();
+        wide.append('upload', new Wide([], 'w.txt'));
+        await assert.rejects(
+          mock.send({
+            requestURL: '/generated',
+            method: 'POST',
+            headers: {},
+            body: wide,
+          }),
+          (error) =>
+            error._lifecycleion_non_retryable_http_adapter_error === true &&
+            /not a Uint8Array/.test(error.message),
+        );
 
 
         // A file whose bytes the route's copy cannot read - a Proxy over a File that
