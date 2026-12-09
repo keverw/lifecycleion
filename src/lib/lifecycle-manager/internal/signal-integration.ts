@@ -37,6 +37,7 @@ interface SignalRequestDescriptor {
     | ((
         broadcastFn: () => Promise<SignalBroadcastResult>,
       ) => void | Promise<void>)
+    | null
     | undefined;
   /** The component hook the broadcast calls. */
   handlerName: 'onReload' | 'onInfo' | 'onDebug';

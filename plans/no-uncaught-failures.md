@@ -25,7 +25,7 @@ A module with its own route uses it first (a supplied `onError` or `onFormatErro
 
 Review alone misses new code, so the rule needs a check that runs on every change:
 
-- **Lint.** Turn on `@typescript-eslint/no-floating-promises` and `@typescript-eslint/no-misused-promises` for `src/` (they need type-aware linting). They flag a promise nobody awaits or catches, and an `async` function passed where a plain callback is expected. Each existing hit is either fixed or given a disable comment naming why it is safe. `no-console` is already an error in `src/`, which keeps console writes on the guarded helper.
+- **Lint.** Turn on `@typescript-eslint/no-floating-promises` with `ignoreVoid: false` and `@typescript-eslint/no-misused-promises` for `src/` (they need type-aware linting). Without `ignoreVoid: false` the first rule skips `void asyncCall()`, so add a lint fixture showing that case is caught. They flag a promise nobody awaits or catches, and an `async` function passed where a plain callback is expected. Each existing hit is either fixed or given a disable comment naming why it is safe. `no-console` is already an error in `src/`, which keeps console writes on the guarded helper.
 - **A lint rule or test for listeners.** Every Node stream or socket the library creates gets an `'error'` listener. A small custom ESLint rule, or a test helper that wraps stream creation, can check it.
 - **The probe below in CI,** so a path the tests reach cannot crash the process without failing the build.
 

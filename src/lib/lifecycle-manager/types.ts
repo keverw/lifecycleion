@@ -1459,8 +1459,8 @@ export interface RepeatedShutdownRequestPolicy {
  * Per-call invalid durations instead use the public operation's failure result.
  */
 export interface LifecycleManagerOptions {
-  /** Name for logger scope (default: 'lifecycle-manager') */
-  name?: string;
+  /** Name for logger scope (`null` or omitted: 'lifecycle-manager') */
+  name?: string | null;
 
   /** Root logger instance (required) */
   logger: Logger;
@@ -1493,19 +1493,25 @@ export interface LifecycleManagerOptions {
   enableLoggerExitHook?: boolean;
 
   /** Custom reload signal handler (called instead of default broadcast, receives broadcast function you can optionally call) */
-  onReloadRequested?: (
-    broadcastReload: () => Promise<SignalBroadcastResult>,
-  ) => void | Promise<void>;
+  onReloadRequested?:
+    | ((
+        broadcastReload: () => Promise<SignalBroadcastResult>,
+      ) => void | Promise<void>)
+    | null;
 
   /** Custom info signal handler (called instead of default broadcast, receives broadcast function you can optionally call) */
-  onInfoRequested?: (
-    broadcastInfo: () => Promise<SignalBroadcastResult>,
-  ) => void | Promise<void>;
+  onInfoRequested?:
+    | ((
+        broadcastInfo: () => Promise<SignalBroadcastResult>,
+      ) => void | Promise<void>)
+    | null;
 
   /** Custom debug signal handler (called instead of default broadcast, receives broadcast function you can optionally call) */
-  onDebugRequested?: (
-    broadcastDebug: () => Promise<SignalBroadcastResult>,
-  ) => void | Promise<void>;
+  onDebugRequested?:
+    | ((
+        broadcastDebug: () => Promise<SignalBroadcastResult>,
+      ) => void | Promise<void>)
+    | null;
 
   /**
    * Optional policy for escalating repeated shutdown requests received while a
