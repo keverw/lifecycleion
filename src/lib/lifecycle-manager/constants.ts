@@ -17,6 +17,8 @@ export const LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING =
   'Process is exiting after a logger exit';
 export const LIFECYCLE_MANAGER_MESSAGE_TIMED_OUT_STARTUP_CLEANUP =
   'Timed-out startup is still awaiting completion or cleanup';
+export const LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING =
+  'An earlier start() of the component is still running';
 export const LIFECYCLE_MANAGER_MESSAGE_UNKNOWN_ERROR = 'Unknown error';
 
 export const LIFECYCLE_MANAGER_LOG_AUTO_DETACH_LAST_COMPONENT_STOP =

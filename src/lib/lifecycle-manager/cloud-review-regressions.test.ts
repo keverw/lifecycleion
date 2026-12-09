@@ -1,14 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { Logger } from '../logger';
 import { LifecycleManager } from './lifecycle-manager';
-import { sleep } from '../sleep';
 import { claimReports, deferred, Plain, setup } from './test-helpers';
-
-class Reporter extends Plain {
-  public reportStopped(): void {
-    this.reportUnexpectedStop();
-  }
-}
 
 test('unregister cancels an auto-start reserved in the restart gap', async () => {
   const { logger, manager } = setup();
@@ -72,30 +65,6 @@ test('a shutdown started by the starting log is observed by the start attempt', 
   expect(result.code).toBe('shutdown_in_progress');
   expect(manager.getRunningComponentNames()).toEqual([]);
   expect(stopCalls).toBe(1);
-});
-
-test('an obsolete start deadline never aborts the newer run', async () => {
-  const { logger, manager } = setup();
-  const component = new Reporter(logger, 'x');
-  const oldStart = deferred();
-  const signals: AbortSignal[] = [];
-  component.start = (signal: AbortSignal) => {
-    signals.push(signal);
-    return signals.length === 1 ? oldStart.promise : Promise.resolve();
-  };
-  await manager.registerComponent(component);
-  Object.defineProperty(component, 'startupTimeoutMS', { value: 10 });
-  const first = manager.startComponent('x');
-  component.reportStopped();
-  expect((await manager.startComponent('x')).success).toBe(true);
-  await first;
-  await sleep(20);
-  // The old attempt's own signal aborts at its deadline; the newer run's never does.
-  expect(signals[0].aborted).toBe(true);
-  expect(signals[1].aborted).toBe(false);
-  expect(manager.getComponentStatus('x')?.state).toBe('running');
-  oldStart.resolve();
-  await manager.stopAllComponents();
 });
 
 for (const trigger of [
@@ -339,77 +308,6 @@ test('shutdown from a rollback force getter owns the stop claim', async () => {
         setTimeout(() => reject(new Error('rollback stole shutdown')), 100),
       ),
     ]);
-    expect(result.code).toBe('shutdown_in_progress');
-  } finally {
-    stop.resolve();
-    await shutdown;
-    await manager.stopAllComponents();
-  }
-});
-
-test('a bulk deadline callback cannot abort the replacement start it triggers', async () => {
-  let onLog = (_message: string): void => {};
-  const logger = new Logger({
-    sinks: [{ write: (entry) => onLog(entry.message) }],
-    callProcessExit: false,
-  });
-  const manager = new LifecycleManager({
-    logger,
-    shutdownWarningTimeoutMS: -1,
-  });
-  const component = new Reporter(logger, 'x');
-  const gate = deferred();
-  const signals: AbortSignal[] = [];
-  component.start = (signal: AbortSignal) => {
-    signals.push(signal);
-    return signals.length === 1 ? gate.promise : Promise.resolve();
-  };
-  await manager.registerComponent(component);
-  let replacement: ReturnType<typeof manager.startComponent> | undefined;
-  onLog = (message) => {
-    if (message.startsWith('Startup timed out, stopping')) {
-      onLog = () => {};
-      component.reportStopped();
-      replacement = manager.startComponent('x', {
-        allowDuringBulkStartup: true,
-      });
-    }
-  };
-  try {
-    await manager.startAllComponents({ timeoutMS: 10 });
-    expect((await replacement)?.success).toBe(true);
-    expect(signals).toHaveLength(2);
-    expect(signals[1].aborted).toBe(false);
-    // The replacement is up when the startup sees its stop, so the timed-out
-    // startup's rollback stops it, as reconciliation does.
-    expect(manager.getComponentStatus('x')?.state).toBe('stopped');
-  } finally {
-    gate.resolve();
-    await manager.stopAllComponents();
-  }
-});
-
-test('reconciled required-stop rollback yields to shutdown from its preparation getter', async () => {
-  const { logger, manager } = setup();
-  const a = new Reporter(logger, 'a');
-  const b = new Plain(logger, 'b');
-  const stop = deferred();
-  b.start = () => {
-    a.reportStopped();
-    return Promise.resolve();
-  };
-  b.stop = () => stop.promise;
-  await manager.registerComponent(a);
-  await manager.registerComponent(b);
-  let shutdown: ReturnType<typeof manager.stopAllComponents> | undefined;
-  Object.defineProperty(b, 'onShutdownForce', {
-    get: () => {
-      shutdown ??= manager.stopAllComponents();
-      return undefined;
-    },
-  });
-  try {
-    const result = await manager.startAllComponents();
     expect(result.code).toBe('shutdown_in_progress');
   } finally {
     stop.resolve();

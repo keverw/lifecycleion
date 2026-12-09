@@ -282,7 +282,11 @@ export async function checkComponentHealthOperation(
       err,
     );
     context.lifecycleEvents.componentHealthCheckFailed(name, err);
-    return crashedHealthCheckResult(name, err, 'operation_crashed');
+    return {
+      ...crashedHealthCheckResult(name, err, 'operation_crashed'),
+      checkedAt: startTime,
+      durationMS: Date.now() - startTime,
+    };
   }
 
   if (dispatch.status === 'threw') {

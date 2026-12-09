@@ -1,107 +1,8 @@
 import { describe, test, expect } from 'bun:test';
-import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
 import { coreOf, deferred, Plain, setup } from './test-helpers';
 import type { ComponentOperationResult } from './types';
-import type { Logger } from '../logger';
 import { sleep } from '../sleep';
-
-// A component whose first `start()` waits on `first`, and every later one on `retry`.
-class TwoStarts extends BaseComponent {
-  public starts = 0;
-  public stops = 0;
-  public readonly first = deferred();
-  public readonly retry = deferred();
-
-  constructor(logger: Logger) {
-    super(logger, { name: 'c', startupTimeoutMS: 30 });
-  }
-
-  public async start(): Promise<void> {
-    this.starts++;
-    await (this.starts === 1 ? this.first.promise : this.retry.promise);
-  }
-
-  public stop(): Promise<void> {
-    this.stops++;
-    return Promise.resolve();
-  }
-}
-
-describe('late start deferring to a retry of the same registration', () => {
-  test('is cleaned up once a retry still in flight fails', async () => {
-    const { logger, manager } = setup();
-    const c = new TwoStarts(logger);
-    await manager.registerComponent(c);
-    try {
-      expect((await manager.startComponent('c')).code).toBe(
-        'component_startup_timeout',
-      );
-      const retry = manager.startComponent('c');
-      c.first.resolve();
-      await sleep(5);
-      expect(c.stops).toBe(0);
-      c.retry.reject(new Error('EADDRINUSE'));
-      expect((await retry).success).toBe(false);
-      await sleep(10);
-      expect(c.stops).toBe(1);
-      expect(manager.isComponentRunning('c')).toBe(false);
-      expect(manager.getComponentStatus('c')?.state).toBe('registered');
-    } finally {
-      c.first.resolve();
-      c.retry.resolve();
-      await manager.stopAllComponents();
-      await logger.close();
-    }
-  });
-
-  test('is cleaned up once a retry that timed out too has its start() reject', async () => {
-    const { logger, manager } = setup();
-    const c = new TwoStarts(logger);
-    await manager.registerComponent(c);
-    try {
-      expect((await manager.startComponent('c')).code).toBe(
-        'component_startup_timeout',
-      );
-      expect((await manager.startComponent('c')).code).toBe(
-        'component_startup_timeout',
-      );
-      c.first.resolve();
-      await sleep(5);
-      expect(c.stops).toBe(0);
-      c.retry.reject(new Error('EADDRINUSE'));
-      await sleep(10);
-      expect(c.stops).toBe(1);
-      expect(manager.isComponentRunning('c')).toBe(false);
-      expect(manager.getComponentStatus('c')?.state).toBe('starting-timed-out');
-    } finally {
-      c.first.resolve();
-      c.retry.resolve();
-      await manager.stopAllComponents();
-      await logger.close();
-    }
-  });
-
-  test('is left alone when the retry comes up', async () => {
-    const { logger, manager } = setup();
-    const c = new TwoStarts(logger);
-    await manager.registerComponent(c);
-    try {
-      await manager.startComponent('c');
-      const retry = manager.startComponent('c');
-      c.first.resolve();
-      await sleep(5);
-      c.retry.resolve();
-      expect((await retry).success).toBe(true);
-      await sleep(10);
-      expect(c.stops).toBe(0);
-      expect(manager.isComponentRunning('c')).toBe(true);
-    } finally {
-      await manager.stopAllComponents();
-      await logger.close();
-    }
-  });
-});
 
 describe('start and restart read whether a component runs from internal state', () => {
   // Answers running only for a component marked healthy.
@@ -159,49 +60,6 @@ describe('start and restart read whether a component runs from internal state', 
       await logger.close();
     }
   });
-});
-
-test('a required member a listener is starting again after its unexpected stop ends the pass as partial_state', async () => {
-  const { logger, manager } = setup();
-  const a = new Plain(logger, 'a');
-  const b = new Plain(logger, 'b', ['a']);
-  const gate = deferred();
-  let restart: Promise<ComponentOperationResult> | undefined;
-  let starts = 0;
-  b.start = async (): Promise<void> => {
-    starts++;
-    if (starts > 1) {
-      await gate.promise;
-      return;
-    }
-    (
-      b as unknown as { reportUnexpectedStop: () => boolean }
-    ).reportUnexpectedStop();
-  };
-  manager.on('component:unexpected-stop', () => {
-    restart ??= manager.startComponent('b', { allowDuringBulkStartup: true });
-  });
-  await manager.registerComponent(a);
-  await manager.registerComponent(b);
-  try {
-    const startup = manager.startAllComponents();
-    const result = await startup;
-    expect(restart).toBeDefined();
-    expect(result).toMatchObject({
-      success: false,
-      code: 'partial_state',
-      startedComponents: ['a'],
-    });
-    // Not rolled back: the start in flight may need `a`.
-    expect(manager.isComponentRunning('a')).toBe(true);
-    gate.resolve();
-    expect((await restart)?.success).toBe(true);
-    expect(manager.getRunningComponentNames()).toEqual(['a', 'b']);
-  } finally {
-    gate.resolve();
-    await manager.stopAllComponents();
-    await logger.close();
-  }
 });
 
 test('the startup preflight reads the registry, not the overridable count and name getters', async () => {

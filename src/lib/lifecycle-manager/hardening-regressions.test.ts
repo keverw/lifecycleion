@@ -92,9 +92,10 @@ describe('LifecycleManager hardening regressions', () => {
 
   test.each(
     [false, true].flatMap((doesOwnCleanup) =>
-      (['cleanup', 'restart', 'bulk-restart', 'replace'] as const).map(
-        (recovery) => ({ doesOwnCleanup, recovery }),
-      ),
+      (['cleanup', 'restart', 'replace'] as const).map((recovery) => ({
+        doesOwnCleanup,
+        recovery,
+      })),
     ),
   )(
     'bulk deadline permits recovery and handles late completion (%p)',
@@ -155,9 +156,13 @@ describe('LifecycleManager hardening regressions', () => {
             new Component(logger, { name: 'hung' }),
           );
         }
-        if (recovery === 'bulk-restart') {
-          expect((await manager.startAllComponents()).success).toBe(true);
-        } else if (recovery !== 'cleanup') {
+        if (recovery === 'restart') {
+          // One `start()` at a time: the same instance is not started again while its
+          // abandoned start is still running.
+          expect((await manager.startComponent('hung')).code).toBe(
+            'component_already_starting',
+          );
+        } else if (recovery === 'replace') {
           expect((await manager.startComponent('hung')).success).toBe(true);
         }
         expect(stops).toBe(0);
@@ -165,12 +170,12 @@ describe('LifecycleManager hardening regressions', () => {
         gate.resolve();
         await sleep(20);
       }
-      if (recovery === 'cleanup') {
+      if (recovery !== 'replace') {
         expect(stops).toBe(doesOwnCleanup ? 0 : 1);
         expect(manager.isComponentRunning('hung')).toBe(false);
         expect((await manager.startComponent('hung')).success).toBe(true);
       } else {
-        // The old completion must not stop the retry or replacement instance.
+        // The old completion must not stop the replacement instance.
         expect(starts).toBe(2);
         expect(stops).toBe(0);
         expect(manager.isComponentRunning('hung')).toBe(true);

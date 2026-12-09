@@ -72,7 +72,7 @@ export class StartSettlements {
       }),
       settleRawStart: () => {
         settlement.rawStartPending = false;
-        this.core.state.runningStarts.delete(settlement);
+        this.deleteRunningStart(settlement);
         resolveRawStart();
         resolveRawStartSettled();
       },
@@ -230,7 +230,7 @@ export class StartSettlements {
     }
     for (const settlement of this.core.state.runningStarts) {
       if (settlement.name === name) {
-        this.core.state.runningStarts.delete(settlement);
+        this.deleteRunningStart(settlement);
       }
     }
   }
@@ -273,12 +273,33 @@ export class StartSettlements {
     if (component === undefined) {
       return undefined;
     }
-    for (const settlement of this.core.state.runningStarts) {
-      if (settlement.name === name && settlement.component === component) {
+    for (const settlement of this.core.state.runningStartsByName.get(name) ??
+      []) {
+      if (settlement.component === component) {
         return settlement;
       }
     }
     return undefined;
+  }
+
+  /** A `start()` call has begun: tracked until it settles or its name is released. */
+  public addRunningStart(settlement: StartSettlement): void {
+    this.core.state.runningStarts.add(settlement);
+    let byName = this.core.state.runningStartsByName.get(settlement.name);
+    if (byName === undefined) {
+      byName = new Set();
+      this.core.state.runningStartsByName.set(settlement.name, byName);
+    }
+    byName.add(settlement);
+  }
+
+  private deleteRunningStart(settlement: StartSettlement): void {
+    this.core.state.runningStarts.delete(settlement);
+    const byName = this.core.state.runningStartsByName.get(settlement.name);
+    byName?.delete(settlement);
+    if (byName?.size === 0) {
+      this.core.state.runningStartsByName.delete(settlement.name);
+    }
   }
 
   /** Publish a start's settlement, by its claim and by its component's name. */

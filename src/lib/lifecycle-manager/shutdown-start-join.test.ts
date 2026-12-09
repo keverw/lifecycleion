@@ -160,7 +160,7 @@ test('shutdown from the started event stops the newly running component in the s
   expect(manager.getRunningComponentNames()).toEqual([]);
 });
 
-for (const action of ['unregister', 'restart'] as const) {
+for (const action of ['unregister'] as const) {
   test(`abandoned start settlement is released on ${action}`, async () => {
     const { logger, manager } = setup();
     const worker = new Plain(logger, 'worker');

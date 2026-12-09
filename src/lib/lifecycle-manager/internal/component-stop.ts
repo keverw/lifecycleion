@@ -14,6 +14,7 @@ import {
   LIFECYCLE_MANAGER_MESSAGE_GRACEFUL_SHUTDOWN_TIMED_OUT,
   LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
   LIFECYCLE_MANAGER_MESSAGE_TIMED_OUT_STARTUP_CLEANUP,
+  LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
 } from '../constants';
 import {
   ComponentForceTimeoutError,
@@ -617,7 +618,7 @@ export class ComponentStop {
       return {
         success: false,
         componentName: name,
-        reason: 'An earlier start() of the component is still running',
+        reason: LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
         code: 'component_already_starting',
         status: this.core.registry.statusOf(name),
       };

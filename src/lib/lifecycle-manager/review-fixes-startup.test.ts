@@ -7,47 +7,9 @@ import {
   Plain,
   setup,
 } from './test-helpers';
-import type { ComponentOperationResult } from './types';
 import { LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING } from './constants';
 
 describe('bulk startup review fixes', () => {
-  test('a member started again after its own unexpected stop during start() is rolled back', async () => {
-    const { logger, manager } = setup();
-    const a = new Plain(logger, 'a');
-    const b = new Plain(logger, 'b', ['a']);
-    let restart: Promise<ComponentOperationResult> | undefined;
-    let starts = 0;
-    a.start = async (): Promise<void> => {
-      starts++;
-      if (starts > 1) {
-        return;
-      }
-      (
-        a as unknown as { reportUnexpectedStop: () => boolean }
-      ).reportUnexpectedStop();
-      restart = manager.startComponent('a', { allowDuringBulkStartup: true });
-      await restart;
-    };
-    await manager.registerComponent(a);
-    await manager.registerComponent(b);
-
-    try {
-      const result = await manager.startAllComponents();
-      expect((await restart)?.success).toBe(true);
-      expect(result).toMatchObject({
-        success: false,
-        code: 'component_unexpected_stop',
-        startedComponents: [],
-      });
-      // The rollback reached the component the listener brought back up.
-      expect(manager.isComponentRunning('a')).toBe(false);
-      expect(manager.isComponentRunning('b')).toBe(false);
-    } finally {
-      await manager.stopAllComponents();
-      await logger.close();
-    }
-  });
-
   test('a member refused for a logger exit with no shutdown pass rolls back what started', async () => {
     const { logger, manager } = setup();
     const a = new Plain(logger, 'a');

@@ -869,46 +869,6 @@ describe('LifecycleManager - review regressions', () => {
     await stop;
   });
 
-  test('a start that throws after a listener restarted it leaves the restart alone', async () => {
-    const { logger, manager } = setup();
-    const secondStart = deferred();
-    let startCalls = 0;
-
-    class Flaky extends Plain {
-      public override start(): Promise<void> {
-        startCalls++;
-        if (startCalls === 1) {
-          this.reportUnexpectedStop(new Error('lost'));
-          return Promise.reject(new Error('start failed'));
-        }
-        return secondStart.promise;
-      }
-    }
-
-    const component = new Flaky(logger, 'a');
-    await manager.registerComponent(component);
-
-    const restarts: Promise<unknown>[] = [];
-    manager.once('component:unexpected-stop', () => {
-      restarts.push(manager.startComponent('a'));
-    });
-    let startFailedEvents = 0;
-    manager.on('component:start-failed', () => {
-      startFailedEvents++;
-    });
-
-    const first = await manager.startComponent('a');
-    expect(first.success).toBe(false);
-
-    // The restart still owns the component: still starting, no spurious failure.
-    expect(manager.getComponentStatus('a')?.state).toBe('starting');
-    expect(startFailedEvents).toBe(0);
-
-    secondStart.resolve();
-    await Promise.all(restarts);
-    expect(manager.isComponentRunning('a')).toBe(true);
-  });
-
   test('a throwing onShutdownWarning getter does not abort the shutdown pass', async () => {
     const { logger, manager } = setup({ shutdownWarningTimeoutMS: 50 });
     const hostile = new Plain(logger, 'hostile');

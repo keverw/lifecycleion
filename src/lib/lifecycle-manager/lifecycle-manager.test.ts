@@ -47,7 +47,7 @@ const requireDefined = <T>(value: T | null | undefined, label: string): T => {
 };
 
 test.each(['restart', 'replace'] as const)(
-  'a bulk startup timeout permits %s while the abandoned start remains unresolved',
+  'a bulk startup timeout permits a replacement, not a restart, while the abandoned start remains unresolved (%s)',
   async (operation) => {
     const logger = new Logger({ sinks: [], callProcessExit: false });
     // Long enough that the bulk start reaches the component's start() before its
@@ -85,7 +85,10 @@ test.each(['restart', 'replace'] as const)(
     expect(component.calls).toBe(1);
     await sleep(30);
     if (operation === 'restart') {
-      expect((await manager.startComponent('recoverable')).success).toBe(true);
+      // One `start()` at a time: the same instance waits for its abandoned start.
+      expect((await manager.startComponent('recoverable')).code).toBe(
+        'component_already_starting',
+      );
     } else {
       expect((await manager.unregisterComponent('recoverable')).success).toBe(
         true,
@@ -100,7 +103,11 @@ test.each(['restart', 'replace'] as const)(
     }
     first.resolve();
     await sleep(10);
-    expect(manager.isComponentRunning('recoverable')).toBe(true);
+    // The replacement is up; the restart was refused, and the component owns the late
+    // start's cleanup, so nothing is up for the original.
+    expect(manager.isComponentRunning('recoverable')).toBe(
+      operation === 'replace',
+    );
     expect(component.stops).toBe(0);
     await manager.stopAllComponents();
   },
@@ -3509,62 +3516,6 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       expect(lifecycle.getComponentStatus('test')?.lastError).toBe(
         result.error,
       );
-      expect(lifecycle.getComponentStatus('test')?.state).toBe(
-        'starting-timed-out',
-      );
-    });
-
-    test('should ignore late completion from an older timed-out start attempt on the same instance', async () => {
-      const lifecycle = new LifecycleManager({ logger });
-
-      class RetryingStartComponent extends BaseComponent {
-        public stopCalledCount = 0;
-        private startCallCount = 0;
-
-        public async start() {
-          this.startCallCount += 1;
-
-          if (this.startCallCount === 1) {
-            await sleep(80);
-            return;
-          }
-
-          await sleep(140);
-        }
-
-        public stop(): void {
-          this.stopCalledCount += 1;
-        }
-      }
-
-      const component = new RetryingStartComponent(logger, {
-        name: 'test',
-        startupTimeoutMS: 20,
-      });
-
-      await lifecycle.registerComponent(component);
-
-      const firstResult = await lifecycle.startComponent('test');
-      expect(firstResult.success).toBe(false);
-      expect(firstResult.code).toBe('component_startup_timeout');
-
-      await sleep(10);
-
-      const secondStartPromise = lifecycle.startComponent('test');
-      await sleep(30);
-
-      expect(component.stopCalledCount).toBe(0);
-
-      const secondResult = await secondStartPromise;
-      expect(secondResult.success).toBe(false);
-      expect(secondResult.code).toBe('component_startup_timeout');
-
-      await sleep(40);
-      expect(component.stopCalledCount).toBe(0);
-
-      await sleep(80);
-      expect(component.stopCalledCount).toBe(1);
-      expect(lifecycle.isComponentRunning('test')).toBe(false);
       expect(lifecycle.getComponentStatus('test')?.state).toBe(
         'starting-timed-out',
       );

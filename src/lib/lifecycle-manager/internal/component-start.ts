@@ -18,6 +18,7 @@ import {
   LIFECYCLE_MANAGER_MESSAGE_COMPONENT_STALLED,
   LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING,
   LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
+  LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
   LIFECYCLE_MANAGER_MESSAGE_TIMED_OUT_STARTUP_CLEANUP,
 } from '../constants';
 import {
@@ -560,6 +561,23 @@ export class ComponentStart {
         success: false,
         componentName: name,
         reason: 'Component already starting',
+        code: 'component_already_starting',
+        status: this.statusOf(name),
+      };
+    }
+
+    // One `start()` at a time per instance: an earlier call still running - one the
+    // manager gave up on at its deadline, or one that reported an unexpected stop from
+    // inside `start()` - must settle before the component is started again. It may still
+    // be bringing resources up, and a second `start()` beside it cannot know.
+    if (
+      this.core.startSettlements.runningStartCallOf(name, component) !==
+      undefined
+    ) {
+      return {
+        success: false,
+        componentName: name,
+        reason: LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
         code: 'component_already_starting',
         status: this.statusOf(name),
       };
@@ -1260,7 +1278,7 @@ export class ComponentStart {
     let didRawStartObservationFail = false;
     try {
       settlement.rawStartPending = true;
-      this.core.state.runningStarts.add(settlement);
+      this.core.startSettlements.addRunningStart(settlement);
       const startHook: unknown = Reflect.get(component, 'start');
       didReadStartHook = true;
       const rawStart = Reflect.apply(

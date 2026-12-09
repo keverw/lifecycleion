@@ -191,41 +191,6 @@ test('a component that ignores the signal keeps its timeout and late-cleanup beh
   expect(b.stops).toBe(1);
 });
 
-test('a superseded start has its signal aborted at its deadline, and the newer run keeps its own', async () => {
-  const { logger, manager } = setup();
-  const firstGate = deferred();
-  let calls = 0;
-  const a = new Records(logger, 'a', 40);
-  a.onStart = () => {
-    calls++;
-    if (calls === 1) {
-      a.lose(new Error('lost'));
-      return firstGate.promise;
-    }
-  };
-  await manager.registerComponent(a);
-
-  const restarts: Promise<unknown>[] = [];
-  manager.once('component:unexpected-stop', () => {
-    restarts.push(manager.startComponent('a'));
-  });
-
-  const first = manager.startComponent('a');
-  await Promise.all(restarts);
-  expect(manager.isComponentRunning('a')).toBe(true);
-
-  const result = await first;
-  expect(result.success).toBe(false);
-  expect(a.signals).toHaveLength(2);
-  expect(a.signals[0].aborted).toBe(true);
-  expect(a.signals[0].reason).toBeInstanceOf(ComponentStartTimeoutError);
-  expect(a.signals[1].aborted).toBe(false);
-  expect(manager.isComponentRunning('a')).toBe(true);
-
-  firstGate.resolve();
-  await manager.stopAllComponents();
-});
-
 // How a component's throwing abort listener is attached to its start signal.
 const THROWING_LISTENERS: [
   string,

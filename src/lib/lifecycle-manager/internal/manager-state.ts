@@ -286,6 +286,10 @@ export class LifecycleManagerState {
   // withdrawn once that call settles or its registration is released. A shutdown does
   // not stop a component, or anything it depends on, while a call of it is in here.
   public readonly runningStarts = new Set<StartSettlement>();
+  // `runningStarts` by component name, kept in step by `StartSettlements`: hook entry
+  // asks it for every dispatch target, and a scan of every running start there made a
+  // broadcast quadratic.
+  public readonly runningStartsByName = new Map<string, Set<StartSettlement>>();
   // The shutdown pass that most recently began, when it asked to abort pending starts
   // (`abortPendingStarts`), keyed by its `shutdownToken`. A start whose caller code began
   // that pass after the start claimed its component - before it could be interrupted -
