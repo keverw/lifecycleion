@@ -708,7 +708,7 @@ interface RequestInterceptorFilter {
 }
 ```
 
-All specified filter fields are ANDed together. Within each field, values are ORed: any one match is sufficient. A standard method in `methods` is matched case-insensitively, and any other exactly.
+All specified filter fields are ANDed together. Within each field, values are ORed: any one match is sufficient. A method in `methods` is matched case-insensitively.
 
 **Filters are checked when the callback is added.** Every field is checked then, and the filter is copied, so changing it afterwards has no effect. The observer filters below follow the same rules. Adding the callback throws a `TypeError` when:
 
