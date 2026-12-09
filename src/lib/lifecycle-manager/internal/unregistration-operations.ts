@@ -137,9 +137,7 @@ export class UnregistrationOperations {
 
     // The override is asked, but the manager's own record decides: a component it
     // started stays registered until its stop is confirmed.
-    const isRunning =
-      this.core.manager.isComponentRunning(name) ||
-      this.core.state.runningComponents.has(name);
+    const isRunning = isRunningByRecord(this.core, name);
 
     // If running and stopIfRunning explicitly set to false, reject
     if (isRunning && !attempt.options.stopIfRunning) {
@@ -351,9 +349,7 @@ export class UnregistrationOperations {
     // If stop fails and leaves the component stalled, do NOT unregister.
     // Caller expectation: success with stopIfRunning implies the component is stopped and unregistered.
     // The override first, then the state it may have changed.
-    const isRunningAfterStopAttempt =
-      this.core.manager.isComponentRunning(name) ||
-      this.core.state.runningComponents.has(name);
+    const isRunningAfterStopAttempt = isRunningByRecord(this.core, name);
     const stateAfterStopAttempt = this.core.state.componentStates.get(name);
 
     const isSafelyStopped =
@@ -445,9 +441,7 @@ export class UnregistrationOperations {
       // Asked first, as the checks below follow caller code: `isComponentRunning()` is
       // overridable, and an override can replace the registration - which the removal
       // would then wipe by name - or begin a start or stop of its own.
-      isRunningAgain =
-        this.core.manager.isComponentRunning(name) ||
-        this.core.state.runningComponents.has(name);
+      isRunningAgain = isRunningByRecord(this.core, name);
       const replacedWhileChecking = this.refuseIfReplaced(attempt);
 
       if (replacedWhileChecking !== undefined) {
@@ -756,4 +750,15 @@ export function markComponentUnregistered(
       reportCallbackError(label, clearError);
     }
   }
+}
+
+/**
+ * Whether `name` is running, by the manager's own record. A subclass's
+ * `isComponentRunning()` is still called here, where it always was - it is caller code
+ * that may have side effects a subclass relies on, and a throw from it still fails the
+ * operation as before - but its answer does not decide what is stopped or unregistered.
+ */
+function isRunningByRecord(core: ManagerCore, name: string): boolean {
+  core.manager.isComponentRunning(name);
+  return core.state.runningComponents.has(name);
 }

@@ -560,8 +560,7 @@ export class ShutdownPassRunner {
       // running component cannot keep it from being stopped.
       const runningComponentsToStop = shutdownOrder.filter(
         (name) =>
-          this.core.manager.isComponentRunning(name) ||
-          this.core.state.runningComponents.has(name) ||
+          isRunningByRecord(this.core, name) ||
           (shouldRetryStalled && stalledComponentNames.has(name)),
       );
 
@@ -1195,9 +1194,7 @@ export class ShutdownPassRunner {
             //   reportUnexpectedStop() during the warning phase), count it as a
             //   successful stop for shutdown accounting
             // - Otherwise: not running by some other path, skipped
-            const isRunning =
-              this.core.manager.isComponentRunning(name) ||
-              this.core.state.runningComponents.has(name);
+            const isRunning = isRunningByRecord(this.core, name);
             // Read now, not from the snapshot taken as the pass began: a stall can clear
             // mid-pass - an old stop settling - and a retry of a component that is no
             // longer stalled or running only failed, halting the loop.
@@ -1283,10 +1280,7 @@ export class ShutdownPassRunner {
               // must never remove the dependencies of work that has not stopped. It holds
               // them as a concurrent owner does, so final accounting releases them the
               // same way once nothing in progress needs them.
-              if (
-                this.core.manager.isComponentRunning(name) ||
-                this.core.state.runningComponents.has(name)
-              ) {
+              if (isRunningByRecord(this.core, name)) {
                 concurrentOwners.add(name);
               }
               this.core.logger
@@ -1798,4 +1792,15 @@ function copyShutdownResultForEvent(result: ShutdownResult): ShutdownResult {
     stoppedComponents: [...result.stoppedComponents],
     stalledComponents: result.stalledComponents.map((stall) => ({ ...stall })),
   };
+}
+
+/**
+ * Whether `name` is running, by the manager's own record. A subclass's
+ * `isComponentRunning()` is still called here, where it always was - it is caller code
+ * that may have side effects a subclass relies on, and a throw from it still fails the
+ * operation as before - but its answer does not decide what is stopped or unregistered.
+ */
+function isRunningByRecord(core: ManagerCore, name: string): boolean {
+  core.manager.isComponentRunning(name);
+  return core.state.runningComponents.has(name);
 }

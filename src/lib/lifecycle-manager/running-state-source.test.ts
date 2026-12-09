@@ -95,3 +95,59 @@ test('unregister with stopIfRunning: false refuses a running component an overri
     await logger.close();
   }
 });
+
+class ClaimsRunning extends LifecycleManager {
+  public override isComponentRunning(): boolean {
+    return true;
+  }
+}
+
+function setupClaiming(): { logger: Logger; manager: ClaimsRunning } {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  return {
+    logger,
+    manager: new ClaimsRunning({ logger, shutdownWarningTimeoutMS: -1 }),
+  };
+}
+
+test('unregister removes a never-started component an override claims is running', async () => {
+  const { logger, manager } = setupClaiming();
+  await manager.registerComponent(new Plain(logger, 'api'));
+  try {
+    const result = await manager.unregisterComponent('api', {
+      stopIfRunning: false,
+    });
+    expect(result.success).toBe(true);
+  } finally {
+    await logger.close();
+  }
+});
+
+test('a stall retry runs the force hook even when an override claims the component is running', async () => {
+  const { logger, manager } = setupClaiming();
+  const api = new Plain(logger, 'api');
+  let isForceWorking = false;
+  api.stop = () => Promise.reject(new Error('stop failed'));
+  api.onShutdownForce = () => {
+    api.forceCalls++;
+    if (!isForceWorking) {
+      throw new Error('force failed');
+    }
+  };
+  await manager.registerComponent(api);
+  await manager.startComponent('api');
+  try {
+    await manager.stopAllComponents();
+    expect(manager.getComponentStatus('api')?.state).toBe('stalled');
+    isForceWorking = true;
+    const forceCallsBefore = api.forceCalls;
+    await manager.stopAllComponents({ retryStalled: true });
+    expect(api.forceCalls).toBe(forceCallsBefore + 1);
+    expect(manager.getComponentStatus('api')?.state).toBe('stopped');
+  } finally {
+    await logger.close();
+  }
+});
