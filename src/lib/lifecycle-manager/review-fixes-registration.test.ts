@@ -500,7 +500,7 @@ describe('constructor name', () => {
       const service = spyOn(root, 'service');
       new LifecycleManager({
         logger: root,
-        name: name as unknown as string,
+        name,
       });
       expect(service).toHaveBeenCalledWith(name ?? 'lifecycle-manager');
     }
