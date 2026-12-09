@@ -100,3 +100,42 @@ test('a restart from an unexpected-stop listener is refused while the reporting 
     await logger.close();
   }
 });
+
+test("a shutdown requested by a late cleanup's own stop() does not wait on that cleanup", async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const gate = deferred();
+  let shutdown: Promise<{ code?: string; timedOut?: boolean }> | undefined;
+  worker.start = () => gate.promise;
+  worker.stop = async () => {
+    shutdown = (
+      worker as unknown as {
+        lifecycle: {
+          stopAllComponents: (options: {
+            timeoutMS: number;
+          }) => Promise<{ code?: string; timedOut?: boolean }>;
+        };
+      }
+    ).lifecycle.stopAllComponents({ timeoutMS: 1000 });
+    await shutdown;
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startComponent('database');
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(shutdown).toBeDefined();
+    const result = await shutdown;
+    expect(result?.timedOut).not.toBe(true);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

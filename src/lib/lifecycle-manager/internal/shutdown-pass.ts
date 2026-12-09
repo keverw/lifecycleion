@@ -1035,8 +1035,45 @@ export class ShutdownPassRunner {
         // for abandoned starts: that one keeps its component and dependencies up and is
         // reported in progress. Not with the override either, which stops without
         // waiting for pending starts.
+        // A late start's cleanup that is stopping `name`, or a component depending on
+        // it, runs beside the pass - its start may have come up mid-pass. Its stop ends
+        // before anything under it is stopped, within the pass's budget. (With
+        // `allowStopWithPendingStarts` the pass waits for none of it: dependencies of a
+        // cleanup that begins between stops stay up, and the pass reports it
+        // incomplete.) Not a cleanup whose component requested this pass: its stop may
+        // be awaiting it.
+        const joinActiveCleanups = async (name?: string): Promise<void> => {
+          for (const [cleanupName, cleanupEnded] of this.core.lateStartRecovery
+            .activeCleanups) {
+            const cleanupComponent =
+              this.core.registry.getComponent(cleanupName);
+            if (
+              cleanupComponent !== undefined &&
+              requestingComponents.has(cleanupComponent)
+            ) {
+              continue;
+            }
+            if (
+              name === undefined ||
+              cleanupName === name ||
+              dependsOn(cleanupName, name)
+            ) {
+              await (timeoutPromise === null
+                ? cleanupEnded
+                : Promise.race([cleanupEnded, timeoutPromise]));
+              if (hasTimedOut) {
+                return;
+              }
+            }
+          }
+        };
+
         const joinRunningStarts = async (name?: string): Promise<void> => {
           if (allowStopWithPendingStarts) {
+            return;
+          }
+          await joinActiveCleanups(name);
+          if (hasTimedOut) {
             return;
           }
           for (const settlement of otherRunningStarts()) {
@@ -1057,24 +1094,6 @@ export class ShutdownPassRunner {
               if (shouldWaitForAbandonedStarts && settlement.recovery) {
                 await settlement.recovery;
               }
-              if (hasTimedOut) {
-                return;
-              }
-            }
-          }
-          // A late start's cleanup that is stopping `name`, or a component depending on
-          // it, runs beside the pass - its start may have come up mid-pass. Its stop
-          // ends before anything under it is stopped, within the pass's budget.
-          for (const [cleanupName, cleanupEnded] of this.core.lateStartRecovery
-            .activeCleanups) {
-            if (
-              name === undefined ||
-              cleanupName === name ||
-              dependsOn(cleanupName, name)
-            ) {
-              await (timeoutPromise === null
-                ? cleanupEnded
-                : Promise.race([cleanupEnded, timeoutPromise]));
               if (hasTimedOut) {
                 return;
               }
