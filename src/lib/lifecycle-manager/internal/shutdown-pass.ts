@@ -718,6 +718,19 @@ export class ShutdownPassRunner {
           heldStalls.add(name);
         }
       }
+      // A stall whose force stop is still running - a retry that outlived an earlier
+      // pass's deadline - is a stop in flight, not one this pass may start again: with
+      // `retryStalled` off it is left alone, but its dependencies stay up until that
+      // stop settles, as for any concurrent owner.
+      for (const name of stalledComponentNames) {
+        if (
+          !shouldRetryStalled &&
+          (this.core.state.componentStates.get(name) === 'force-stopping' ||
+            this.core.claims.isInFlight(name))
+        ) {
+          concurrentOwners.add(name);
+        }
+      }
       const isHeldStallReleased = (owner: string): boolean =>
         !this.core.state.stalledComponents.has(owner);
       const isStartStillInProgress = (name: string): boolean =>
@@ -1511,15 +1524,17 @@ export class ShutdownPassRunner {
       ];
 
       // A refused stop only names the pass when it left something behind: its own
-      // component still running, or still in progress. One whose component went down by
-      // another path is not a failure, so neither its code nor its `error` describes
-      // what kept this pass short of its goal - a stall elsewhere, say.
+      // component still running, still in progress, or still stalled - a stall retry
+      // refused for its force budget leaves the stall it found. One whose component went
+      // down by another path is not a failure, so neither its code nor its `error`
+      // describes what kept this pass short of its goal - a stall elsewhere, say.
       let hasRelevantRefusal = false;
       let invalidOptionsError: Error | undefined;
       for (const [name, error] of invalidOptionsRefusals) {
         if (
           this.core.state.runningComponents.has(name) ||
-          stoppingComponents.has(name)
+          stoppingComponents.has(name) ||
+          this.core.state.stalledComponents.has(name)
         ) {
           hasRelevantRefusal = true;
           invalidOptionsError = error;
