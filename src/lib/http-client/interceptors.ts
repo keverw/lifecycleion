@@ -4,7 +4,7 @@ import {
   matchesFilterPhase,
   mergeHeaders,
 } from './utils';
-import { normalizeStandardMethod } from './internal/http-method';
+import { normalizeMethod } from './internal/http-method';
 import { isPlainRecord } from './internal/plain-record';
 import { describeValue } from '../internal/describe-value';
 import { adoptPromise } from '../internal/adopt-promise';
@@ -448,10 +448,10 @@ function interceptedBody(request: InterceptedRequest): unknown {
  * single value converted to a string, an array's elements each converted, and a
  * one-element array collapsed to its string - so a value whose `toString` answers
  * differently on each call is checked and sent as one string. Names are lowercased, and
- * an unset value removes the header whatever its capitalization. A standard method is
- * uppercased (see `normalizeStandardMethod`), so a `post` is the `POST` the retry and
+ * an unset value removes the header whatever its capitalization. Every method is
+ * uppercased (see `normalizeMethod`), so a `post` is the `POST` the retry and
  * redirect rules check for, and a `connect` is the `CONNECT` a filter selects and the
- * client refuses; any other method is kept as given.
+ * client refuses.
  * Throws on a `requestURL` that is not a string, a `method` that is not a method name
  * (see `describeMalformedHTTPMethod`), or `headers` that is not a plain object (an array,
  * a `Headers` or a `Map` is refused), and on any read or conversion that throws; each
@@ -478,7 +478,7 @@ export function snapshotInterceptedRequest(
     );
   }
 
-  const normalizedMethod = normalizeStandardMethod(method);
+  const normalizedMethod = normalizeMethod(method);
 
   const candidateHeaders: unknown = headers;
 

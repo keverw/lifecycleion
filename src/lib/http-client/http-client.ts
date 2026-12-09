@@ -1,4 +1,4 @@
-import { normalizeStandardMethod } from './internal/http-method';
+import { normalizeMethod } from './internal/http-method';
 import {
   asciiLowercase,
   asciiUppercase,
@@ -864,7 +864,7 @@ export class BaseHTTPClient {
     }
 
     return createRequestBuilder<T>(
-      normalizeStandardMethod(method),
+      normalizeMethod(method),
       path,
       this._sendFn as SendFn<T>,
       options,

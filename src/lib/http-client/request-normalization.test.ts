@@ -736,7 +736,7 @@ test('defaultHeaders is copied at construction, so later changes do not reach th
   }
 });
 
-test('a standard method is uppercased, and any other method is sent as given', async () => {
+test('every method is uppercased, a custom one included', async () => {
   const adapter = new RecordingAdapter(200);
   const client = new HTTPClient({ adapter, baseURL: 'http://example.test' });
   const filtered: string[] = [];
@@ -745,7 +745,7 @@ test('a standard method is uppercased, and any other method is sent as given', a
       filtered.push(request.method);
       return request;
     },
-    // A custom method matches exactly; a standard one in any case.
+    // Matched in any case, as every method is uppercased.
     { methods: ['purge', 'patch'] },
   );
 
@@ -755,11 +755,11 @@ test('a standard method is uppercased, and any other method is sent as given', a
 
   expect(adapter.requests.map((request): string => request.method)).toEqual([
     'PATCH',
-    'purge',
+    'PURGE',
     'PURGE',
     'OPTIONS',
   ]);
-  expect(filtered).toEqual(['PATCH', 'purge']);
+  expect(filtered).toEqual(['PATCH', 'PURGE', 'PURGE']);
 });
 
 test("a request interceptor's filter that throws fails the request as interceptor_error", async () => {
@@ -12829,7 +12829,7 @@ test('a deflate body whose first chunk is one byte fails on trailing bytes in a 
   }
 });
 
-test('FetchAdapter sends a standard method uppercase, as every adapter does', async () => {
+test('FetchAdapter sends every method uppercase, as every adapter does', async () => {
   const originalFetch = globalThis.fetch;
   const sent: Array<string | undefined> = [];
   (globalThis as { fetch: unknown }).fetch = (
@@ -12839,8 +12839,7 @@ test('FetchAdapter sends a standard method uppercase, as every adapter does', as
     sent.push(init?.method);
     return Promise.resolve(new Response('ok', { status: 200 }));
   };
-  // A `Request` that keeps a custom method as written, as Node's does. Bun's uppercases
-  // `purge`, so its `fetch` would send `PURGE`, which FetchAdapter refuses.
+  // A `Request` that keeps a method as written, as Node's does.
   const originalRequest = globalThis.Request;
   globalThis.Request = class {
     public readonly method: string;
@@ -12863,8 +12862,7 @@ test('FetchAdapter sends a standard method uppercase, as every adapter does', as
     globalThis.Request = originalRequest;
   }
 
-  // A standard method uppercased; any other kept as written (RFC 9110).
-  expect(sent).toEqual(['PATCH', 'purge']);
+  expect(sent).toEqual(['PATCH', 'PURGE']);
 });
 
 test('a zstd body of two frames in one write decodes whole', async () => {

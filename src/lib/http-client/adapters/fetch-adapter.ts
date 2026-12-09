@@ -252,18 +252,12 @@ export class FetchAdapter implements HTTPAdapter {
       // A runtime that rewrites the method - Bun's fetch reads one it does not know as
       // `GET` - would send a different request than the caller's, and report its answer
       // as a success: a state-changing custom verb landing on a GET handler. Refused.
-      // Compared exactly: a standard method is already uppercase (see
-      // `readAdapterMethod`), and any other is case-sensitive - a `fetch` that
-      // uppercases `purge` sends a different method, which a server may route apart.
-      // NodeAdapter is named only for a method it sends as given: Node's `http`
-      // uppercases every method, so a `purge` would go out as `PURGE` there too.
+      // Every method is already uppercase (see `readAdapterMethod`), so only a fetch that
+      // sends another method is refused.
       if (builtMethod !== method) {
-        const uppercased = asciiUppercase(method);
         throw nonRetryableRefusal(
           Error,
-          uppercased === method
-            ? `[FetchAdapter] This runtime's fetch would send the ${method} request as ${builtMethod}. Use NodeAdapter for it.`
-            : `[FetchAdapter] This runtime's fetch would send the ${method} request as ${builtMethod}. NodeAdapter would send it as ${uppercased}: only Node's fetch sends a method in the case given.`,
+          `[FetchAdapter] This runtime's fetch would send the ${method} request as ${builtMethod}. Use NodeAdapter for it.`,
         );
       }
     }

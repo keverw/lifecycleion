@@ -1,4 +1,4 @@
-import { describeNonTokenMethod, normalizeStandardMethod } from './http-method';
+import { describeNonTokenMethod, normalizeMethod } from './http-method';
 import {
   ADAPTER_ERROR_CARRIER_KEY,
   NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
@@ -88,7 +88,7 @@ export function isAdapterErrorCarrier(error: unknown): error is Error {
  */
 export function readAdapterMethod(method: unknown): string {
   if (typeof method === 'string') {
-    return normalizeStandardMethod(assertMethodToken(method));
+    return normalizeMethod(assertMethodToken(method));
   }
 
   if (method === undefined || method === null) {
@@ -106,7 +106,7 @@ export function readAdapterMethod(method: unknown): string {
     throw nonRetryableAdapterErrorFrom(error);
   }
 
-  return normalizeStandardMethod(assertMethodToken(text));
+  return normalizeMethod(assertMethodToken(text));
 }
 
 /** `method` as given, or a non-retryable `TypeError` naming no value when it is not a token. */

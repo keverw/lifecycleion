@@ -1,6 +1,6 @@
 import {
   describeNonTokenMethod,
-  normalizeStandardMethod,
+  normalizeMethod,
 } from './internal/http-method';
 import {
   asciiLowercase,
@@ -1131,7 +1131,7 @@ export function normalizeFilterMethods(
         `${label} filter methods[${String(index)}] ${problem}`,
       );
     }
-    normalized.push(normalizeStandardMethod(entry as string));
+    normalized.push(normalizeMethod(entry as string));
   }
   return normalized;
 }
@@ -2292,7 +2292,7 @@ export function matchesFilter(
     const candidate: unknown = context.method;
     if (
       typeof candidate !== 'string' ||
-      !filter.methods.includes(normalizeStandardMethod(candidate))
+      !filter.methods.includes(normalizeMethod(candidate))
     ) {
       return false;
     }

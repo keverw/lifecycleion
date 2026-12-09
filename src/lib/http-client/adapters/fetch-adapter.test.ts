@@ -3408,14 +3408,14 @@ test('FetchAdapter refuses a method the runtime fetch would rewrite, rather than
   );
 });
 
-test('FetchAdapter refuses a fetch that uppercases a custom method, which is case-sensitive', async () => {
-  let calls = 0;
-  (globalThis as any).fetch = () => {
-    calls++;
+test('FetchAdapter sends a custom method uppercased, so a fetch that uppercases every method sends it unchanged', async () => {
+  const sent: Array<string | undefined> = [];
+  (globalThis as any).fetch = (_url: unknown, init?: RequestInit) => {
+    sent.push(init?.method);
     return Promise.resolve(new Response(null, { status: 200 }));
   };
   const originalRequest = globalThis.Request;
-  // A polyfill that uppercases every method, as `fetch` does only the standard six.
+  // A polyfill that uppercases every method, as node-fetch does.
   globalThis.Request = class {
     public readonly method: string;
 
@@ -3425,21 +3425,14 @@ test('FetchAdapter refuses a fetch that uppercases a custom method, which is cas
   } as unknown as typeof Request;
 
   try {
-    let thrown: unknown;
-    try {
-      await new FetchAdapter().send({
-        requestURL: 'http://api.test/x',
-        method: 'purge',
-        headers: {},
-      });
-    } catch (error) {
-      thrown = error;
-    }
+    const response = await new FetchAdapter().send({
+      requestURL: 'http://api.test/x',
+      method: 'purge',
+      headers: {},
+    });
 
-    expect(calls).toBe(0);
-    expect((thrown as Error).message).toBe(
-      "[FetchAdapter] This runtime's fetch would send the purge request as PURGE. NodeAdapter would send it as PURGE: only Node's fetch sends a method in the case given.",
-    );
+    expect(response.status).toBe(200);
+    expect(sent).toEqual(['PURGE']);
   } finally {
     globalThis.Request = originalRequest;
   }

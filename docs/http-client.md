@@ -674,11 +674,7 @@ Every later check and use reads that copy: the next interceptor's filter, URL va
 
 If copying fails, the best-effort snapshot for error observers may read those values again.
 
-**Methods.** A standard method (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS`, `PATCH`, `TRACE`) is uppercased whatever its case, so a `post` is treated as `POST` by the retry and redirect rules. So is a `CONNECT`, which is handed to the next interceptor as `CONNECT` and refused if the chain ends on it. Any other method is case-sensitive and passed to the adapter as given, as `request()` passes it too. What goes on the wire depends on the transport:
-
-- Node's `http`, which `NodeAdapter` uses on Node and Bun alike, uppercases it.
-- Node's `fetch` sends it as given.
-- Bun's `fetch` uppercases a method it knows (`purge` goes out as `PURGE`) and would send one it does not know as `GET`. `FetchAdapter` refuses a request whose method the runtime's `fetch` would change, its case included, as a non-retryable `adapter_error` rather than sending it, so use `NodeAdapter` for an uppercase custom method on Bun. One in another case goes out uppercased through `NodeAdapter` too. Only Node's `fetch` sends it as given.
+**Methods.** Every method is uppercased whatever its case, a custom one included, so a `post` is treated as `POST` by the retry and redirect rules, and `request('purge', url)` goes out as `PURGE` on every adapter and runtime. A `CONNECT` is handed to the next interceptor as `CONNECT` and refused if the chain ends on it. Bun's `fetch` would send a method it does not know as `GET`, so `FetchAdapter` refuses a request whose method the runtime's `fetch` would change, as a non-retryable `adapter_error`, rather than sending it. Use `NodeAdapter` for such a method on Bun.
 
 **Methods and bodies refused before dispatch:**
 
