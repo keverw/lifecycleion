@@ -21,6 +21,14 @@ A module with its own route uses it first (a supplied `onError` or `onFormatErro
 - **The reporting path itself.** Constructing the event, dispatching it, `reportError`, rendering, and the console write are each guarded, as `reportToHost` guards them, including when the module is bundled more than once.
 - **Rejections the library hands out.** A promise the library returns may reject only where the docs say it does (for example `logger.close()` from inside a sink). Lifecycle calls answer with a result instead of rejecting.
 
+## How to Enforce It
+
+Review alone misses new code, so the rule needs a check that runs on every change:
+
+- **Lint.** Turn on `@typescript-eslint/no-floating-promises` and `@typescript-eslint/no-misused-promises` for `src/` (they need type-aware linting). They flag a promise nobody awaits or catches, and an `async` function passed where a plain callback is expected. Each existing hit is either fixed or given a disable comment naming why it is safe. `no-console` is already an error in `src/`, which keeps console writes on the guarded helper.
+- **A lint rule or test for listeners.** Every Node stream or socket the library creates gets an `'error'` listener. A small custom ESLint rule, or a test helper that wraps stream creation, can check it.
+- **The probe below in CI,** so a path the tests reach cannot crash the process without failing the build.
+
 ## How to Test
 
 - A process-level probe: run each module's hostile-input tests in a child process with `process.on('uncaughtException')` and `process.on('unhandledRejection')` installed, and fail if either fires. Bun and Node both, since they differ (Bun's `reportError` writes to stderr and sets the exit code without dispatching).
