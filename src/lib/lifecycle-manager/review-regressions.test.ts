@@ -383,6 +383,8 @@ describe('LifecycleManager - review regressions', () => {
     const result = await first;
 
     expect(result.success).toBe(false);
+    // What it brought up is stopped again: the restart that replaced it failed.
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(manager.isComponentRunning('a')).toBe(false);
   });
 

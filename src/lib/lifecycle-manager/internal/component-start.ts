@@ -344,6 +344,10 @@ export class ComponentStart {
     const retiredStall = this.core.state.stalledComponents.get(name);
     if (retirementReason !== 'late-start-cleanup') {
       this.core.state.lateStartCleanupOutcomes.delete(name);
+      const token = this.core.state.componentStartAttemptTokens.get(name);
+      if (token !== undefined) {
+        this.core.state.startTokenThatCameUp.set(name, token);
+      }
     }
     if (isForcedStart) {
       this.core.componentStop.issueStopAttemptToken(name);
@@ -1629,6 +1633,23 @@ export class ComponentStart {
     // mark the component running over it - nor clear the unexpected-stop handler it
     // installed.
     if (this.isStartSuperseded(run)) {
+      // What this start brought up is owned by the newer attempt only if that attempt
+      // came up. Recovery decides, as for a replaced start that came up after its
+      // deadline: it stops the component under a newer attempt that ended with it
+      // down, and leaves one that came up, or a replacement, alone.
+      if (!run.preparation.doesOwnLateStartCleanup) {
+        this.core.lateStartRecovery.monitorLateStartupCompletion(
+          name,
+          Promise.resolve(undefined),
+          run.startAttemptToken,
+          run.claim,
+          run.wasForcedFromStall,
+          this.supersededCheck(run),
+          this.sameRegistrationCheck(run),
+          'superseded',
+          run.settlement,
+        );
+      }
       return {
         success: false,
         componentName: name,

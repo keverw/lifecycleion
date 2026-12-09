@@ -253,6 +253,10 @@ export class LifecycleManagerState {
    */
   public componentUnexpectedStopHadError: Map<string, boolean> = new Map();
   public componentStartAttemptTokens: Map<string, string> = new Map();
+  // The start token of the last attempt that brought each component up (not a late
+  // start's cleanup, which marks it running only to stop it). A start a newer attempt
+  // replaced is cleaned up under that attempt's token only if it never came up.
+  public startTokenThatCameUp: Map<string, string> = new Map();
   public pendingBulkStartupCleanup = new Map<string, string>();
   // The state and error a late-start cleanup's stop leaves its component in, keyed by
   // name with the cleanup's start token. Written by `markComponentStopped()` itself, so

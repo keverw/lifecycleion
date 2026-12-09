@@ -258,3 +258,89 @@ test('rolling back a start for a failed signal attach does not stop a dependency
     await logger.close();
   }
 });
+
+test('when the newer of two timed-out starts comes up first, its cleanup waits for the older one', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  const first = deferred();
+  const second = deferred();
+  const starts = [first.promise, second.promise];
+  let running = 0;
+  const runningAtStop: number[] = [];
+  worker.start = () => {
+    const next = starts.shift() ?? Promise.resolve();
+    running++;
+    return next.finally(() => {
+      running--;
+    });
+  };
+  worker.stop = () => {
+    runningAtStop.push(running);
+    return Promise.resolve();
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  await manager.registerComponent(worker);
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    second.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runningAtStop).toEqual([]);
+
+    first.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runningAtStop).toEqual([0]);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+  } finally {
+    first.resolve();
+    second.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a start a failed retry replaced is cleaned up when it comes up before its deadline', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  const gate = deferred();
+  let calls = 0;
+  let stops = 0;
+  worker.start = () => {
+    calls++;
+    if (calls === 1) {
+      (
+        worker as unknown as { reportUnexpectedStop: (error: Error) => boolean }
+      ).reportUnexpectedStop(new Error('died'));
+      return gate.promise;
+    }
+    return Promise.reject(new Error('retry failed'));
+  };
+  worker.stop = () => {
+    stops++;
+    return Promise.resolve();
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 5000 });
+  let retry: Promise<unknown> | undefined;
+  manager.once('component:unexpected-stop', () => {
+    retry = manager.startComponent('worker');
+  });
+  await manager.registerComponent(worker);
+  try {
+    const starting = manager.startComponent('worker');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await retry;
+    gate.resolve();
+    await starting;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stops).toBe(1);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

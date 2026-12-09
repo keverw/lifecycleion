@@ -38,7 +38,7 @@ export class LateStartRecovery {
     isSuperseded: () => boolean,
     // Whether the registration the attempt started is still the one under the name.
     isSameRegistration: () => boolean,
-    failureKind: 'timeout' | 'observation-failed' = 'timeout',
+    failureKind: 'timeout' | 'observation-failed' | 'superseded' = 'timeout',
     // The attempt's settlement, when the caller holds it: one a newer attempt replaced
     // is no longer published under its claim, but still describes its running start.
     knownSettlement?: StartSettlement,
@@ -53,7 +53,9 @@ export class LateStartRecovery {
       .warn(
         failureKind === 'timeout'
           ? 'Startup timed out, stopping component if startup completes later'
-          : 'Startup observation failed, stopping component if startup completes later',
+          : failureKind === 'superseded'
+            ? 'Start replaced by a newer attempt completed, stopping component unless that attempt owns it'
+            : 'Startup observation failed, stopping component if startup completes later',
       );
 
     // Timeout callers pass the startup race's adopted promise; an observation failure
@@ -124,6 +126,25 @@ export class LateStartRecovery {
             !isSameRegistration() ||
             this.core.state.componentStartAttemptTokens.get(name) !==
               adoptedToken;
+        }
+
+        // Another `start()` call of this registration still running - an older attempt
+        // a newer one replaced, when this one is the newer - is waited out first:
+        // `stop()` never runs beside a pending `start()` of the same instance. If that
+        // older start's own recovery cleaned the component up meanwhile, nothing is left.
+        let earlierStart = isSameRegistration()
+          ? this.core.startSettlements.runningStartCallOf(name)
+          : undefined;
+        while (earlierStart !== undefined) {
+          await earlierStart.rawStartSettled;
+          if (this.cleanedUpLateStarts.has(earlierStart)) {
+            return;
+          }
+          earlierStart = isSameRegistration()
+            ? this.core.startSettlements.runningStartCallOf(name)
+            : undefined;
+          timeoutState = this.core.state.componentStates.get(name);
+          timeoutError = this.core.state.componentErrors.get(name) ?? null;
         }
 
         // A forced start still owes cleanup if the old stalled stop finished first.
@@ -197,7 +218,9 @@ export class LateStartRecovery {
           .warn(
             failureKind === 'timeout'
               ? 'Component completed startup after timeout, stopping automatically'
-              : 'Component completed startup after observation failed, stopping automatically',
+              : failureKind === 'superseded'
+                ? 'Replaced start completed with nothing else owning the component, stopping automatically'
+                : 'Component completed startup after observation failed, stopping automatically',
           );
 
         // Retirement events and logging can replace this registration. Cleanup
@@ -214,7 +237,9 @@ export class LateStartRecovery {
             .warn(
               failureKind === 'timeout'
                 ? 'Automatic stop after startup timeout failed'
-                : 'Automatic stop after startup observation failed',
+                : failureKind === 'superseded'
+                  ? 'Automatic stop after a replaced start completed failed'
+                  : 'Automatic stop after startup observation failed',
               {
                 params: {
                   error: stopResult.error,
@@ -325,6 +350,9 @@ export class LateStartRecovery {
     const token = state.componentStartAttemptTokens.get(name);
     if (
       token === undefined ||
+      // That attempt came up: what it started is its own, and whatever stopped it since
+      // - a shutdown, say - stopped this instance already.
+      state.startTokenThatCameUp.get(name) === token ||
       Array.from(state.startSettlementsByName.get(name) ?? []).some(
         (settlement) =>
           settlement.token === token && settlement.recovery !== undefined,

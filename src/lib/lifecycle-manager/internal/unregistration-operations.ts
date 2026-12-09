@@ -534,6 +534,7 @@ export class UnregistrationOperations {
       this.core.state.componentErrors.delete(name);
       this.core.state.componentUnexpectedStopHadError.delete(name);
       this.core.state.componentStartAttemptTokens.delete(name);
+      this.core.state.startTokenThatCameUp.delete(name);
       this.core.state.lateStartCleanupOutcomes.delete(name);
       this.core.state.componentStopAttemptTokens.delete(name);
       this.core.state.stalledStopEarlierTokens.delete(name);

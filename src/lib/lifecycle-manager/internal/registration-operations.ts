@@ -671,6 +671,7 @@ export class RegistrationOperations {
       this.core.state.componentTimestamps.delete(componentName);
       this.core.state.componentErrors.delete(componentName);
       this.core.state.componentStartAttemptTokens.delete(componentName);
+      this.core.state.startTokenThatCameUp.delete(componentName);
 
       // The component's side too: a hook that marked it registered before throwing
       // would otherwise leave it believing it is, and its next registration refused as
