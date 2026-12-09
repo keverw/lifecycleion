@@ -21,6 +21,13 @@ export interface ComponentAccessContext {
   readonly nameOf: (component: BaseComponent) => string;
   readonly isComponentRunning: (name: string) => boolean;
   readonly getComponent: (name: string) => BaseComponent | undefined;
+  /**
+   * The registration generation of `component`: a new one each time it is registered,
+   * so the same instance unregistered and registered again is told apart.
+   */
+  readonly registrationGenerationOf: (
+    component: BaseComponent,
+  ) => number | undefined;
   /** Whether a `start()` of the component is still running, whatever its state says. */
   readonly isRawStartPending: (name: string) => boolean;
   /**

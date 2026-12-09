@@ -273,7 +273,7 @@ export async function checkComponentHealthOperation(
     return result;
   }
 
-  if (dispatch.status === 'threw') {
+  if (dispatch.status === 'threw' || dispatch.status === 'recheck_failed') {
     return failed(dispatch.error);
   }
 
@@ -642,6 +642,21 @@ export async function runSignalBroadcast(
         error: null,
         timedOut: true,
         code: 'timeout',
+      });
+    } else if (dispatch.status === 'recheck_failed') {
+      // The availability recheck threw: the handler was not called.
+      const err = toError(dispatch.error);
+      reportCallbackError(
+        `lifecycle-manager ${descriptor.signal} availability`,
+        err,
+      );
+      descriptor.emitFailed(name, err);
+      results.push({
+        name,
+        called: false,
+        error: err,
+        timedOut: false,
+        code: 'operation_crashed',
       });
     } else if (dispatch.status === 'threw') {
       const err = toError(dispatch.error);

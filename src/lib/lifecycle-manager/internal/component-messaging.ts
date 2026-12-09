@@ -316,6 +316,29 @@ export async function sendMessageInternal(
     };
   }
 
+  if (dispatch.status === 'recheck_failed') {
+    const err = toError(dispatch.error);
+    reportCallbackError('lifecycle-manager sendMessage availability', err);
+    context.lifecycleEvents.componentMessageFailed(componentName, from, err, {
+      timedOut: false,
+      code: 'operation_crashed',
+      componentFound: true,
+      componentRunning: false,
+      handlerImplemented: true,
+      data: undefined,
+    });
+    return {
+      sent: false,
+      componentFound: true,
+      componentRunning: false,
+      handlerImplemented: true,
+      data: undefined,
+      error: err,
+      timedOut: false,
+      code: 'operation_crashed',
+    };
+  }
+
   if (dispatch.status === 'threw') {
     const err = toError(dispatch.error);
 
@@ -428,12 +451,43 @@ export async function broadcastMessageInternal(
     );
   }
 
-  // Explicit targets are all reported, eligible or not; otherwise only eligible ones.
+  // `skipCodeFor()` runs caller code (an `isComponentRunning()` override). A throw
+  // there fails that recipient alone: reported, answered `operation_crashed`, and the
+  // broadcast goes on to the rest.
+  const crashedEligibility = new Map<BaseComponent, unknown>();
+  const guardedSkipCodeFor = (
+    component: BaseComponent,
+    name: string,
+  ): ReturnType<typeof skipCodeFor> | 'crashed' => {
+    try {
+      return skipCodeFor(name);
+    } catch (error) {
+      crashedEligibility.set(component, error);
+      reportCallbackError(
+        'lifecycle-manager broadcastMessage eligibility',
+        error,
+      );
+      return 'crashed';
+    }
+  };
+
+  // Explicit targets are all reported, eligible or not; otherwise only eligible ones,
+  // and any whose check failed, so the failure is answered.
   if (!hasExplicitTargets) {
-    targetComponents = targetComponents.filter(
-      (c) => skipCodeFor(context.nameOf(c)) === undefined,
-    );
+    targetComponents = targetComponents.filter((c) => {
+      const code = guardedSkipCodeFor(c, context.nameOf(c));
+      return code === undefined || code === 'crashed';
+    });
   }
+
+  // Each target's name and registration as selected: a handler can unregister a later
+  // target and register the same instance again - under its name or another - and
+  // that registration was never selected.
+  const targets = targetComponents.map((component) => ({
+    component,
+    name: context.nameOf(component),
+    generation: context.registrationGenerationOf(component),
+  }));
 
   context.lifecycleEvents.componentBroadcastStarted(from, payload);
 
@@ -443,9 +497,7 @@ export async function broadcastMessageInternal(
   // being replaced by the outer safety net's empty result.
   try {
     // Send to each component
-    for (const component of targetComponents) {
-      // The recorded name, so no component's own `getName()` runs mid-broadcast.
-      const name = context.nameOf(component);
+    for (const { component, name, generation } of targets) {
       // Targets were selected as instances, but each send resolves its recipient by
       // name. An earlier recipient's handler can unregister this one and register a
       // replacement under the same name - with `includeStopped`, even one that never
@@ -454,9 +506,24 @@ export async function broadcastMessageInternal(
       // Checked after the eligibility read: an `isComponentRunning()` override can
       // make that replacement too, and nothing runs between this check and the send's
       // own lookup by name.
-      const eligibilitySkipCode = skipCodeFor(name);
+      const eligibilitySkipCode = crashedEligibility.has(component)
+        ? 'crashed'
+        : guardedSkipCodeFor(component, name);
+      if (eligibilitySkipCode === 'crashed') {
+        results.push({
+          name,
+          sent: false,
+          running: false,
+          data: undefined,
+          error: toError(crashedEligibility.get(component)),
+          timedOut: false,
+          code: 'operation_crashed',
+        });
+        continue;
+      }
       const skipCode =
-        context.getComponent(name) === component
+        context.getComponent(name) === component &&
+        context.registrationGenerationOf(component) === generation
           ? eligibilitySkipCode
           : ('stopped' as const);
 

@@ -53,6 +53,7 @@ function fixture() {
     isComponentRunning: (name) => runningComponents.has(name),
     getComponent: (name) =>
       state.components.find((component) => component.getName() === name),
+    registrationGenerationOf: () => 0,
     isRawStartPending: (name) => pendingStarts.has(name),
     isLateStartCleanupPending: (name) => cleanupPending.has(name),
     sendMessageSettled: (name, payload, from, options) =>

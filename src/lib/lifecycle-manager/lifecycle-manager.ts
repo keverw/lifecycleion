@@ -997,6 +997,8 @@ export class LifecycleManager
       nameOf: (component) => manager.core.registry.nameOf(component),
       isComponentRunning: (name) => manager.isComponentRunning(name),
       getComponent: (name) => manager.core.registry.getComponent(name),
+      registrationGenerationOf: (component) =>
+        manager.core.registryReads.currentGeneration(component),
       isRawStartPending: (name) =>
         manager.core.startSettlements.isRawStartPending(name),
       // A late start's cleanup marks its component running only to stop it: messaging,

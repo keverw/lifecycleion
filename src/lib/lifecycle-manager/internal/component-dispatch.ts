@@ -189,7 +189,9 @@ type HookDispatch<TRefusal> =
   | { status: 'refused'; refusal: TRefusal }
   | { status: 'settled'; value: unknown }
   | { status: 'timed_out' }
-  | { status: 'threw'; error: unknown };
+  | { status: 'threw'; error: unknown }
+  /** The availability recheck itself threw: the handler was not called. */
+  | { status: 'recheck_failed'; error: unknown };
 
 interface HookDispatchRequest<TRefusal> {
   name: string;
@@ -237,7 +239,14 @@ export async function dispatchAnnouncedHook<TRefusal>(
   request.announce();
   await Promise.resolve(undefined);
 
-  const refusal = request.recheck();
+  // The recheck runs caller code (an `isComponentRunning()` override). A throw there
+  // fails this dispatch, so the announcement still gets its terminal event.
+  let refusal: TRefusal | undefined;
+  try {
+    refusal = request.recheck();
+  } catch (error) {
+    return { status: 'recheck_failed', error };
+  }
   if (refusal !== undefined) {
     return { status: 'refused', refusal };
   }
