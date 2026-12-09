@@ -1528,7 +1528,8 @@ const NODE_DECODE_ERROR_CODE = /^(?:Z_|ERR__ERROR_|ZSTD_error_)/;
 /**
  * Whether `error`, from reading a body whose `Content-Encoding` is not identity, is the
  * runtime's decoding failure rather than a failed transfer: in a server runtime `fetch`
- * decodes the body itself, and says so by the error's code (Bun) or its cause's (Node).
+ * decodes the body itself, and says so by the error's code (Bun, and node-fetch, which
+ * puts zlib's code on its own error) or its cause's (Node).
  * A browser's says nothing of why, so its failure is a transfer's.
  */
 function isRuntimeDecodeFailure(
@@ -1541,7 +1542,10 @@ function isRuntimeDecodeFailure(
   }
 
   const code = readUnknownMember(error, 'code');
-  if (typeof code === 'string' && BUN_DECODE_ERROR_CODES.includes(code)) {
+  if (
+    typeof code === 'string' &&
+    (BUN_DECODE_ERROR_CODES.includes(code) || NODE_DECODE_ERROR_CODE.test(code))
+  ) {
     return true;
   }
 

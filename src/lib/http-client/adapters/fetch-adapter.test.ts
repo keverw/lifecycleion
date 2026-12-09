@@ -5017,6 +5017,17 @@ describe('FetchAdapter - a body that only fails to decode', () => {
       true,
     ],
     [
+      "node-fetch's, coded by zlib on the error itself",
+      Object.assign(
+        new Error('Invalid response body: incorrect header check'),
+        {
+          code: 'Z_DATA_ERROR',
+        },
+      ),
+      'gzip',
+      true,
+    ],
+    [
       "Bun's, coded by its decoder",
       Object.assign(new TypeError('BrotliDecompressionError fetching'), {
         code: 'BrotliDecompressionError',
