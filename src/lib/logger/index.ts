@@ -1,4 +1,8 @@
 import { isNullish } from '../internal/is-nullish';
+import {
+  MAX_COPIED_ARRAY_LENGTH,
+  readArrayLength,
+} from '../internal/array-copy';
 import { isObjectLike } from '../internal/is-object-like';
 import {
   noop,
@@ -35,6 +39,7 @@ import {
 import type {
   LogEntry,
   LogSink,
+  DiagnosticSink,
   RedactFunction,
   LogType,
   LoggerOptions,
@@ -55,6 +60,8 @@ import { LoggerService } from './logger-service';
 import { diagnosticEntry } from './internal/diagnostic-entry';
 import { registerSinkFailureReporter } from './internal/sink-failure-routing';
 import { resolveTimeoutMS } from '../internal/timer-limits';
+import { readCopiedIndex } from '../internal/array-indices';
+import { describeValue } from '../internal/describe-value';
 import { raceDeadline } from '../internal/race-deadline';
 
 const DEFAULT_LOGGER_CLOSE_TIMEOUT_MS = 60_000;
@@ -253,8 +260,11 @@ export class Logger extends EventEmitter {
   public readonly isLoggerClass = true;
 
   private sinks: LogSink[];
-  private diagnosticSinks: LogSink[];
-  private readonly sinkFailureSubscriptions = new Map<LogSink, () => void>();
+  private diagnosticSinks: DiagnosticSink[];
+  private readonly sinkFailureSubscriptions = new Map<
+    DiagnosticSink,
+    () => void
+  >();
   private redactFunction?: RedactFunction;
   private callProcessExit: boolean;
   private closeTimeoutMS: number;
@@ -290,7 +300,7 @@ export class Logger extends EventEmitter {
   private _closed = false;
 
   private _closePromise: Promise<void> | undefined;
-  private _activeSinkClose: LogSink | undefined;
+  private _activeSinkClose: DiagnosticSink | undefined;
   private _reportedCloseReentryErrors = new WeakSet<object>();
 
   private _reportErrorListenerRegistered = false;
@@ -307,8 +317,12 @@ export class Logger extends EventEmitter {
       'Logger closeTimeoutMS',
     );
 
-    this.sinks = copySinkList(options.sinks);
-    this.diagnosticSinks = copySinkList(options.diagnosticSinks);
+    this.sinks = copySinkList(options.sinks, 'Logger sinks');
+    this.diagnosticSinks = copySinkList(
+      options.diagnosticSinks,
+      'Logger diagnosticSinks',
+      true,
+    );
     this.redactFunction = options.redactFunction;
     this.callProcessExit = options.callProcessExit ?? true;
     this.beforeExitCallback = options.beforeExitCallback;
@@ -1014,6 +1028,10 @@ export class Logger extends EventEmitter {
    */
   public addSink(sink: LogSink): void {
     this.assertCanAddSink();
+    assertLogSink(sink, 'Logger.addSink() sink');
+    // Reading the sink's members can close the logger; refuse it then too, so the caller
+    // knows it still owns it.
+    this.assertCanAddSink();
     this.sinks = [...this.sinks, sink];
     this.ownSinkFailures(sink);
   }
@@ -1043,14 +1061,18 @@ export class Logger extends EventEmitter {
    * Add a sink used only for failures raised by the logging system itself.
    * Throws once closing begins; refused sinks remain caller-owned.
    */
-  public addDiagnosticSink(sink: LogSink): void {
+  public addDiagnosticSink(sink: DiagnosticSink): void {
+    this.assertCanAddSink();
+    assertLogSink(sink, 'Logger.addDiagnosticSink() sink', true);
+    // Reading the sink's members can close the logger; refuse it then too, so the caller
+    // knows it still owns it.
     this.assertCanAddSink();
     this.diagnosticSinks = [...this.diagnosticSinks, sink];
     this.ownSinkFailures(sink);
   }
 
   /** Remove a diagnostic sink. */
-  public removeDiagnosticSink(sink: LogSink): boolean {
+  public removeDiagnosticSink(sink: DiagnosticSink): boolean {
     const index = this.diagnosticSinks.indexOf(sink);
 
     if (index === -1) {
@@ -1065,7 +1087,7 @@ export class Logger extends EventEmitter {
   }
 
   /** Get a readonly copy of the explicitly configured diagnostic sinks. */
-  public getDiagnosticSinks(): readonly LogSink[] {
+  public getDiagnosticSinks(): readonly DiagnosticSink[] {
     return [...this.diagnosticSinks];
   }
 
@@ -1722,9 +1744,9 @@ export class Logger extends EventEmitter {
       const diagnosticSinks = this.diagnosticSinks;
       // Each sink closes once, labelled by its first position in the configured lists
       // (log sinks first), not by the merged close order.
-      const sinksToClose: LogSink[] = [];
+      const sinksToClose: DiagnosticSink[] = [];
       const labels: string[] = [];
-      const collect = (sinks: LogSink[], kind: string): void => {
+      const collect = (sinks: DiagnosticSink[], kind: string): void => {
         // eslint-disable-next-line unicorn/no-for-loop
         for (let index = 0; index < sinks.length; index++) {
           const sink = sinks[index];
@@ -1867,7 +1889,7 @@ export class Logger extends EventEmitter {
     }
   }
 
-  private ownSinkFailures(sink: LogSink): void {
+  private ownSinkFailures(sink: DiagnosticSink): void {
     if (this.sinkFailureSubscriptions.has(sink)) {
       return;
     }
@@ -1889,8 +1911,11 @@ export class Logger extends EventEmitter {
     );
   }
 
-  private releaseSinkFailuresIfUnused(sink: LogSink): void {
-    if (this.sinks.includes(sink) || this.diagnosticSinks.includes(sink)) {
+  private releaseSinkFailuresIfUnused(sink: DiagnosticSink): void {
+    if (
+      (this.sinks as readonly DiagnosticSink[]).includes(sink) ||
+      this.diagnosticSinks.includes(sink)
+    ) {
       return;
     }
     this.sinkFailureSubscriptions.get(sink)?.();
@@ -1923,7 +1948,7 @@ export class Logger extends EventEmitter {
   private handleSinkError(
     error: unknown,
     context: 'write' | 'close',
-    sink: LogSink,
+    sink: DiagnosticSink,
     returnSubject?: string,
   ): void {
     // WeakSet.has also safely returns false for primitive rejection values. Only
@@ -2038,8 +2063,9 @@ export class Logger extends EventEmitter {
             // Read the hook once without consulting caller-owned bind/call properties.
             // eslint-disable-next-line @typescript-eslint/unbound-method
             const writeDiagnostic = sink.writeDiagnostic;
+            // A sink with no `writeDiagnostic` has a `write`: `assertLogSink` holds it to one.
             result = isNullish(writeDiagnostic)
-              ? sink.write(entry)
+              ? (sink as LogSink).write(entry)
               : Reflect.apply(writeDiagnostic, sink, [diagnostic]);
           } catch (deliveryError) {
             reportToConsole(
@@ -2453,7 +2479,7 @@ function isExitCodeRequest(value: unknown): value is number {
  * `isMuted` - or reading it off a revoked `Proxy` - can throw. A sink that cannot be
  * classified counts as a destination.
  */
-function isMutedConsoleSink(sink: LogSink): boolean {
+function isMutedConsoleSink(sink: DiagnosticSink): boolean {
   try {
     if (readUnknownMember(sink, CONSOLE_SINK_BRAND) !== true) {
       return false;
@@ -2467,10 +2493,17 @@ function isMutedConsoleSink(sink: LogSink): boolean {
   }
 }
 
-/** Own the list by numeric membership; caller iterators do not select destinations. */
-function copySinkList(
-  source: readonly LogSink[] | null | undefined,
-): LogSink[] {
+/**
+ * Own the list by numeric membership; caller iterators do not select destinations. Its own
+ * entries only, to a length checked as an array's (see `readArrayLength`), each one
+ * checked as a sink (see `assertLogSink`): a hole - one its prototype fills included - is
+ * refused as no sink.
+ */
+function copySinkList<T extends DiagnosticSink>(
+  source: readonly T[] | null | undefined,
+  label: string,
+  isDiagnostic = false,
+): T[] {
   if (isNullish(source)) {
     return [];
   }
@@ -2479,9 +2512,71 @@ function copySinkList(
   if (!Array.isArray(source)) {
     throw new TypeError('Logger sink lists must be arrays');
   }
-  const sinks: LogSink[] = [];
-  for (let index = 0, length = entries.length; index < length; index++) {
-    sinks.push(entries[index]);
+  const length = readArrayLength(entries, label, MAX_COPIED_ARRAY_LENGTH);
+  const sinks: T[] = [];
+  for (let index = 0; index < length; index++) {
+    const sink: unknown = readCopiedIndex(entries, index);
+    // Named by its place in the list; a hole is no sink either.
+    assertLogSink(sink, `${label}[${String(index)}]`, isDiagnostic);
+    sinks.push(sink as T);
   }
   return sinks;
+}
+
+/**
+ * Refuses, with a `TypeError` naming `label`, a value that is not a sink: an object (or a
+ * function) with a `write` method - or, for a diagnostic sink, a `writeDiagnostic` one,
+ * which it is handed every diagnostic through when it has one - whose `writeDiagnostic`,
+ * if it has one, is a method: a regular sink is handed diagnostics through it when no
+ * diagnostic sink is set. Checked where a sink is handed over, so a list with a hole or
+ * a value that cannot be written to fails there, not once per entry on every log call.
+ */
+function assertLogSink(
+  sink: unknown,
+  label: string,
+  isDiagnostic = false,
+): asserts sink is DiagnosticSink {
+  const needs = isDiagnostic
+    ? 'a write() or writeDiagnostic() method'
+    : 'a write() method';
+
+  if (!isObjectLike(sink)) {
+    throw new TypeError(
+      `${label} must be a sink with ${needs} (got ${describeValue(sink)})`,
+    );
+  }
+
+  const readMember = (name: 'write' | 'writeDiagnostic'): unknown => {
+    try {
+      return (sink as Partial<LogSink>)[name];
+    } catch (error) {
+      throw new TypeError(`${label} has a method that could not be read`, {
+        cause: error,
+      });
+    }
+  };
+
+  const writeDiagnostic = readMember('writeDiagnostic');
+
+  // A sink of either list is handed diagnostics through `writeDiagnostic` when it has
+  // one - a regular sink when no diagnostic sink is set - so one it has must be a method.
+  if (!isNullish(writeDiagnostic) && typeof writeDiagnostic !== 'function') {
+    throw new TypeError(
+      `${label} must be a sink whose writeDiagnostic, when set, is a method (got writeDiagnostic: ${describeValue(writeDiagnostic)})`,
+    );
+  }
+
+  // A regular sink is handed entries through `write`, and a diagnostic sink with no
+  // `writeDiagnostic` its diagnostics. A diagnostic sink with one is never handed
+  // anything through `write`, which is not read.
+  if (isDiagnostic && !isNullish(writeDiagnostic)) {
+    return;
+  }
+
+  const write = readMember('write');
+  if (typeof write !== 'function') {
+    throw new TypeError(
+      `${label} must be a sink with ${needs} (got write: ${describeValue(write)})`,
+    );
+  }
 }

@@ -42,14 +42,23 @@ test.each(['restart', 'replace'] as const)(
   'a bulk startup timeout permits %s while the abandoned start remains unresolved',
   async (operation) => {
     const logger = new Logger({ sinks: [], callProcessExit: false });
-    const manager = new LifecycleManager({ logger, startupTimeoutMS: 20 });
+    // Long enough that the bulk start reaches the component's start() before its
+    // deadline even on a slow runner: the deadline is set before the start loop, and one
+    // that passes first starts nothing.
+    const manager = new LifecycleManager({ logger, startupTimeoutMS: 200 });
     const first = Promise.withResolvers<void>();
     class Recoverable extends BaseComponent {
       public calls = 0;
       public stops = 0;
+      /** Set for the bulk start only, so no later start can be handed the held one. */
+      public isHeld = false;
       public start() {
         this.calls++;
-        return this.calls === 1 ? first.promise : Promise.resolve();
+        if (this.isHeld) {
+          this.isHeld = false;
+          return first.promise;
+        }
+        return Promise.resolve();
       }
       public stop() {
         this.stops++;
@@ -61,7 +70,11 @@ test.each(['restart', 'replace'] as const)(
       startupTimeoutMS: 0,
     });
     await manager.registerComponent(component);
+    component.isHeld = true;
     expect((await manager.startAllComponents()).timedOut).toBe(true);
+    component.isHeld = false;
+    // The bulk start reached start(), so an abandoned start is what the rest exercises.
+    expect(component.calls).toBe(1);
     await sleep(30);
     if (operation === 'restart') {
       expect((await manager.startComponent('recoverable')).success).toBe(true);
@@ -70,7 +83,6 @@ test.each(['restart', 'replace'] as const)(
         true,
       );
       const replacement = new Recoverable(logger, { name: 'recoverable' });
-      replacement.calls = 1;
       await manager.registerComponent(replacement);
       expect((await manager.startComponent('recoverable')).success).toBe(true);
     }
@@ -9647,13 +9659,25 @@ describe('LifecycleManager - Signal Integration', () => {
         wasArmedAfterFailure: boolean;
       }> = [];
 
+      // The retry's force stop is held until the signals below have been handled, rather
+      // than for a fixed time they would have to land within: on a slow runner the timers
+      // between them can run late enough for the retry to finish first.
+      let forceStopCalls = 0;
+      let releaseRetryForceStop: () => void = () => undefined;
+      const retryForceStopReleased = new Promise<void>((resolve) => {
+        releaseRetryForceStop = resolve;
+      });
+
       class SlowFailingStopComponent extends TestComponent {
         public stop(): void {
           throw new Error('Slow stop failed');
         }
 
         public async onShutdownForce(): Promise<void> {
-          await sleep(150);
+          forceStopCalls++;
+          if (forceStopCalls > 1) {
+            await retryForceStopReleased;
+          }
           throw new Error('Slow force stop failed');
         }
       }
@@ -9703,6 +9727,7 @@ describe('LifecycleManager - Signal Integration', () => {
       (lifecycle as any).handleShutdownRequest('SIGTERM');
       await sleep(10);
       (lifecycle as any).handleShutdownRequest('SIGTERM');
+      releaseRetryForceStop();
 
       const secondShutdown = await retryPromise;
       expect(secondShutdown.success).toBe(false);
@@ -10282,20 +10307,26 @@ describe('LifecycleManager - Signal Integration', () => {
         shutdownOptions: { timeoutMS: 30000 }, // Constructor default
       });
 
-      await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow', 2000),
-      );
+      const component = new SlowStopComponent(logger, 'slow', 2000);
+      let gracefulTimeouts = 0;
+      component.onGracefulStopTimeout = () => {
+        gracefulTimeouts++;
+      };
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       const startTime = Date.now();
 
       // Call with short timeout (should timeout before 2000ms)
-      await lifecycle.stopAllComponents({ timeoutMS: 500 });
+      const result = await lifecycle.stopAllComponents({ timeoutMS: 500 });
 
       const duration = Date.now() - startTime;
 
-      // Should have timed out around 500ms, not waited full 2000ms or the class default of 30000ms
-      expect(duration).toBeLessThan(1000);
+      // Timed out by the 500 ms call timeout, not the constructor's 30000 ms, and settled
+      // before the component's own 1000 ms graceful timeout fired
+      expect(result.timedOut).toBe(true);
+      expect(result.reason).toBe('Shutdown timeout exceeded (500ms)');
+      expect(gracefulTimeouts).toBe(0);
       expect(duration).toBeGreaterThanOrEqual(490);
     });
 
@@ -10305,20 +10336,26 @@ describe('LifecycleManager - Signal Integration', () => {
         shutdownOptions: { timeoutMS: 500 }, // Short default
       });
 
-      await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow', 2000),
-      );
+      const component = new SlowStopComponent(logger, 'slow', 2000);
+      let gracefulTimeouts = 0;
+      component.onGracefulStopTimeout = () => {
+        gracefulTimeouts++;
+      };
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       const startTime = Date.now();
 
       // Call without timeout parameter - should use constructor's 500ms default
-      await lifecycle.stopAllComponents();
+      const result = await lifecycle.stopAllComponents();
 
       const duration = Date.now() - startTime;
 
-      // Should have timed out around 500ms
-      expect(duration).toBeLessThan(1000);
+      // Timed out by the 500 ms default, before the component's own 1000 ms graceful
+      // timeout fired
+      expect(result.timedOut).toBe(true);
+      expect(result.reason).toBe('Shutdown timeout exceeded (500ms)');
+      expect(gracefulTimeouts).toBe(0);
       expect(duration).toBeGreaterThanOrEqual(490);
     });
 
@@ -10336,13 +10373,15 @@ describe('LifecycleManager - Signal Integration', () => {
       const startTime = Date.now();
 
       // Override with longer timeout - should wait longer than constructor's 100ms
-      await lifecycle.stopAllComponents({ timeoutMS: 600 });
+      const result = await lifecycle.stopAllComponents({ timeoutMS: 600 });
 
       const duration = Date.now() - startTime;
 
-      // Should have waited for component to stop (~300ms), not timed out at 100ms
+      // Should have waited for component to stop (~300ms), not timed out at 100ms, and
+      // returned once it stopped, before the 600 ms timer fired
       expect(duration).toBeGreaterThan(250);
-      expect(duration).toBeLessThan(700);
+      expect(result.success).toBe(true);
+      expect(result.timedOut).toBeUndefined();
 
       // Component should have stopped successfully
       expect(lifecycle.getRunningComponentCount()).toBe(0);
@@ -10381,21 +10420,29 @@ describe('LifecycleManager - Signal Integration', () => {
     test('should return shutdown_timeout code when bulk shutdown times out', async () => {
       const lifecycle = new LifecycleManager({ logger });
 
-      await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow', 5000),
-      );
+      const component = new SlowStopComponent(logger, 'slow', 5000);
+      let gracefulTimeouts = 0;
+      component.onGracefulStopTimeout = () => {
+        gracefulTimeouts++;
+      };
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       // Call with timeout that will expire during shutdown
+      const callStartedAt = Date.now();
       const result = await lifecycle.stopAllComponents({ timeoutMS: 50 });
+      const callElapsedMS = Date.now() - callStartedAt;
 
       // Should return shutdown_timeout code and timedOut flag
       // Note: success can be true if timeout expires before components stall
       expect(result.code).toBe('shutdown_timeout');
       expect(result.timedOut).toBe(true);
       expect(result.reason).toContain('Shutdown timeout exceeded');
+      // Settled by the 50 ms timer, before the component's own 1000 ms graceful timeout
+      // fired, and durationMS is the time this call took
+      expect(gracefulTimeouts).toBe(0);
       expect(result.durationMS).toBeGreaterThanOrEqual(50);
-      expect(result.durationMS).toBeLessThan(200);
+      expect(result.durationMS).toBeLessThanOrEqual(callElapsedMS);
     });
 
     test.each(['stopping', 'force-stopping'] as const)(

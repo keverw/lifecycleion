@@ -96,6 +96,11 @@ export default defineConfig({
   format: ['cjs', 'esm'],
   dts: true,
   splitting: false,
+  // The release each built copy is, for state shared on `globalThis` only between copies
+  // of one release (see `src/lib/internal/library-version.ts`).
+  define: {
+    LIFECYCLEION_BUILD_VERSION: JSON.stringify(packageJson.version),
+  },
   sourcemap: true,
   clean: true,
   external: allExternals,

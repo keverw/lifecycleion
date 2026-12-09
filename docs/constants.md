@@ -50,14 +50,14 @@ import {
 
 Inspired by Python's [`string`](https://docs.python.org/3/library/string.html) module.
 
-| Constant          | Value                                               | Description                       |
-| ----------------- | --------------------------------------------------- | --------------------------------- |
-| `ASCII_LOWERCASE` | `'abcdefghijklmnopqrstuvwxyz'`                      | All lowercase ASCII letters       |
-| `ASCII_UPPERCASE` | `'ABCDEFGHIJKLMNOPQRSTUVWXYZ'`                      | All uppercase ASCII letters       |
-| `ASCII_LETTERS`   | `ASCII_LOWERCASE + ASCII_UPPERCASE`                 | All ASCII letters (lower + upper) |
-| `DIGITS`          | `'0123456789'`                                      | Decimal digit characters          |
-| `HEX_DIGITS`      | `'0123456789abcdefABCDEF'`                          | Hexadecimal digit characters      |
-| `OCT_DIGITS`      | `'01234567'`                                        | Octal digit characters            |
-| `PUNCTUATION`     | ``'!"#$%&\'()*+,-./:;<=>?@[\\]^_`{\|}~'``           | ASCII punctuation characters      |
-| `WHITESPACE`      | `' \t\n\r\v\f'`                                     | ASCII whitespace characters       |
-| `PRINTABLE`       | `DIGITS + ASCII_LETTERS + PUNCTUATION + WHITESPACE` | All printable ASCII characters    |
+| Constant | Value | Description |
+| --- | --- | --- |
+| `ASCII_LOWERCASE` | `'abcdefghijklmnopqrstuvwxyz'` | All lowercase ASCII letters |
+| `ASCII_UPPERCASE` | `'ABCDEFGHIJKLMNOPQRSTUVWXYZ'` | All uppercase ASCII letters |
+| `ASCII_LETTERS` | `ASCII_LOWERCASE + ASCII_UPPERCASE` | All ASCII letters (lower + upper) |
+| `DIGITS` | `'0123456789'` | Decimal digit characters |
+| `HEX_DIGITS` | `'0123456789abcdefABCDEF'` | Hexadecimal digit characters |
+| `OCT_DIGITS` | `'01234567'` | Octal digit characters |
+| `PUNCTUATION` | ``'!"#$%&\'()*+,-./:;<=>?@[\\]^_`{\|}~'`` | ASCII punctuation characters |
+| `WHITESPACE` | `' \t\n\r\v\f'` | ASCII whitespace characters |
+| `PRINTABLE` | `DIGITS + ASCII_LETTERS + PUNCTUATION + WHITESPACE` | All printable ASCII characters |

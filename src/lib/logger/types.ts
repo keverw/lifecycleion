@@ -137,6 +137,16 @@ export interface LogSink {
   close?(): void | Promise<void>;
 }
 
+/**
+ * A destination for `diagnosticSinks`: a {@link LogSink}, or one with only
+ * `writeDiagnostic`, which is handed every diagnostic and no log entries.
+ */
+export type DiagnosticSink =
+  | LogSink
+  | (Partial<Pick<LogSink, 'write'>> &
+      Required<Pick<LogSink, 'writeDiagnostic'>> &
+      Pick<LogSink, 'close'>);
+
 export type LoggerDiagnosticKind =
   'sink' | 'event-handler' | 'redaction' | 'render';
 
@@ -170,7 +180,7 @@ export interface LoggerDiagnostic {
   message: string;
   context?: 'write' | 'close';
   /** Source of a sink failure, excluded from that diagnostic's destinations. */
-  sink?: LogSink;
+  sink?: DiagnosticSink;
   event?: string;
   path?: string;
 }
@@ -232,7 +242,7 @@ export interface LoggerOptions {
    * Optional destinations for logger diagnostics. When absent or empty, diagnostics are
    * offered to the regular `sinks` instead.
    */
-  diagnosticSinks?: LogSink[];
+  diagnosticSinks?: DiagnosticSink[];
 
   // Security
   redactFunction?: RedactValueFunction;

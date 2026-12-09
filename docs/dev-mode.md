@@ -76,11 +76,11 @@ initDevMode({ detect: 'both' });
 
 #### Detection Strategies
 
-| Strategy     | Logic                                                                                             |
-| ------------ | ------------------------------------------------------------------------------------------------- |
-| `'cmd'`      | `true` if `process.argv` contains `'dev'`, `false` if it contains `'prod'`, and `false` otherwise |
-| `'node_env'` | `true` if `process.env.NODE_ENV === 'development'`                                                |
-| `'both'`     | cmd takes precedence when an explicit word is present and otherwise falls back to NODE_ENV        |
+| Strategy | Logic |
+| --- | --- |
+| `'cmd'` | `true` if `process.argv` contains `'dev'`, `false` if it contains `'prod'`, and `false` otherwise |
+| `'node_env'` | `true` if `process.env.NODE_ENV === 'development'` |
+| `'both'` | cmd takes precedence when an explicit word is present and otherwise falls back to NODE_ENV |
 
 #### Strict Mode
 
