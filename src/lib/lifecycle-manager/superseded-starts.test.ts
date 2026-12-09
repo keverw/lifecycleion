@@ -471,3 +471,54 @@ test('a retry that comes up after a timed-out shutdown is stopped only once the 
     await logger.close();
   }
 });
+
+test('a shutdown does not stop a dependency while a replaced start that came up mid-pass is being cleaned up', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const other = new Plain(logger, 'other');
+  const gate = deferred();
+  const events: string[] = [];
+  let calls = 0;
+  worker.start = () => {
+    calls++;
+    return calls === 1
+      ? gate.promise
+      : Promise.reject(new Error('retry failed'));
+  };
+  worker.stop = async () => {
+    events.push('worker stop begins');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    events.push('worker stop ends');
+  };
+  other.stop = async () => {
+    // The replaced start comes up while an unrelated stop runs.
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  database.stop = () => {
+    events.push('database stop');
+    return Promise.resolve();
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  // Stopped in reverse registration order: `other` first, then `database`.
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.registerComponent(other);
+  await manager.startComponent('database');
+  await manager.startComponent('other');
+  try {
+    await manager.startComponent('worker');
+    expect((await manager.startComponent('worker')).success).toBe(false);
+    await manager.stopAllComponents({ timeoutMS: 2000 });
+    expect(events).toEqual([
+      'worker stop begins',
+      'worker stop ends',
+      'database stop',
+    ]);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

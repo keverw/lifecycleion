@@ -1062,6 +1062,24 @@ export class ShutdownPassRunner {
               }
             }
           }
+          // A late start's cleanup that is stopping `name`, or a component depending on
+          // it, runs beside the pass - its start may have come up mid-pass. Its stop
+          // ends before anything under it is stopped, within the pass's budget.
+          for (const [cleanupName, cleanupEnded] of this.core.lateStartRecovery
+            .activeCleanups) {
+            if (
+              name === undefined ||
+              cleanupName === name ||
+              dependsOn(cleanupName, name)
+            ) {
+              await (timeoutPromise === null
+                ? cleanupEnded
+                : Promise.race([cleanupEnded, timeoutPromise]));
+              if (hasTimedOut) {
+                return;
+              }
+            }
+          }
         };
 
         // Keep reverse dependency order within each group, but drain unrelated

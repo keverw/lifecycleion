@@ -19,6 +19,15 @@ export class LateStartRecovery {
   // older late start waiting on one of them (`pendingRetry()`) leaves the component to
   // that cleanup.
   private readonly cleanedUpLateStarts = new WeakSet<StartSettlement>();
+  // Each component whose late start's cleanup is stopping it now, with a promise that
+  // settles once that cleanup has ended. A shutdown pass waits for one before stopping
+  // anything that component depends on.
+  private readonly cleanupsInProgress = new Map<string, Promise<void>>();
+
+  /** The late-start cleanups stopping a component now, by component name. */
+  public get activeCleanups(): ReadonlyMap<string, Promise<void>> {
+    return this.cleanupsInProgress;
+  }
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -65,6 +74,7 @@ export class LateStartRecovery {
       // attempt that left the component down (`adoptableStartToken()`).
       let cleanupToken = startAttemptToken;
       let isCleanupSuperseded = isSuperseded;
+      let releaseCleanup: (() => void) | undefined;
       try {
         try {
           await startPromise;
@@ -180,6 +190,17 @@ export class LateStartRecovery {
         // Lock recovery only while cleanup is actually running. An abandoned
         // start may never settle; the attempt token protects a replacement run.
         this.core.state.pendingBulkStartupCleanup.set(name, cleanupToken);
+        let endCleanup!: () => void;
+        const cleanupEnded = new Promise<void>((resolve) => {
+          endCleanup = resolve;
+        });
+        this.cleanupsInProgress.set(name, cleanupEnded);
+        releaseCleanup = (): void => {
+          if (this.cleanupsInProgress.get(name) === cleanupEnded) {
+            this.cleanupsInProgress.delete(name);
+          }
+          endCleanup();
+        };
         if (settlement) {
           // Cleanup now holds the registry latch; shutdown joins its stop rather
           // than treating it as startup that has not finished yet.
@@ -259,6 +280,7 @@ export class LateStartRecovery {
           });
         reportCallbackError('lifecycle-manager late startup cleanup', error);
       } finally {
+        releaseCleanup?.();
         if (settlement) {
           settlement.isAwaitingLateStart = false;
         }
