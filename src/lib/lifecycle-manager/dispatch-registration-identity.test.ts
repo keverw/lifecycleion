@@ -148,3 +148,109 @@ test('a message whose final availability check throws ends with a failed event',
     await logger.close();
   }
 });
+
+test('a signal broadcast whose eligibility check throws for one component still reaches the others', async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new ThrowsForB({ logger, shutdownWarningTimeoutMS: -1 });
+  const reloaded: string[] = [];
+  for (const name of ['a', 'b']) {
+    const component = new Plain(logger, name);
+    Object.assign(component, {
+      onReload: () => {
+        reloaded.push(name);
+      },
+    });
+    await manager.registerComponent(component);
+    await manager.startComponent(name);
+  }
+  const onError = (event: Event): void => {
+    event.preventDefault();
+  };
+  globalThis.addEventListener('error', onError);
+  manager.isThrowing = true;
+  try {
+    const result = await manager.triggerReload();
+    expect(reloaded).toEqual(['a']);
+    expect(result.results.find((entry) => entry.name === 'b')?.code).toBe(
+      'operation_crashed',
+    );
+  } finally {
+    globalThis.removeEventListener('error', onError);
+    manager.isThrowing = false;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('checkAllHealth() reports the others when one eligibility check throws', async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new ThrowsForB({ logger, shutdownWarningTimeoutMS: -1 });
+  for (const name of ['a', 'b']) {
+    await manager.registerComponent(new Plain(logger, name));
+    await manager.startComponent(name);
+  }
+  const onError = (event: Event): void => {
+    event.preventDefault();
+  };
+  globalThis.addEventListener('error', onError);
+  manager.isThrowing = true;
+  try {
+    const report = await manager.checkAllHealth();
+    expect(report.components.map((entry) => entry.name).sort()).toEqual([
+      'a',
+      'b',
+    ]);
+    expect(report.components.find((entry) => entry.name === 'b')?.code).toBe(
+      'operation_crashed',
+    );
+  } finally {
+    globalThis.removeEventListener('error', onError);
+    manager.isThrowing = false;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a health check whose final availability check throws is answered operation_crashed', async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new ThrowsAfterAnnouncement({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const api = new Plain(logger, 'api');
+  let checks = 0;
+  Object.assign(api, {
+    healthCheck: () => {
+      checks++;
+      return true;
+    },
+  });
+  await manager.registerComponent(api);
+  await manager.startComponent('api');
+  manager.on('component:health-check-started', () => {
+    manager.isThrowing = true;
+  });
+  const onError = (event: Event): void => {
+    event.preventDefault();
+  };
+  globalThis.addEventListener('error', onError);
+  try {
+    const result = await manager.checkComponentHealth('api');
+    expect(checks).toBe(0);
+    expect(result.code).toBe('operation_crashed');
+  } finally {
+    globalThis.removeEventListener('error', onError);
+    manager.isThrowing = false;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

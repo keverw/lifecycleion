@@ -273,7 +273,19 @@ export async function checkComponentHealthOperation(
     return result;
   }
 
-  if (dispatch.status === 'threw' || dispatch.status === 'recheck_failed') {
+  if (dispatch.status === 'recheck_failed') {
+    // The availability recheck threw, so `healthCheck()` never ran: a crash of the
+    // operation, reported, with the announced check still paired with its failure.
+    const err = toError(dispatch.error);
+    reportCallbackError(
+      'lifecycle-manager checkComponentHealth availability',
+      err,
+    );
+    context.lifecycleEvents.componentHealthCheckFailed(name, err);
+    return crashedHealthCheckResult(name, err, 'operation_crashed');
+  }
+
+  if (dispatch.status === 'threw') {
     return failed(dispatch.error);
   }
 
@@ -430,14 +442,30 @@ export async function checkAllHealthOperation(
   // report is about. Checked, it would answer `stopped` and flip the aggregate to
   // `degraded`. A running member that is mid-stop is still selected and answers
   // `stopped`, as a broadcast reports it.
+  // A selection check that throws (an `isComponentRunning()` override) is that
+  // component's entry - reported, `operation_crashed` - not the whole report's.
+  const crashedSelections = new Map<BaseComponent, Error>();
   const runningComponents = context.components.filter((c) => {
     const name = context.nameOf(c);
-    return isComponentSelectedRunningMember(context, name);
+    try {
+      return isComponentSelectedRunningMember(context, name);
+    } catch (error) {
+      const err = toError(error);
+      reportCallbackError('lifecycle-manager checkAllHealth selection', err);
+      crashedSelections.set(c, err);
+      return true;
+    }
   });
 
   // Check health of all running components in parallel
   const healthChecks = runningComponents.map((component) => {
     const name = context.nameOf(component);
+    const selectionError = crashedSelections.get(component);
+    if (selectionError !== undefined) {
+      return Promise.resolve(
+        crashedHealthCheckResult(name, selectionError, 'operation_crashed'),
+      );
+    }
     // Earlier hook getters can replace a later selected instance before this dispatch.
     // Keep the report about its original selection, never the replacement by name.
     if (context.getComponent(name) !== component) {
@@ -500,7 +528,31 @@ export async function runSignalBroadcast(
 
     return context.getComponent(name) === component && isEnterable;
   };
-  const targets = context.components.filter(canDispatch);
+  // `canDispatch()` runs caller code (an `isComponentRunning()` override). A throw
+  // there fails that component alone: reported, answered `operation_crashed`, and the
+  // broadcast goes on to the rest.
+  const crashedTargets = new Map<BaseComponent, Error>();
+  const canDispatchGuarded = (
+    component: BaseComponent,
+  ): boolean | 'crashed' => {
+    if (crashedTargets.has(component)) {
+      return 'crashed';
+    }
+    try {
+      return canDispatch(component);
+    } catch (error) {
+      const err = toError(error);
+      reportCallbackError(
+        `lifecycle-manager ${SIGNAL_TRIGGER_OPERATIONS[descriptor.signal]} eligibility`,
+        err,
+      );
+      crashedTargets.set(component, err);
+      return 'crashed';
+    }
+  };
+  const targets = context.components.filter(
+    (component) => canDispatchGuarded(component) !== false,
+  );
 
   if (context.isStarting) {
     context.logger.info(descriptor.startupLog);
@@ -508,7 +560,18 @@ export async function runSignalBroadcast(
 
   for (const component of targets) {
     const name = context.nameOf(component);
-    if (!canDispatch(component)) {
+    const eligibility = canDispatchGuarded(component);
+    if (eligibility === 'crashed') {
+      results.push({
+        name,
+        called: false,
+        error: crashedTargets.get(component) ?? null,
+        timedOut: false,
+        code: 'operation_crashed',
+      });
+      continue;
+    }
+    if (!eligibility) {
       continue;
     }
     const recheck = () =>
