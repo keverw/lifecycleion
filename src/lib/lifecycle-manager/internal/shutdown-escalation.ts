@@ -157,12 +157,18 @@ export class ShutdownEscalation {
         shouldSeedRepeatedShutdownState = false;
         // Counted before the emit: a `signal:shutdown` listener that starts a pass would
         // otherwise have this press reach `onForceShutdown` as one landing on that pass,
-        // not as the armed retry it is. A pass the force handler starts is announced below.
-        this.handleRepeatedShutdownRequest(method, consumedArmedUntil);
+        // not as the armed retry it is. A pass the force handler starts is recorded below.
+        const fireForce = this.handleRepeatedShutdownRequest(
+          method,
+          consumedArmedUntil,
+          { shouldDeferForce: true },
+        );
         if (!this.core.shutdownPass.isShuttingDown) {
           this.emitSignalShutdownForNewRequest(method);
           didEmitShutdownSignal = true;
         }
+        // After the signal is delivered: the force handler may exit the process.
+        fireForce?.();
       } else if (this.core.shutdownPass.isShuttingDown) {
         // Expiring a lapsed window logs through caller sinks, which can start a
         // shutdown here; the expiry notification stays queued until this transition
@@ -234,15 +240,25 @@ export class ShutdownEscalation {
   public handleRepeatedShutdownRequest(
     method: ShutdownMethod,
     consumedArmedUntil: number | null,
-  ): void {
+    { shouldDeferForce = false }: { shouldDeferForce?: boolean } = {},
+  ): (() => void) | undefined {
     return this.core.dispatcher.withTransition(() => {
       this.core.state.escalationHandlingDepth++;
 
+      let fireForce: (() => void) | undefined;
       try {
-        this.handleRepeatedShutdownRequestInner(method, consumedArmedUntil);
+        fireForce = this.handleRepeatedShutdownRequestInner(
+          method,
+          consumedArmedUntil,
+        );
       } finally {
         this.core.state.escalationHandlingDepth--;
       }
+      if (fireForce === undefined || shouldDeferForce) {
+        return fireForce;
+      }
+      fireForce();
+      return undefined;
     });
   }
 
@@ -494,7 +510,7 @@ export class ShutdownEscalation {
   private handleRepeatedShutdownRequestInner(
     method: ShutdownMethod,
     consumedArmedUntil: number | null,
-  ): void {
+  ): (() => void) | undefined {
     const policy = this.core.config.repeatedShutdownRequestPolicy;
 
     if (!policy) {
@@ -634,25 +650,32 @@ export class ShutdownEscalation {
         },
       },
     );
-    this.core.state.forceHandlingDepth++;
+    // The count and context are fixed above; the handler runs when the caller fires
+    // it - at once, or, for an armed retry, after its `signal:shutdown` is delivered,
+    // so a force handler that exits the process cannot keep that event from listeners.
+    return () => {
+      this.core.state.escalationHandlingDepth++;
+      this.core.state.forceHandlingDepth++;
 
-    try {
-      safeHandleCallback(
-        'repeatedShutdownRequestPolicy.onForceShutdown',
-        policy.onForceShutdown,
-        context,
-      );
-      this.core.lifecycleEvents.lifecycleManagerShutdownEscalationForced({
-        firstMethod: context.firstMethod,
-        latestMethod: context.latestMethod,
-        requestCount: context.requestCount,
-        firstRequestAt: context.firstRequestAt,
-        latestRequestAt: context.latestRequestAt,
-        wasArmedAfterFailure: context.wasArmedAfterFailure,
-      });
-    } finally {
-      this.core.state.forceHandlingDepth--;
-    }
+      try {
+        safeHandleCallback(
+          'repeatedShutdownRequestPolicy.onForceShutdown',
+          policy.onForceShutdown,
+          context,
+        );
+        this.core.lifecycleEvents.lifecycleManagerShutdownEscalationForced({
+          firstMethod: context.firstMethod,
+          latestMethod: context.latestMethod,
+          requestCount: context.requestCount,
+          firstRequestAt: context.firstRequestAt,
+          latestRequestAt: context.latestRequestAt,
+          wasArmedAfterFailure: context.wasArmedAfterFailure,
+        });
+      } finally {
+        this.core.state.forceHandlingDepth--;
+        this.core.state.escalationHandlingDepth--;
+      }
+    };
   }
 
   /**

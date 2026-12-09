@@ -4,6 +4,7 @@ import { ArraySink } from '../logger/sinks/array';
 import { DependencyCycleError } from './errors';
 import { LifecycleManager } from './lifecycle-manager';
 import { Plain, setup } from './test-helpers';
+import type { ShutdownResult } from './types';
 
 function captureReports(): { reports: unknown[]; stop: () => void } {
   const reports: unknown[] = [];
@@ -23,8 +24,8 @@ test('a shutdown-completed listener that edits its lists does not change the res
   await manager.registerComponent(new Plain(logger, 'a'));
   await manager.registerComponent(new Plain(logger, 'b'));
   await manager.startAllComponents();
-  manager.once('lifecycle-manager:shutdown-completed', (event) => {
-    event.stoppedComponents.length = 0;
+  manager.once('lifecycle-manager:shutdown-completed', (event: unknown) => {
+    (event as ShutdownResult).stoppedComponents.length = 0;
   });
   try {
     const result = await manager.stopAllComponents();
