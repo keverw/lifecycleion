@@ -131,7 +131,11 @@ export class UnregistrationOperations {
       return refusedBeforeStop;
     }
 
-    const isRunning = this.core.manager.isComponentRunning(name);
+    // The override is asked, but the manager's own record decides: a component it
+    // started stays registered until its stop is confirmed.
+    const isRunning =
+      this.core.manager.isComponentRunning(name) ||
+      this.core.state.runningComponents.has(name);
 
     // If running and stopIfRunning explicitly set to false, reject
     if (isRunning && !attempt.options.stopIfRunning) {
@@ -332,7 +336,8 @@ export class UnregistrationOperations {
     // Caller expectation: success with stopIfRunning implies the component is stopped and unregistered.
     // The override first, then the state it may have changed.
     const isRunningAfterStopAttempt =
-      this.core.manager.isComponentRunning(name);
+      this.core.manager.isComponentRunning(name) ||
+      this.core.state.runningComponents.has(name);
     const stateAfterStopAttempt = this.core.state.componentStates.get(name);
 
     const isSafelyStopped =
@@ -424,7 +429,9 @@ export class UnregistrationOperations {
       // Asked first, as the checks below follow caller code: `isComponentRunning()` is
       // overridable, and an override can replace the registration - which the removal
       // would then wipe by name - or begin a start or stop of its own.
-      isRunningAgain = this.core.manager.isComponentRunning(name);
+      isRunningAgain =
+        this.core.manager.isComponentRunning(name) ||
+        this.core.state.runningComponents.has(name);
       const replacedWhileChecking = this.refuseIfReplaced(attempt);
 
       if (replacedWhileChecking !== undefined) {

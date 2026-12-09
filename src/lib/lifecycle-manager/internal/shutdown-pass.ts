@@ -420,6 +420,8 @@ export class ShutdownPassRunner {
     } = options;
 
     let hasTimedOut = false;
+    // Whether the deadline has passed, firing it if so. Set once the deadline is armed.
+    let isPastDeadline = (): boolean => hasTimedOut;
     let timeoutHandle: NodeJS.Timeout | undefined;
     let pendingShutdownOperation: Promise<void> | null = null;
     let isDuringStartup = false;
@@ -553,10 +555,13 @@ export class ShutdownPassRunner {
         this.core.state.stalledComponents.keys(),
       );
 
-      // Filter to running components, plus stalled ones if retrying
+      // Filter to running components, plus stalled ones if retrying. The override is
+      // still asked, but the manager's own record decides: an override that hides a
+      // running component cannot keep it from being stopped.
       const runningComponentsToStop = shutdownOrder.filter(
         (name) =>
           this.core.manager.isComponentRunning(name) ||
+          this.core.state.runningComponents.has(name) ||
           (shouldRetryStalled && stalledComponentNames.has(name)),
       );
 
@@ -765,19 +770,40 @@ export class ShutdownPassRunner {
         }
         return false;
       };
-      // Start global timeout clock (halts further stop attempts after it fires)
+      // The global deadline, counted from when the pass was accepted, so the work
+      // before this point - `shutdown-initiated` listeners, ordering, target selection -
+      // is spent from it. It fires from its timer, or from `isPastDeadline()` at a stop
+      // boundary when synchronous caller code has used the budget before the timer ran.
+      let resolveTimeout: ((value: 'timeout') => void) | undefined;
+      const fireTimeout = (): void => {
+        if (hasTimedOut || resolveTimeout === undefined) {
+          return;
+        }
+        hasTimedOut = true;
+        resolveTimeout('timeout');
+        this.core.logger.warn(
+          'Shutdown timeout exceeded, halting further stop attempts',
+          { params: { timeoutMS: effectiveTimeout } },
+        );
+      };
+      isPastDeadline = (): boolean => {
+        if (
+          !hasTimedOut &&
+          effectiveTimeout > 0 &&
+          Date.now() - startTime >= effectiveTimeout
+        ) {
+          fireTimeout();
+        }
+        return hasTimedOut;
+      };
       const timeoutPromise =
         effectiveTimeout > 0
           ? new Promise<'timeout'>((resolve) => {
-              timeoutHandle = setTimeout(() => {
-                hasTimedOut = true;
-
-                resolve('timeout');
-                this.core.logger.warn(
-                  'Shutdown timeout exceeded, halting further stop attempts',
-                  { params: { timeoutMS: effectiveTimeout } },
-                );
-              }, effectiveTimeout);
+              resolveTimeout = resolve;
+              timeoutHandle = setTimeout(
+                fireTimeout,
+                Math.max(0, effectiveTimeout - (Date.now() - startTime)),
+              );
             })
           : null;
       pass.deadline = timeoutPromise ?? undefined;
@@ -893,9 +919,14 @@ export class ShutdownPassRunner {
         }
         // These dependencies are already known to remain available this pass.
         // Do not ask them to drain before deciding to preserve them.
-        await this.runShutdownWarningPhase(
-          runningComponentsToStop.filter((name) => !warningExcluded.has(name)),
-        );
+        // Skipped when setup has already spent the budget.
+        if (!isPastDeadline()) {
+          await this.runShutdownWarningPhase(
+            runningComponentsToStop.filter(
+              (name) => !warningExcluded.has(name),
+            ),
+          );
+        }
         let didJoinStarts = false;
         const joinStarts = async (): Promise<void> => {
           if (didJoinStarts) {
@@ -1067,8 +1098,9 @@ export class ShutdownPassRunner {
             // Before any join, not only after it: a deadline that fired while the last
             // stop was awaited has already answered the pass, and a join begun now
             // would wait on starts for a pass that is over - with
-            // `waitForAbandonedStarts`, on a raw `start()` that may never settle.
-            if (hasTimedOut) {
+            // `waitForAbandonedStarts`, on a raw `start()` that may never settle. Read
+            // from the clock too: the last stop may have spent the budget synchronously.
+            if (isPastDeadline()) {
               return true;
             }
             // A stall this pass is retrying, with a forced start of it in flight: joined
@@ -1095,7 +1127,7 @@ export class ShutdownPassRunner {
               continue;
             }
             await joinRunningStarts(name);
-            if (hasTimedOut) {
+            if (isPastDeadline()) {
               return true;
             }
 
@@ -1150,7 +1182,9 @@ export class ShutdownPassRunner {
             //   reportUnexpectedStop() during the warning phase), count it as a
             //   successful stop for shutdown accounting
             // - Otherwise: not running by some other path, skipped
-            const isRunning = this.core.manager.isComponentRunning(name);
+            const isRunning =
+              this.core.manager.isComponentRunning(name) ||
+              this.core.state.runningComponents.has(name);
             // Read now, not from the snapshot taken as the pass began: a stall can clear
             // mid-pass - an old stop settling - and a retry of a component that is no
             // longer stalled or running only failed, halting the loop.
@@ -1236,7 +1270,10 @@ export class ShutdownPassRunner {
               // must never remove the dependencies of work that has not stopped. It holds
               // them as a concurrent owner does, so final accounting releases them the
               // same way once nothing in progress needs them.
-              if (this.core.manager.isComponentRunning(name)) {
+              if (
+                this.core.manager.isComponentRunning(name) ||
+                this.core.state.runningComponents.has(name)
+              ) {
                 concurrentOwners.add(name);
               }
               this.core.logger
