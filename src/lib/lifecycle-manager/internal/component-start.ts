@@ -1446,6 +1446,13 @@ export class ComponentStart {
             name,
             'Superseded start() failed after its deadline',
           );
+          // Its `start()` may still come up after the newer attempt failed, leaving
+          // what it brought up owned by nothing. Recovery decides then: it stops the
+          // component under that attempt's token, waits for one still in flight, or
+          // leaves it to one that came up or to a replacement.
+          if (!run.preparation.doesOwnLateStartCleanup) {
+            this.monitorLateStart(run, startPromise);
+          }
           // Abandoned all the same: a shutdown pass joining this superseded start
           // (`abortPendingStarts`) stops waiting on it, as on any abandoned start.
           settlement.abandon();
@@ -1515,6 +1522,8 @@ export class ComponentStart {
       run.wasForcedFromStall,
       this.supersededCheck(run),
       this.sameRegistrationCheck(run),
+      'timeout',
+      run.settlement,
     );
   }
 

@@ -650,8 +650,8 @@ export class ComponentStop {
     return activity;
   }
 
-  // An unfinished start of this registration, under its current attempt token. Looked
-  // up by name, and only for a component neither running nor starting: this runs
+  // An unfinished start of this registration, under its current attempt token, or any
+  // `start()` call of it still running. Looked up by name, and only for a component neither running nor starting: this runs
   // every round of the registry read in `checkIndividualStopDependents()`.
   private hasPendingStart(
     dependent: string,
@@ -672,7 +672,11 @@ export class ComponentStop {
         return true;
       }
     }
-    return false;
+    // A start a newer attempt replaced can still be running, using its dependencies.
+    return (
+      this.core.startSettlements.runningStartCallOf(dependent, component) !==
+      undefined
+    );
   }
 
   /**

@@ -1,0 +1,222 @@
+import { expect, test } from 'bun:test';
+import { deferred, Plain, setup } from './test-helpers';
+
+// A start a newer attempt replaced can still be running. Everything the manager decides
+// about the registration - a late cleanup's stop, a dependency's stop, a detach - has to
+// count it, not only the newest attempt.
+
+test('a late cleanup does not stop the component while an earlier start of it is still running', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  const first = deferred();
+  const second = deferred();
+  const starts = [first.promise, second.promise];
+  let running = 0;
+  const stopsWhileRunning: number[] = [];
+  let stops = 0;
+  worker.start = () => {
+    const next = starts.shift();
+    if (next === undefined) {
+      return Promise.reject(new Error('retry failed'));
+    }
+    running++;
+    return next.finally(() => {
+      running--;
+    });
+  };
+  worker.stop = () => {
+    stops++;
+    stopsWhileRunning.push(running);
+    return Promise.resolve();
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  await manager.registerComponent(worker);
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect((await manager.startComponent('worker')).success).toBe(false);
+
+    second.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopsWhileRunning).toEqual([]);
+
+    first.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stops).toBe(1);
+    expect(stopsWhileRunning.every((count) => count === 0)).toBe(true);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+  } finally {
+    first.resolve();
+    second.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a dependency is not stopped while an earlier start of its dependent is still running', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const gate = deferred();
+  let calls = 0;
+  worker.start = () => {
+    calls++;
+    return calls === 1
+      ? gate.promise
+      : Promise.reject(new Error('retry failed'));
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startComponent('database');
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect((await manager.startComponent('worker')).success).toBe(false);
+
+    const result = await manager.stopComponent('database');
+    expect(result.success).toBe(false);
+    expect(result.code).toBe('has_running_dependents');
+    expect(manager.getComponentStatus('database')?.state).toBe('running');
+  } finally {
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('signals stay attached while an earlier timed-out start may still need cleanup', async () => {
+  const { logger, manager } = setup({
+    attachSignalsBeforeStartup: true,
+    detachSignalsOnStop: true,
+  });
+  const worker = new Plain(logger, 'worker');
+  const gate = deferred();
+  let calls = 0;
+  worker.start = () => {
+    calls++;
+    return calls === 1
+      ? gate.promise
+      : Promise.reject(new Error('retry failed'));
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  await manager.registerComponent(worker);
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect(manager.getSignalStatus().isAttached).toBe(true);
+    expect((await manager.startComponent('worker')).success).toBe(false);
+    expect(manager.getSignalStatus().isAttached).toBe(true);
+
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(manager.getRunningComponentNames()).toEqual([]);
+    expect(manager.getSignalStatus().isAttached).toBe(false);
+  } finally {
+    gate.resolve();
+    manager.detachSignals();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a start a failed retry replaced before its deadline is still cleaned up if it comes up late', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  const gate = deferred();
+  let calls = 0;
+  let stops = 0;
+  worker.start = () => {
+    calls++;
+    if (calls === 1) {
+      (
+        worker as unknown as { reportUnexpectedStop: (error: Error) => boolean }
+      ).reportUnexpectedStop(new Error('died'));
+      return gate.promise;
+    }
+    return Promise.reject(new Error('retry failed'));
+  };
+  worker.stop = () => {
+    stops++;
+    return Promise.resolve();
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 20 });
+  let retry: Promise<unknown> | undefined;
+  manager.once('component:unexpected-stop', () => {
+    retry = manager.startComponent('worker');
+  });
+  await manager.registerComponent(worker);
+  try {
+    await manager.startComponent('worker');
+    expect(retry).toBeDefined();
+    await retry;
+
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(stops).toBe(1);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+    const result = await manager.stopAllComponents();
+    expect(result.success).toBe(true);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown waiting for abandoned starts lets the late cleanup finish before stopping a dependency', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const gate = deferred();
+  const events: string[] = [];
+  let calls = 0;
+  worker.start = () => {
+    calls++;
+    return calls === 1
+      ? gate.promise
+      : Promise.reject(new Error('retry failed'));
+  };
+  worker.stop = async () => {
+    events.push('worker stop begins');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    events.push('worker stop ends');
+  };
+  database.stop = () => {
+    events.push('database stop');
+    return Promise.resolve();
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startComponent('database');
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect((await manager.startComponent('worker')).success).toBe(false);
+
+    const stopping = manager.stopAllComponents({
+      waitForAbandonedStarts: true,
+      timeoutMS: 2000,
+    });
+    setTimeout(() => gate.resolve(), 10);
+    await stopping;
+    expect(events).toEqual([
+      'worker stop begins',
+      'worker stop ends',
+      'database stop',
+    ]);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

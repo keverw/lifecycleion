@@ -936,6 +936,11 @@ export class ShutdownPassRunner {
                 if (settlement.rawStartPending) {
                   await settlement.rawStartDone;
                 }
+                // A late success hands the component to recovery, whose stop of it
+                // must end before its dependencies are stopped.
+                if (settlement.recovery) {
+                  await settlement.recovery;
+                }
               } else if (
                 !settlement.recovery ||
                 settlement.isAwaitingLateStart
@@ -1004,6 +1009,11 @@ export class ShutdownPassRunner {
                     settlement.rawStartSettled,
                     settlement.abandoned,
                   ]));
+              // An abandoned start that came up late is stopped by its recovery, which
+              // runs beside the pass: waited for too, before anything under it stops.
+              if (shouldWaitForAbandonedStarts && settlement.recovery) {
+                await settlement.recovery;
+              }
               if (hasTimedOut) {
                 return;
               }

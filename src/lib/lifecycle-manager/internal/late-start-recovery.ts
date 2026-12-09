@@ -39,8 +39,12 @@ export class LateStartRecovery {
     // Whether the registration the attempt started is still the one under the name.
     isSameRegistration: () => boolean,
     failureKind: 'timeout' | 'observation-failed' = 'timeout',
+    // The attempt's settlement, when the caller holds it: one a newer attempt replaced
+    // is no longer published under its claim, but still describes its running start.
+    knownSettlement?: StartSettlement,
   ): void {
-    const settlement = this.core.state.startSettlements.get(claim);
+    const settlement =
+      this.core.state.startSettlements.get(claim) ?? knownSettlement;
     if (settlement) {
       settlement.isAwaitingLateStart = true;
     }
@@ -90,7 +94,22 @@ export class LateStartRecovery {
           while (adoptedToken === undefined) {
             const retry = this.pendingRetry(name, isSameRegistration);
             if (retry === undefined) {
-              return;
+              // An earlier start of the same registration that a newer attempt replaced
+              // may still be running: `stop()` waits for its `start()` to settle.
+              const earlier = isSameRegistration()
+                ? this.core.startSettlements.runningStartCallOf(name)
+                : undefined;
+              if (earlier === undefined) {
+                return;
+              }
+              await earlier.rawStartSettled;
+              if (this.cleanedUpLateStarts.has(earlier)) {
+                return;
+              }
+              adoptedToken = this.adoptableStartToken(name, isSameRegistration);
+              timeoutState = this.core.state.componentStates.get(name);
+              timeoutError = this.core.state.componentErrors.get(name) ?? null;
+              continue;
             }
             await (retry.didSettle ? retry.rawStartDone : retry.promise);
             if (this.cleanedUpLateStarts.has(retry)) {
@@ -274,6 +293,18 @@ export class LateStartRecovery {
         return true;
       }
     }
+    // One a newer attempt replaced: withdrawn from the name's settlements, but its
+    // `start()` is still running and its own recovery may still have to stop it.
+    for (const settlement of this.core.state.runningStarts) {
+      if (
+        settlement.isAwaitingLateStart === true &&
+        settlement.component !== undefined &&
+        this.core.registry.getComponent(settlement.name) ===
+          settlement.component
+      ) {
+        return true;
+      }
+    }
 
     return false;
   }
@@ -281,7 +312,7 @@ export class LateStartRecovery {
   /**
    * The start token of the newer attempt that superseded a late start, when that start's
    * cleanup may run under it: the same registration, with nothing in flight on the name
-   * - no claim, no pending `start()`, no cleanup, and no late-start recovery of the newer
+   * - no claim, no `start()` call of it still running, whatever attempt made it, no cleanup, and no late-start recovery of the newer
    * attempt's own - and the component neither up nor stalled. `undefined` when the newer
    * attempt or a replacement owns the name.
    */
@@ -308,6 +339,7 @@ export class LateStartRecovery {
       state.stalledComponents.has(name) ||
       state.pendingBulkStartupCleanup.has(name) ||
       this.core.startSettlements.isRawStartPending(name) ||
+      this.core.startSettlements.runningStartCallOf(name) !== undefined ||
       (componentState !== 'registered' &&
         componentState !== 'stopped' &&
         componentState !== 'failed' &&

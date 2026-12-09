@@ -252,6 +252,30 @@ export class StartSettlements {
     return false;
   }
 
+  /**
+   * A `start()` call of `component` under `name` that is still running, of whatever
+   * attempt: the current one, one a newer attempt replaced, or one the manager gave up
+   * on (`runningStarts`). `isRawStartPending()` sees only the attempts still indexed by
+   * name, and a newer attempt's `recordStartAttempt()` withdraws an older one from
+   * there while its call keeps running.
+   */
+  public runningStartCallOf(
+    name: string,
+    component: BaseComponent | undefined = this.core.registry.getComponent(
+      name,
+    ),
+  ): StartSettlement | undefined {
+    if (component === undefined) {
+      return undefined;
+    }
+    for (const settlement of this.core.state.runningStarts) {
+      if (settlement.name === name && settlement.component === component) {
+        return settlement;
+      }
+    }
+    return undefined;
+  }
+
   /** Publish a start's settlement, by its claim and by its component's name. */
   private addStartSettlement(claim: symbol, settlement: StartSettlement): void {
     this.core.state.startSettlements.set(claim, settlement);
