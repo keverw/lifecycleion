@@ -267,44 +267,21 @@ Once a required startup failure begins rollback, the bulk startup timer is clear
 
 After an individual component timeout, this state behaves like `registered`: the component can be started again, unregistered normally, and will not be stopped during shutdown because it is not running. A successful start clears the state, and so does a start whose `start()` fails: that leaves the component `stopped` if it has stopped before and `registered` otherwise, with the new error. Bulk startup deadlines follow the same recovery rules described below.
 
-After a bulk startup deadline, restart and unregistration are allowed even if the
-abandoned `start()` never settles. A late successful start is stopped automatically
-if its attempt still owns the registered component, or if a retry of that same
-registration took it over and has since ended with the component down - its own
-`start()` failed, say - with nothing else in flight on it; the cleanup then leaves the
-state and error that retry left. A retry still in flight or running, or a replacement,
-makes the old completion stale, so it cannot stop the new run. Once the manager observes a
-late fulfillment that it owns cleanup for, unregistration is blocked through recovery's
-ownership check and until that cleanup finishes. An individual
-restart may claim the cleanup's stop before it begins and then start a new run;
-once the stop is in flight, restart is refused as an already stopping component.
-These cleanup protections also apply to individual component timeouts.
+After a bulk startup deadline, restart and unregistration are allowed even if the abandoned `start()` never settles. A late successful start is stopped automatically if its attempt still owns the registered component, or if a retry of that same registration took it over and has since ended with the component down - its own `start()` failed, say - with nothing else in flight on it; the cleanup then leaves the state and error that retry left. A retry still in flight or running, or a replacement, makes the old completion stale, so it cannot stop the new run. Once the manager observes a late fulfillment that it owns cleanup for, unregistration is blocked through recovery's ownership check and until that cleanup finishes. An individual restart may claim the cleanup's stop before it begins and then start a new run; once the stop is in flight, restart is refused as an already stopping component. These cleanup protections also apply to individual component timeouts.
 
 Use `getStartTimedOutComponentNames()` to inspect components currently in this state. For accounting purposes, `getStoppedComponentNames()` and `getStoppedComponentCount()` include components in this state so that `running + stopped + stalled = total`.
 
 When a component `start()` exceeds its `startupTimeoutMS`, the manager:
 
-1. Aborts the `AbortSignal` it passed to that `start()` call, with the
-   `ComponentStartTimeoutError` the start's result carries as `signal.reason`
+1. Aborts the `AbortSignal` it passed to that `start()` call, with the `ComponentStartTimeoutError` the start's result carries as `signal.reason`
 2. Marks the component state as `starting-timed-out` (for observability)
 3. Treats the component as not running
 
-The signal is the cancellation cue: pass it to cancellable work, or check
-`signal.aborted` between steps, and let `start()` settle once it aborts. Each start
-attempt gets a fresh signal, so a retry is never handed an already-aborted one. See
-[Startup Abort Signal](#startup-abort-signal) for exactly when it is aborted.
+The signal is the cancellation cue: pass it to cancellable work, or check `signal.aborted` between steps, and let `start()` settle once it aborts. Each start attempt gets a fresh signal, so a retry is never handed an already-aborted one. See [Startup Abort Signal](#startup-abort-signal) for exactly when it is aborted.
 
-If that delayed `start()` later completes successfully anyway, the manager
-automatically calls `stop()` to clean it up and then returns the state to
-`starting-timed-out` for observability - unless the component sets
-`ownsLateStartCleanup: true` (see [Late-Start Cleanup](#late-start-cleanup)). Until that cleanup
-settles, `stopComponent()` and `startComponent()` on the component are both
-refused with `component_already_stopping` - the manager owns that teardown - and
-`startAllComponents()` is refused with `partial_state`.
+If that delayed `start()` later completes successfully anyway, the manager automatically calls `stop()` to clean it up and then returns the state to `starting-timed-out` for observability - unless the component sets `ownsLateStartCleanup: true` (see [Late-Start Cleanup](#late-start-cleanup)). Until that cleanup settles, `stopComponent()` and `startComponent()` on the component are both refused with `component_already_stopping` - the manager owns that teardown - and `startAllComponents()` is refused with `partial_state`.
 
-Any in-flight startup work may continue in the background, so components should
-either keep startup side effects idempotent or honor the start signal (the manager
-cannot cancel work that ignores it).
+Any in-flight startup work may continue in the background, so components should either keep startup side effects idempotent or honor the start signal (the manager cannot cancel work that ignores it).
 
 **Failed State Definition:**
 
@@ -345,10 +322,7 @@ if (result.failedOptionalComponents.length > 0) {
 1. The graceful `stop()` method exceeds `shutdownGracefulTimeoutMS` or throws an error, AND
 2. Either `onShutdownForce()` is not implemented, OR `onShutdownForce()` also fails by timing out or throwing an error
 
-Or when a `forceImmediate` stop - or a force retry - finds `onShutdownForce()` failing
-the same way. A `forceImmediate` stop of a component without `onShutdownForce()` stalls
-at once, with `phase: 'force'`, `reason: 'error'`, and an error saying the component has
-no force handler: no graceful phase ran, so none failed.
+Or when a `forceImmediate` stop - or a force retry - finds `onShutdownForce()` failing the same way. A `forceImmediate` stop of a component without `onShutdownForce()` stalls at once, with `phase: 'force'`, `reason: 'error'`, and an error saying the component has no force handler: no graceful phase ran, so none failed.
 
 Once stalled, a component remains registered but:
 
@@ -357,64 +331,36 @@ Once stalled, a component remains registered but:
 
 To recover: unregister the component with `unregisterComponent(name, { stopIfRunning: false })` (the default `stopIfRunning: true` refuses a stalled component with `code: 'stop_failed'`, `stopFailureReason: 'stalled'`), retry via `stopAllComponents({ retryStalled: true })` (this escalates to the force phase and does not re-run `stop()`), start non-stalled components via `startAllComponents({ ignoreStalledComponents: true })`, or force start an individual stalled component via `startComponent(name, { forceStalled: true })`. Force starting is only appropriate for components whose `start()` implementation rejects or otherwise protects against any still-running shutdown work from the previous run.
 
-A successful forced start retires the old stall: it emits `component:stalled-resolved`
-with `reason: 'forced-start'`, then `component:started`. If shutdown begins while the
-forced start is pending and startup then succeeds before its startup timeout, it
-retires the stall the same way (`component:stalled-resolved` with
-`reason: 'forced-start'`) and emits `component:started`, then goes straight into
-cleanup, which emits `component:stopped` when it succeeds. Like
-`'late-start-cleanup'`, this reason means the old stop was superseded, not that it
-finished. If instead the old stop finishes while the forced start is still pending,
-its stall ends then: `component:stalled-resolved` without a `reason`, and no
-`component:stopped`, since the forced start owns the component's state.
+A successful forced start retires the old stall: it emits `component:stalled-resolved` with `reason: 'forced-start'`, then `component:started`. If shutdown begins while the forced start is pending and startup then succeeds before its startup timeout, it retires the stall the same way (`component:stalled-resolved` with `reason: 'forced-start'`) and emits `component:started`, then goes straight into cleanup, which emits `component:stopped` when it succeeds. Like `'late-start-cleanup'`, this reason means the old stop was superseded, not that it finished. If instead the old stop finishes while the forced start is still pending, its stall ends then: `component:stalled-resolved` without a `reason`, and no `component:stopped`, since the forced start owns the component's state.
 
-A timed-out forced start preserves the old stall while its startup remains unresolved.
-If that startup later succeeds first, it takes the late-start cleanup path instead,
-even when shutdown began while startup was unresolved: if the old stall record
-remains, automatic cleanup retires it and emits `component:stalled-resolved` with
-`reason: 'late-start-cleanup'` before stopping the new run. This reason means the old stop was superseded, not that it
-finished. As with any forced start, the component must tolerate overlapping old
-shutdown work. A timed-out forced start still in `stalled` state is listed by the
-stalled APIs, not `getStartTimedOutComponentNames()`, which lists only components
-currently in `starting-timed-out` state.
+A timed-out forced start preserves the old stall while its startup remains unresolved. If that startup later succeeds first, it takes the late-start cleanup path instead, even when shutdown began while startup was unresolved: if the old stall record remains, automatic cleanup retires it and emits `component:stalled-resolved` with `reason: 'late-start-cleanup'` before stopping the new run. This reason means the old stop was superseded, not that it finished. As with any forced start, the component must tolerate overlapping old shutdown work. A timed-out forced start still in `stalled` state is listed by the stalled APIs, not `getStartTimedOutComponentNames()`, which lists only components currently in `starting-timed-out` state.
 
-The final status reflects completed lifecycle work, not a permanent record of the
-last start attempt. If the old stop finishes before late startup, it clears the
-error and moves to `stopped`; successful automatic cleanup preserves that state.
-If late startup retires the still-live stall first, successful cleanup preserves
-`starting-timed-out` and the startup timeout error. In both orders, the original
-start result and `component:start-timeout` event report the timeout.
+The final status reflects completed lifecycle work, not a permanent record of the last start attempt. If the old stop finishes before late startup, it clears the error and moves to `stopped`; successful automatic cleanup preserves that state. If late startup retires the still-live stall first, successful cleanup preserves `starting-timed-out` and the startup timeout error. In both orders, the original start result and `component:start-timeout` event report the timeout.
 
 **Automatic late resolution:** If `stop()` eventually completes after the graceful timeout (e.g., a server waiting on keep-alive connections), the manager automatically clears the stall and emits `component:stalled-resolved`. No manual retry is needed. The same applies to `onShutdownForce()`: if it eventually resolves after its own timeout, the stall is cleared automatically. A stalled component's force retry (`stopAllComponents({ retryStalled: true })`) continues the same stop, so the original `stop()` or `onShutdownForce()` - or an earlier retry's - finishing late still clears the stall, whether the retry is still running (it then ends as stopped) or has stalled again. If none ever completes, the stall persists until you intervene.
 
 ### Abort Signals at a Glance
 
-`start()`, `stop()` and `onShutdownForce()` each receive an `AbortSignal`. A signal
-fires when the manager stops needing that call's work, or wants it wrapped up
-sooner. JavaScript cannot cancel a running promise, so the signal is how the manager
-asks your code to wind down - and the only timeout notification a component gets.
+`start()`, `stop()` and `onShutdownForce()` each receive an `AbortSignal`. A signal fires when the manager stops needing that call's work, or wants it wrapped up sooner. JavaScript cannot cancel a running promise, so the signal is how the manager asks your code to wind down - and the only timeout notification a component gets.
 
-| Call                      | Its signal fires when...                                                                                              |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `start(signal)`           | `startupTimeoutMS` (or a bulk startup deadline) passes, or a shutdown with `abortPendingStarts: true` begins          |
-| `stop(signal)`            | `shutdownGracefulTimeoutMS` (or a `stopComponent()` `timeout`) passes - then `onShutdownForce()` runs, if implemented |
-| `onShutdownForce(signal)` | `shutdownForceTimeoutMS` passes, or the earlier `stop()` finishes after all, so the component is already down         |
+| Call | Its signal fires when... |
+| --- | --- |
+| `start(signal)` | `startupTimeoutMS` (or a bulk startup deadline) passes, or a shutdown with `abortPendingStarts: true` begins |
+| `stop(signal)` | `shutdownGracefulTimeoutMS` (or a `stopComponent()` `timeout`) passes - then `onShutdownForce()` runs, if implemented |
+| `onShutdownForce(signal)` | `shutdownForceTimeoutMS` passes, or the earlier `stop()` finishes after all, so the component is already down |
 
-It never fires because the call itself resolved, rejected or threw. Each attempt gets a
-fresh signal.
+It never fires because the call itself resolved, rejected or threw. Each attempt gets a fresh signal.
 
-`signal.reason` says why. Every reason is an exported `Error` subclass with an
-`errCode` (also listed in `lifecycleManagerErrCodes`), so it can be checked with
-`instanceof` or by code:
+`signal.reason` says why. Every reason is an exported `Error` subclass with an `errCode` (also listed in `lifecycleManagerErrCodes`), so it can be checked with `instanceof` or by code:
 
-| Signal                    | Reason class                        | `errCode`                | Fired by                                                                    |
-| ------------------------- | ----------------------------------- | ------------------------ | --------------------------------------------------------------------------- |
-| `start(signal)`           | `ComponentStartTimeoutError`        | `StartTimeout`           | `startupTimeoutMS` or a bulk startup deadline (the start result's `error`)  |
-| `start(signal)`           | `StartupInterruptedByShutdownError` | `StartupInterrupted`     | a shutdown pass with `abortPendingStarts: true` beginning                   |
-| `start(signal)`           | `ComponentStartObservationError`    | `StartObservationFailed` | a `start()` promise the manager cannot observe (its error is the `cause`)   |
-| `stop(signal)`            | `ComponentStopTimeoutError`         | `StopTimeout`            | `shutdownGracefulTimeoutMS` or a `stopComponent()` `timeout`                |
-| `onShutdownForce(signal)` | `ComponentForceTimeoutError`        | `ForceTimeout`           | `shutdownForceTimeoutMS` (the stalled result's `error`)                     |
-| `onShutdownForce(signal)` | `ForceShutdownSupersededError`      | `ForceSuperseded`        | the earlier `stop()` completing late - the component is down; not a failure |
+| Signal | Reason class | `errCode` | Fired by |
+| --- | --- | --- | --- |
+| `start(signal)` | `ComponentStartTimeoutError` | `StartTimeout` | `startupTimeoutMS` or a bulk startup deadline (the start result's `error`) |
+| `start(signal)` | `StartupInterruptedByShutdownError` | `StartupInterrupted` | a shutdown pass with `abortPendingStarts: true` beginning |
+| `start(signal)` | `ComponentStartObservationError` | `StartObservationFailed` | a `start()` promise the manager cannot observe (its error is the `cause`) |
+| `stop(signal)` | `ComponentStopTimeoutError` | `StopTimeout` | `shutdownGracefulTimeoutMS` or a `stopComponent()` `timeout` |
+| `onShutdownForce(signal)` | `ComponentForceTimeoutError` | `ForceTimeout` | `shutdownForceTimeoutMS` (the stalled result's `error`) |
+| `onShutdownForce(signal)` | `ForceShutdownSupersededError` | `ForceSuperseded` | the earlier `stop()` completing late - the component is down; not a failure |
 
 ```typescript
 import { lifecycleManagerErrCodes } from 'lifecycleion/lifecycle-manager';
@@ -437,8 +383,7 @@ class QueueComponent extends BaseComponent {
 }
 ```
 
-A stop that escalates, end to end - one stop operation, holding the component's lock
-throughout:
+A stop that escalates, end to end - one stop operation, holding the component's lock throughout:
 
 ```text
 t=0     stop(signalA) called
@@ -449,144 +394,44 @@ t=6s    the original stop() finishes after all - the component is down
           -> the stop succeeds, signalB aborts (reason: ForceShutdownSupersededError)
 ```
 
-All a component needs to do: pass the signal to its async work (`fetch`, `listen`,
-a pool connect, `setTimeout` from `node:timers/promises`) or check `signal.aborted`
-between steps, and stop when it fires. For work the signal cannot reach directly -
-flags, instance-level cleanup - add an `'abort'` listener:
-`signal.addEventListener('abort', () => this.closeAll())`.
+All a component needs to do: pass the signal to its async work (`fetch`, `listen`, a pool connect, `setTimeout` from `node:timers/promises`) or check `signal.aborted` between steps, and stop when it fires. For work the signal cannot reach directly - flags, instance-level cleanup - add an `'abort'` listener: `signal.addEventListener('abort', () => this.closeAll())`.
 
 ### Startup Abort Signal
 
-`start(signal)` receives a fresh `AbortSignal` for each start attempt. Every signal
-the manager hands a hook - this one, and the [stop and force
-signals](#stop-abort-signals) - follows one rule: it aborts when the manager no longer
-needs that still-pending call's work - see [Abort Signals at a
-Glance](#abort-signals-at-a-glance) - and never because the call itself settled. For
-`start()`, that is exactly when the manager stops waiting on a call that is still
-pending, or is told to stop wanting it:
+`start(signal)` receives a fresh `AbortSignal` for each start attempt. Every signal the manager hands a hook - this one, and the [stop and force signals](#stop-abort-signals) - follows one rule: it aborts when the manager no longer needs that still-pending call's work - see [Abort Signals at a Glance](#abort-signals-at-a-glance) - and never because the call itself settled. For `start()`, that is exactly when the manager stops waiting on a call that is still pending, or is told to stop wanting it:
 
 - the component's own `startupTimeoutMS` passes;
-- a `startAllComponents()` / `restartAllComponents()` deadline bounds the start and
-  passes first (a bulk deadline bounds an in-flight start through the same timer);
-- either of those passes for an attempt that a newer attempt has already superseded
-  (for example, the component reported an unexpected stop from inside `start()` and a
-  listener started it again). That old attempt's signal is still aborted; the newer
-  run's is its own, and is not;
-- a shutdown pass using `abortPendingStarts` begins while the start is pending (see
-  [Multi-Phase Shutdown](#multi-phase-shutdown)). That abort is only a cue, with a
-  `StartupInterruptedByShutdownError` as `signal.reason`: nothing is marked timed
-  out. Only a failure linked to it is answered
-  `shutdown_in_progress`; an unrelated one is still `error`;
-- the promise `start()` returned cannot be observed (see [Late-Start
-  Cleanup](#late-start-cleanup)): the start fails at once, so its signal aborts with a
-  `ComponentStartObservationError` carrying that failure as `cause`, and a shutdown
-  pass with `abortPendingStarts` does not abort it again.
+- a `startAllComponents()` / `restartAllComponents()` deadline bounds the start and passes first (a bulk deadline bounds an in-flight start through the same timer);
+- either of those passes for an attempt that a newer attempt has already superseded (for example, the component reported an unexpected stop from inside `start()` and a listener started it again). That old attempt's signal is still aborted; the newer run's is its own, and is not;
+- a shutdown pass using `abortPendingStarts` begins while the start is pending (see [Multi-Phase Shutdown](#multi-phase-shutdown)). That abort is only a cue, with a `StartupInterruptedByShutdownError` as `signal.reason`: nothing is marked timed out. Only a failure linked to it is answered `shutdown_in_progress`; an unrelated one is still `error`;
+- the promise `start()` returned cannot be observed (see [Late-Start Cleanup](#late-start-cleanup)): the start fails at once, so its signal aborts with a `ComponentStartObservationError` carrying that failure as `cause`, and a shutdown pass with `abortPendingStarts` does not abort it again.
 
-It is never aborted because `start()` resolved, rejected or threw. Without
-`abortPendingStarts`, a shutdown pass does not abort it either - including one using
-`allowStopWithPendingStarts`, or one whose budget runs out while it waits on the
-start: the start attempt is still waiting on `start()`, and sends the component
-through the stop pipeline once it settles. Each signal aborts at most once: a start
-whose signal a shutdown already aborted keeps that reason if its own timeout passes
-later (the start is still recorded as timed out then), and a start whose signal its
-timeout already aborted is not aborted again by a shutdown.
-`stopComponent()` and `unregisterComponent()` are refused while a start is pending
-(`component_not_running` / `component_starting`), so they never abandon one. A
-start that resolved but lost to a bulk deadline in the same moment is handed to
-late-start cleanup without an abort; there is no pending work left to cancel. With
-startup timeouts disabled (`0`) and no bulk deadline, the signal never aborts.
+It is never aborted because `start()` resolved, rejected or threw. Without `abortPendingStarts`, a shutdown pass does not abort it either - including one using `allowStopWithPendingStarts`, or one whose budget runs out while it waits on the start: the start attempt is still waiting on `start()`, and sends the component through the stop pipeline once it settles. Each signal aborts at most once: a start whose signal a shutdown already aborted keeps that reason if its own timeout passes later (the start is still recorded as timed out then), and a start whose signal its timeout already aborted is not aborted again by a shutdown. `stopComponent()` and `unregisterComponent()` are refused while a start is pending (`component_not_running` / `component_starting`), so they never abandon one. A start that resolved but lost to a bulk deadline in the same moment is handed to late-start cleanup without an abort; there is no pending work left to cancel. With startup timeouts disabled (`0`) and no bulk deadline, the signal never aborts.
 
-For a timeout, `signal.reason` is the same `ComponentStartTimeoutError` instance the result reports
-as `error`. The abort happens after the manager has finished its own bookkeeping for
-the timeout (late-start cleanup is already arranged). The result itself, with state
-`starting-timed-out`, is built after it.
+For a timeout, `signal.reason` is the same `ComponentStartTimeoutError` instance the result reports as `error`. The abort happens after the manager has finished its own bookkeeping for the timeout (late-start cleanup is already arranged). The result itself, with state `starting-timed-out`, is built after it.
 
-Abort listeners run synchronously inside the manager's timer: keep them fast. On an ordinary `AbortSignal`, a listener that throws is reported by the
-runtime as an uncaught exception (`process` `'uncaughtException'` in Node and Bun),
-which terminates a process that has no handler. The signal handed to `start()` guards
-against that: an error thrown by an `'abort'` listener added with
-`signal.addEventListener()` (a function, or an object's `handleEvent`) or by
-`signal.onabort` - or a rejection from an async one - is reported on the global
-`'error'` channel like any other callback failure (see
-[safe-handle-callback](./safe-handle-callback.md)), as
-`Error in a callback lifecycle-manager start abort listener for <name>` with the
-thrown value as `cause`. The listeners after it still run, and the manager's timeout
-result and late-start cleanup are unaffected.
+Abort listeners run synchronously inside the manager's timer: keep them fast. On an ordinary `AbortSignal`, a listener that throws is reported by the runtime as an uncaught exception (`process` `'uncaughtException'` in Node and Bun), which terminates a process that has no handler. The signal handed to `start()` guards against that: an error thrown by an `'abort'` listener added with `signal.addEventListener()` (a function, or an object's `handleEvent`) or by `signal.onabort` - or a rejection from an async one - is reported on the global `'error'` channel like any other callback failure (see [safe-handle-callback](./safe-handle-callback.md)), as `Error in a callback lifecycle-manager start abort listener for <name>` with the thrown value as `cause`. The listeners after it still run, and the manager's timeout result and late-start cleanup are unaffected.
 
-The guard is the signal's own `addEventListener`, `removeEventListener` and `onabort`,
-defined on that instance and backed by the `EventTarget` methods. They otherwise
-behave as natively: a duplicate
-listener with the same capture flag is still ignored, `removeEventListener()` with the
-original listener removes it, `once`, `passive` and `signal` options apply, a `null`
-listener is ignored, `onabort` runs at the position where it was first set, and other
-event types are not wrapped. Native consumers such as `fetch(url, { signal })` and
-`AbortSignal.any([signal])` follow it as usual. Two gaps remain the runtime's:
+The guard is the signal's own `addEventListener`, `removeEventListener` and `onabort`, defined on that instance and backed by the `EventTarget` methods. They otherwise behave as natively: a duplicate listener with the same capture flag is still ignored, `removeEventListener()` with the original listener removes it, `once`, `passive` and `signal` options apply, a `null` listener is ignored, `onabort` runs at the position where it was first set, and other event types are not wrapped. Native consumers such as `fetch(url, { signal })` and `AbortSignal.any([signal])` follow it as usual. Two gaps remain the runtime's:
 
-- Listeners on a signal **derived** from it - `AbortSignal.any([signal, ...])`, for
-  instance - belong to that signal and are not guarded.
-- Calling `EventTarget.prototype.addEventListener.call(signal, ...)` (or the
-  prototype's `onabort` setter) registers the raw listener, deliberately bypassing
-  the guard.
+- Listeners on a signal **derived** from it - `AbortSignal.any([signal, ...])`, for instance - belong to that signal and are not guarded.
+- Calling `EventTarget.prototype.addEventListener.call(signal, ...)` (or the prototype's `onabort` setter) registers the raw listener, deliberately bypassing the guard.
 
 Catch inside listeners in those two cases.
 
-After an abort, prefer rejecting (for example with `signal.throwIfAborted()`) to
-resolving: a timed-out `start()` that resolves is a late success, which the manager
-stops again with `stop()` (see [Late-Start Cleanup](#late-start-cleanup)). Declaring
-`start()` without the parameter is valid: the component simply never sees the signal,
-and its startup timeout and late-start cleanup apply as described here. A component
-that defines one of the unsupported timeout hooks (`onStartupAborted()`,
-`onGracefulStopTimeout()`, `onShutdownForceAborted()`) is refused at registration
-with `invalid_options` (see [`registerComponent()`](#registercomponentcomponent-options)).
+After an abort, prefer rejecting (for example with `signal.throwIfAborted()`) to resolving: a timed-out `start()` that resolves is a late success, which the manager stops again with `stop()` (see [Late-Start Cleanup](#late-start-cleanup)). Declaring `start()` without the parameter is valid: the component simply never sees the signal, and its startup timeout and late-start cleanup apply as described here. A component that defines one of the unsupported timeout hooks (`onStartupAborted()`, `onGracefulStopTimeout()`, `onShutdownForceAborted()`) is refused at registration with `invalid_options` (see [`registerComponent()`](#registercomponentcomponent-options)).
 
 ### Late-Start Cleanup
 
-A `start()` that passes its `startupTimeoutMS` keeps running - the manager can only
-abort its signal. If it then completes successfully anyway, the component holds
-whatever it brought up while the manager considers it not running. By default the
-manager cleans that up: it calls `stop()` on the late start, and once that succeeds
-the component is back in `starting-timed-out` with the timeout error - the status
-the cleanup's `component:stopped` event carries (or wherever the timed-out start
-had left it, such as `stopped` after an unexpected stop it reported). Until that
-cleanup settles, it refuses `startComponent()` / `stopComponent()` on the component
-with `component_already_stopping`.
+A `start()` that passes its `startupTimeoutMS` keeps running - the manager can only abort its signal. If it then completes successfully anyway, the component holds whatever it brought up while the manager considers it not running. By default the manager cleans that up: it calls `stop()` on the late start, and once that succeeds the component is back in `starting-timed-out` with the timeout error - the status the cleanup's `component:stopped` event carries (or wherever the timed-out start had left it, such as `stopped` after an unexpected stop it reported). Until that cleanup settles, it refuses `startComponent()` / `stopComponent()` on the component with `component_already_stopping`.
 
-If the manager cannot observe the promise returned by `start()` because its
-constructor or species throws, the start operation returns that error and aborts
-the start signal immediately, with a `ComponentStartObservationError` whose `cause`
-is that error. The manager retains ownership of the unfinished
-start and attempts to observe it again for automatic late cleanup (left to the
-component when it owns its late-start cleanup, below). Unregistration
-is refused while that work remains unresolved, and a successful cleanup retains
-the original observation error. A promise whose constructor persistently prevents
-observation cannot be monitored without modifying it; its unfinished start stays
-protected rather than being treated as a settled rejection of `start()`.
+If the manager cannot observe the promise returned by `start()` because its constructor or species throws, the start operation returns that error and aborts the start signal immediately, with a `ComponentStartObservationError` whose `cause` is that error. The manager retains ownership of the unfinished start and attempts to observe it again for automatic late cleanup (left to the component when it owns its late-start cleanup, below). Unregistration is refused while that work remains unresolved, and a successful cleanup retains the original observation error. A promise whose constructor persistently prevents observation cannot be monitored without modifying it; its unfinished start stays protected rather than being treated as a settled rejection of `start()`.
 
-A component that would rather undo a late start itself sets
-`ownsLateStartCleanup: true` (default `false`) in its constructor options. It is
-readable as the `ownsLateStartCleanup` property and must be a boolean: the constructor
-throws a `TypeError` for anything else, and a start, `restartComponent()` or
-`restartAllComponents()` that finds a non-boolean there (an overridden property, say)
-is refused with `invalid_options` before it starts or stops anything.
+A component that would rather undo a late start itself sets `ownsLateStartCleanup: true` (default `false`) in its constructor options. It is readable as the `ownsLateStartCleanup` property and must be a boolean: the constructor throws a `TypeError` for anything else, and a start, `restartComponent()` or `restartAllComponents()` that finds a non-boolean there (an overridden property, say) is refused with `invalid_options` before it starts or stops anything.
 
-One rule covers every cause: if the manager gives up on a start, it aborts the start
-signal - its `startupTimeoutMS`, a `startAllComponents()` / `restartAllComponents()`
-deadline, a shutdown's `abortPendingStarts` cue, or a `start()` promise it cannot
-observe (`ComponentStartObservationError`). With `ownsLateStartCleanup: true` the
-component cleans up a `start()` that completes anyway, and the manager never calls
-`stop()` for it; without it, the manager stops it as above. The component ends where a
-failed start leaves it: `starting-timed-out` with the timeout error after a deadline,
-or the state it had before the attempt otherwise (a start a shutdown's cue aborted is
-answered `shutdown_in_progress`, as one that gave up on the cue). Two starts the
-component never saw aborted are the manager's even with the option: one a shutdown's cue
-reached only after its `start()` had settled - that start is stopped under the shutdown
-as it would be without the option - and one that resolved but lost to a bulk deadline
-in the same moment, which is not aborted at all.
+One rule covers every cause: if the manager gives up on a start, it aborts the start signal - its `startupTimeoutMS`, a `startAllComponents()` / `restartAllComponents()` deadline, a shutdown's `abortPendingStarts` cue, or a `start()` promise it cannot observe (`ComponentStartObservationError`). With `ownsLateStartCleanup: true` the component cleans up a `start()` that completes anyway, and the manager never calls `stop()` for it; without it, the manager stops it as above. The component ends where a failed start leaves it: `starting-timed-out` with the timeout error after a deadline, or the state it had before the attempt otherwise (a start a shutdown's cue aborted is answered `shutdown_in_progress`, as one that gave up on the cue). Two starts the component never saw aborted are the manager's even with the option: one a shutdown's cue reached only after its `start()` had settled - that start is stopped under the shutdown as it would be without the option - and one that resolved but lost to a bulk deadline in the same moment, which is not aborted at all.
 
-Clean up with a `signal.aborted` check as the last step before `start()` returns, as
-below, or from an `'abort'` listener while `start()` is still running. The abort for a
-promise the manager cannot observe comes as `start()` returns, so a `start()` that
-completed synchronously sees that one only through a listener.
+Clean up with a `signal.aborted` check as the last step before `start()` returns, as below, or from an `'abort'` listener while `start()` is still running. The abort for a promise the manager cannot observe comes as `start()` returns, so a `start()` that completed synchronously sees that one only through a listener.
 
 ```typescript
 class ConnectionComponent extends BaseComponent {
@@ -705,50 +550,13 @@ When `cache` fails to start:
 
 ### Multi-Phase Shutdown
 
-A shutdown encountering an ordinary in-flight start waits for that attempt and its
-automatic stop cleanup before stopping its dependencies, within the shutdown's
-`timeoutMS` budget. If that deadline expires, dependencies remain available and the
-result reports `shutdown_timeout`. Unrelated components are stopped before these
-startup joins, keeping reverse dependency order within each group.
+A shutdown encountering an ordinary in-flight start waits for that attempt and its automatic stop cleanup before stopping its dependencies, within the shutdown's `timeoutMS` budget. If that deadline expires, dependencies remain available and the result reports `shutdown_timeout`. Unrelated components are stopped before these startup joins, keeping reverse dependency order within each group.
 
-One rule covers every `start()` call still running on a component's instance, not only
-its current attempt: a shutdown does not stop the component, or anything it depends on,
-while one is. That includes an earlier start a newer one replaced - the component
-reported an unexpected stop from inside `start()` and a listener started it again - and
-one the manager gave up on before a retry. Each is waited for within the budget before
-its component or what that component depends on is stopped, and so is the stop of a
-newer run that comes up under the shutdown. One the manager had already given up on -
-its own timeout, a bulk deadline, or an observation failure - is treated like any
-abandoned start below: waited for only with `waitForAbandonedStarts`, otherwise its
-component and dependencies stay up and the pass reports `cleanup_incomplete`.
+One rule covers every `start()` call still running on a component's instance, not only its current attempt: a shutdown does not stop the component, or anything it depends on, while one is. That includes an earlier start a newer one replaced - the component reported an unexpected stop from inside `start()` and a listener started it again - and one the manager gave up on before a retry. Each is waited for within the budget before its component or what that component depends on is stopped, and so is the stop of a newer run that comes up under the shutdown. One the manager had already given up on - its own timeout, a bulk deadline, or an observation failure - is treated like any abandoned start below: waited for only with `waitForAbandonedStarts`, otherwise its component and dependencies stay up and the pass reports `cleanup_incomplete`.
 
-If the start had already timed out before this shutdown pass and remains unresolved,
-shutdown skips that wait and reports `success: false` with `code: 'cleanup_incomplete'`
-without consuming another budget on that start. Its dependencies remain available; unrelated components can
-still stop. Dependencies already known to be protected are excluded from shutdown
-warnings, so their hooks are not asked to drain while they must remain available.
-This also applies when nothing is running: unresolved work is reported
-as incomplete, not as a clean shutdown. If late-start cleanup is already underway,
-shutdown still waits for it within its remaining budget, or without a deadline when `timeoutMS: 0`. A pass that skipped a pending start may
-need another shutdown call after cleanup settles. Failed or unconfirmed cleanup
-continues to protect dependencies. An aborted start signal does not by itself prove
-that raw startup settled: unresolved work retains protection across later passes,
-while a settled start that owns its late cleanup (`ownsLateStartCleanup: true`) is not
-reported as incomplete merely because its state remains `starting-timed-out`.
+If the start had already timed out before this shutdown pass and remains unresolved, shutdown skips that wait and reports `success: false` with `code: 'cleanup_incomplete'` without consuming another budget on that start. Its dependencies remain available; unrelated components can still stop. Dependencies already known to be protected are excluded from shutdown warnings, so their hooks are not asked to drain while they must remain available. This also applies when nothing is running: unresolved work is reported as incomplete, not as a clean shutdown. If late-start cleanup is already underway, shutdown still waits for it within its remaining budget, or without a deadline when `timeoutMS: 0`. A pass that skipped a pending start may need another shutdown call after cleanup settles. Failed or unconfirmed cleanup continues to protect dependencies. An aborted start signal does not by itself prove that raw startup settled: unresolved work retains protection across later passes, while a settled start that owns its late cleanup (`ownsLateStartCleanup: true`) is not reported as incomplete merely because its state remains `starting-timed-out`.
 
-For an explicit escape hatch, use `allowStopWithPendingStarts: true` on a shutdown
-call. That pass does not wait for unresolved `start()` calls, leaving its budget
-available to stop their dependencies. This can shut down resources those calls
-are still using; it does **not** cancel them or abort their start signals. Cleanup already underway, stalled
-components, and other stop failures retain their normal protection. If cleanup
-begins between dependency stops, the pass preserves its remaining dependencies.
-That protection lasts while the cleanup runs: a dependency the pass reaches after it
-has settled is stopped, but the pass does not revisit one it already skipped; call
-shutdown again to stop those.
-Any remaining startup work still makes the result unsuccessful (`cleanup_incomplete`, or
-`shutdown_timeout` if the pass exhausts its budget). Late-start cleanup works as it does
-on any other pass, including the component's cleanup responsibility when it sets
-`ownsLateStartCleanup: true`.
+For an explicit escape hatch, use `allowStopWithPendingStarts: true` on a shutdown call. That pass does not wait for unresolved `start()` calls, leaving its budget available to stop their dependencies. This can shut down resources those calls are still using; it does **not** cancel them or abort their start signals. Cleanup already underway, stalled components, and other stop failures retain their normal protection. If cleanup begins between dependency stops, the pass preserves its remaining dependencies. That protection lasts while the cleanup runs: a dependency the pass reaches after it has settled is stopped, but the pass does not revisit one it already skipped; call shutdown again to stop those. Any remaining startup work still makes the result unsuccessful (`cleanup_incomplete`, or `shutdown_timeout` if the pass exhausts its budget). Late-start cleanup works as it does on any other pass, including the component's cleanup responsibility when it sets `ownsLateStartCleanup: true`.
 
 ```typescript
 const result = await lifecycle.stopAllComponents();
@@ -765,58 +573,15 @@ if (
 }
 ```
 
-The default is `false`. Like other stop options, it can be configured in
-`shutdownOptions`, the defaults for every `stopAllComponents()` pass (manual calls and
-shutdown hooks alike); a per-call `false` restores safe waiting.
-Prefer the per-call override when this is an operator decision: a global `true`
-also lets SIGTERM or logger-triggered shutdown stop dependencies under an ordinary
-slow start, even if it would have finished shortly. `restartAllComponents()` always
-keeps this override disabled; an incomplete stop prevents restart's startup phase,
-so dropping dependency protection would not help it finish the restart.
+The default is `false`. Like other stop options, it can be configured in `shutdownOptions`, the defaults for every `stopAllComponents()` pass (manual calls and shutdown hooks alike); a per-call `false` restores safe waiting. Prefer the per-call override when this is an operator decision: a global `true` also lets SIGTERM or logger-triggered shutdown stop dependencies under an ordinary slow start, even if it would have finished shortly. `restartAllComponents()` always keeps this override disabled; an incomplete stop prevents restart's startup phase, so dropping dependency protection would not help it finish the restart.
 
-Restart skips its startup phase when shutdown reports `cleanup_incomplete`. A start
-that had already timed out with its `start()` still unresolved when the restart is
-called - the current one, or an earlier one a retry has since replaced - would always
-end the stop phase that way, so restart refuses up front instead,
-before stopping anything: `shutdownResult` is `cleanup_incomplete` with no stopped
-components (no shutdown pass runs), and `startupResult` is `partial_state`. Otherwise
-the stop phase would stop every component that start does not depend on and then
-leave them down. The reason's 'still in progress' names include dependencies deliberately left running;
-it does not mean a background shutdown pass will stop them. Individual stops also
-refuse to stop dependencies while this late recovery is pending, unless
-`allowStopWithRunningDependents` is explicitly enabled.
+Restart skips its startup phase when shutdown reports `cleanup_incomplete`. A start that had already timed out with its `start()` still unresolved when the restart is called - the current one, or an earlier one a retry has since replaced - would always end the stop phase that way, so restart refuses up front instead, before stopping anything: `shutdownResult` is `cleanup_incomplete` with no stopped components (no shutdown pass runs), and `startupResult` is `partial_state`. Otherwise the stop phase would stop every component that start does not depend on and then leave them down. The reason's 'still in progress' names include dependencies deliberately left running; it does not mean a background shutdown pass will stop them. Individual stops also refuse to stop dependencies while this late recovery is pending, unless `allowStopWithRunningDependents` is explicitly enabled.
 
-Unregistering a timed-out component explicitly abandons the manager's ownership of
-that attempt and removes its protection from future shutdown passes. It does not
-cancel the underlying start or prove its resources are cleaned up; only use this
-escape hatch when the application can handle that abandoned work safely.
+Unregistering a timed-out component explicitly abandons the manager's ownership of that attempt and removes its protection from future shutdown passes. It does not cancel the underlying start or prove its resources are cleaned up; only use this escape hatch when the application can handle that abandoned work safely.
 
-With `timeoutMS: 0`, the global shutdown deadline is disabled. Shutdown waits for
-ordinary in-flight starts and their automatic cleanup before stopping dependencies.
-If an unresolved start times out during that wait - with a finite budget or without
-one - shutdown stops waiting on it exactly as it would for a start that had already
-timed out when the pass began: it returns `cleanup_incomplete`, releases its shutdown
-latch, and preserves the dependencies, rather than spend the rest of its budget on a
-`start()` that may never settle. A later shutdown can finish after the start settles;
-cleanup already underway is still joined.
+With `timeoutMS: 0`, the global shutdown deadline is disabled. Shutdown waits for ordinary in-flight starts and their automatic cleanup before stopping dependencies. If an unresolved start times out during that wait - with a finite budget or without one - shutdown stops waiting on it exactly as it would for a start that had already timed out when the pass began: it returns `cleanup_incomplete`, releases its shutdown latch, and preserves the dependencies, rather than spend the rest of its budget on a `start()` that may never settle. A later shutdown can finish after the start settles; cleanup already underway is still joined.
 
-To wait for such a start instead, pass `waitForAbandonedStarts: true` (default:
-`false`; it can also be set in `shutdownOptions`). The pass then waits for a start that
-timed out before it began or while it ran - or that the manager otherwise gave up on,
-including an earlier start of a component a retry has since replaced - the same way in
-every case, until its
-`start()` settles and its late cleanup stops it, and then stops its dependencies. For a
-component with `ownsLateStartCleanup: true` there is no late cleanup to wait for, but
-the pass still waits for its `start()` to settle. The wait is still bounded by
-`timeoutMS` (`shutdown_timeout` when it runs out); with `timeoutMS: 0` it lasts until
-`start()` settles. Use it when one shutdown call should
-leave as little running as possible, such as a process that exits right after it, and
-a slow start may still finish within the budget. `allowStopWithPendingStarts` takes
-precedence: with it enabled, starts are not waited for at all.
-`restartAllComponents()` always keeps it disabled, as it does `allowStopWithPendingStarts`:
-a restart refuses up front for a start that already timed out, and one that times out
-during its stop phase ends that phase `cleanup_incomplete`. Waiting would only trade
-that for `shutdown_timeout` after stopping more components, with startup skipped either way.
+To wait for such a start instead, pass `waitForAbandonedStarts: true` (default: `false`; it can also be set in `shutdownOptions`). The pass then waits for a start that timed out before it began or while it ran - or that the manager otherwise gave up on, including an earlier start of a component a retry has since replaced - the same way in every case, until its `start()` settles and its late cleanup stops it, and then stops its dependencies. For a component with `ownsLateStartCleanup: true` there is no late cleanup to wait for, but the pass still waits for its `start()` to settle. The wait is still bounded by `timeoutMS` (`shutdown_timeout` when it runs out); with `timeoutMS: 0` it lasts until `start()` settles. Use it when one shutdown call should leave as little running as possible, such as a process that exits right after it, and a slow start may still finish within the budget. `allowStopWithPendingStarts` takes precedence: with it enabled, starts are not waited for at all. `restartAllComponents()` always keeps it disabled, as it does `allowStopWithPendingStarts`: a restart refuses up front for a start that already timed out, and one that times out during its stop phase ends that phase `cleanup_incomplete`. Waiting would only trade that for `shutdown_timeout` after stopping more components, with startup skipped either way.
 
 ```typescript
 const result = await lifecycle.stopAllComponents({
@@ -825,59 +590,12 @@ const result = await lifecycle.stopAllComponents({
 });
 ```
 
-To tell starts still in flight to give up, pass `abortPendingStarts: true` (default:
-`false`; it can also be set in `shutdownOptions`, and a per-call value overrides it).
-As the pass begins - once it is accepted, before its warning phase and before it waits
-on anything - it aborts the [start signal](#startup-abort-signal) of each start in
-flight at that moment, with a `StartupInterruptedByShutdownError` (exported;
-`additionalInfo: { componentName, method }`) as `signal.reason`. The sooner a start
-learns of the shutdown, the sooner it can settle and release what the pass keeps up
-for it. It is only a cue, not the pass giving up on those starts: nothing is marked
-`starting-timed-out`, and what the pass waits for and keeps up is exactly what it would
-without the option. The cue also reaches every other `start()` call of a component still
-running that the manager has not given up on - an earlier start a newer one replaced,
-say (see [Multi-Phase Shutdown](#multi-phase-shutdown)). Two starts are left alone:
+To tell starts still in flight to give up, pass `abortPendingStarts: true` (default: `false`; it can also be set in `shutdownOptions`, and a per-call value overrides it). As the pass begins - once it is accepted, before its warning phase and before it waits on anything - it aborts the [start signal](#startup-abort-signal) of each start in flight at that moment, with a `StartupInterruptedByShutdownError` (exported; `additionalInfo: { componentName, method }`) as `signal.reason`. The sooner a start learns of the shutdown, the sooner it can settle and release what the pass keeps up for it. It is only a cue, not the pass giving up on those starts: nothing is marked `starting-timed-out`, and what the pass waits for and keeps up is exactly what it would without the option. The cue also reaches every other `start()` call of a component still running that the manager has not given up on - an earlier start a newer one replaced, say (see [Multi-Phase Shutdown](#multi-phase-shutdown)). Two starts are left alone:
 
-- one whose own timeout already aborted its signal (a signal aborts at most once, so
-  its `ComponentStartTimeoutError` reason stays), and one whose `start()` has settled;
-- one that requested this shutdown itself - synchronously from `start()`, or through
-  its `this.lifecycle` handle. It already knows, the pass does not join it, and it may
-  be awaiting the pass's result. A start still unfinished when the pass ends - one
-  awaiting that result cannot settle sooner - keeps its dependencies up and leaves the
-  pass `cleanup_incomplete`, as any start the pass could not wait for does; once that
-  start settles (it stops itself, having found the shutdown), another shutdown stops
-  them.
+- one whose own timeout already aborted its signal (a signal aborts at most once, so its `ComponentStartTimeoutError` reason stays), and one whose `start()` has settled;
+- one that requested this shutdown itself - synchronously from `start()`, or through its `this.lifecycle` handle. It already knows, the pass does not join it, and it may be awaiting the pass's result. A start still unfinished when the pass ends - one awaiting that result cannot settle sooner - keeps its dependencies up and leaves the pass `cleanup_incomplete`, as any start the pass could not wait for does; once that start settles (it stops itself, having found the shutdown), another shutdown stops them.
 
-A start that honors the cue by rejecting or throwing with a failure linked to the
-abort is answered by `startComponent()` with `code: 'shutdown_in_progress'` (the thrown
-value as `error`, the reason prefixed `Shutdown interrupted component startup: `, and a
-warning log), as a start that resolved after a shutdown began already is, rather than
-`error`. Linked means the thrown value is `signal.reason` itself, is an `AbortError`
-(by `name` - the `DOMException` `fetch` and timers reject with, or a library's own), or
-carries either on its `cause` chain - a library wrapping the reason, say
-`new Error('connect aborted', { cause: signal.reason })`. The chain is followed for at
-most 16 links and stops at a cycle, and `name` and `cause` are read defensively: a
-getter that throws, or a `Proxy` that refuses, reads as not linked. Any other failure -
-a connection refused just after the abort, say - is reported exactly as it would be
-without the option: `code: 'error'`, the same reason text, and an error log, so the
-option never relabels a real startup failure as an interruption. Either way the start
-still emits `component:start-failed` and returns to the state it had before the
-attempt, which releases its dependencies to the pass. A start that ignores the cue and
-resolves is stopped by the pass, as it is without the option - unless the component sets
-[`ownsLateStartCleanup: true`](#late-start-cleanup) and the cue reached it before its
-`start()` settled: it undoes that start itself, and the start is answered
-`shutdown_in_progress` as one that gave up on the cue, never marked running.
-`startAllComponents()`
-already answers `shutdown_in_progress` for any startup a shutdown interrupts. With
-`allowStopWithPendingStarts`, pending starts are aborted too - the pass is about to
-stop the dependencies they use - but not waited for. With `waitForAbandonedStarts`
-there is nothing to reconcile: the starts it waits for timed out, and their signals are
-already aborted. `restartAllComponents()` always keeps `abortPendingStarts` disabled,
-as it does the two options above: its stop phase is not a request to stay down, and the
-starts it would interrupt are ones the restart waits for and then starts again -
-cancelling them would only turn a slow start into a failed one ahead of the same
-start, and a global `true` meant for signal or logger shutdowns must not reach a
-restart.
+A start that honors the cue by rejecting or throwing with a failure linked to the abort is answered by `startComponent()` with `code: 'shutdown_in_progress'` (the thrown value as `error`, the reason prefixed `Shutdown interrupted component startup: `, and a warning log), as a start that resolved after a shutdown began already is, rather than `error`. Linked means the thrown value is `signal.reason` itself, is an `AbortError` (by `name` - the `DOMException` `fetch` and timers reject with, or a library's own), or carries either on its `cause` chain - a library wrapping the reason, say `new Error('connect aborted', { cause: signal.reason })`. The chain is followed for at most 16 links and stops at a cycle, and `name` and `cause` are read defensively: a getter that throws, or a `Proxy` that refuses, reads as not linked. Any other failure - a connection refused just after the abort, say - is reported exactly as it would be without the option: `code: 'error'`, the same reason text, and an error log, so the option never relabels a real startup failure as an interruption. Either way the start still emits `component:start-failed` and returns to the state it had before the attempt, which releases its dependencies to the pass. A start that ignores the cue and resolves is stopped by the pass, as it is without the option - unless the component sets [`ownsLateStartCleanup: true`](#late-start-cleanup) and the cue reached it before its `start()` settled: it undoes that start itself, and the start is answered `shutdown_in_progress` as one that gave up on the cue, never marked running. `startAllComponents()` already answers `shutdown_in_progress` for any startup a shutdown interrupts. With `allowStopWithPendingStarts`, pending starts are aborted too - the pass is about to stop the dependencies they use - but not waited for. With `waitForAbandonedStarts` there is nothing to reconcile: the starts it waits for timed out, and their signals are already aborted. `restartAllComponents()` always keeps `abortPendingStarts` disabled, as it does the two options above: its stop phase is not a request to stay down, and the starts it would interrupt are ones the restart waits for and then starts again - cancelling them would only turn a slow start into a failed one ahead of the same start, and a global `true` meant for signal or logger shutdowns must not reach a restart.
 
 ```typescript
 const lifecycle = new LifecycleManager({
@@ -887,25 +605,9 @@ const lifecycle = new LifecycleManager({
 });
 ```
 
-A shutdown requested synchronously from `start()` also skips joining that requesting
-start and preserves its dependencies, so the hook can await the result. It first
-yields one timer turn so an immediately rejected start can settle and release its
-dependencies before the pass decides what to protect.
-A request made through the component's own handle, `this.lifecycle.stopAllComponents()`
-or `this.lifecycle.restartAllComponents()`, is treated the same way even after the hook
-has already yielded (for example, after an earlier `await`), so `start()` can await it at
-any point.
-A request made through the manager itself after the hook has yielded cannot be
-identified as re-entry across all supported runtimes. Awaiting that shutdown can
-consume its finite budget, or wait indefinitely when both startup and shutdown
-deadlines are disabled. Use `this.lifecycle` inside `start()`, or request shutdown
-without awaiting it (`void manager.stopAllComponents()`) and let `start()` finish so
-shutdown can clean it up.
+A shutdown requested synchronously from `start()` also skips joining that requesting start and preserves its dependencies, so the hook can await the result. It first yields one timer turn so an immediately rejected start can settle and release its dependencies before the pass decides what to protect. A request made through the component's own handle, `this.lifecycle.stopAllComponents()` or `this.lifecycle.restartAllComponents()`, is treated the same way even after the hook has already yielded (for example, after an earlier `await`), so `start()` can await it at any point. A request made through the manager itself after the hook has yielded cannot be identified as re-entry across all supported runtimes. Awaiting that shutdown can consume its finite budget, or wait indefinitely when both startup and shutdown deadlines are disabled. Use `this.lifecycle` inside `start()`, or request shutdown without awaiting it (`void manager.stopAllComponents()`) and let `start()` finish so shutdown can clean it up.
 
-Startup rollback likewise preserves dependencies of independent work and pending late startup recovery, including a required start that timed out. Rollback is best-effort: `startedComponents` reports components left running, and a later shutdown is needed after recovery settles.
-Individual stop/restart and unregister-with-stop refuse running, starting or stalled
-dependents unless their explicit override is enabled: a stalled dependent's stop may
-still be using the component.
+Startup rollback likewise preserves dependencies of independent work and pending late startup recovery, including a required start that timed out. Rollback is best-effort: `startedComponents` reports components left running, and a later shutdown is needed after recovery settles. Individual stop/restart and unregister-with-stop refuse running, starting or stalled dependents unless their explicit override is enabled: a stalled dependent's stop may still be using the component.
 
 The shutdown process has three phases:
 
@@ -949,51 +651,14 @@ class WorkerComponent extends BaseComponent {
 
 ### Stop Abort Signals
 
-`stop(signal)` and `onShutdownForce(signal)` each receive an `AbortSignal`, the same
-way `start(signal)` does (see [Startup Abort Signal](#startup-abort-signal)), under the
-same rule: a signal aborts when the manager no longer needs that still-pending call's
-work - at the call's deadline, or, for `onShutdownForce()`, when the `stop()` it
-escalated from finishes first within the same stop - and never because the call itself
-resolved, rejected or threw. `signal.reason` tells the two force aborts apart (see the
-[reasons table](#abort-signals-at-a-glance)).
+`stop(signal)` and `onShutdownForce(signal)` each receive an `AbortSignal`, the same way `start(signal)` does (see [Startup Abort Signal](#startup-abort-signal)), under the same rule: a signal aborts when the manager no longer needs that still-pending call's work - at the call's deadline, or, for `onShutdownForce()`, when the `stop()` it escalated from finishes first within the same stop - and never because the call itself resolved, rejected or threw. `signal.reason` tells the two force aborts apart (see the [reasons table](#abort-signals-at-a-glance)).
 
-- **`stop(signal)`** gets a fresh signal for each graceful stop attempt. It is aborted
-  when the component's `shutdownGracefulTimeoutMS` (or a `stopComponent()` `timeout`)
-  passes while `stop()` is still pending, with that timeout's
-  `ComponentStopTimeoutError` as `signal.reason` - the error the
-  `component:stop-timeout` event carries, and the stop result's `error` when there is
-  no force handler to escalate to.
-- **`onShutdownForce(signal)`** gets its own fresh signal for each force attempt -
-  escalation after a failed graceful phase, a `forceImmediate` stop, and a stalled
-  component's retry (`stopAllComponents({ retryStalled: true })`) alike - never the
-  graceful phase's. It is aborted when `shutdownForceTimeoutMS` passes while the call
-  is still pending, with a `ComponentForceTimeoutError` (`errCode: 'ForceTimeout'`,
-  message `Force shutdown timed out`) - the error the stalled result carries as
-  `error` - as `signal.reason`. It is also aborted when the graceful `stop()` it
-  escalated from - still running, since a promise cannot be cancelled - completes late
-  and ends the force phase before its deadline while the call is still pending - or,
-  for a stalled component's retry, when an earlier attempt of the stop it retries
-  completes late. All of those calls belong to the one stop of the component; no other
-  operation can trigger this. The component did stop, so
-  the stop answers success, the call's work is no longer needed, and the signal says
-  so with a `ForceShutdownSupersededError` (`errCode: 'ForceSuperseded'`, message
-  `Force shutdown superseded: component already stopped`) as `signal.reason`. That abort
-  happens with timeouts disabled too. It is not a failure: the force deadline did not
-  pass. A call that settled itself in the same moment is not aborted.
+- **`stop(signal)`** gets a fresh signal for each graceful stop attempt. It is aborted when the component's `shutdownGracefulTimeoutMS` (or a `stopComponent()` `timeout`) passes while `stop()` is still pending, with that timeout's `ComponentStopTimeoutError` as `signal.reason` - the error the `component:stop-timeout` event carries, and the stop result's `error` when there is no force handler to escalate to.
+- **`onShutdownForce(signal)`** gets its own fresh signal for each force attempt - escalation after a failed graceful phase, a `forceImmediate` stop, and a stalled component's retry (`stopAllComponents({ retryStalled: true })`) alike - never the graceful phase's. It is aborted when `shutdownForceTimeoutMS` passes while the call is still pending, with a `ComponentForceTimeoutError` (`errCode: 'ForceTimeout'`, message `Force shutdown timed out`) - the error the stalled result carries as `error` - as `signal.reason`. It is also aborted when the graceful `stop()` it escalated from - still running, since a promise cannot be cancelled - completes late and ends the force phase before its deadline while the call is still pending - or, for a stalled component's retry, when an earlier attempt of the stop it retries completes late. All of those calls belong to the one stop of the component; no other operation can trigger this. The component did stop, so the stop answers success, the call's work is no longer needed, and the signal says so with a `ForceShutdownSupersededError` (`errCode: 'ForceSuperseded'`, message `Force shutdown superseded: component already stopped`) as `signal.reason`. That abort happens with timeouts disabled too. It is not a failure: the force deadline did not pass. A call that settled itself in the same moment is not aborted.
 
-Neither signal is aborted because its call resolved, rejected or threw, nor at a
-deadline with timeouts disabled (`0`). A `stopAllComponents()` /
-`restartAllComponents()` `timeoutMS` does not abort them either: it halts the pass's
-further stops, while the stop in progress keeps its own per-component deadlines, which
-abort as usual. Every path that stops a component runs these same phases, so the
-signals behave identically for `stopComponent()`, `stopAllComponents()`,
-`restartComponent()` / `restartAllComponents()`, `unregisterComponent()` with
-`stopIfRunning`, startup rollback, and late-start cleanup.
+Neither signal is aborted because its call resolved, rejected or threw, nor at a deadline with timeouts disabled (`0`). A `stopAllComponents()` / `restartAllComponents()` `timeoutMS` does not abort them either: it halts the pass's further stops, while the stop in progress keeps its own per-component deadlines, which abort as usual. Every path that stops a component runs these same phases, so the signals behave identically for `stopComponent()`, `stopAllComponents()`, `restartComponent()` / `restartAllComponents()`, `unregisterComponent()` with `stopIfRunning`, startup rollback, and late-start cleanup.
 
-A graceful phase whose `stop()` settles promptly once its signal aborts still wins the
-race as the success it is - the timeout's rejection waits one macrotask after the
-abort - so a component that honors the
-signal can finish its stop without entering the force phase:
+A graceful phase whose `stop()` settles promptly once its signal aborts still wins the race as the success it is - the timeout's rejection waits one macrotask after the abort - so a component that honors the signal can finish its stop without entering the force phase:
 
 ```typescript
 class ServerComponent extends BaseComponent {
@@ -1013,31 +678,9 @@ class ServerComponent extends BaseComponent {
 }
 ```
 
-A call that honors its signal by rejecting instead - say
-`await setTimeout(5000, undefined, { signal })` from `node:timers/promises`, which
-rejects with an `AbortError` - is answered as the timeout it was told of, even when its
-rejection reaches the race before the deferred deadline does: `code:
-'component_shutdown_timeout'`, the `component:stop-timeout` (or
-`component:shutdown-force-timeout`) event, and the stall reason a timeout leaves, with
-the timeout error - `signal.reason` - as the result's `error`. Its own rejection is
-logged as a stop that failed after its deadline fired. Linked follows the start
-signal's rule (see [Startup Abort Signal](#startup-abort-signal)): the thrown value is
-`signal.reason` itself, an `AbortError`, or carries either on its `cause` chain. Any
-other rejection is the call's own failure (`code: 'error'`), as it is before the
-deadline. Likewise, an `onShutdownForce()` that rejects linked to a
-`ForceShutdownSupersededError` abort is not reported; any other rejection after that
-abort is logged as a warning, `Force shutdown failed after graceful stop completed`.
+A call that honors its signal by rejecting instead - say `await setTimeout(5000, undefined, { signal })` from `node:timers/promises`, which rejects with an `AbortError` - is answered as the timeout it was told of, even when its rejection reaches the race before the deferred deadline does: `code: 'component_shutdown_timeout'`, the `component:stop-timeout` (or `component:shutdown-force-timeout`) event, and the stall reason a timeout leaves, with the timeout error - `signal.reason` - as the result's `error`. Its own rejection is logged as a stop that failed after its deadline fired. Linked follows the start signal's rule (see [Startup Abort Signal](#startup-abort-signal)): the thrown value is `signal.reason` itself, an `AbortError`, or carries either on its `cause` chain. Any other rejection is the call's own failure (`code: 'error'`), as it is before the deadline. Likewise, an `onShutdownForce()` that rejects linked to a `ForceShutdownSupersededError` abort is not reported; any other rejection after that abort is logged as a warning, `Force shutdown failed after graceful stop completed`.
 
-Abort listeners run synchronously inside the manager's timer: keep them fast. As with
-the start signal, an `'abort'` listener added through the signal's own
-`addEventListener()` or `onabort` that throws (or rejects) is reported on the global
-`'error'` channel - as `lifecycle-manager stop abort listener for <name>` or
-`lifecycle-manager force abort listener for <name>` - instead of becoming an uncaught
-exception, and the listeners after it and the timeout handling still run.
-Listeners on a derived signal, or added through `EventTarget.prototype` directly, are
-not guarded. Declaring `stop()` or `onShutdownForce()` without the parameter is
-valid: the component never sees the signal, and its stop timeouts, escalation and
-late-completion handling apply as described here.
+Abort listeners run synchronously inside the manager's timer: keep them fast. As with the start signal, an `'abort'` listener added through the signal's own `addEventListener()` or `onabort` that throws (or rejects) is reported on the global `'error'` channel - as `lifecycle-manager stop abort listener for <name>` or `lifecycle-manager force abort listener for <name>` - instead of becoming an uncaught exception, and the listeners after it and the timeout handling still run. Listeners on a derived signal, or added through `EventTarget.prototype` directly, are not guarded. Declaring `stop()` or `onShutdownForce()` without the parameter is valid: the component never sees the signal, and its stop timeouts, escalation and late-completion handling apply as described here.
 
 ## API Reference
 
@@ -1314,96 +957,27 @@ interface StartupResult {
 }
 ```
 
-An individual start still in flight makes bulk startup return `partial_state`,
-with already-running components retained in `startedComponents` and pending
-starts excluded. A refusal for components still stopping likewise retains running
-siblings, excluding components in graceful or force teardown. If
-an independently owned start or stop is encountered mid-pass, the bulk pass stops without
-rolling back its already-started components or taking ownership of the pending
-operation - including a start a listener began for a required member that stopped
-unexpectedly. Another required member's unexpected stop met alongside it is still
-reported, as that result's `error` and in its `reason`, without the rollback. The
-pending component is not counted as successfully started. Preflight
-snapshots are taken after their log callbacks and exclude teardown. Even the
-all-running shortcut returns `partial_state` if those callbacks change availability.
-Startup interrupted by shutdown also excludes components already in teardown from
-its `startedComponents` snapshot. Rollback failure reports likewise list the
-components still up after the rollback - the ones it could not stop - and exclude any
-still in teardown; a component the rollback left stalled is reported by the stalled
-APIs (`getStalledComponentNames()`), not as started.
-An independent operation includes late cleanup owned by an earlier timed-out start;
-a subsequent bulk pass encountering it returns `partial_state` without taking over
-that cleanup or rolling back components it may still depend on. If cleanup is already
-stopping when preflight runs, the reason is `Components are still stopping: <names>`,
-and the pass does not start any components. If the startup loop encounters the cleanup
-after preflight, the reason is
-`Component "<name>": Timed-out startup is still awaiting completion or cleanup`.
-A preflight refusal stays refused even if its log callback changes the state. When
-counts or bulk-operation latches change, its reason distinguishes the original
-running fraction from the current snapshot and identifies a newly active shutdown
-or startup. Otherwise, the concise refusal reason is unchanged.
+An individual start still in flight makes bulk startup return `partial_state`, with already-running components retained in `startedComponents` and pending starts excluded. A refusal for components still stopping likewise retains running siblings, excluding components in graceful or force teardown. If an independently owned start or stop is encountered mid-pass, the bulk pass stops without rolling back its already-started components or taking ownership of the pending operation - including a start a listener began for a required member that stopped unexpectedly. Another required member's unexpected stop met alongside it is still reported, as that result's `error` and in its `reason`, without the rollback. The pending component is not counted as successfully started. Preflight snapshots are taken after their log callbacks and exclude teardown. Even the all-running shortcut returns `partial_state` if those callbacks change availability. Startup interrupted by shutdown also excludes components already in teardown from its `startedComponents` snapshot. Rollback failure reports likewise list the components still up after the rollback - the ones it could not stop - and exclude any still in teardown; a component the rollback left stalled is reported by the stalled APIs (`getStalledComponentNames()`), not as started. An independent operation includes late cleanup owned by an earlier timed-out start; a subsequent bulk pass encountering it returns `partial_state` without taking over that cleanup or rolling back components it may still depend on. If cleanup is already stopping when preflight runs, the reason is `Components are still stopping: <names>`, and the pass does not start any components. If the startup loop encounters the cleanup after preflight, the reason is `Component "<name>": Timed-out startup is still awaiting completion or cleanup`. A preflight refusal stays refused even if its log callback changes the state. When counts or bulk-operation latches change, its reason distinguishes the original running fraction from the current snapshot and identifies a newly active shutdown or startup. Otherwise, the concise refusal reason is unchanged.
 
-`skippedDueToStall` lists stalled components the pass actually skipped, including
-on timeout and failure results. It is absent when no stalled components were
-skipped; it is separate from dependency skips and from components that blocked
-startup outright. A component that depends on a stalled one skipped this way is
-itself skipped (listed in `skippedDueToDependency`) only when the stalled one is
-required; an optional stalled dependency does not block it, as an optional one that
-failed or was skipped does not.
+`skippedDueToStall` lists stalled components the pass actually skipped, including on timeout and failure results. It is absent when no stalled components were skipped; it is separate from dependency skips and from components that blocked startup outright. A component that depends on a stalled one skipped this way is itself skipped (listed in `skippedDueToDependency`) only when the stalled one is required; an optional stalled dependency does not block it, as an optional one that failed or was skipped does not.
 
 **Timeout Behavior:**
 
 Timeouts operate at **two independent levels** - they don't compete, they're layered:
 
-Lifecycle timer delays are capped at 2,147,483,647 ms, including positive `Infinity`.
-Optional timeout settings use their defaults for `null` or `undefined`. `NaN`, other
-non-number values, and unsupported negative durations are configuration errors. Constructors throw a
-`TypeError` for invalid numeric input or `RangeError` for a negative duration. Public
-manager operations preserve their never-reject contract: an invalid override or
-component timeout returns `code: 'invalid_options'` with an error naming the option.
-Expected validation refusals do not emit a global callback-error report. Health and
-signal broadcasts identify `invalid_options` in their per-component results while
-retaining their aggregate error codes. An invalid shared message-broadcast timeout
-returns an empty array before dispatching any recipient.
+Lifecycle timer delays are capped at 2,147,483,647 ms, including positive `Infinity`. Optional timeout settings use their defaults for `null` or `undefined`. `NaN`, other non-number values, and unsupported negative durations are configuration errors. Constructors throw a `TypeError` for invalid numeric input or `RangeError` for a negative duration. Public manager operations preserve their never-reject contract: an invalid override or component timeout returns `code: 'invalid_options'` with an error naming the option. Expected validation refusals do not emit a global callback-error report. Health and signal broadcasts identify `invalid_options` in their per-component results while retaining their aggregate error codes. An invalid shared message-broadcast timeout returns an empty array before dispatching any recipient.
 
-Restart validates and snapshots startup timeouts for existing registrations before
-stopping components. Invalid configuration leaves healthy components running so you
-can correct it and retry. Graceful stop also validates its force timeout before calling
-`stop()`.
+Restart validates and snapshots startup timeouts for existing registrations before stopping components. Invalid configuration leaves healthy components running so you can correct it and retry. Graceful stop also validates its force timeout before calling `stop()`.
 
-Individual restart returns pre-stop refusals directly, including `component_not_found`,
-`component_not_running`, `component_stalled`, `component_already_starting`,
-`component_already_stopping`, `has_running_dependents`, and `invalid_options`.
-`restart_stop_failed` applies only once the restart has claimed a stop attempt, so
-callers need to handle these refusal codes alongside it. As with `stopComponent()`, a
-component with active dependents answers `has_running_dependents` (unless
-`stopOptions.allowStopWithRunningDependents` is set) before the component's timeouts are
-read or any timeout is validated.
+Individual restart returns pre-stop refusals directly, including `component_not_found`, `component_not_running`, `component_stalled`, `component_already_starting`, `component_already_stopping`, `has_running_dependents`, and `invalid_options`. `restart_stop_failed` applies only once the restart has claimed a stop attempt, so callers need to handle these refusal codes alongside it. As with `stopComponent()`, a component with active dependents answers `has_running_dependents` (unless `stopOptions.allowStopWithRunningDependents` is set) before the component's timeouts are read or any timeout is validated.
 
-Each operation reads its options once, every field in a fixed order, at its start - after
-the refusals that need no options - so an option getter runs at most once per call and
-later changes to the object do not reach a call already under way.
+Each operation reads its options once, every field in a fixed order, at its start - after the refusals that need no options - so an option getter runs at most once per call and later changes to the object do not reach a call already under way.
 
-Availability refusals take precedence over options that would never be used: an active
-bulk startup returns `already_in_progress` without reading new options, and messages
-to missing, unavailable, or handlerless components retain `not_found`, `stopped`,
-`stalled`, or `no_handler`. `restartComponent()` is the exception: it reads its
-`stopOptions` and `startOptions` before its `component_not_found`,
-`component_not_running` and `has_running_dependents` refusals (after only the refusal
-for a bulk operation in progress), so a throwing option getter answers
-`operation_crashed` even for a component that is missing or not running. Broadcast validates its shared budget before dispatching
-any recipients. A message that can be dispatched validates its budget before emitting
-`message-sent` or invoking the handler.
+Availability refusals take precedence over options that would never be used: an active bulk startup returns `already_in_progress` without reading new options, and messages to missing, unavailable, or handlerless components retain `not_found`, `stopped`, `stalled`, or `no_handler`. `restartComponent()` is the exception: it reads its `stopOptions` and `startOptions` before its `component_not_found`, `component_not_running` and `has_running_dependents` refusals (after only the refusal for a bulk operation in progress), so a throwing option getter answers `operation_crashed` even for a component that is missing or not running. Broadcast validates its shared budget before dispatching any recipients. A message that can be dispatched validates its budget before emitting `message-sent` or invoking the handler.
 
-Zero means disabled wherever an option documents it. BaseComponent graceful and force
-timeouts enforce their 1,000ms and 500ms minimums after validation.
-The warning phase is the exception for negatives: any negative duration skips
-the warning phase entirely. HTTP request timeouts have their own documented
-disable sentinels; logger/sink zero budgets expire immediately. All modules share the
-same numeric validation; these per-option meanings apply on top of it.
+Zero means disabled wherever an option documents it. BaseComponent graceful and force timeouts enforce their 1,000ms and 500ms minimums after validation. The warning phase is the exception for negatives: any negative duration skips the warning phase entirely. HTTP request timeouts have their own documented disable sentinels; logger/sink zero budgets expire immediately. All modules share the same numeric validation; these per-option meanings apply on top of it.
 
-Validate environment-derived values before passing them in, or omit an unset option:
-`Number(undefined)` is `NaN`, which is rejected as a configuration error.
+Validate environment-derived values before passing them in, or omit an unset option: `Number(undefined)` is `NaN`, which is rejected as a configuration error.
 
 **1. Global Timeout (Bulk Operation)**
 
@@ -1629,119 +1203,32 @@ interface RestartResult {
 
 **Important:** `restartAllComponents` hardcodes `retryStalled: true` and `haltOnStall: true` for the shutdown phase to ensure clean restart. Only `shutdownTimeoutMS` can be customized.
 
-A restart that meets a bulk startup in progress - called during one, or one begun by
-its own option getters or log sinks while it prepares - is refused before stopping
-anything, with `startupResult.code` `already_in_progress` and `shutdownResult.code`
-`partial_state`: its stop phase would interrupt that startup, and its own startup phase
-would then be refused while the interrupted one unwound. One that meets an active
-shutdown is refused with `startupResult.code` `shutdown_in_progress`.
+A restart that meets a bulk startup in progress - called during one, or one begun by its own option getters or log sinks while it prepares - is refused before stopping anything, with `startupResult.code` `already_in_progress` and `shutdownResult.code` `partial_state`: its stop phase would interrupt that startup, and its own startup phase would then be refused while the interrupted one unwound. One that meets an active shutdown is refused with `startupResult.code` `shutdown_in_progress`.
 
-Restart checks existing components' startup timeout settings before stopping them.
-It saves those settings for registrations that remain unchanged. It also checks the
-stop budgets its stop phase will use - `shutdownGracefulTimeoutMS` of each running
-component, and `shutdownForceTimeoutMS` of each running or stalled component that
-implements `onShutdownForce()` - so an invalid one refuses the restart with
-`invalid_options` before any component is stopped, rather than halting the stop phase
-partway with some components already down. That includes a component the check had
-already passed while it was idle, started by caller code that runs during it - another
-component's getter, or a sink of the `Restarting all components` log. If the registry
-changes during this
-initial check, restart logs a warning and refuses both phases with `partial_state`,
-before stopping anything. A start that already timed out with its `start()` still
-unresolved - including one a retry has since replaced - is refused the same way, with `shutdownResult.code` `cleanup_incomplete`
-(see [Multi-Phase Shutdown](#multi-phase-shutdown)).
+Restart checks existing components' startup timeout settings before stopping them. It saves those settings for registrations that remain unchanged. It also checks the stop budgets its stop phase will use - `shutdownGracefulTimeoutMS` of each running component, and `shutdownForceTimeoutMS` of each running or stalled component that implements `onShutdownForce()` - so an invalid one refuses the restart with `invalid_options` before any component is stopped, rather than halting the stop phase partway with some components already down. That includes a component the check had already passed while it was idle, started by caller code that runs during it - another component's getter, or a sink of the `Restarting all components` log. If the registry changes during this initial check, restart logs a warning and refuses both phases with `partial_state`, before stopping anything. A start that already timed out with its `start()` still unresolved - including one a retry has since replaced - is refused the same way, with `shutdownResult.code` `cleanup_incomplete` (see [Multi-Phase Shutdown](#multi-phase-shutdown)).
 
-Restart skips its startup phase, logs a warning, and answers `partial_state` for
-`startupResult` when the stop phase timed out, left cleanup incomplete, or ended with
-components still running - a `haltOnStall` break, a stop that failed and left its
-component up, or the dependencies of a stall its retry had nothing to run for. Starting on top of those would only be refused, and would report the
-components the stop phase never restarted as started.
+Restart skips its startup phase, logs a warning, and answers `partial_state` for `startupResult` when the stop phase timed out, left cleanup incomplete, or ended with components still running - a `haltOnStall` break, a stop that failed and left its component up, or the dependencies of a stall its retry had nothing to run for. Starting on top of those would only be refused, and would report the components the stop phase never restarted as started.
 
-**Components included in startup.** The startup phase builds an initial dependency-ordered
-list before calling components' `start()` methods. After each batch, it checks for
-new `autoStart: true` registrations and starts them in another dependency-ordered
-batch. This repeats until no queued auto-starts remain. Components already attempted
-by a batch are not retried by that check. This applies to both `startAllComponents()` and restart.
-Whether a new component joins depends on when registration happens:
+**Components included in startup.** The startup phase builds an initial dependency-ordered list before calling components' `start()` methods. After each batch, it checks for new `autoStart: true` registrations and starts them in another dependency-ordered batch. This repeats until no queued auto-starts remain. Components already attempted by a batch are not retried by that check. This applies to both `startAllComponents()` and restart. Whether a new component joins depends on when registration happens:
 
-| When registration is attempted                                                         | What happens                                                                                                                                                                                                                                                  |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| While shutdown is active, including inside a synchronous `shutdown-completed` listener | Registration is refused with `shutdown_in_progress`.                                                                                                                                                                                                          |
-| After shutdown finishes, before bulk startup begins                                    | The new or replacement component is available to the upcoming startup. `autoStart: true` waits for that startup too: registration returns `autoStartDeferred: true` without starting it independently. Components removed before startup begins are left out. |
-| During startup, while its order is still being built                                   | Successfully registered components are included in that order. `autoStart: true` is deferred to the bulk startup rather than starting them twice.                                                                                                             |
-| After startup has fixed its order and begun starting components                        | By default a new component stays registered without being started by this pass. `autoStart: true` queues it for a follow-up batch and returns `autoStartDeferred: true` immediately; the startup result reports its outcome.                                  |
+| When registration is attempted | What happens |
+| --- | --- |
+| While shutdown is active, including inside a synchronous `shutdown-completed` listener | Registration is refused with `shutdown_in_progress`. |
+| After shutdown finishes, before bulk startup begins | The new or replacement component is available to the upcoming startup. `autoStart: true` waits for that startup too: registration returns `autoStartDeferred: true` without starting it independently. Components removed before startup begins are left out. |
+| During startup, while its order is still being built | Successfully registered components are included in that order. `autoStart: true` is deferred to the bulk startup rather than starting them twice. |
+| After startup has fixed its order and begun starting components | By default a new component stays registered without being started by this pass. `autoStart: true` queues it for a follow-up batch and returns `autoStartDeferred: true` immediately; the startup result reports its outcome. |
 
-A deferred registration returns immediately with `autoStartAttempted: false` and
-without `startResult`; await the bulk startup or restart result to learn whether
-startup succeeded. This lets a component's `start()` await registration without
-waiting on its own startup batch. Follow-up batches share the original overall
-startup deadline, required-component rollback, and optional-component failure
-reporting. They do not get a fresh timeout budget. A deferred auto-start is not an
-independent start: if a required one fails - its own `start()`, or a check such as
-`dependency_not_running` because its dependency was registered without `autoStart` -
-the whole startup rolls back with `required_component_failed`, including the components
-the original batch already started. Give the component `optional: true` (a component
-option) to have its failure reported in `failedOptionalComponents` instead. If startup exits before reaching a deferred
-component, a warning identifies that abandoned auto-start and the exit reason,
-including deferred components included in the initial order or left in an
-already-fixed follow-up batch. Unattempted components
-remain registered; they are not reported as successful or failed starts. Components added from final
-completion logs or the `lifecycle-manager:started` notification belong to work after
-the completed pass; their auto-start runs independently instead of extending its result.
-Success is committed before these notifications. A component that reports an unexpected
-stop from either notification still emits its normal stopped event and changes state,
-but does not reopen startup rollback. The startup result remains successful and its
-`startedComponents` snapshot excludes components no longer running after the callbacks.
-The completion event describes the completed pass; use component events/status for
-subsequent availability changes. A shutdown begun from either notification is the
-exception: `getSystemState()` already answers `shutting-down`, so the result reports
-`code: 'shutdown_in_progress'` (reason `Shutdown triggered as startup completed`)
-rather than success, while the `lifecycle-manager:started` event stands.
-That completion boundary comes after failure reconciliation. Registrations made
-while a failed pass is being reconciled cannot escape its rollback by starting
-independently. If reconciliation succeeds, its deferred registrations run in
-another startup batch under the same deadline and rollback rules. Startup repeats
-batch processing and reconciliation until no deferred work remains, or timeout,
-shutdown, or failure ends the pass. Follow-up dependency cycles return `dependency_cycle` after rollback,
-matching initial-order cycle classification.
+A deferred registration returns immediately with `autoStartAttempted: false` and without `startResult`; await the bulk startup or restart result to learn whether startup succeeded. This lets a component's `start()` await registration without waiting on its own startup batch. Follow-up batches share the original overall startup deadline, required-component rollback, and optional-component failure reporting. They do not get a fresh timeout budget. A deferred auto-start is not an independent start: if a required one fails - its own `start()`, or a check such as `dependency_not_running` because its dependency was registered without `autoStart` - the whole startup rolls back with `required_component_failed`, including the components the original batch already started. Give the component `optional: true` (a component option) to have its failure reported in `failedOptionalComponents` instead. If startup exits before reaching a deferred component, a warning identifies that abandoned auto-start and the exit reason, including deferred components included in the initial order or left in an already-fixed follow-up batch. Unattempted components remain registered; they are not reported as successful or failed starts. Components added from final completion logs or the `lifecycle-manager:started` notification belong to work after the completed pass; their auto-start runs independently instead of extending its result. Success is committed before these notifications. A component that reports an unexpected stop from either notification still emits its normal stopped event and changes state, but does not reopen startup rollback. The startup result remains successful and its `startedComponents` snapshot excludes components no longer running after the callbacks. The completion event describes the completed pass; use component events/status for subsequent availability changes. A shutdown begun from either notification is the exception: `getSystemState()` already answers `shutting-down`, so the result reports `code: 'shutdown_in_progress'` (reason `Shutdown triggered as startup completed`) rather than success, while the `lifecycle-manager:started` event stands. That completion boundary comes after failure reconciliation. Registrations made while a failed pass is being reconciled cannot escape its rollback by starting independently. If reconciliation succeeds, its deferred registrations run in another startup batch under the same deadline and rollback rules. Startup repeats batch processing and reconciliation until no deferred work remains, or timeout, shutdown, or failure ends the pass. Follow-up dependency cycles return `dependency_cycle` after rollback, matching initial-order cycle classification.
 
-An auto-start whose own registration logging (a log sink, say) begins a
-`startAllComponents()` or `restartAllComponents()` is left to that operation the same
-way, with `autoStartDeferred: true`, rather than refused alongside it.
+An auto-start whose own registration logging (a log sink, say) begins a `startAllComponents()` or `restartAllComponents()` is left to that operation the same way, with `autoStartDeferred: true`, rather than refused alongside it.
 
-If restart is canceled or fails before startup takes ownership,
-the component remains registered without being started, and a warning identifies
-the abandoned auto-start. An explicit `startAllComponents()` that takes the startup
-latch first can also take responsibility for these deferred registrations.
+If restart is canceled or fails before startup takes ownership, the component remains registered without being started, and a warning identifies the abandoned auto-start. An explicit `startAllComponents()` that takes the startup latch first can also take responsibility for these deferred registrations.
 
-During active startup, unregister is refused, so an earlier component's `start()`
-cannot replace a later component under the same name. Once startup's order is fixed,
-registration is refused if the new component is a required dependency of an
-already-registered component, except one queued for a future batch. After a
-registration returns `autoStartDeferred: true`, its missing dependencies may be
-registered before that batch is ordered. Register those dependencies with
-`autoStart: true` to include them in the follow-up batch, or explicitly start them
-before the dependent is attempted. `autoStart: false` (or omitting the option)
-registers the dependency without starting it; dependency checks still require it
-to be running. A required dependent failure can therefore roll back startup.
-Earlier registration hooks and log
-callbacks run before the auto-start request has been queued, so they do not get
-that exception. Once the batch is fixed, the dependency guard applies again.
+During active startup, unregister is refused, so an earlier component's `start()` cannot replace a later component under the same name. Once startup's order is fixed, registration is refused if the new component is a required dependency of an already-registered component, except one queued for a future batch. After a registration returns `autoStartDeferred: true`, its missing dependencies may be registered before that batch is ordered. Register those dependencies with `autoStart: true` to include them in the follow-up batch, or explicitly start them before the dependent is attempted. `autoStart: false` (or omitting the option) registers the dependency without starting it; dependency checks still require it to be running. A required dependent failure can therefore roll back startup. Earlier registration hooks and log callbacks run before the auto-start request has been queued, so they do not get that exception. Once the batch is fixed, the dependency guard applies again.
 
-**Failures from new components.** A required component included in startup can make
-restart fail if its startup checks or `start()` fail. That failure can roll back the
-new startup; the old components have already stopped. Optional component failures
-normally appear in `failedOptionalComponents` while startup continues.
-For example, replacing required `db` after shutdown with a component that has an
-invalid startup timeout can fail restart; the initial check could not validate a
-replacement that did not yet exist. Unchanged registrations still use their saved
-timeout settings. Restart does not restore the old registry or running application
-on failure.
+**Failures from new components.** A required component included in startup can make restart fail if its startup checks or `start()` fail. That failure can roll back the new startup; the old components have already stopped. Optional component failures normally appear in `failedOptionalComponents` while startup continues. For example, replacing required `db` after shutdown with a component that has an invalid startup timeout can fail restart; the initial check could not validate a replacement that did not yet exist. Unchanged registrations still use their saved timeout settings. Restart does not restore the old registry or running application on failure.
 
-For predictable restarts, register and configure the intended components before
-calling `restartAllComponents()`. If your application changes registrations during
-restart, inspect both the registration result and the restart result; successful
-registration alone does not mean the component started successfully.
+For predictable restarts, register and configure the intended components before calling `restartAllComponents()`. If your application changes registrations during restart, inspect both the registration result and the restart result; successful registration alone does not mean the component started successfully.
 
 **A shutdown request during the shutdown phase wins.** A `SIGINT`/`SIGTERM`, a `logger.exit()` under [`enableLoggerExitHook()`](#enableloggerexithook), or a direct `stopAllComponents()` call made while the restart is stopping asks the process to stay down, so the restart skips its startup phase instead of bringing every component back up. The result then carries `startupSkippedByShutdownRequest: true`, `startupResult.code` is `shutdown_requested_during_restart`, and `success` is `false` - the restart did not complete. This is checked before the shutdown phase's own outcome, so a stalled or failed stop phase paired with a request still reports the request. `getLastShutdownResult()` is left in place, so the shutdown phase's outcome is still readable afterwards. It is cleared by the next bulk startup - including a restart's startup phase - once that startup has claimed the startup latch and passed its signal-attach and shutdown checks, whatever that startup's outcome. Skipping startup does not stop anything the shutdown phase could not: if `shutdownResult.success` is `false` - a stall or a timeout - some components may still be running, exactly as after any failed shutdown.
 
@@ -1767,44 +1254,13 @@ A request that arrives during the restart's _startup_ phase aborts that startup 
 
 #### Individual Component Operations
 
-Registration becomes visible only after the component's registration hooks succeed.
-Until then, public lookups and operations treat it as absent, while its name and
-instance remain reserved to prevent duplicate registration. Hooks may register other
-components; insertion next to a component requires that target to be fully registered.
-Failed registration rolls back only the affected entry and keeps its reservation until
-cleanup finishes. A hook that starts shutdown prevents registration from completing.
+Registration becomes visible only after the component's registration hooks succeed. Until then, public lookups and operations treat it as absent, while its name and instance remain reserved to prevent duplicate registration. Hooks may register other components; insertion next to a component requires that target to be fully registered. Failed registration rolls back only the affected entry and keeps its reservation until cleanup finishes. A hook that starts shutdown prevents registration from completing.
 
-Registration results and events describe the committed registry, including registrations
-added by hooks. If startup ordering cannot be determined, `startupOrder` is empty and
-`manualPositionRespected` is `undefined`; registration itself can still succeed. During
-bulk startup, a registration that would invalidate dependencies already in use is
-refused with `startup_in_progress`.
+Registration results and events describe the committed registry, including registrations added by hooks. If startup ordering cannot be determined, `startupOrder` is empty and `manualPositionRespected` is `undefined`; registration itself can still succeed. During bulk startup, a registration that would invalidate dependencies already in use is refused with `startup_in_progress`.
 
-Start, stop, restart, and unregister recheck the component after reading options or
-calling listeners. If it was replaced or another operation took ownership, the operation
-returns the applicable refusal code without acting on the replacement. Individual
-stops also protect dependents that are still starting.
+Start, stop, restart, and unregister recheck the component after reading options or calling listeners. If it was replaced or another operation took ownership, the operation returns the applicable refusal code without acting on the replacement. Individual stops also protect dependents that are still starting.
 
-**Restarts go through the public methods.** `restartComponent()` stops and starts the
-component through `stopComponent()` and `startComponent()`, and `restartAllComponents()`
-runs its startup phase through `startAllComponents()` - each looked up on the manager
-when the restart calls it, so a subclass override or an instance patch of one runs for
-restarts too. The stop phase of `restartAllComponents()` is its own shutdown pass, not a
-`stopAllComponents()` call. The options a restart hands these methods are a frozen copy
-of its own, with every field present, and they carry the restart's context: the options
-it already read and validated, the registration it approved before stopping, and whether
-its stop took the component. An override that passes that same object on - to `super`,
-or to the method it patched - keeps the restart's behavior. One that passes any other
-object, a spread copy included, gets a plain start or stop of the name: the start acts
-on whatever is registered under the name by then rather than only the registration the
-restart approved, a startup timeout is read again rather than taken from the restart's
-check, the startup phase validates every registration as `startAllComponents()` does,
-and any failed stop is answered `restart_stop_failed`. The object carries the context
-only into its own manager and only until that call settles: passed to another manager,
-or kept and passed again later, it is a plain call too. A shutdown request made while an
-override awaits before passing the object on still skips the restart's start, answered
-`shutdown_requested_during_restart` as one made during the stop is. An override that
-throws or rejects is a crash of the restart, answered `operation_crashed`.
+**Restarts go through the public methods.** `restartComponent()` stops and starts the component through `stopComponent()` and `startComponent()`, and `restartAllComponents()` runs its startup phase through `startAllComponents()` - each looked up on the manager when the restart calls it, so a subclass override or an instance patch of one runs for restarts too. The stop phase of `restartAllComponents()` is its own shutdown pass, not a `stopAllComponents()` call. The options a restart hands these methods are a frozen copy of its own, with every field present, and they carry the restart's context: the options it already read and validated, the registration it approved before stopping, and whether its stop took the component. An override that passes that same object on - to `super`, or to the method it patched - keeps the restart's behavior. One that passes any other object, a spread copy included, gets a plain start or stop of the name: the start acts on whatever is registered under the name by then rather than only the registration the restart approved, a startup timeout is read again rather than taken from the restart's check, the startup phase validates every registration as `startAllComponents()` does, and any failed stop is answered `restart_stop_failed`. The object carries the context only into its own manager and only until that call settles: passed to another manager, or kept and passed again later, it is a plain call too. A shutdown request made while an override awaits before passing the object on still skips the restart's start, answered `shutdown_requested_during_restart` as one made during the stop is. An override that throws or rejects is a crash of the restart, answered `operation_crashed`.
 
 ```typescript
 class AuditedManager extends LifecycleManager {
@@ -1884,10 +1340,7 @@ Both codes are an immediate refusal: the call returns `success: false` without w
 
 ### Component Messaging
 
-Value providers are read once, then the captured registration and availability are
-checked again before invocation. A provider getter that starts teardown, removes,
-or replaces its component cannot cause the captured provider to run; the
-`value-requested` event still receives its `value-returned` counterpart.
+Value providers are read once, then the captured registration and availability are checked again before invocation. A provider getter that starts teardown, removes, or replaces its component cannot cause the captured provider to run; the `value-requested` event still receives its `value-returned` counterpart.
 
 Message, health, and value result code `stopped` means unavailable and not stalled. A stalled component answers `stalled` whenever it is refused, including while a `retryStalled` force retry has it in `force-stopping`. The label follows the stall, not availability, so messages, values, broadcasts, and health checks agree. `stopped` does not identify the exact lifecycle state. Use `getComponentStatus(name).state` to distinguish registered, starting, failed, and stopped components. `includeStopped` permits handlers on inactive components, but never during active startup, a timed-out startup, or teardown. A component whose timed-out start completed late and is being cleaned up is marked running only so it can be stopped: messages, values, health checks, and signal broadcasts treat it as unavailable (`stopped`, and no signal row), even with `includeStopped`. Operations that select their own targets leave it out, as they leave out components that are not running: an unfiltered `broadcastMessage()` and `checkAllHealth()` have no row for it, so it does not turn the health report `degraded`. Asked about by name, it answers `stopped`.
 
@@ -1895,8 +1348,7 @@ A handler or `healthCheck` property getter that stops or unregisters its own com
 
 #### `sendMessageToComponent(componentName, payload, options?)`
 
-Send a message to a specific component.
-By default, only running components receive messages, so use `includeStopped`/`includeStalled` to override. During bulk shutdown, components still running can receive messages until their own teardown begins. Messages remain blocked during `starting`, `starting-timed-out`, `stopping`, and `force-stopping`, even with these overrides or after the bulk shutdown timeout. Messages refused during teardown return `code: 'stopped'` and `error: null`, or `code: 'stalled'` for a stalled component (such as one in a `retryStalled` force retry). Missing targets return `not_found`.
+Send a message to a specific component. By default, only running components receive messages, so use `includeStopped`/`includeStalled` to override. During bulk shutdown, components still running can receive messages until their own teardown begins. Messages remain blocked during `starting`, `starting-timed-out`, `stopping`, and `force-stopping`, even with these overrides or after the bulk shutdown timeout. Messages refused during teardown return `code: 'stopped'` and `error: null`, or `code: 'stalled'` for a stalled component (such as one in a `retryStalled` force retry). Missing targets return `not_found`.
 
 ```typescript
 sendMessageToComponent<T = unknown>(
@@ -1916,15 +1368,7 @@ interface SendMessageOptions {
 }
 ```
 
-A `message-failed` event can carry an explanatory error for an unavailable target
-while the result uses `code: 'stopped'` or `'not_found'` and `error: null`: no handler
-threw. Check `sent` and `code` for delivery, not `error` alone.
-`handlerImplemented` records whether the captured target's handler was found; it
-can be true even when a later listener removes the target before invocation.
-`componentFound` and `componentRunning` describe the target as of the last check
-before its handler was called: a handler that stops or unregisters its own component
-still answers `componentFound: true` and `componentRunning: true`. The same holds for
-a broadcast row's `running` and for `getValue()`.
+A `message-failed` event can carry an explanatory error for an unavailable target while the result uses `code: 'stopped'` or `'not_found'` and `error: null`: no handler threw. Check `sent` and `code` for delivery, not `error` alone. `handlerImplemented` records whether the captured target's handler was found; it can be true even when a later listener removes the target before invocation. `componentFound` and `componentRunning` describe the target as of the last check before its handler was called: a handler that stops or unregisters its own component still answers `componentFound: true` and `componentRunning: true`. The same holds for a broadcast row's `running` and for `getValue()`.
 
 **Returns:**
 
@@ -1998,9 +1442,7 @@ if (result.sent) {
 
 #### `broadcastMessage(payload, options?)`
 
-Broadcast a message to multiple components.
-By default, only running components receive messages, so use `includeStopped`/`includeStalled` to override. During bulk shutdown, components still running can receive messages until their own teardown begins. Messages remain blocked during `starting`, `starting-timed-out`, `stopping`, and `force-stopping`, even with these overrides or after the bulk shutdown timeout. Messages refused during teardown return `code: 'stopped'` and `error: null`, or `code: 'stalled'` for a stalled component (such as one in a `retryStalled` force retry). A target unregistered mid-broadcast also returns `stopped`, as does one replaced by another component under the same name mid-broadcast: the replacement is not sent the message.
-A non-empty `componentNames` array limits the targets; `null`, omitted, or empty arrays use all eligible components. Stopped/stalled explicit targets are reported but not sent unless explicitly included. Non-array filters - and an array whose `length` is not a whole number from 0 to 100,000 - refuse the whole broadcast before delivery and return `[]`, logging the `TypeError` as a warning, as an invalid broadcast `timeout` is, rather than reporting it on the global error channel. A component's `getDependencies()` list has the same kind of bound, 10,000 entries; see [Promises Never Reject](#promises-never-reject).
+Broadcast a message to multiple components. By default, only running components receive messages, so use `includeStopped`/`includeStalled` to override. During bulk shutdown, components still running can receive messages until their own teardown begins. Messages remain blocked during `starting`, `starting-timed-out`, `stopping`, and `force-stopping`, even with these overrides or after the bulk shutdown timeout. Messages refused during teardown return `code: 'stopped'` and `error: null`, or `code: 'stalled'` for a stalled component (such as one in a `retryStalled` force retry). A target unregistered mid-broadcast also returns `stopped`, as does one replaced by another component under the same name mid-broadcast: the replacement is not sent the message. A non-empty `componentNames` array limits the targets; `null`, omitted, or empty arrays use all eligible components. Stopped/stalled explicit targets are reported but not sent unless explicitly included. Non-array filters - and an array whose `length` is not a whole number from 0 to 100,000 - refuse the whole broadcast before delivery and return `[]`, logging the `TypeError` as a warning, as an invalid broadcast `timeout` is, rather than reporting it on the global error channel. A component's `getDependencies()` list has the same kind of bound, 10,000 entries; see [Promises Never Reject](#promises-never-reject).
 
 An invalid shared timeout also refuses the whole broadcast before delivery, returning `[]` with a warning; no recipient row is ever `invalid_options`. The array alone cannot distinguish these refusals from no recipients; use the diagnostics for that distinction.
 
@@ -2171,36 +1613,11 @@ attachSignals(): void
 - **SIGUSR1, I key** - Trigger info (calls `onInfo()` on running components or custom callback)
 - **SIGUSR2, D key** - Trigger debug (calls `onDebug()` on running components or custom callback)
 
-If `attachSignalsBeforeStartup` is enabled, handlers are auto-attached before
-`startAllComponents()` or `startComponent()` begins work, so the startup window
-is covered even if startup fails. If attaching fails, the start is refused with
-`code: 'signal_attach_failed'` before any work begins.
+If `attachSignalsBeforeStartup` is enabled, handlers are auto-attached before `startAllComponents()` or `startComponent()` begins work, so the startup window is covered even if startup fails. If attaching fails, the start is refused with `code: 'signal_attach_failed'` before any work begins.
 
-If `attachSignalsOnStart` is enabled, handlers are auto-attached when the
-first component comes up (no other component is up) and none are attached. If attaching fails, its start
-returns `code: 'signal_attach_failed'` and the manager attempts to stop it, unless
-caller code the failure ran (a `component:started` listener, a log sink) already began
-stopping it; the `reason` then says another stop is already stopping it.
-`startAllComponents()` fails with the same code and attempts rollback, even for an
-optional component. Cleanup can fail or time out; inspect the result and current
-component status rather than assuming all resources were released.
+If `attachSignalsOnStart` is enabled, handlers are auto-attached when the first component comes up (no other component is up) and none are attached. If attaching fails, its start returns `code: 'signal_attach_failed'` and the manager attempts to stop it, unless caller code the failure ran (a `component:started` listener, a log sink) already began stopping it; the `reason` then says another stop is already stopping it. `startAllComponents()` fails with the same code and attempts rollback, even for an optional component. Cleanup can fail or time out; inspect the result and current component status rather than assuming all resources were released.
 
-If `detachSignalsOnStop` is enabled, currently attached handlers are detached
-when the last running component stops, whether they were attached manually or
-automatically. If startup fails before anything is running, handlers attached
-via `attachSignalsBeforeStartup` are detached during startup cleanup. Handlers
-stay attached while any component is stalled - a stalled component is not
-counted as running, but Ctrl+C is how the operator retries or forces it - and
-come off once the last stall clears: by a later stop, by the original `stop()`
-or `onShutdownForce()` finishing late, or by unregistering it. They also stay
-while anything is still in flight - a startup or shutdown, a component starting
-or stopping, or a timed-out `start()` still pending whose late completion the
-manager will stop - and come off once it ends, if nothing is left. An
-`attachSignals()` call made in the meantime cancels that pending detach. A clean
-`stopAllComponents()` that stopped the last component detaches them before it
-emits `lifecycle-manager:shutdown-completed` (one that stopped nothing leaves
-them alone); a failed one keeps them, so the next Ctrl+C still reaches
-escalation.
+If `detachSignalsOnStop` is enabled, currently attached handlers are detached when the last running component stops, whether they were attached manually or automatically. If startup fails before anything is running, handlers attached via `attachSignalsBeforeStartup` are detached during startup cleanup. Handlers stay attached while any component is stalled - a stalled component is not counted as running, but Ctrl+C is how the operator retries or forces it - and come off once the last stall clears: by a later stop, by the original `stop()` or `onShutdownForce()` finishing late, or by unregistering it. They also stay while anything is still in flight - a startup or shutdown, a component starting or stopping, or a timed-out `start()` still pending whose late completion the manager will stop - and come off once it ends, if nothing is left. An `attachSignals()` call made in the meantime cancels that pending detach. A clean `stopAllComponents()` that stopped the last component detaches them before it emits `lifecycle-manager:shutdown-completed` (one that stopped nothing leaves them alone); a failed one keeps them, so the next Ctrl+C still reaches escalation.
 
 #### `detachSignals()`
 
@@ -2553,12 +1970,7 @@ logger.exit(0);
 // The shutdown-completed payload has timedOut: true, then exit proceeds.
 ```
 
-With `shutdownOptions.timeoutMS: 0` there is no deadline, and the exit waits for the
-shutdown however long it takes. Each component's stop is still bounded by its own
-`shutdownGracefulTimeoutMS` and `shutdownForceTimeoutMS` (a stop that exceeds both
-stalls, and the exit proceeds once the pass ends), but the pass also waits for any
-in-flight `start()`, and one without a startup timeout (`startupTimeoutMS: 0`) can hold
-the exit indefinitely. Keep a non-zero `timeoutMS` when an exit must never hang.
+With `shutdownOptions.timeoutMS: 0` there is no deadline, and the exit waits for the shutdown however long it takes. Each component's stop is still bounded by its own `shutdownGracefulTimeoutMS` and `shutdownForceTimeoutMS` (a stop that exceeds both stalls, and the exit proceeds once the pass ends), but the pass also waits for any in-flight `start()`, and one without a startup timeout (`startupTimeoutMS: 0`) can hold the exit indefinitely. Keep a non-zero `timeoutMS` when an exit must never hang.
 
 **Important Notes:**
 
@@ -2887,11 +2299,7 @@ if (lastShutdown && lastShutdown.stalledComponents.length > 0) {
 
 Get the computed startup order based on dependencies.
 
-Like `validateDependencies()` and a bulk startup, it reads every component's
-`getDependencies()` until the reads stop changing the registry, then orders the
-registry as it stands: a component a read registers is included, and one a read
-unregisters is not. A registry that keeps changing past 16 rounds of reads answers
-`operation_crashed`.
+Like `validateDependencies()` and a bulk startup, it reads every component's `getDependencies()` until the reads stop changing the registry, then orders the registry as it stands: a component a read registers is included, and one a read unregisters is not. A registry that keeps changing past 16 rounds of reads answers `operation_crashed`.
 
 ```typescript
 interface StartupOrderResult {
@@ -3001,10 +2409,7 @@ interface ComponentOptions {
 }
 ```
 
-`optional` and `ownsLateStartCleanup` must be booleans: `null` or omitted selects the
-default (`false`), and anything else - `'yes'`, `1` - makes the constructor throw a
-`TypeError` (`optional must be a boolean`, `ownsLateStartCleanup must be a boolean`)
-rather than read it as truthy or falsy.
+`optional` and `ownsLateStartCleanup` must be booleans: `null` or omitted selects the default (`false`), and anything else - `'yes'`, `1` - makes the constructor throw a `TypeError` (`optional must be a boolean`, `ownsLateStartCleanup must be a boolean`) rather than read it as truthy or falsy.
 
 ### Lifecycle Methods
 
@@ -3028,11 +2433,7 @@ onShutdownWarning?(): Promise<void> | void;
 onShutdownForce?(signal: AbortSignal): Promise<void> | void;
 ```
 
-The signals are the only timeout notifications: there are no separate timeout hooks
-(see [Abort Signals at a Glance](#abort-signals-at-a-glance)). A component that defines
-`onStartupAborted()`, `onGracefulStopTimeout()` or `onShutdownForceAborted()` is refused
-at registration with `code: 'invalid_options'` (see
-[`registerComponent()`](#registercomponentcomponent-options)).
+The signals are the only timeout notifications: there are no separate timeout hooks (see [Abort Signals at a Glance](#abort-signals-at-a-glance)). A component that defines `onStartupAborted()`, `onGracefulStopTimeout()` or `onShutdownForceAborted()` is refused at registration with `code: 'invalid_options'` (see [`registerComponent()`](#registercomponentcomponent-options)).
 
 **Shutdown contract:** `stop()` should always eventually settle (resolve or reject) on every path. If you implement `onShutdownForce()`, it should also eventually settle. In many components, `onShutdownForce()` should not start a completely separate shutdown flow. Instead, it should help the in-flight `stop()` finish or await the same underlying stop work.
 
@@ -3089,30 +2490,9 @@ return false; // Wrapped to { healthy: false, message: undefined, details: undef
 
 **Note:** Boolean returns are automatically normalized to `ComponentHealthResult` format by the manager. Return result rich objects directly for more detailed health information.
 
-Health handlers and their timeout configuration are read before invocation. A throwing
-`healthCheckTimeoutMS` getter returns `code: 'operation_crashed'` with "Health check timeout could
-not be read"; it does not call the handler. Failed configuration reads still emit the
-paired health-check started/failed notifications used to count completed checks.
+Health handlers and their timeout configuration are read before invocation. A throwing `healthCheckTimeoutMS` getter returns `code: 'operation_crashed'` with "Health check timeout could not be read"; it does not call the handler. Failed configuration reads still emit the paired health-check started/failed notifications used to count completed checks.
 
-A health check must return a boolean or an object whose `healthy` field is a boolean.
-Callable objects with that shape are accepted too; the result itself is not invoked.
-Null `message` and `details` are normalized to absent (`undefined`). Otherwise,
-optional `message` must be a string, and optional `details` must be a non-null,
-non-array object. This is a shallow metadata check, not a plain-prototype or JSON
-serialization guarantee: class instances are not rejected solely for their prototype.
-Use string-keyed records when the consumer expects JSON fields; convert Map/Date values
-explicitly if their default JSON representation is unsuitable.
-Invalid metadata is reported as a return-contract error
-before any completed event is emitted.
-Nullish values, other primitives, and objects with missing or non-boolean `healthy`
-fields are malformed results. The manager returns
-`code: 'error'`, `healthy: false`, and a message explaining the return contract, and
-emits `component:health-check-failed`. It does not describe that completed invocation
-as a handler that threw. The manager reads `healthy`, `message`, and `details` once,
-before emitting completion, and uses that snapshot for both the event and the returned
-result. If reading one of those fields throws, the check reports an invalid returned
-result with the getter failure preserved as `error.cause`, rather than labeling the
-completed handler invocation as a throw.
+A health check must return a boolean or an object whose `healthy` field is a boolean. Callable objects with that shape are accepted too; the result itself is not invoked. Null `message` and `details` are normalized to absent (`undefined`). Otherwise, optional `message` must be a string, and optional `details` must be a non-null, non-array object. This is a shallow metadata check, not a plain-prototype or JSON serialization guarantee: class instances are not rejected solely for their prototype. Use string-keyed records when the consumer expects JSON fields; convert Map/Date values explicitly if their default JSON representation is unsuitable. Invalid metadata is reported as a return-contract error before any completed event is emitted. Nullish values, other primitives, and objects with missing or non-boolean `healthy` fields are malformed results. The manager returns `code: 'error'`, `healthy: false`, and a message explaining the return contract, and emits `component:health-check-failed`. It does not describe that completed invocation as a handler that threw. The manager reads `healthy`, `message`, and `details` once, before emitting completion, and uses that snapshot for both the event and the returned result. If reading one of those fields throws, the check reports an invalid returned result with the getter failure preserved as `error.cause`, rather than labeling the completed handler invocation as a throw.
 
 ### Value Sharing
 
@@ -3252,27 +2632,16 @@ class ApiComponent extends BaseComponent {
 
 The LifecycleManager emits events for monitoring and observability. All events are typed via `LifecycleManagerEvents`.
 
-Manager-generated **state notifications** run after synchronous state transitions
-finish. They retain FIFO order across listener re-entry: notifications raised by a
-listener wait behind those already queued and the current event's remaining listeners.
-Listener promises are not awaited. Payloads describe the originating snapshot; use
-status getters for current state, which earlier listeners may have changed.
+Manager-generated **state notifications** run after synchronous state transitions finish. They retain FIFO order across listener re-entry: notifications raised by a listener wait behind those already queued and the current event's remaining listeners. Listener promises are not awaited. Payloads describe the originating snapshot; use status getters for current state, which earlier listeners may have changed.
 
 Four **synchronous control events** can overtake queued notifications:
 
-- `lifecycle-manager:signals-attached` lets listeners intervene before startup proceeds
-  when `attachSignalsBeforeStartup` is enabled.
-- `lifecycle-manager:shutdown-initiated` runs after acquiring the shutdown latch and
-  before dependency getters or pending-start abort listeners run.
+- `lifecycle-manager:signals-attached` lets listeners intervene before startup proceeds when `attachSignalsBeforeStartup` is enabled.
+- `lifecycle-manager:shutdown-initiated` runs after acquiring the shutdown latch and before dependency getters or pending-start abort listeners run.
 - `signal:shutdown` runs before the request can invoke `onForceShutdown()`.
-- `lifecycle-manager:shutdown-escalation-forced` runs after `onForceShutdown()` returns.
-  A synchronous `logger.exit()` from this listener can proceed without waiting for a
-  blocked shutdown pass. The event cannot run if the force callback exits the process.
+- `lifecycle-manager:shutdown-escalation-forced` runs after `onForceShutdown()` returns. A synchronous `logger.exit()` from this listener can proceed without waiting for a blocked shutdown pass. The event cannot run if the force callback exits the process.
 
-**Timing:** state notification listeners see completed bookkeeping, not the
-intermediate state of a transition still in progress. There is no global FIFO across
-state notifications and control events, and synchronous control guards do not extend
-past an async listener's `await`.
+**Timing:** state notification listeners see completed bookkeeping, not the intermediate state of a transition still in progress. There is no global FIFO across state notifications and control events, and synchronous control guards do not extend past an async listener's `await`.
 
 ### Subscribing to Events
 
@@ -3453,23 +2822,19 @@ if (result.success && result.status) {
 
 Every async method answers with a result object, including when something goes wrong that the manager did not plan for - a bug in the manager, or a component that breaks its contract with a getter (`getName()`, `getDependencies()`, `isOptional()`, or a `start` / `stop` accessor) that throws. The promise resolves with a failed result and the original error is reported on the global `'error'` channel (see [safe-handle-callback](./safe-handle-callback.md)):
 
-| Method                                                                   | Unexpected failure resolves with                                      |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `registerComponent()`, `insertComponentAt()`                             | `code: 'operation_crashed'`, `registered`: whether this call added it |
-| `unregisterComponent()`                                                  | `code: 'operation_crashed'`                                           |
-| `startAllComponents()`, `stopAllComponents()`, `restartAllComponents()`  | `code: 'operation_crashed'` with `error`                              |
-| `startComponent()`, `stopComponent()`, `restartComponent()`              | `code: 'operation_crashed'` with `error`                              |
-| `getStartupOrder()` (synchronous)                                        | `code: 'operation_crashed'` with `error`                              |
-| `sendMessageToComponent()`, `checkComponentHealth()`, `checkAllHealth()` | `code: 'operation_crashed'`                                           |
-| `getValue()` (synchronous)                                               | `code: 'operation_crashed'` with `error`                              |
-| `triggerReload()`, `triggerInfo()`, `triggerDebug()`                     | `code: 'operation_crashed'` with `error`                              |
-| `broadcastMessage()`                                                     | an empty array                                                        |
+| Method | Unexpected failure resolves with |
+| --- | --- |
+| `registerComponent()`, `insertComponentAt()` | `code: 'operation_crashed'`, `registered`: whether this call added it |
+| `unregisterComponent()` | `code: 'operation_crashed'` |
+| `startAllComponents()`, `stopAllComponents()`, `restartAllComponents()` | `code: 'operation_crashed'` with `error` |
+| `startComponent()`, `stopComponent()`, `restartComponent()` | `code: 'operation_crashed'` with `error` |
+| `getStartupOrder()` (synchronous) | `code: 'operation_crashed'` with `error` |
+| `sendMessageToComponent()`, `checkComponentHealth()`, `checkAllHealth()` | `code: 'operation_crashed'` |
+| `getValue()` (synchronous) | `code: 'operation_crashed'` with `error` |
+| `triggerReload()`, `triggerInfo()`, `triggerDebug()` | `code: 'operation_crashed'` with `error` |
+| `broadcastMessage()` | an empty array |
 
-Invalid timeout values, and a non-array (or invalid-length) `broadcastMessage()` `componentNames`, are
-expected refusals (`invalid_options`) and do not use the global callback-error channel;
-inspect their `error` for the named option. The array-only `broadcastMessage()` result
-has no aggregate error field, so its refusal is logged as a warning instead. The table
-above describes unexpected failures, including ordinary exceptions thrown by getters.
+Invalid timeout values, and a non-array (or invalid-length) `broadcastMessage()` `componentNames`, are expected refusals (`invalid_options`) and do not use the global callback-error channel; inspect their `error` for the named option. The array-only `broadcastMessage()` result has no aggregate error field, so its refusal is logged as a warning instead. The table above describes unexpected failures, including ordinary exceptions thrown by getters.
 
 Branch on `code` as usual; `operation_crashed` is never an expected outcome, so treat it as a bug to report rather than a condition to retry around. Every call uses the same pair of codes. `error` means a method you wrote ran and failed: a component's `start()`, `stop()`, `onShutdownForce()`, `healthCheck()`, `onMessage()` or `getValue()` threw, rejected, or (for `healthCheck()` and `getValue()`) returned a malformed result, or a custom `onReloadRequested` / `onInfoRequested` / `onDebugRequested` callback threw or rejected. That is an ordinary failure of that code, not of the manager. `operation_crashed` means something that should never throw did: the manager itself, or a property getter on a component - a handler such as `onMessage`, a timeout such as `healthCheckTimeoutMS`, or `getName()`. A `getDependencies()` that throws refuses its registration with `operation_crashed`, but once registered it fails only that component's own start, with `missing_dependency`. An array whose `length` is not a whole number from 0 to 10,000 is treated the same way, before any entry is read - the dependency-list counterpart of `broadcastMessage()`'s 100,000-name `componentNames` bound - and `validateDependencies()` lists it under `invalidDependencyLists`.
 
@@ -3942,13 +3307,7 @@ class ServerComponent extends BaseComponent {
 
 **Cooperative Cancellation during Startup:** The signal passed to `start(signal)` covers the manager giving up on a start (a timeout); pass it to your startup operations (like database connections or fetch requests). It is not aborted when `stop()` or a shutdown arrives while `start()` is still in flight, unless that shutdown uses `abortPendingStarts`. To also cancel startup from `stop()`, create your own `AbortController` for each startup attempt, store it as an instance property on your component, pass `AbortSignal.any([signal, this.abortController.signal])` to your startup operations (listeners on that derived signal are not guarded like `signal`'s, so catch inside them), and call `this.abortController.abort()` at the very beginning of your `stop()` method. Because an aborted signal stays aborted permanently, create a fresh controller before each retry or restart. Because `stop()` is protected by the `stopPromise` guard, this abort will only ever be triggered once for each stop attempt. If the underlying operations honor cancellation, awaiting the in-flight `startPromise` immediately after allows shutdown to proceed once they settle. Aborting the signal alone does not guarantee prompt completion. However, for standard single-step operations (like binding an HTTP server via `listen()`), awaiting the in-flight promise to settle and then immediately shutting it down remains the simplest and safest path.
 
-If the start signal aborts but `start()` stays
-pending, the manager keeps that component's dependencies protected. Prefer making
-`start()` resolve or reject after cancellation, once the component has stopped using
-those dependencies. If it never
-settles, unregistering the component explicitly releases the manager's protection;
-it does not cancel the underlying work. Use that escape hatch only when your
-application can safely abandon the work.
+If the start signal aborts but `start()` stays pending, the manager keeps that component's dependencies protected. Prefer making `start()` resolve or reject after cancellation, once the component has stopped using those dependencies. If it never settles, unregistering the component explicitly releases the manager's protection; it does not cancel the underlying work. Use that escape hatch only when your application can safely abandon the work.
 
 **Force-Closing Connections on Shutdown:** For servers using raw Node.js `http.Server`, active keep-alive connections will prevent the server from fully closing, causing `stop()` to stall. To handle this gracefully, you can run `this.server?.closeAllConnections?.()` from either place:
 
@@ -4688,53 +4047,16 @@ How to reduce the risk:
 
 ### 3. No Atomic Restart
 
-`restartAllComponents()` is not atomic. There is a window where components are stopped
-before startup begins. Individual `restartComponent()` calls also interrupt the target
-component and can be refused while dependents are active. Applications requiring
-continuous availability need an application-level strategy, such as keeping another
-service instance available during restart.
+`restartAllComponents()` is not atomic. There is a window where components are stopped before startup begins. Individual `restartComponent()` calls also interrupt the target component and can be refused while dependents are active. Applications requiring continuous availability need an application-level strategy, such as keeping another service instance available during restart.
 
 ### Logger contract
 
-The manager requires lifecycleion's `Logger`. Its own logging failures are contained
-and reported on the global `'error'` channel with labels such as
-`lifecycle-manager logger.warn`; they do not derail lifecycle work. This guard does not
-cover logging performed by components or through the caller's logger.
+The manager requires lifecycleion's `Logger`. Its own logging failures are contained and reported on the global `'error'` channel with labels such as `lifecycle-manager logger.warn`; they do not derail lifecycle work. This guard does not cover logging performed by components or through the caller's logger.
 
-Use ordinary promises or well-behaved thenables for asynchronous hooks. Native promises
-with overridden own `then` properties remain observed, but custom promise subclasses
-and thenables can still fail or never settle. Timeouts bound the manager's wait; they
-do not cancel the underlying work.
+Use ordinary promises or well-behaved thenables for asynchronous hooks. Native promises with overridden own `then` properties remain observed, but custom promise subclasses and thenables can still fail or never settle. Timeouts bound the manager's wait; they do not cancel the underlying work.
 
-Shutdown results record that operation's outcome. Late cleanup can change a stalled
-component to stopped without rewriting an earlier failure result. Use
-`getComponentStatus()` for current state. Late failures remain reported, but an older
-attempt cannot overwrite a retry or replacement. A hook that throws
-`ComponentStopTimeoutError` still reports a hook failure (`error`); only the
-manager's own deadline counts as a timeout.
+Shutdown results record that operation's outcome. Late cleanup can change a stalled component to stopped without rewriting an earlier failure result. Use `getComponentStatus()` for current state. Late failures remain reported, but an older attempt cannot overwrite a retry or replacement. A hook that throws `ComponentStopTimeoutError` still reports a hook failure (`error`); only the manager's own deadline counts as a timeout.
 
-Shutdown warnings target running components, or stalled components included through
-`retryStalled`. After `component:shutdown-warning` announces selection, the manager
-rechecks the target before invoking its hook. A changed registration or state, or a
-lifecycle phase that took the component meanwhile, emits
-`component:shutdown-warning-skipped` with `{ name, reason, state }`: `reason` is
-`component_not_found` once the component was unregistered, `component_changed` once
-another instance holds its name, or `component_not_available` when it is no longer in
-the state it was selected in, or still is but a phase owns it - its raw `start()` is
-still pending, or a late start's cleanup keeps it `running` only to stop it. `state` is
-the name's current state, and the key is omitted when nothing is registered under the
-name.
-This does not cancel a warning hook that has already begun.
+Shutdown warnings target running components, or stalled components included through `retryStalled`. After `component:shutdown-warning` announces selection, the manager rechecks the target before invoking its hook. A changed registration or state, or a lifecycle phase that took the component meanwhile, emits `component:shutdown-warning-skipped` with `{ name, reason, state }`: `reason` is `component_not_found` once the component was unregistered, `component_changed` once another instance holds its name, or `component_not_available` when it is no longer in the state it was selected in, or still is but a phase owns it - its raw `start()` is still pending, or a late start's cleanup keeps it `running` only to stop it. `state` is the name's current state, and the key is omitted when nothing is registered under the name. This does not cancel a warning hook that has already begun.
 
-Each `component:shutdown-warning` is followed by exactly one terminal event for that
-component: `component:shutdown-warning-completed` when the hook resolves,
-`component:shutdown-warning-failed` with `{ name, error }` when it throws
-synchronously or rejects, `component:shutdown-warning-skipped` as above, or
-`component:shutdown-warning-timeout` when it is still pending at the phase deadline.
-The first outcome wins: a hook that settles after its timeout was announced emits
-nothing further (a late failure is still logged as a warning), and the phase's
-`lifecycle-manager:shutdown-warning-timeout` `pending` list names exactly the
-components that got a timeout event, leaving out those that already completed,
-failed, or were skipped. With `shutdownWarningTimeoutMS: 0` there is no deadline, so
-every invoked hook reports completed or failed whenever it settles, possibly after
-`lifecycle-manager:shutdown-warning-completed`.
+Each `component:shutdown-warning` is followed by exactly one terminal event for that component: `component:shutdown-warning-completed` when the hook resolves, `component:shutdown-warning-failed` with `{ name, error }` when it throws synchronously or rejects, `component:shutdown-warning-skipped` as above, or `component:shutdown-warning-timeout` when it is still pending at the phase deadline. The first outcome wins: a hook that settles after its timeout was announced emits nothing further (a late failure is still logged as a warning), and the phase's `lifecycle-manager:shutdown-warning-timeout` `pending` list names exactly the components that got a timeout event, leaving out those that already completed, failed, or were skipped. With `shutdownWarningTimeoutMS: 0` there is no deadline, so every invoked hook reports completed or failed whenever it settles, possibly after `lifecycle-manager:shutdown-warning-completed`.

@@ -1,8 +1,6 @@
 # Simple LifecycleManager Example
 
-A minimal example demonstrating the core features of LifecycleManager. It simulates
-a database connection and an API server; it does not open a real database or listen
-on port 3000.
+A minimal example demonstrating the core features of LifecycleManager. It simulates a database connection and an API server; it does not open a real database or listen on port 3000.
 
 ## Features Demonstrated
 
@@ -61,14 +59,7 @@ This example demonstrates the logger exit hook integration feature:
 
 The logger exit hook requests graceful shutdown and waits until it completes or reaches the global timeout. A timeout means the manager stopped waiting; component work may still be in flight.
 
-This demo also installs a `shutdown-completed` listener that calls `process.exit(0)` on
-successful shutdown and `process.exit(1)` otherwise. That listener runs before the
-logger resumes its pending exit, so it overrides a requested logger exit code. In an
-application that must preserve `logger.exit(code)`, let the logger perform that exit and
-keep the completion listener for reporting/policy instead. Before an application-controlled
-exit, await `logger.close()` and monitor cleanup diagnostics for persistent sinks.
-Cleanup can finish at its deadline with flushing unconfirmed; configure the logger's
-budget to allow the sink cleanup your application needs.
+This demo also installs a `shutdown-completed` listener that calls `process.exit(0)` on successful shutdown and `process.exit(1)` otherwise. That listener runs before the logger resumes its pending exit, so it overrides a requested logger exit code. In an application that must preserve `logger.exit(code)`, let the logger perform that exit and keep the completion listener for reporting/policy instead. Before an application-controlled exit, await `logger.close()` and monitor cleanup diagnostics for persistent sinks. Cleanup can finish at its deadline with flushing unconfirmed; configure the logger's budget to allow the sink cleanup your application needs.
 
 This is useful for handling fatal errors gracefully:
 

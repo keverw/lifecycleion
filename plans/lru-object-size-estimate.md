@@ -13,10 +13,10 @@ So an array is only protected when it is the cached value itself. Inside an obje
 
 A review of PR #34 measured it on Bun:
 
-| Call                                                                    | Result                                                             |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `cache.set('k', a)`, where `a.length = 2 ** 32 - 1` and only `a[5] = 1` | about 2 ms                                                         |
-| `cache.set('k', { list: a })`                                           | about 10.7 s, then out of memory; the catch made the estimate 1000 |
+| Call | Result |
+| --- | --- |
+| `cache.set('k', a)`, where `a.length = 2 ** 32 - 1` and only `a[5] = 1` | about 2 ms |
+| `cache.set('k', { list: a })` | about 10.7 s, then out of memory; the catch made the estimate 1000 |
 
 ## The risk
 

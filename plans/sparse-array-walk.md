@@ -6,11 +6,11 @@ Status: partly done in PR #34. Step 3 is in: a walk past enough holes samples th
 
 Three walks read an array's own indices and, past enough holes, list its own keys instead of walking the rest:
 
-| Walk                                                                     | File                                | Switches to listing when                                                      |
-| ------------------------------------------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------- |
-| `forEachOwnIndex` (`copyArrayValue`, the cookie jar's `set-cookie` read) | `src/lib/internal/array-indices.ts` | `holes > SPARSE_RUN && holes > entries`                                       |
-| `ArrayFrame.step`                                                        | `src/lib/deep-clone.ts`             | `isMostlyHoles(holes, entries)`: `holes > SPARSE_RUN && holes > entries * 64` |
-| `calculateSize`                                                          | `src/lib/lru-cache/index.ts`        | its own copy of the same rule                                                 |
+| Walk | File | Switches to listing when |
+| --- | --- | --- |
+| `forEachOwnIndex` (`copyArrayValue`, the cookie jar's `set-cookie` read) | `src/lib/internal/array-indices.ts` | `holes > SPARSE_RUN && holes > entries` |
+| `ArrayFrame.step` | `src/lib/deep-clone.ts` | `isMostlyHoles(holes, entries)`: `holes > SPARSE_RUN && holes > entries * 64` |
+| `calculateSize` | `src/lib/lru-cache/index.ts` | its own copy of the same rule |
 
 Each counts holes, lists the rest with `indicesFrom`, and checks each listed index again with `Object.hasOwn`.
 
