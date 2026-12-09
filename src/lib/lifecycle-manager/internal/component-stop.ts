@@ -606,6 +606,22 @@ export class ComponentStop {
     if (afterOptionsRefusal) {
       return afterOptionsRefusal;
     }
+    // `stop()` never runs beside a pending `start()` of the same instance: an earlier
+    // start a newer one replaced - one the manager gave up on before a retry came up,
+    // say - may still be bringing resources up.
+    // A stall keeps its own refusal, below.
+    if (
+      !this.core.state.stalledComponents.has(name) &&
+      this.core.startSettlements.runningStartCallOf(name) !== undefined
+    ) {
+      return {
+        success: false,
+        componentName: name,
+        reason: 'An earlier start() of the component is still running',
+        code: 'component_already_starting',
+        status: this.core.registry.statusOf(name),
+      };
+    }
     const stopContext: IndividualStopContext = {
       operation: 'stop',
       claimed: false,

@@ -1735,7 +1735,13 @@ export class ComponentStart {
     run: StartRun,
     pass: ShutdownPass | null,
   ): Promise<boolean> {
-    if (pass === null || pass.options.allowStopWithPendingStarts) {
+    if (pass === null) {
+      // The pass has already answered - its deadline passed, say - so nobody waits on
+      // this start. Not stopped beside an older `start()` still running: left up, and
+      // stopped once those have settled, unless something else owns it by then.
+      return this.deferStopUntilOtherStartsSettle(run);
+    }
+    if (pass.options.allowStopWithPendingStarts) {
       return false;
     }
     const otherRunningStarts = (): StartSettlement[] =>
@@ -1757,6 +1763,51 @@ export class ComponentStart {
       ]);
     }
     return otherRunningStarts().length > 0;
+  }
+
+  /**
+   * For a start that came up under a shutdown that has already answered: when another
+   * `start()` of the same instance is still running, the stop runs once every such call
+   * has settled, if the component is still up under this attempt's token. Whether one
+   * was still running, so the caller leaves the component up for now.
+   */
+  private deferStopUntilOtherStartsSettle(run: StartRun): boolean {
+    const { name } = run;
+    const { component } = run.preparation;
+    if (
+      this.core.startSettlements.runningStartCallOf(name, component) ===
+      undefined
+    ) {
+      return false;
+    }
+    const token = run.startAttemptToken;
+    const deferredStop = (async (): Promise<void> => {
+      let earlier = this.core.startSettlements.runningStartCallOf(
+        name,
+        component,
+      );
+      while (earlier !== undefined) {
+        await earlier.rawStartSettled;
+        earlier = this.core.startSettlements.runningStartCallOf(
+          name,
+          component,
+        );
+      }
+      if (
+        this.core.state.componentStartAttemptTokens.get(name) === token &&
+        this.core.registry.getComponent(name) === component &&
+        this.core.registry.isComponentUp(name)
+      ) {
+        await this.core.componentStop.stopComponentInternal(name);
+      }
+    })();
+    observeRejection(deferredStop, (error: unknown) => {
+      reportCallbackError(
+        'lifecycle-manager deferred stop after shutdown',
+        error,
+      );
+    });
+    return true;
   }
 
   /** Answer a start that came up after a shutdown began, once it was stopped again. */

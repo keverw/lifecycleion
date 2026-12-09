@@ -235,11 +235,14 @@ export class StartSettlements {
     }
   }
 
-  /** Whether a `start()` of the current registration of `name` has not settled yet. */
+  /**
+   * Whether a `start()` of the current registration of `name` has not settled yet, of
+   * whatever attempt.
+   */
   public isRawStartPending(name: string): boolean {
     const settlements = this.core.state.startSettlementsByName.get(name);
     if (settlements === undefined) {
-      return false;
+      return this.runningStartCallOf(name) !== undefined;
     }
     // A pending raw start always has its instance recorded: `rawStartPending` is set only
     // once `recordStartAttempt()` has run.
@@ -249,7 +252,9 @@ export class StartSettlements {
         return true;
       }
     }
-    return false;
+    // An earlier start a newer attempt replaced is withdrawn from the name's index,
+    // but its `start()` may still be running.
+    return this.runningStartCallOf(name, component) !== undefined;
   }
 
   /**
