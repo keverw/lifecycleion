@@ -307,6 +307,18 @@ export class ComponentStart {
         : 'it was no longer running';
     }
 
+    // A `component:started` listener may have started a dependent on it meanwhile:
+    // stopping it would pull a dependency out from under that work, so it is left up,
+    // as any individual stop refuses then.
+    const dependentRefusal =
+      this.core.componentStop.checkIndividualStopDependents(name, {
+        operation: 'stop',
+        claimed: false,
+      });
+    if (dependentRefusal !== undefined) {
+      return `left running: ${dependentRefusal.reason ?? 'a component depends on it'}`;
+    }
+
     const stopResult =
       await this.core.componentStop.stopComponentInternal(name);
 

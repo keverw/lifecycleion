@@ -3,7 +3,7 @@ import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { DependencyCycleError } from './errors';
 import { LifecycleManager } from './lifecycle-manager';
-import { Plain, setup } from './test-helpers';
+import { coreOf, Plain, setup } from './test-helpers';
 import type { ShutdownResult } from './types';
 
 function captureReports(): { reports: unknown[]; stop: () => void } {
@@ -118,6 +118,40 @@ test('a rejection from an async emit() override is reported, not left unhandled'
   } finally {
     capture.stop();
     process.off('unhandledRejection', onUnhandled);
+    await logger.close();
+  }
+});
+
+class OwnThenStopAll extends LifecycleManager {
+  public override stopAllComponents(
+    ...args: Parameters<LifecycleManager['stopAllComponents']>
+  ): ReturnType<LifecycleManager['stopAllComponents']> {
+    const pending = super.stopAllComponents(...args);
+    // The pass itself is awaited by nobody here; its outcome is not what is tested.
+    pending.catch(() => undefined);
+    // A native promise with a no-op own `then`.
+    Reflect.defineProperty(pending, 'then', { value: () => undefined });
+    return pending;
+  }
+}
+
+test("a component's shutdown request is released when an override's promise has a no-op own then", async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new OwnThenStopAll({ logger, shutdownWarningTimeoutMS: -1 });
+  const component = new Plain(logger, 'a');
+  await manager.registerComponent(component);
+  try {
+    void (
+      component as unknown as {
+        lifecycle: { stopAllComponents: () => unknown };
+      }
+    ).lifecycle.stopAllComponents();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(coreOf(manager).state.requestingComponents.size).toBe(0);
+  } finally {
     await logger.close();
   }
 });

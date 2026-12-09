@@ -52,6 +52,7 @@ import {
 } from './registration-policy';
 import { markComponentUnregistered } from './unregistration-operations';
 import { readComponentStatus } from './read-status';
+import { adoptPromise } from '../../internal/adopt-promise';
 
 /**
  * One registration call: what it was asked, what it has read of the caller's code, and
@@ -1672,11 +1673,15 @@ export class RegistrationOperations {
     }
     // The pass captures its requesters synchronously, before its first await, but it
     // may begin only after the override's own awaits: held until the request settles.
-    // Watched through a promise of its own, so the caller gets `request()`'s answer
-    // itself, at the time it would have; one that is not a promise settles it at once.
-    void new Promise<unknown>((resolve) => {
-      resolve(pending);
-    }).then(release, release);
+    // Watched through the library's own adoption, so the caller gets `request()`'s
+    // answer itself, at the time it would have, and a native promise with an own `then`
+    // that never calls back still releases the marks when it settles. One that is not a
+    // promise settles it at once.
+    try {
+      void adoptPromise(pending).then(release, release);
+    } catch {
+      release();
+    }
     return pending;
   }
 }

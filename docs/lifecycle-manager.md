@@ -433,6 +433,8 @@ One rule covers every cause: if the manager gives up on a start, it aborts the s
 
 Clean up with a `signal.aborted` check as the last step before `start()` returns, as below, or from an `'abort'` listener while `start()` is still running. The abort for a promise the manager cannot observe comes as `start()` returns, so a `start()` that completed synchronously sees that one only through a listener.
 
+A shutdown's cue can still abort the signal after `start()` has settled, and that start is the manager's to stop, so remove an `'abort'` listener once `start()` settles rather than undo a completed start from it. Return a native promise from `start()` when the component owns its cleanup: the manager cannot tell whether a thenable of the component's own had settled when the cue landed, so it treats it as settled and stops it.
+
 ```typescript
 class ConnectionComponent extends BaseComponent {
   constructor(logger: Logger) {
