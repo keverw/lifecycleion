@@ -20,6 +20,10 @@ import {
   snapshotUnregisterOptions,
   type UnregisterOptionsSnapshot,
 } from './operation-options';
+import {
+  registrationBoundStopOptions,
+  revokeRegistrationBoundStop,
+} from './registration-bound-stop';
 
 /**
  * What an unregister has done so far, shared with the safety net that wraps it, so a
@@ -174,9 +178,21 @@ export class UnregistrationOperations {
         return refusedBeforeStopping;
       }
 
-      const stopResult = await this.core.manager.stopComponent(name, {
-        allowStopWithRunningDependents: attempt.options.forceStop,
-      });
+      const stopOptions = registrationBoundStopOptions(
+        {
+          issuer: this.core,
+          name,
+          component: attempt.component,
+          registrationGeneration: attempt.registrationGeneration,
+        },
+        { allowStopWithRunningDependents: attempt.options.forceStop },
+      );
+      let stopResult: ComponentOperationResult;
+      try {
+        stopResult = await this.core.manager.stopComponent(name, stopOptions);
+      } finally {
+        revokeRegistrationBoundStop(stopOptions);
+      }
 
       const failedStop = this.answerStop(attempt, stopResult);
 

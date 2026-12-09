@@ -35,6 +35,7 @@ import {
   type StopOptionsSnapshot,
 } from './operation-options';
 import { takeRestartStopDispatch } from './restart-dispatch';
+import { takeRegistrationBoundStop } from './registration-bound-stop';
 import type { PendingForceStopWaiter } from './stop-outcomes';
 import { createStopPhaseObserver } from './stop-phase-observer';
 import { readComponentStatus } from './read-status';
@@ -268,9 +269,29 @@ export class ComponentStop {
     options: StopComponentOptions | undefined,
   ): Promise<ComponentOperationResult> {
     const restart = takeRestartStopDispatch(this.core, name, options);
-    return restart === undefined
-      ? this.individualStopOperation(name, options)
-      : this.core.restart.restartStopOperation(name, restart);
+    if (restart !== undefined) {
+      return this.core.restart.restartStopOperation(name, restart);
+    }
+    // Unregister's stop is for the registration it checked: refused if the name holds
+    // another by now (see `registration-bound-stop.ts`).
+    const bound = takeRegistrationBoundStop(this.core, name, options);
+    if (
+      bound !== undefined &&
+      !this.core.registry.isCurrentRegistration(
+        name,
+        bound.component,
+        bound.registrationGeneration,
+      )
+    ) {
+      return Promise.resolve({
+        success: false,
+        componentName: name,
+        reason:
+          'Component registration changed before unregister could stop it',
+        code: 'component_not_found',
+      });
+    }
+    return this.individualStopOperation(name, options);
   }
 
   /** Snapshot the refusal before a guarded logger can re-enter either operation. */
