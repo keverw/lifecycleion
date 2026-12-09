@@ -71,6 +71,8 @@ import {
 import { ProcessSignalManager } from '../process-signal-manager';
 import { createGuardedLoggerService } from './guarded-logger';
 import { reportCallbackError } from '../safe-handle-callback';
+import { observeRejection } from '../internal/promise-reactions';
+import { adoptPromise } from '../internal/adopt-promise';
 
 /**
  * `getSystemState()`'s answer, from the manager's own state: shared with `getStatus()`
@@ -1031,7 +1033,18 @@ export class LifecycleManager
     data: LifecycleManagerEventMap[K],
   ): void {
     try {
-      this.emit(event, data);
+      // An `async` override still type-checks against the `void` return: its rejection
+      // is observed and reported here, so it cannot go unhandled. Delivery stays
+      // synchronous; nothing waits for it.
+      const returned: unknown = this.emit(event, data);
+      if (
+        (typeof returned === 'object' && returned !== null) ||
+        typeof returned === 'function'
+      ) {
+        observeRejection(adoptPromise(returned), (error: unknown) => {
+          reportCallbackError(`lifecycle-manager emit for ${event}`, error);
+        });
+      }
     } catch (error) {
       reportCallbackError(`lifecycle-manager emit for ${event}`, error);
     }

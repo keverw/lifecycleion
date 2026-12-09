@@ -33,7 +33,11 @@ export function copyBoundedArray(
 
   const copy: unknown[] = [];
   for (let index = 0; index < length; index++) {
-    copy[index] = Reflect.get(array, index);
+    // Its own entries only: a hole reads as `undefined`, not as an index inherited from
+    // the array's prototype.
+    copy[index] = Object.hasOwn(array, index)
+      ? Reflect.get(array, index)
+      : undefined;
   }
   return copy;
 }

@@ -1322,16 +1322,10 @@ export class RegistrationOperations {
           );
         }
       };
-      let cycle: string[] | undefined;
-
-      contain('cycle', () => {
-        if (err instanceof DependencyCycleError) {
-          cycle = err.additionalInfo.cycle;
-        }
-      });
-
-      const code: RegistrationFailureCode =
-        cycle !== undefined ? 'dependency_cycle' : 'operation_crashed';
+      // A crash, whatever was thrown: the registration's own cycle check answers a cycle
+      // in this registry itself (`dependency_cycle`), so a `DependencyCycleError` that
+      // reaches here came from component code - another manager's graph, say.
+      const code: RegistrationFailureCode = 'operation_crashed';
 
       // Reported for the reason `getStartupOrder()` reports it; a cycle is the caller's
       // configuration, answered by the result.
@@ -1394,7 +1388,6 @@ export class RegistrationOperations {
               registrationIndexBefore: input.registrationIndexBefore,
               startupOrder: [],
               targetFound: report.targetFound,
-              ...(cycle !== undefined ? { cycle } : {}),
               isInsertAction: input.isInsertAction,
               position,
               targetComponentName: input.targetComponentName,

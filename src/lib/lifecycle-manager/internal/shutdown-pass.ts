@@ -1595,7 +1595,7 @@ export class ShutdownPassRunner {
         }
 
         this.core.lifecycleEvents.lifecycleManagerShutdownCompleted({
-          ...result,
+          ...copyShutdownResultForEvent(result),
           method,
           duringStartup: isDuringStartup,
         });
@@ -1674,7 +1674,7 @@ export class ShutdownPassRunner {
           );
         }
         this.core.lifecycleEvents.lifecycleManagerShutdownCompleted({
-          ...result,
+          ...copyShutdownResultForEvent(result),
           method,
           duringStartup: isDuringStartup,
         });
@@ -1770,4 +1770,17 @@ export class ShutdownPassRunner {
       this.core.config.shutdownWarningTimeoutMS,
     );
   }
+}
+
+/**
+ * The event's own copy of a shutdown result: its lists and each stall record, so a
+ * `shutdown-completed` listener that edits what it was handed cannot change the result
+ * the caller gets or `getLastShutdownResult()` keeps. Errors are shared.
+ */
+function copyShutdownResultForEvent(result: ShutdownResult): ShutdownResult {
+  return {
+    ...result,
+    stoppedComponents: [...result.stoppedComponents],
+    stalledComponents: result.stalledComponents.map((stall) => ({ ...stall })),
+  };
 }
