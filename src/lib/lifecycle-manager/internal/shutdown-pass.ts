@@ -3,6 +3,7 @@ import { observeRejection } from '../../internal/promise-reactions';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { sleep } from '../../sleep';
 import { describeError, toError } from '../../to-error';
+import type { BaseComponent } from '../base-component';
 import { LIFECYCLE_MANAGER_MESSAGE_UNKNOWN_ERROR } from '../constants';
 import type {
   ComponentOperationResult,
@@ -333,15 +334,20 @@ export class ShutdownPassRunner {
    */
   public unresolvedTimedOutStartNames(): string[] {
     const currentStarts = this.core.startSettlements.currentStartSettlements();
+    // Collected once, not scanned per component: a registry with many starts in flight
+    // would otherwise be walked once for every registration.
+    const givenUpInstances = new Set<BaseComponent>();
+    for (const settlement of this.core.state.runningStarts) {
+      if (settlement.component !== undefined && isGivenUp(settlement)) {
+        givenUpInstances.add(settlement.component);
+      }
+    }
     return this.core.state.components
       .filter((component) => {
         const name = this.core.registry.nameOf(component);
         return (
           this.isUnresolvedTimedOutStart(currentStarts.get(name)) ||
-          [...this.core.state.runningStarts].some(
-            (settlement) =>
-              settlement.component === component && isGivenUp(settlement),
-          )
+          givenUpInstances.has(component)
         );
       })
       .map((component) => this.core.registry.nameOf(component));
@@ -1437,6 +1443,20 @@ export class ShutdownPassRunner {
         if (!isHalted && !hasTimedOut) {
           await joinStarts();
           await joinRunningStarts();
+          // Startup work those joins waited out - a late start's cleanup that began
+          // after the loop passed its dependencies, say - no longer holds them: go back
+          // to the ones still running, once, in the same order. Each is checked for
+          // protection again, so one something else still needs stays up.
+          const releasedSkips = stopOrder.filter(
+            (name) =>
+              (startProtectedSkips.has(name) ||
+                concurrentlyProtectedSkips.has(name)) &&
+              !attemptedStopNames.has(name) &&
+              this.core.state.runningComponents.has(name),
+          );
+          if (!hasTimedOut && releasedSkips.length > 0) {
+            await runStopLoop(releasedSkips);
+          }
         }
       };
 

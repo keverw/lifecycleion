@@ -342,3 +342,141 @@ test('an instance cannot be registered with another manager while its start() st
     await first.logger.close();
   }
 });
+
+test('an unregistered instance whose late start() fulfills can be registered again as soon as that is seen', async () => {
+  const { logger, manager } = setup();
+  const { worker, first, stops } = hangingStart(logger);
+  await manager.registerComponent(worker);
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect((await manager.unregisterComponent('worker')).success).toBe(true);
+    // Registered from the first reaction to the fulfillment that runs after the manager's.
+    const registered = first.promise.then(() =>
+      manager.registerComponent(worker),
+    );
+    first.resolve();
+    expect((await registered).success).toBe(true);
+    // The old registration's recovery leaves the new registration alone.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(stops()).toBe(0);
+    expect(manager.getComponentStatus('worker')?.state).toBe('registered');
+  } finally {
+    first.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown goes back to a dependency it skipped for a late start once that start is cleaned up', async () => {
+  // When the late start comes up, relative to the pass, decides whether the pass skips
+  // `database` for it. Swept across that window: whenever the pass's own wait saw the
+  // start's cleanup stop the worker, `database` is stopped too.
+  let checkedCleanupDuringPass = 0;
+  for (let ticks = 0; ticks <= 20; ticks++) {
+    const { logger, manager } = setup();
+    const database = new Plain(logger, 'database');
+    const worker = new Plain(logger, 'worker', ['database']);
+    const head = new Plain(logger, 'head');
+    const gate = deferred();
+    let databaseStops = 0;
+    let workerStops = 0;
+    let didPassEnd = false;
+    let wasWorkerStoppedDuringPass = false;
+    worker.start = () => gate.promise;
+    worker.stop = async () => {
+      workerStops++;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      wasWorkerStoppedDuringPass = !didPassEnd;
+    };
+    Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+    database.stop = () => {
+      databaseStops++;
+      return Promise.resolve();
+    };
+    // Stopped just before `database`: the timed-out start comes up `ticks` microtasks
+    // after its stop returns.
+    head.stop = () => {
+      void (async () => {
+        for (let index = 0; index < ticks; index++) {
+          await Promise.resolve();
+        }
+        gate.resolve();
+      })();
+      return Promise.resolve();
+    };
+    // Stopped in reverse registration order: `head`, then `database`.
+    await manager.registerComponent(database);
+    await manager.registerComponent(worker);
+    await manager.registerComponent(head);
+    await manager.startComponent('database');
+    await manager.startComponent('head');
+    try {
+      expect((await manager.startComponent('worker')).code).toBe(
+        'component_startup_timeout',
+      );
+      const result = await manager.stopAllComponents({ timeoutMS: 2000 });
+      didPassEnd = true;
+      if (wasWorkerStoppedDuringPass) {
+        checkedCleanupDuringPass++;
+        expect({ ticks, databaseStops, code: result.code }).toEqual({
+          ticks,
+          databaseStops: 1,
+          code: undefined,
+        });
+        expect(manager.getRunningComponentNames()).toEqual([]);
+      }
+    } finally {
+      gate.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+    expect(workerStops).toBe(1);
+  }
+  expect(checkedCleanupDuringPass).toBeGreaterThan(0);
+});
+
+test("restartAllComponents()'s preflight reads the running starts once, however many components are registered", async () => {
+  // `count` healthy components beside `count` timed-out starts still running: the
+  // preflight refuses before stopping anything, after one read of those starts.
+  const countScans = async (count: number): Promise<number> => {
+    const { logger, manager } = setup();
+    const gate = deferred();
+    for (let index = 0; index < count; index++) {
+      const healthy = new Plain(logger, `healthy-${index}`);
+      await manager.registerComponent(healthy);
+      await manager.startComponent(healthy.getName());
+      const worker = new Plain(logger, `worker-${index}`);
+      worker.start = () => gate.promise;
+      Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+      await manager.registerComponent(worker);
+      expect((await manager.startComponent(worker.getName())).code).toBe(
+        'component_startup_timeout',
+      );
+    }
+    const { runningStarts } = (
+      manager as unknown as { core: { state: { runningStarts: Set<unknown> } } }
+    ).core.state;
+    let scans = 0;
+    const iterate = Set.prototype[Symbol.iterator];
+    Object.defineProperty(runningStarts, Symbol.iterator, {
+      configurable: true,
+      value(this: Set<unknown>) {
+        scans++;
+        return iterate.call(this);
+      },
+    });
+    try {
+      expect((await manager.restartAllComponents()).success).toBe(false);
+      return scans;
+    } finally {
+      gate.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  };
+  expect(await countScans(10)).toBe(await countScans(2));
+});

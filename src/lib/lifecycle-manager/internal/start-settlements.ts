@@ -75,8 +75,14 @@ export class StartSettlements {
         this.deleteRunningStart(settlement);
         // A late start the manager will clean up stays blocked until its recovery has
         // taken the component, so a retry cannot slip in between. One that rejected
-        // leaves recovery nothing to stop.
-        if (settlement.isAwaitingLateStart !== true || !didFulfill) {
+        // leaves recovery nothing to stop, and so does one whose instance is no longer
+        // registered under its name: recovery cleans up only its own registration.
+        if (
+          settlement.isAwaitingLateStart !== true ||
+          !didFulfill ||
+          this.core.registry.getComponent(settlement.name) !==
+            settlement.component
+        ) {
           this.releaseInstanceBlock(settlement);
         }
         resolveRawStart();

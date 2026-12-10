@@ -354,37 +354,44 @@ describe('LifecycleManager - review regressions', () => {
     ]);
   });
 
-  test('a start superseded by a restart from an unexpected-stop listener does not mark it running', async () => {
+  test('a start that reported an unexpected stop is not marked running when start() fulfills, and a restart beside it is refused', async () => {
     const { logger, manager } = setup();
     const startGate = deferred();
     let startCalls = 0;
+    let stopCalls = 0;
 
     class Flaky extends Plain {
       public override start(): Promise<void> {
         startCalls++;
-        if (startCalls === 1) {
-          this.reportUnexpectedStop(new Error('lost'));
-          return startGate.promise;
-        }
-        return Promise.reject(new Error('restart failed'));
+        this.reportUnexpectedStop(new Error('lost'));
+        return startGate.promise;
+      }
+      public override stop(): Promise<void> {
+        stopCalls++;
+        return Promise.resolve();
       }
     }
 
     await manager.registerComponent(new Flaky(logger, 'a'));
 
-    const restarts: Promise<unknown>[] = [];
+    const restarts: Promise<{ code?: string }>[] = [];
     manager.once('component:unexpected-stop', () => {
       restarts.push(manager.startComponent('a'));
     });
 
     const first = manager.startComponent('a');
-    await Promise.all(restarts);
+    expect((await Promise.all(restarts)).map(({ code }) => code)).toEqual([
+      'component_already_starting',
+    ]);
     startGate.resolve();
     const result = await first;
 
     expect(result.success).toBe(false);
-    // What it brought up is stopped again: the restart that replaced it failed.
+    // The component reported itself stopped, so the start ends as that stop: nothing
+    // is marked running, and there is nothing for the manager to stop.
     await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(startCalls).toBe(1);
+    expect(stopCalls).toBe(0);
     expect(manager.isComponentRunning('a')).toBe(false);
   });
 

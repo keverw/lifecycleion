@@ -1,5 +1,6 @@
 import { ulid } from 'ulid';
 import type { ProcessSignalManager } from '../../process-signal-manager';
+import { sharedGlobal } from '../../internal/shared-global';
 import type { BaseComponent } from '../base-component';
 import type { StartupInterruptedByShutdownError } from '../errors';
 import type {
@@ -11,9 +12,15 @@ import type {
 import type { DependencyRead } from './dependency-policy';
 import type { ShutdownPassOptions } from './manager-config';
 
-// One table for every manager in this module copy: a `start()` call still running keeps
-// its instance from being registered anywhere until it settles.
-const START_BLOCKED_INSTANCES = new WeakMap<BaseComponent, number>();
+// One table for every manager, in every bundled copy of the library (the ESM and
+// CommonJS entry points included): a `start()` call still running keeps its instance
+// from being registered anywhere until it settles. Not keyed by release - every copy
+// must agree on which instances are blocked.
+const START_BLOCKED_INSTANCES = sharedGlobal(
+  Symbol.for('lifecycleion.startBlockedInstances.v1'),
+  (value): value is WeakMap<BaseComponent, number> => value instanceof WeakMap,
+  () => new WeakMap<BaseComponent, number>(),
+);
 
 /** A start and any automatic cleanup it still owns. */
 export interface StartSettlement {
