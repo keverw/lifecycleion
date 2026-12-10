@@ -351,6 +351,22 @@ function adopt<T>(
     return boxSettlement(followed, callbacks);
   }
 
+  // A caller that tells an observation failure from the value's own rejection has the
+  // value's `then` read once and called now, rather than by native resolution a
+  // microtask from now, where a `then` getter that throws, or a native `then` refusing
+  // a species, would reject the result as if the value had. Whatever `then` the value
+  // supplies - a subclass's override, a proxy's bound one - is the one followed, as
+  // `await` would follow it.
+  let isNativeThen = false;
+  if (callbacks?.onObservationFailure !== undefined && isObjectLike(value)) {
+    const followed = followThenNow<T>(value, callbacks);
+    if (followed === 'native') {
+      isNativeThen = true;
+    } else if (followed !== undefined) {
+      return followed;
+    }
+  }
+
   // A primitive has no `then` of its own to read, and is already settled.
   if (!isObjectLike(value) && callbacks?.onSettled === undefined) {
     return Promise.resolve(boxPromiseValue(value as Awaited<T>));
@@ -367,17 +383,13 @@ function adopt<T>(
     return Promise.reject(error);
   }
   if (resolved !== value) {
-    // A native promise of another class - a subclass - is followed through its `then`
-    // a microtask from now, where a `constructor` or species it cannot build from would
-    // reject `resolved` as if the value had. A caller that tells the two apart learns of
-    // that now, from the native `then` reading the same species.
-    if (
-      callbacks?.onObservationFailure !== undefined &&
-      isObjectLike(value) &&
-      inheritsFromPromise(value)
-    ) {
+    // A promise of another class whose `then` is the native one - a subclass - is
+    // followed through it a microtask from now, where a species it cannot build from
+    // would reject `resolved` as if the value had. That `then` reads the same species
+    // now, so a caller telling the two apart learns of it here.
+    if (isNativeThen) {
       try {
-        attachIntrinsicReactions(value, noop, noop);
+        attachIntrinsicReactions(value as object, noop, noop);
       } catch (error) {
         observeRejection(resolved, noop);
         notifyObservationFailure(callbacks, error);
@@ -398,6 +410,66 @@ function adopt<T>(
       notifyObservationFailure(callbacks, error);
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
       reject(error);
+    }
+  });
+}
+
+/**
+ * Follow `value` through the `then` it supplies, called now: a failure to read that
+ * `then`, or a call that throws before settling the result, is an observation failure,
+ * reported before the result rejects with it. A fulfillment value is adopted in turn,
+ * as native resolution would, with only `onSettled` passed on. `'native'` when that
+ * `then` is this realm's native one, left to native resolution; `undefined` for a value
+ * with no callable `then`.
+ */
+function followThenNow<T>(
+  value: object,
+  callbacks: AdoptionCallbacks,
+): Promise<PromiseResultBox<Awaited<T>>> | 'native' | undefined {
+  let then: unknown;
+  try {
+    then = Reflect.get(value, 'then');
+  } catch (error) {
+    notifyObservationFailure(callbacks, error);
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    return Promise.reject(error);
+  }
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  if (then === Promise.prototype.then) {
+    return 'native';
+  }
+  if (typeof then !== 'function') {
+    return undefined;
+  }
+  const settledCallbacks: AdoptionCallbacks = {
+    onSettled: callbacks.onSettled,
+  };
+  return new Promise<PromiseResultBox<Awaited<T>>>((resolve, reject) => {
+    let didSettle = false;
+    try {
+      Reflect.apply(then, value, [
+        (result: unknown) => {
+          if (!didSettle) {
+            didSettle = true;
+            resolve(adopt(result as T, undefined, settledCallbacks));
+          }
+        },
+        (reason: unknown) => {
+          if (!didSettle) {
+            didSettle = true;
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+            reject(reason);
+            notifySettled(callbacks, false);
+          }
+        },
+      ]);
+    } catch (error) {
+      if (!didSettle) {
+        didSettle = true;
+        notifyObservationFailure(callbacks, error);
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        reject(error);
+      }
     }
   });
 }

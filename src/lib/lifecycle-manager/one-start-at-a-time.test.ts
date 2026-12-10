@@ -707,3 +707,234 @@ test('a shutdown retrying stalls goes back to a stalled dependency it skipped fo
   }
   expect(checked).toBeGreaterThan(0);
 });
+
+// What `start()` returns, as each shape is read: one that works with `await` starts the
+// component, and one whose settlement cannot be observed keeps the instance blocked.
+async function startWith(makeResult: () => unknown): Promise<{
+  first?: string;
+  retry?: string;
+  aborted: boolean;
+  calls: number;
+}> {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  let calls = 0;
+  let firstSignal: AbortSignal | undefined;
+  worker.start = ((signal?: AbortSignal) => {
+    calls++;
+    firstSignal ??= signal;
+    return calls === 1 ? makeResult() : Promise.resolve();
+  }) as Plain['start'];
+  await manager.registerComponent(worker);
+  try {
+    const first = await manager.startComponent('worker');
+    const retry = first.success
+      ? undefined
+      : (await manager.startComponent('worker')).code;
+    return {
+      first: first.success ? 'started' : first.code,
+      retry,
+      aborted: firstSignal?.aborted === true,
+      calls,
+    };
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+}
+
+test('a start() returning a proxy with a bound inherited then starts the component', async () => {
+  const settled = Promise.resolve();
+  const proxy = new Proxy(settled, {
+    get: (target, key) => {
+      const member: unknown = Reflect.get(target, key, target);
+      return typeof member === 'function' ? member.bind(target) : member;
+    },
+  });
+  expect(await startWith(() => proxy)).toEqual({
+    first: 'started',
+    retry: undefined,
+    aborted: false,
+    calls: 1,
+  });
+});
+
+test('a start() returning a subclass whose own then never reads its species starts the component', async () => {
+  class Delegating<T> extends Promise<T> {
+    public static override get [Symbol.species](): PromiseConstructor {
+      throw new Error('no species');
+    }
+    public override then<A = T, B = never>(
+      onfulfilled?: ((value: T) => A | PromiseLike<A>) | null,
+      onrejected?: ((reason: unknown) => B | PromiseLike<B>) | null,
+    ): Promise<A | B> {
+      return Promise.resolve(undefined as T).then(onfulfilled, onrejected);
+    }
+  }
+  expect(
+    await startWith(() => new Delegating<void>((resolve) => resolve())),
+  ).toEqual({ first: 'started', retry: undefined, aborted: false, calls: 1 });
+});
+
+test('a start() returning a promise subclass whose then getter throws keeps the instance blocked', async () => {
+  class Unreadable<T> extends Promise<T> {}
+  Reflect.defineProperty(Unreadable.prototype, 'then', {
+    get() {
+      throw new Error('no then');
+    },
+  });
+  const result = await startWith(() => new Unreadable<void>(() => {}));
+  expect(result.aborted).toBe(true);
+  expect(result.retry).toBe('component_already_starting');
+  expect(result.calls).toBe(1);
+});
+
+test('a start() returning a reparented native promise whose species throws keeps the instance blocked', async () => {
+  const pending = new Promise<void>(() => {});
+  Object.setPrototypeOf(pending, {
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    then: Promise.prototype.then,
+    constructor: {
+      get [Symbol.species](): PromiseConstructor {
+        throw new Error('no species');
+      },
+    },
+  });
+  const result = await startWith(() => pending);
+  expect(result.aborted).toBe(true);
+  expect(result.retry).toBe('component_already_starting');
+  expect(result.calls).toBe(1);
+});
+
+test('a stalled component skipped for a late start keeps its dependencies up until the pass retries it', async () => {
+  let checked = 0;
+  for (let ticks = 0; ticks <= 60; ticks++) {
+    const { logger, manager } = setup();
+    const database = new Plain(logger, 'database');
+    const head = new Plain(logger, 'head');
+    const cache = new Plain(logger, 'cache', ['database']);
+    const worker = new Plain(logger, 'worker', ['cache']);
+    const gate = deferred();
+    let isCacheBroken = true;
+    let wasDatabaseUpAtRetry: boolean | undefined;
+    worker.start = () => gate.promise;
+    Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+    cache.stop = () =>
+      isCacheBroken
+        ? Promise.reject(new Error('stop failed'))
+        : Promise.resolve();
+    cache.onShutdownForce = () => {
+      if (isCacheBroken) {
+        throw new Error('force failed');
+      }
+      wasDatabaseUpAtRetry = manager.isComponentRunning('database');
+    };
+    head.stop = () => {
+      releaseAfter(gate, ticks);
+      return Promise.resolve();
+    };
+    await manager.registerComponent(database);
+    await manager.registerComponent(head);
+    await manager.registerComponent(cache);
+    await manager.registerComponent(worker);
+    for (const name of ['database', 'head', 'cache']) {
+      await manager.startComponent(name);
+    }
+    try {
+      await manager.startComponent('worker');
+      await manager.stopComponent('cache', {
+        allowStopWithRunningDependents: true,
+      });
+      expect(manager.getStalledComponentNames()).toEqual(['cache']);
+      isCacheBroken = false;
+      await manager.stopAllComponents({ timeoutMS: 2000, retryStalled: true });
+      if (wasDatabaseUpAtRetry !== undefined) {
+        checked++;
+        expect({ ticks, wasDatabaseUpAtRetry }).toEqual({
+          ticks,
+          wasDatabaseUpAtRetry: true,
+        });
+      }
+    } finally {
+      gate.resolve();
+      isCacheBroken = false;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await manager.stopAllComponents({ retryStalled: true });
+      await logger.close();
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
+});
+
+test('a shutdown counts the waits of its return to skipped dependencies before deciding it is done', async () => {
+  let checked = 0;
+  for (let ticks = 0; ticks <= 30; ticks++) {
+    const { logger, manager } = setup();
+    const alpha = new Plain(logger, 'alpha');
+    const beta = new Plain(logger, 'beta');
+    const head = new Plain(logger, 'head');
+    const workerA = new Plain(logger, 'worker-a', ['alpha']);
+    const workerB = new Plain(logger, 'worker-b', ['beta']);
+    const gateA = deferred();
+    const gateB = deferred();
+    let didPassEnd = false;
+    let didCleanupAEndDuringPass = false;
+    let alphaStops = 0;
+    workerA.start = () => gateA.promise;
+    workerB.start = () => gateB.promise;
+    for (const worker of [workerA, workerB]) {
+      Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+    }
+    manager.on('component:stopped', (event) => {
+      if ((event as { name: string }).name === 'worker-a') {
+        didCleanupAEndDuringPass = !didPassEnd;
+      }
+    });
+    // `worker-b`'s cleanup lets `worker-a` come up, and stalls while that cleanup ends.
+    workerB.stop = async () => {
+      gateA.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      throw new Error('stop failed');
+    };
+    workerB.onShutdownForce = () => {
+      throw new Error('force failed');
+    };
+    alpha.stop = () => {
+      alphaStops++;
+      return Promise.resolve();
+    };
+    head.stop = () => {
+      releaseAfter(gateB, ticks);
+      return Promise.resolve();
+    };
+    // `head` first, then the late starts' dependencies: `alpha`, then `beta`.
+    await manager.registerComponent(beta);
+    await manager.registerComponent(alpha);
+    await manager.registerComponent(head);
+    await manager.registerComponent(workerA);
+    await manager.registerComponent(workerB);
+    for (const name of ['beta', 'alpha', 'head']) {
+      await manager.startComponent(name);
+    }
+    try {
+      await manager.startComponent('worker-a');
+      await manager.startComponent('worker-b');
+      // Marked as the pass answers, not a microtask after.
+      manager.once('lifecycle-manager:shutdown-completed', () => {
+        didPassEnd = true;
+      });
+      await manager.stopAllComponents({ timeoutMS: 2000, haltOnStall: false });
+      if (didCleanupAEndDuringPass) {
+        checked++;
+        expect({ ticks, alphaStops }).toEqual({ ticks, alphaStops: 1 });
+      }
+    } finally {
+      gateA.resolve();
+      gateB.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await manager.stopAllComponents({ retryStalled: false });
+      await logger.close();
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
+}, 20_000);

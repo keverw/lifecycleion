@@ -781,17 +781,25 @@ export class ShutdownPassRunner {
             return 'enter';
           });
         };
-        // A component skipped to keep it up for startup work is still running on its own
-        // dependencies until its own stop, so it holds them as a concurrent skip does.
-        for (const owners of [
-          concurrentOwners,
-          concurrentlyProtectedSkips,
-          startProtectedSkips,
-        ]) {
+        for (const owners of [concurrentOwners, concurrentlyProtectedSkips]) {
           for (const owner of owners) {
             if (!hasSettled(owner) && reaches(owner)) {
               return true;
             }
+          }
+        }
+        // A component skipped to keep it up for startup work still uses its own
+        // dependencies until this pass has stopped it - or, a stall it is retrying,
+        // retried it - so it holds them as a concurrent skip does.
+        for (const owner of startProtectedSkips) {
+          if (
+            (!hasSettled(owner) ||
+              (shouldRetryStalled &&
+                this.core.state.stalledComponents.has(owner) &&
+                !attemptedStopNames.has(owner))) &&
+            reaches(owner)
+          ) {
+            return true;
           }
         }
         for (const owner of heldStalls) {
@@ -1463,17 +1471,20 @@ export class ShutdownPassRunner {
         // neither the joins waited on anything nor a pass over the skips tried anything
         // new. With `allowStopWithPendingStarts` the joins wait for nothing, so this
         // goes back once, to skips whose startup work has already ended.
+        // Joins are counted from one decision to the next, so the retry's own waits
+        // count as well as the joins after it.
         let didTryMore = true;
+        let joinedAtLastDecision = -1;
         while (!isHalted && !hasTimedOut) {
-          const joinedBefore = joinedStartWork;
           await joinStarts();
           await joinRunningStarts();
           if (
             hasTimedOut ||
-            (!didTryMore && joinedStartWork === joinedBefore)
+            (!didTryMore && joinedStartWork === joinedAtLastDecision)
           ) {
             break;
           }
+          joinedAtLastDecision = joinedStartWork;
           const releasedSkips = stopOrder.filter(
             (name) =>
               (startProtectedSkips.has(name) ||
