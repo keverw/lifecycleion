@@ -2,6 +2,7 @@ import {
   queueMicrotaskSafely,
   attachIntrinsicReactions,
   noop,
+  observeRejection,
 } from './promise-reactions';
 import { isObjectLike } from './is-object-like';
 import { describeError } from '../to-error';
@@ -366,6 +367,24 @@ function adopt<T>(
     return Promise.reject(error);
   }
   if (resolved !== value) {
+    // A native promise of another class - a subclass - is followed through its `then`
+    // a microtask from now, where a `constructor` or species it cannot build from would
+    // reject `resolved` as if the value had. A caller that tells the two apart learns of
+    // that now, from the native `then` reading the same species.
+    if (
+      callbacks?.onObservationFailure !== undefined &&
+      isObjectLike(value) &&
+      inheritsFromPromise(value)
+    ) {
+      try {
+        attachIntrinsicReactions(value, noop, noop);
+      } catch (error) {
+        observeRejection(resolved, noop);
+        notifyObservationFailure(callbacks, error);
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        return Promise.reject(error);
+      }
+    }
     // Already a promise of our own, which native resolution settles as `await` would.
     return boxSettlement(resolved, callbacks);
   }

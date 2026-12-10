@@ -569,6 +569,9 @@ export class ShutdownPassRunner {
           isRunningByRecord(this.core, name) ||
           (shouldRetryStalled && stalledComponentNames.has(name)),
       );
+      // The same names as a set, for membership checks that would otherwise scan the
+      // list once per component.
+      const plannedStopNames = new Set(runningComponentsToStop);
 
       // The pass's stop list, plus the stalls it is leaving alone: with `retryStalled`
       // off those are not this pass's to clear, but they are still part of the state it
@@ -622,7 +625,7 @@ export class ShutdownPassRunner {
       ]);
       stopCandidateNames = [...runningComponentsToStop, ...startingAtPassStart];
       for (const name of startingAtPassStart) {
-        if (!runningComponentsToStop.includes(name)) {
+        if (!plannedStopNames.has(name)) {
           startOnlyBaselines.set(
             name,
             this.core.state.componentStopAttemptTokens.get(name),
@@ -778,7 +781,13 @@ export class ShutdownPassRunner {
             return 'enter';
           });
         };
-        for (const owners of [concurrentOwners, concurrentlyProtectedSkips]) {
+        // A component skipped to keep it up for startup work is still running on its own
+        // dependencies until its own stop, so it holds them as a concurrent skip does.
+        for (const owners of [
+          concurrentOwners,
+          concurrentlyProtectedSkips,
+          startProtectedSkips,
+        ]) {
           for (const owner of owners) {
             if (!hasSettled(owner) && reaches(owner)) {
               return true;
@@ -1049,9 +1058,13 @@ export class ShutdownPassRunner {
         // it, runs beside the pass - its start may have come up mid-pass. Its stop ends
         // before anything under it is stopped, within the pass's budget. (With
         // `allowStopWithPendingStarts` the pass waits for none of it: dependencies of a
-        // cleanup that begins between stops stay up, and the pass reports it
-        // incomplete.) Not a cleanup whose component requested this pass: its stop may
+        // cleanup that begins between stops stay up while it runs, and the pass reports
+        // it incomplete. One that has ended by the time the pass goes back to skipped
+        // dependencies no longer holds them.) Not a cleanup whose component requested this pass: its stop may
         // be awaiting it.
+        // How many times the joins below have waited on startup work: the final joins
+        // go back to skipped dependencies only after one of them has.
+        let joinedStartWork = 0;
         const joinActiveCleanups = async (name?: string): Promise<void> => {
           for (const [cleanupName, cleanupEnded] of this.core.lateStartRecovery
             .activeCleanups) {
@@ -1068,6 +1081,7 @@ export class ShutdownPassRunner {
               cleanupName === name ||
               dependsOn(cleanupName, name)
             ) {
+              joinedStartWork++;
               await (timeoutPromise === null
                 ? cleanupEnded
                 : Promise.race([cleanupEnded, timeoutPromise]));
@@ -1093,6 +1107,7 @@ export class ShutdownPassRunner {
                 settlement.name === name ||
                 dependsOn(settlement.name, name))
             ) {
+              joinedStartWork++;
               await (shouldWaitForAbandonedStarts
                 ? settlement.rawStartSettled
                 : Promise.race([
@@ -1123,7 +1138,6 @@ export class ShutdownPassRunner {
         ];
         // Whether `name` must stay up for now: a dependency of startup work, or of a
         // concurrent owner still in progress. Recorded as still in progress if so.
-        const plannedStopNames = new Set(runningComponentsToStop);
         // Running components this pass never had on its list. Recomputed only when a
         // component has been marked running since the last read, so a deep registry is
         // not scanned for every candidate.
@@ -1440,23 +1454,41 @@ export class ShutdownPassRunner {
         // A halted pass is over, as a timed-out one is: joining the starts still pending
         // would only hold its answer back - with no deadline, until a raw `start()`
         // settles. A start still unfinished is reported in progress below.
-        if (!isHalted && !hasTimedOut) {
+        //
+        // Startup work those joins wait out - a late start's cleanup that began after
+        // the loop passed its dependencies, say - no longer holds them: the loop goes
+        // back to the skipped ones it has not tried, still running or a stall it is
+        // retrying, in the same order, each checked for protection again. That can let
+        // another late start's cleanup begin, so the joins run again after it, until
+        // neither the joins waited on anything nor a pass over the skips tried anything
+        // new. With `allowStopWithPendingStarts` the joins wait for nothing, so this
+        // goes back once, to skips whose startup work has already ended.
+        let didTryMore = true;
+        while (!isHalted && !hasTimedOut) {
+          const joinedBefore = joinedStartWork;
           await joinStarts();
           await joinRunningStarts();
-          // Startup work those joins waited out - a late start's cleanup that began
-          // after the loop passed its dependencies, say - no longer holds them: go back
-          // to the ones still running, once, in the same order. Each is checked for
-          // protection again, so one something else still needs stays up.
+          if (
+            hasTimedOut ||
+            (!didTryMore && joinedStartWork === joinedBefore)
+          ) {
+            break;
+          }
           const releasedSkips = stopOrder.filter(
             (name) =>
               (startProtectedSkips.has(name) ||
                 concurrentlyProtectedSkips.has(name)) &&
               !attemptedStopNames.has(name) &&
-              this.core.state.runningComponents.has(name),
+              (this.core.state.runningComponents.has(name) ||
+                (shouldRetryStalled &&
+                  this.core.state.stalledComponents.has(name))),
           );
-          if (!hasTimedOut && releasedSkips.length > 0) {
-            await runStopLoop(releasedSkips);
+          if (releasedSkips.length === 0) {
+            break;
           }
+          const attemptedBefore = attemptedStopNames.size;
+          isHalted = await runStopLoop(releasedSkips);
+          didTryMore = attemptedStopNames.size > attemptedBefore;
         }
       };
 
