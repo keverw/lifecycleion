@@ -2266,6 +2266,7 @@ export class ComponentStart {
   private markComponentRunning(name: string): void {
     this.core.state.componentStates.set(name, 'running');
     this.core.state.runningComponents.add(name);
+    this.core.state.runningComponentsMarked++;
     this.core.state.stalledComponents.delete(name);
     this.core.registry.updateStartedFlag();
     this.core.registry.stampTimestamp(name, 'startedAt');

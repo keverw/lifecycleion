@@ -292,6 +292,9 @@ export class LifecycleManagerState {
   // asks it for every dispatch target, and a scan of every running start there made a
   // broadcast quadratic.
   public readonly runningStartsByName = new Map<string, Set<StartSettlement>>();
+  // Bumped each time a component is marked running, so a shutdown pass can tell
+  // whether anything came up since it last looked without scanning the running set.
+  public runningComponentsMarked = 0;
   // Each component instance with a `start()` call still running, or one whose late
   // start's recovery has not yet decided whether to stop it. Keyed by the instance, not
   // its registration, so unregistering and registering the same object again does not

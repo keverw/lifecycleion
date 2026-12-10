@@ -1118,6 +1118,20 @@ export class ShutdownPassRunner {
         // Whether `name` must stay up for now: a dependency of startup work, or of a
         // concurrent owner still in progress. Recorded as still in progress if so.
         const plannedStopNames = new Set(runningComponentsToStop);
+        // Running components this pass never had on its list. Recomputed only when a
+        // component has been marked running since the last read, so a deep registry is
+        // not scanned for every candidate.
+        let outsidePlan: string[] = [];
+        let outsidePlanMark = -1;
+        const runningOutsidePlan = (): readonly string[] => {
+          if (outsidePlanMark !== this.core.state.runningComponentsMarked) {
+            outsidePlanMark = this.core.state.runningComponentsMarked;
+            outsidePlan = [...this.core.state.runningComponents].filter(
+              (running) => !plannedStopNames.has(running),
+            );
+          }
+          return outsidePlan;
+        };
         const isSkippedForProtection = (name: string): boolean => {
           refreshProtectedDependencies();
           if (protectedDependencies.has(name)) {
@@ -1133,10 +1147,10 @@ export class ShutdownPassRunner {
           // A dependent the manager still records running that this pass never had on
           // its list - a late start that came up mid-pass and whose cleanup could not
           // stop it, say - keeps `name` up, as a concurrent owner does.
-          for (const running of this.core.state.runningComponents) {
+          for (const running of runningOutsidePlan()) {
             if (
               running !== name &&
-              !plannedStopNames.has(running) &&
+              this.core.state.runningComponents.has(running) &&
               dependsOn(running, name)
             ) {
               concurrentOwners.add(running);
@@ -1483,26 +1497,28 @@ export class ShutdownPassRunner {
       };
       // Whether startup work still unfinished - a start in progress, a `start()` call
       // still running, or a late start's cleanup - needs `name`.
+      let unfinishedStartDependencies: Set<string> | undefined;
       const isProtectedByUnfinishedStart = (name: string): boolean => {
-        const { state } = this.core;
-        const owners = new Set<string>([
-          ...joinProtectedStarts,
-          ...startingAtPassStart,
-          ...state.runningStartsByName.keys(),
-          ...state.pendingBulkStartupCleanup.keys(),
-        ]);
-        for (const owner of owners) {
-          if (
-            owner !== name &&
-            (isStartStillInProgress(owner) ||
+        if (unfinishedStartDependencies === undefined) {
+          const { state } = this.core;
+          unfinishedStartDependencies = new Set<string>();
+          const owners = new Set<string>([
+            ...joinProtectedStarts,
+            ...startingAtPassStart,
+            ...state.runningStartsByName.keys(),
+            ...state.pendingBulkStartupCleanup.keys(),
+          ]);
+          for (const owner of owners) {
+            if (
+              isStartStillInProgress(owner) ||
               state.runningStartsByName.has(owner) ||
-              state.pendingBulkStartupCleanup.has(owner)) &&
-            dependsOn(owner, name)
-          ) {
-            return true;
+              state.pendingBulkStartupCleanup.has(owner)
+            ) {
+              protectDependencies(owner, unfinishedStartDependencies);
+            }
           }
         }
-        return false;
+        return unfinishedStartDependencies.has(name);
       };
       // A dependency kept up for an unfinished start is settled by the same rules, read
       // fresh: one that has since stopped is not in progress, whatever still needs it.
