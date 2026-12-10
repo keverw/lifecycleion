@@ -62,6 +62,8 @@ export interface StartSettlement {
    * shutdown's cue, or a `start()` promise the manager could not observe. Set by the
    * attempt with `interruptStart`; the attempt's own record, kept current.
    */
+  /** Set once this start call has lifted its block on the instance. */
+  hasReleasedInstanceBlock?: boolean;
   startAbort?: {
     readonly cause: 'timeout' | 'shutdown' | 'observation-failed' | undefined;
   };
@@ -290,6 +292,11 @@ export class LifecycleManagerState {
   // asks it for every dispatch target, and a scan of every running start there made a
   // broadcast quadratic.
   public readonly runningStartsByName = new Map<string, Set<StartSettlement>>();
+  // Each component instance with a `start()` call still running, or one whose late
+  // start's recovery has not yet decided whether to stop it. Keyed by the instance, not
+  // its registration, so unregistering and registering the same object again does not
+  // lift it. The one-start-at-a-time rule reads this.
+  public readonly startBlockedInstances = new WeakMap<BaseComponent, number>();
   // The shutdown pass that most recently began, when it asked to abort pending starts
   // (`abortPendingStarts`), keyed by its `shutdownToken`. A start whose caller code began
   // that pass after the start claimed its component - before it could be interrupted -

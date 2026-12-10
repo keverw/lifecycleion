@@ -73,6 +73,11 @@ export class StartSettlements {
       settleRawStart: () => {
         settlement.rawStartPending = false;
         this.deleteRunningStart(settlement);
+        // A late start the manager will clean up stays blocked until its recovery has
+        // taken the component, so a retry cannot slip in between.
+        if (settlement.isAwaitingLateStart !== true) {
+          this.releaseInstanceBlock(settlement);
+        }
         resolveRawStart();
         resolveRawStartSettled();
       },
@@ -282,8 +287,43 @@ export class StartSettlements {
     return undefined;
   }
 
+  /**
+   * Whether `component` may not be started now: a `start()` call of it is still running,
+   * or one that settled is still being handed to its late-start recovery. Holds across
+   * unregistering and registering the same instance again.
+   */
+  public isInstanceStartBlocked(component: BaseComponent): boolean {
+    return (this.core.state.startBlockedInstances.get(component) ?? 0) > 0;
+  }
+
+  /** Lift the block one start call held on its instance, once. */
+  public releaseInstanceBlock(settlement: StartSettlement): void {
+    const { component } = settlement;
+    if (
+      component === undefined ||
+      settlement.hasReleasedInstanceBlock === true
+    ) {
+      return;
+    }
+    settlement.hasReleasedInstanceBlock = true;
+    const count =
+      (this.core.state.startBlockedInstances.get(component) ?? 1) - 1;
+    if (count > 0) {
+      this.core.state.startBlockedInstances.set(component, count);
+    } else {
+      this.core.state.startBlockedInstances.delete(component);
+    }
+  }
+
   /** A `start()` call has begun: tracked until it settles or its name is released. */
   public addRunningStart(settlement: StartSettlement): void {
+    if (settlement.component !== undefined) {
+      this.core.state.startBlockedInstances.set(
+        settlement.component,
+        (this.core.state.startBlockedInstances.get(settlement.component) ?? 0) +
+          1,
+      );
+    }
     this.core.state.runningStarts.add(settlement);
     let byName = this.core.state.runningStartsByName.get(settlement.name);
     if (byName === undefined) {

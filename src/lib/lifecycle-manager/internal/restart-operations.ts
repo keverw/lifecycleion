@@ -1,6 +1,7 @@
 import {
   LIFECYCLE_MANAGER_MESSAGE_BULK_STARTUP_IN_PROGRESS,
   LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
+  LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
 } from '../constants';
 import type { BaseComponent } from '../base-component';
 import type {
@@ -477,6 +478,20 @@ export class RestartOperations {
       this.core.componentStop.checkIndividualBulkPreconditions(name, 'restart');
     if (afterOptionsRefusal) {
       return afterOptionsRefusal;
+    }
+    // One start at a time: a `start()` of this instance still running answers as a
+    // start would, ahead of the stop preconditions' `component_not_running`. A stall
+    // keeps its own refusal.
+    if (
+      !this.core.state.stalledComponents.has(name) &&
+      this.core.componentStop.isRegisteredInstanceStartBlocked(name)
+    ) {
+      return {
+        success: false,
+        componentName: name,
+        reason: LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
+        code: 'component_already_starting',
+      };
     }
     const preconditions = this.core.componentStop.checkStopPreconditions(name);
     if ('success' in preconditions) {

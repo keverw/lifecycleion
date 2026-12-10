@@ -3521,7 +3521,7 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       );
     });
 
-    test('should ignore late completion from an older timed-out start attempt after unregistering and re-registering the same instance', async () => {
+    test('a re-registered instance is not started again while its earlier timed-out start() is still running', async () => {
       const lifecycle = new LifecycleManager({ logger });
 
       class ReRegisteredStartComponent extends BaseComponent {
@@ -3561,24 +3561,20 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       const registerResult = await lifecycle.registerComponent(component);
       expect(registerResult.success).toBe(true);
 
-      const secondStartPromise = lifecycle.startComponent('test');
-      await sleep(30);
+      // One start at a time, by instance: registering the same object again does not
+      // let it start beside its first start() that is still running.
+      const refused = await lifecycle.startComponent('test');
+      expect(refused.code).toBe('component_already_starting');
 
-      expect(component.stopCalledCount).toBe(0);
-
-      const secondResult = await secondStartPromise;
-      expect(secondResult.success).toBe(false);
-      expect(secondResult.code).toBe('component_startup_timeout');
-
-      await sleep(40);
-      expect(component.stopCalledCount).toBe(0);
-
+      // The first start() settles; its late completion belongs to the old
+      // registration, so nothing is stopped, and the instance can start again.
       await sleep(80);
+      expect(component.stopCalledCount).toBe(0);
+      const secondResult = await lifecycle.startComponent('test');
+      expect(secondResult.code).toBe('component_startup_timeout');
+      await sleep(160);
       expect(component.stopCalledCount).toBe(1);
       expect(lifecycle.isComponentRunning('test')).toBe(false);
-      expect(lifecycle.getComponentStatus('test')?.state).toBe(
-        'starting-timed-out',
-      );
     });
 
     test('the start signal should NOT be aborted when start() fails (non-timeout)', async () => {

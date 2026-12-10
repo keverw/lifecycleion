@@ -198,19 +198,19 @@ test('late timeout cleanup keeps its reason and does not roll back the new pass'
     expect(manager.getComponentStatus('blocked')?.state).toBe(
       'starting-timed-out',
     );
+    // One start at a time: the bulk startup refuses up front, before starting
+    // anything, while `blocked`'s timed-out start() is still running.
     const result = await manager.startAllComponents();
     expect(result).toMatchObject({
       success: false,
       code: 'partial_state',
-      startedComponents: ['first'],
-      failedOptionalComponents: [],
-      reason:
-        'Component "blocked": Timed-out startup is still awaiting completion or cleanup',
+      startedComponents: [],
+      reason: 'Components are still starting: blocked',
     });
-    expect(first.stops).toBe(0);
-    expect(manager.getComponentStatus('first')?.state).toBe('running');
+    expect(first.starts).toBe(0);
     expect(blocked.starts).toBe(1);
   } finally {
+    startGate.resolve();
     finishStop.resolve();
     await manager.stopAllComponents();
   }

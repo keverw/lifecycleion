@@ -190,6 +190,11 @@ export class LateStartRecovery {
         // Lock recovery only while cleanup is actually running. An abandoned
         // start may never settle; the attempt token protects a replacement run.
         this.core.state.pendingBulkStartupCleanup.set(name, cleanupToken);
+        // The cleanup owns the component now - a start is refused by its state - so
+        // the instance's start block, held since `start()` settled, is lifted here.
+        if (settlement) {
+          this.core.startSettlements.releaseInstanceBlock(settlement);
+        }
         let endCleanup!: () => void;
         const cleanupEnded = new Promise<void>((resolve) => {
           endCleanup = resolve;
@@ -283,6 +288,9 @@ export class LateStartRecovery {
         releaseCleanup?.();
         if (settlement) {
           settlement.isAwaitingLateStart = false;
+          // Recovery has decided without cleaning up, or its cleanup has ended: the
+          // instance may be started again (once only; see `releaseInstanceBlock()`).
+          this.core.startSettlements.releaseInstanceBlock(settlement);
         }
         if (
           this.core.state.pendingBulkStartupCleanup.get(name) === cleanupToken

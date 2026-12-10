@@ -805,11 +805,12 @@ describe('LifecycleManager - review regressions', () => {
 
     // The second startup is still on `p` when `t`'s first start finishes late and its
     // cleanup starts stopping it.
+    // One start at a time: a second startup is refused while `t`'s first start()
+    // still runs. Once it finishes late, its cleanup starts stopping it.
     p.start = (): Promise<void> => sleep(60);
-    const secondStartup = manager.startAllComponents();
-    await sleep(20);
+    expect((await manager.startAllComponents()).code).toBe('partial_state');
     firstStart.resolve();
-    await secondStartup;
+    await sleep(20);
 
     expect(manager.getComponentStatus('t')?.state).toBe('stopping');
 

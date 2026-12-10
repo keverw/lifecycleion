@@ -139,3 +139,87 @@ test("a shutdown requested by a late cleanup's own stop() does not wait on that 
     await logger.close();
   }
 });
+
+test('a retry right after a timed-out start() settles cannot slip in before its cleanup', async () => {
+  const { logger, manager } = setup();
+  const { worker, first, stops } = hangingStart(logger);
+  let opened = 0;
+  worker.start = () => {
+    opened++;
+    return opened === 1 ? first.promise : Promise.resolve();
+  };
+  await manager.registerComponent(worker);
+  try {
+    await manager.startComponent('worker');
+    first.resolve();
+    await first.promise;
+    const retry = await manager.startComponent('worker');
+    expect(retry.success).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(opened).toBe(1);
+    expect(stops()).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('restartComponent() answers component_already_starting while an earlier start() still runs', async () => {
+  const { logger, manager } = setup();
+  const { worker, first } = hangingStart(logger);
+  await manager.registerComponent(worker);
+  try {
+    await manager.startComponent('worker');
+    expect((await manager.restartComponent('worker')).code).toBe(
+      'component_already_starting',
+    );
+  } finally {
+    first.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown keeps a dependency up for a late start that came up mid-pass and could not be stopped', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const other = new Plain(logger, 'other');
+  const gate = deferred();
+  let databaseStops = 0;
+  worker.start = () => gate.promise;
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  other.stop = async () => {
+    // The timed-out start comes up during an unrelated stop, and its cleanup cannot
+    // stop it: its graceful budget is invalid.
+    Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', {
+      value: Number.NaN,
+    });
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  database.stop = () => {
+    databaseStops++;
+    return Promise.resolve();
+  };
+  // Stopped in reverse registration order: `other` first, then `database`.
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.registerComponent(other);
+  await manager.startComponent('database');
+  await manager.startComponent('other');
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    const result = await manager.stopAllComponents({ timeoutMS: 2000 });
+    expect(manager.isComponentRunning('worker')).toBe(true);
+    expect(databaseStops).toBe(0);
+    expect(result.success).toBe(false);
+  } finally {
+    Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 100 });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

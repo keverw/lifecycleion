@@ -295,6 +295,15 @@ export class ComponentStop {
     return this.individualStopOperation(name, options);
   }
 
+  /** Whether the instance registered under `name` has a start still running. */
+  public isRegisteredInstanceStartBlocked(name: string): boolean {
+    const component = this.core.registry.getComponent(name);
+    return (
+      component !== undefined &&
+      this.core.startSettlements.isInstanceStartBlocked(component)
+    );
+  }
+
   /** Snapshot the refusal before a guarded logger can re-enter either operation. */
   public checkIndividualBulkPreconditions(
     name: string,
@@ -613,7 +622,7 @@ export class ComponentStop {
     // A stall keeps its own refusal, below.
     if (
       !this.core.state.stalledComponents.has(name) &&
-      this.core.startSettlements.runningStartCallOf(name) !== undefined
+      this.isRegisteredInstanceStartBlocked(name)
     ) {
       return {
         success: false,

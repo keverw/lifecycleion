@@ -1113,6 +1113,7 @@ export class ShutdownPassRunner {
         ];
         // Whether `name` must stay up for now: a dependency of startup work, or of a
         // concurrent owner still in progress. Recorded as still in progress if so.
+        const plannedStopNames = new Set(runningComponentsToStop);
         const isSkippedForProtection = (name: string): boolean => {
           refreshProtectedDependencies();
           if (protectedDependencies.has(name)) {
@@ -1123,6 +1124,21 @@ export class ShutdownPassRunner {
             stoppingComponents.add(name);
             concurrentlyProtectedSkips.add(name);
             return true;
+          }
+          // A dependent the manager still records running that this pass never had on
+          // its list - a late start that came up mid-pass and whose cleanup could not
+          // stop it, say - keeps `name` up, as a concurrent owner does.
+          for (const running of this.core.state.runningComponents) {
+            if (
+              running !== name &&
+              !plannedStopNames.has(running) &&
+              dependsOn(running, name)
+            ) {
+              concurrentOwners.add(running);
+              stoppingComponents.add(name);
+              concurrentlyProtectedSkips.add(name);
+              return true;
+            }
           }
           return false;
         };

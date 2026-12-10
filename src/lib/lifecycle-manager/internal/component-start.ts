@@ -570,10 +570,7 @@ export class ComponentStart {
     // manager gave up on at its deadline, or one that reported an unexpected stop from
     // inside `start()` - must settle before the component is started again. It may still
     // be bringing resources up, and a second `start()` beside it cannot know.
-    if (
-      this.core.startSettlements.runningStartCallOf(name, component) !==
-      undefined
-    ) {
+    if (this.core.startSettlements.isInstanceStartBlocked(component)) {
       return {
         success: false,
         componentName: name,

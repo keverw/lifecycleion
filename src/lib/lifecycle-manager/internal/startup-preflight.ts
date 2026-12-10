@@ -116,7 +116,13 @@ export class StartupPreflight {
     const stillStartingNames: string[] = [];
     const stillStoppingNames = this.registeredNames().filter((name) => {
       const state = this.core.state.componentStates.get(name);
-      if (state === 'starting') {
+      // Starting, or a `start()` of the instance still running from an attempt the
+      // manager gave up on: one start at a time, so it cannot be started now either.
+      if (
+        state === 'starting' ||
+        (!this.core.state.stalledComponents.has(name) &&
+          this.core.componentStop.isRegisteredInstanceStartBlocked(name))
+      ) {
         stillStartingNames.push(name);
       }
 
