@@ -685,13 +685,16 @@ export class ComponentStart {
       // component owns its late-start cleanup: it undoes that start itself, so this is
       // answered as a start that gave up on the cue, never marked running and stopped.
       // Not when `start()` had already settled as the cue landed: the component never
-      // saw it, and the start is stopped under the shutdown as any other is.
+      // saw it, and the start is stopped under the shutdown as any other is. Nor when
+      // the component reported an unexpected stop from inside `start()`: that is
+      // answered as for any other start.
       const { shutdownReason } = run.abort;
       if (
         run.abort.cause === 'shutdown' &&
         shutdownReason !== undefined &&
         run.preparation.doesOwnLateStartCleanup &&
-        (await run.abort.settledBeforeCue) !== true
+        (await run.abort.settledBeforeCue) !== true &&
+        !this.hasStoppedUnexpectedlyDuringStart(run.name)
       ) {
         run.didStartHookFail = true;
         throw shutdownReason;

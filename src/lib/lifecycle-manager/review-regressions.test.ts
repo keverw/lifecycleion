@@ -4767,7 +4767,7 @@ test('health timeout getter failure is a configuration failure before invocation
   }
 });
 
-describe('LifecycleManager - round two review regressions', () => {
+describe('LifecycleManager - forced starts, auto-starts and logger exits', () => {
   test('an unexpected stop during a forced start keeps the old stall retryable', async () => {
     const { logger, manager } = setup();
     const oldStop = deferred();
@@ -5281,7 +5281,7 @@ describe('LifecycleManager - round two review regressions', () => {
   });
 });
 
-describe('lifecycle-manager review findings, round 2', () => {
+describe('LifecycleManager - timeout sinks, refusals and auto-starts', () => {
   test('a shutdown a timeout sink starts does not re-label the timed-out start as interrupted', async () => {
     // eslint-disable-next-line prefer-const -- assigned after the sink that reads it
     let manager!: LifecycleManager;

@@ -224,7 +224,7 @@ test('a dependency skipped for a concurrent stop that stalled is stopped after i
   expect(result.stalledComponents.map((info) => info.name)).toEqual(['stalls']);
 });
 
-test('a skipped dependency whose own concurrent stop is still running keeps its dependencies in progress', async () => {
+test('a shutdown waits for the concurrent stop of a skipped dependency it goes back to, then stops what that dependency needs', async () => {
   const logger = new Logger({
     sinks: [new ArraySink()],
     callProcessExit: false,
@@ -242,6 +242,11 @@ test('a skipped dependency whose own concurrent stop is still running keeps its 
   slow.stop = () => new Promise<void>((resolve) => setTimeout(resolve, 200));
   api.stop = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
   cache.stop = () => new Promise<void>((resolve) => setTimeout(resolve, 500));
+  let wasCacheRunningAtDatabaseStop: boolean | undefined;
+  database.stop = () => {
+    wasCacheRunningAtDatabaseStop = manager.isComponentRunning('cache');
+    return Promise.resolve();
+  };
   await manager.registerComponent(database);
   await manager.registerComponent(slow);
   await manager.registerComponent(cache);
@@ -257,12 +262,9 @@ test('a skipped dependency whose own concurrent stop is still running keeps its 
     haltOnStall: false,
   });
 
-  expect(result).toMatchObject({
-    success: false,
-    code: 'cleanup_incomplete',
-    reason: 'Shutdown is still in progress for: cache, database',
-  });
-  expect(manager.getComponentStatus('database')?.state).toBe('running');
+  expect(result.success).toBe(true);
+  expect(wasCacheRunningAtDatabaseStop).toBe(false);
+  expect(manager.getComponentStatus('database')?.state).toBe('stopped');
   expect((await apiStop).success).toBe(true);
   expect((await cacheStop).success).toBe(true);
 });

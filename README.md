@@ -15,6 +15,8 @@ A collection of foundational TypeScript utilities for managing application lifec
 - [Quick Example](#quick-example)
 - [Available Libraries](#available-libraries)
 - [Security Scope](#security-scope)
+  - [Code You Supply](#code-you-supply)
+  - [Built-ins and Runtime Objects](#built-ins-and-runtime-objects)
 - [Change Log](#change-log)
 - [Contributing](#contributing)
 - [License](#license)

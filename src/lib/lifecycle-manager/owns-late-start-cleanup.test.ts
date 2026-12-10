@@ -411,3 +411,32 @@ test('a start that returned a thenable the cue cannot probe is left to the manag
   expect(component.stops).toBe(1);
   expect(manager.isComponentRunning('late')).toBe(false);
 });
+
+test.each([false, true])(
+  'a start that reports an unexpected stop after a shutdown cue answers component_unexpected_stop whether or not it owns its cleanup (%p)',
+  async (doesOwnCleanup) => {
+    const { logger, manager } = setup();
+    class Reporting extends LateStart {
+      public override start(signal: AbortSignal): Promise<void> {
+        const promise = super.start(signal);
+        return promise.then(() => {
+          this.reportUnexpectedStop();
+        });
+      }
+    }
+    const component = new Reporting(logger, {
+      ownsLateStartCleanup: doesOwnCleanup,
+      startupTimeoutMS: 0,
+    });
+    await manager.registerComponent(component);
+
+    const starting = manager.startComponent('late');
+    await sleep(0);
+    const shutdown = manager.stopAllComponents({ abortPendingStarts: true });
+    component.gate.resolve();
+
+    expect((await starting).code).toBe('component_unexpected_stop');
+    await shutdown;
+    expect(manager.getComponentStatus('late')?.state).toBe('stopped');
+  },
+);

@@ -402,9 +402,13 @@ export async function checkComponentHealthOperation(
  * A copy of a `checkComponentHealth()` answer, each field read once: the method is
  * overridable, so its answer is caller data whose getters could throw - or answer
  * differently - each time the report read them. A non-object throws, as a getter does,
- * for the caller's per-entry net to answer.
+ * for the caller's per-entry net to answer. The row is named for the component checked,
+ * `name`, whatever name the answer carries.
  */
-function snapshotHealthCheckResult(result: unknown): HealthCheckResult {
+function snapshotHealthCheckResult(
+  name: string,
+  result: unknown,
+): HealthCheckResult {
   if (typeof result !== 'object' || result === null) {
     throw new TypeError(
       'checkComponentHealth() did not return a HealthCheckResult',
@@ -412,7 +416,6 @@ function snapshotHealthCheckResult(result: unknown): HealthCheckResult {
   }
 
   const {
-    name,
     healthy: isHealthy,
     message,
     details,
@@ -483,7 +486,10 @@ export async function checkAllHealthOperation(
     return settleOperation(
       'checkAllHealth',
       async () =>
-        snapshotHealthCheckResult(await context.checkComponentHealth(name)),
+        snapshotHealthCheckResult(
+          name,
+          await context.checkComponentHealth(name),
+        ),
       (error, _reason, code) => crashedHealthCheckResult(name, error, code),
     );
   });

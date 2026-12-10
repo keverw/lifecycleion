@@ -55,6 +55,27 @@ describe('checkAllHealth() through an overridden checkComponentHealth()', () => 
     });
   }
 
+  test("an override's answer is reported under the component it was asked about", async () => {
+    class Misnaming extends LifecycleManager {
+      public override async checkComponentHealth(
+        name: string,
+      ): Promise<HealthCheckResult> {
+        const result = await super.checkComponentHealth(name);
+        return { ...result, name: name === 'a' ? 'b' : 'a' };
+      }
+    }
+    const manager = new Misnaming({ logger, shutdownWarningTimeoutMS: -1 });
+    await manager.registerComponent(new Plain(logger, 'a'));
+    await manager.registerComponent(new Plain(logger, 'b'));
+    await manager.startAllComponents();
+    try {
+      const report = await manager.checkAllHealth();
+      expect(report.components.map(({ name }) => name)).toEqual(['a', 'b']);
+    } finally {
+      await manager.stopAllComponents();
+    }
+  });
+
   test('an override entry with an undefined error does not turn the report to error', async () => {
     class Undefined extends LifecycleManager {
       public override async checkComponentHealth(

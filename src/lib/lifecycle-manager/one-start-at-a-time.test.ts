@@ -481,40 +481,6 @@ test("restartAllComponents()'s preflight reads the running starts once, however 
   expect(await countScans(10)).toBe(await countScans(2));
 });
 
-test('a start() returning a promise subclass whose species cannot be read keeps the instance blocked', async () => {
-  const { logger, manager } = setup();
-  class Unreadable<T> extends Promise<T> {
-    public static override get [Symbol.species](): PromiseConstructor {
-      throw new Error('no species');
-    }
-  }
-  const worker = new Plain(logger, 'worker');
-  let calls = 0;
-  let firstSignal: AbortSignal | undefined;
-  let releaseFirst!: () => void;
-  worker.start = (signal?: AbortSignal) => {
-    calls++;
-    firstSignal ??= signal;
-    return new Unreadable<void>((resolve) => {
-      releaseFirst = () => resolve();
-    });
-  };
-  await manager.registerComponent(worker);
-  try {
-    expect((await manager.startComponent('worker')).success).toBe(false);
-    // The manager could not observe that start(): it gives up on it and says so.
-    expect(firstSignal?.aborted).toBe(true);
-    expect((await manager.startComponent('worker')).code).toBe(
-      'component_already_starting',
-    );
-    expect(calls).toBe(1);
-  } finally {
-    releaseFirst();
-    await manager.stopAllComponents();
-    await logger.close();
-  }
-});
-
 // The late start in the shutdown tests below comes up `ticks` microtasks after `head`'s
 // stop returns, swept so some run lands in each window of the pass.
 function releaseAfter(gate: { resolve: () => void }, ticks: number): void {
@@ -776,7 +742,19 @@ test('a start() returning a subclass whose own then never reads its species star
   ).toEqual({ first: 'started', retry: undefined, aborted: false, calls: 1 });
 });
 
-test('a start() returning a promise subclass whose then getter throws keeps the instance blocked', async () => {
+test('a start() returning a promise subclass whose species throws fails as await would, and the component can start again', async () => {
+  class Unreadable<T> extends Promise<T> {
+    public static override get [Symbol.species](): PromiseConstructor {
+      throw new Error('no species');
+    }
+  }
+  const result = await startWith(() => new Unreadable<void>(() => {}));
+  expect(result.first).not.toBe('started');
+  expect(result.retry).toBeUndefined();
+  expect(result.calls).toBe(2);
+});
+
+test('a start() returning a promise subclass whose then getter throws fails as await would, and the component can start again', async () => {
   class Unreadable<T> extends Promise<T> {}
   Reflect.defineProperty(Unreadable.prototype, 'then', {
     get() {
@@ -784,26 +762,70 @@ test('a start() returning a promise subclass whose then getter throws keeps the 
     },
   });
   const result = await startWith(() => new Unreadable<void>(() => {}));
-  expect(result.aborted).toBe(true);
-  expect(result.retry).toBe('component_already_starting');
-  expect(result.calls).toBe(1);
+  expect(result.first).not.toBe('started');
+  expect(result.retry).toBeUndefined();
+  expect(result.calls).toBe(2);
 });
 
-test('a start() returning a reparented native promise whose species throws keeps the instance blocked', async () => {
-  const pending = new Promise<void>(() => {});
-  Object.setPrototypeOf(pending, {
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    then: Promise.prototype.then,
-    constructor: {
-      get [Symbol.species](): PromiseConstructor {
-        throw new Error('no species');
-      },
+test('a start() returning a plain thenable whose then throws fails as await would, and the component can start again', async () => {
+  const result = await startWith(() => ({
+    then() {
+      throw new Error('start failed');
     },
-  });
-  const result = await startWith(() => pending);
-  expect(result.aborted).toBe(true);
-  expect(result.retry).toBe('component_already_starting');
-  expect(result.calls).toBe(1);
+  }));
+  expect(result.first).not.toBe('started');
+  expect(result.retry).toBeUndefined();
+  expect(result.calls).toBe(2);
+});
+
+test('a start() returning a thenable that fulfills with a promise whose species throws fails, and the component can start again', async () => {
+  class Unreadable<T> extends Promise<T> {
+    public static override get [Symbol.species](): PromiseConstructor {
+      throw new Error('no species');
+    }
+  }
+  const result = await startWith(() => ({
+    then(onFulfilled: (value: unknown) => void) {
+      onFulfilled(new Unreadable<void>(() => {}));
+    },
+  }));
+  expect(result.first).not.toBe('started');
+  expect(result.retry).toBeUndefined();
+  expect(result.calls).toBe(2);
+});
+
+test('a start() returning a native promise whose inherited then claims success waits for the promise itself, as await does', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  const first = deferred();
+  Object.setPrototypeOf(
+    first.promise,
+    Object.create(Promise.prototype, {
+      then: {
+        value(onFulfilled: (value: unknown) => void) {
+          onFulfilled(undefined);
+        },
+      },
+    }) as object,
+  );
+  let stops = 0;
+  worker.start = () => first.promise;
+  worker.stop = () => {
+    stops++;
+    return Promise.resolve();
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 20 });
+  await manager.registerComponent(worker);
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect(stops).toBe(0);
+  } finally {
+    first.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
 });
 
 test('a stalled component skipped for a late start keeps its dependencies up until the pass retries it', async () => {
@@ -938,3 +960,186 @@ test('a shutdown counts the waits of its return to skipped dependencies before d
   }
   expect(checked).toBeGreaterThan(0);
 }, 20_000);
+
+test('a stalled component skipped for a concurrent stop keeps its dependencies up until the pass retries it', async () => {
+  let checked = 0;
+  for (let ticks = 0; ticks <= 40; ticks++) {
+    const { logger, manager } = setup();
+    const database = new Plain(logger, 'database');
+    const head = new Plain(logger, 'head');
+    const cache = new Plain(logger, 'cache', ['database']);
+    const worker = new Plain(logger, 'worker', ['cache']);
+    const workerStop = deferred();
+    let isCacheBroken = true;
+    let wasDatabaseUpAtRetry: boolean | undefined;
+    worker.stop = () => workerStop.promise;
+    cache.stop = () =>
+      isCacheBroken
+        ? Promise.reject(new Error('stop failed'))
+        : Promise.resolve();
+    cache.onShutdownForce = () => {
+      if (isCacheBroken) {
+        throw new Error('force failed');
+      }
+      wasDatabaseUpAtRetry = manager.isComponentRunning('database');
+    };
+    head.stop = () => {
+      releaseAfter(workerStop, ticks);
+      return Promise.resolve();
+    };
+    for (const component of [database, head, cache, worker]) {
+      await manager.registerComponent(component);
+      await manager.startComponent(component.getName());
+    }
+    try {
+      await manager.stopComponent('cache', {
+        allowStopWithRunningDependents: true,
+      });
+      expect(manager.getStalledComponentNames()).toEqual(['cache']);
+      isCacheBroken = false;
+      const workerStopping = manager.stopComponent('worker');
+      await manager.stopAllComponents({
+        timeoutMS: 2000,
+        retryStalled: true,
+        haltOnStall: true,
+      });
+      await workerStopping;
+      if (wasDatabaseUpAtRetry !== undefined) {
+        checked++;
+        expect({ ticks, wasDatabaseUpAtRetry }).toEqual({
+          ticks,
+          wasDatabaseUpAtRetry: true,
+        });
+      }
+    } finally {
+      workerStop.resolve();
+      isCacheBroken = false;
+      await manager.stopAllComponents({ retryStalled: true });
+      await logger.close();
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
+});
+
+test('a shutdown waits for a concurrent stop it reaches while going back to skipped dependencies', async () => {
+  let checked = 0;
+  for (let ticks = 0; ticks <= 20; ticks++) {
+    const { logger, manager } = setup();
+    const database = new Plain(logger, 'database');
+    const cache = new Plain(logger, 'cache', ['database']);
+    const worker = new Plain(logger, 'worker', ['cache']);
+    const head = new Plain(logger, 'head');
+    const gate = deferred();
+    const cacheStop = deferred();
+    let didPassEnd = false;
+    let wasWorkerStoppedDuringPass = false;
+    worker.start = () => gate.promise;
+    worker.stop = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      wasWorkerStoppedDuringPass = !didPassEnd;
+      setTimeout(() => cacheStop.resolve(), 20);
+    };
+    Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+    cache.stop = () => cacheStop.promise;
+    head.stop = () => {
+      releaseAfter(gate, ticks);
+      return Promise.resolve();
+    };
+    await manager.registerComponent(database);
+    await manager.registerComponent(cache);
+    await manager.registerComponent(worker);
+    await manager.registerComponent(head);
+    await manager.startComponent('database');
+    await manager.startComponent('cache');
+    await manager.startComponent('head');
+    try {
+      expect((await manager.startComponent('worker')).code).toBe(
+        'component_startup_timeout',
+      );
+      const cacheStopping = manager.stopComponent('cache', {
+        allowStopWithRunningDependents: true,
+      });
+      const result = await manager.stopAllComponents({ timeoutMS: 2000 });
+      didPassEnd = true;
+      await cacheStopping;
+      if (wasWorkerStoppedDuringPass) {
+        checked++;
+        expect({ ticks, code: result.code }).toEqual({
+          ticks,
+          code: undefined,
+        });
+        expect(manager.getRunningComponentNames()).toEqual([]);
+      }
+    } finally {
+      gate.resolve();
+      cacheStop.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
+});
+
+test('a start that fulfills just past the bulk startup deadline cannot be started again before its late cleanup', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  const events: string[] = [];
+  worker.start = () => {
+    events.push('start');
+    if (events.length === 1) {
+      const until = Date.now() + 30;
+      while (Date.now() < until) {
+        // Spend the bulk budget synchronously, then fulfill.
+      }
+    }
+    return Promise.resolve();
+  };
+  worker.stop = () => {
+    events.push('stop');
+    return Promise.resolve();
+  };
+  await manager.registerComponent(worker);
+  try {
+    const bulk = await manager.startAllComponents({ timeoutMS: 10 });
+    expect(bulk.success).toBe(false);
+    await manager.startComponent('worker');
+    // The late cleanup stops the first start before any second start() runs.
+    expect(events.slice(0, 2)).toEqual(['start', 'stop']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown that timed out while joining a start reads no dependencies once that start settles', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const gate = deferred();
+  worker.start = () => gate.promise;
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startComponent('database');
+  const starting = manager.startComponent('worker');
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 20 });
+    expect(result.code).toBe('shutdown_timeout');
+    let reads = 0;
+    for (const component of [database, worker]) {
+      const original = component.getDependencies.bind(component);
+      component.getDependencies = () => {
+        reads++;
+        return original();
+      };
+    }
+    gate.resolve();
+    await starting;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reads).toBe(0);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

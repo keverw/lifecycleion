@@ -781,25 +781,28 @@ export class ShutdownPassRunner {
             return 'enter';
           });
         };
-        for (const owners of [concurrentOwners, concurrentlyProtectedSkips]) {
-          for (const owner of owners) {
-            if (!hasSettled(owner) && reaches(owner)) {
-              return true;
-            }
+        for (const owner of concurrentOwners) {
+          if (!hasSettled(owner) && reaches(owner)) {
+            return true;
           }
         }
-        // A component skipped to keep it up for startup work still uses its own
-        // dependencies until this pass has stopped it - or, a stall it is retrying,
-        // retried it - so it holds them as a concurrent skip does.
-        for (const owner of startProtectedSkips) {
-          if (
-            (!hasSettled(owner) ||
-              (shouldRetryStalled &&
-                this.core.state.stalledComponents.has(owner) &&
-                !attemptedStopNames.has(owner))) &&
-            reaches(owner)
-          ) {
-            return true;
+        // A component this pass skipped - for a concurrent stop or for startup work -
+        // still uses its own dependencies until this pass has stopped it, or, a stall it
+        // is retrying, retried it.
+        for (const owners of [
+          concurrentlyProtectedSkips,
+          startProtectedSkips,
+        ]) {
+          for (const owner of owners) {
+            if (
+              (!hasSettled(owner) ||
+                (shouldRetryStalled &&
+                  this.core.state.stalledComponents.has(owner) &&
+                  !attemptedStopNames.has(owner))) &&
+              reaches(owner)
+            ) {
+              return true;
+            }
           }
         }
         for (const owner of heldStalls) {
@@ -1418,32 +1421,41 @@ export class ShutdownPassRunner {
         // pass through its own `lifecycle` handle, when that stop may be awaiting the
         // pass. A start owned elsewhere is not waited for here; the join handles the
         // starts the pass began with.
+        const waitForConcurrentStops = async (): Promise<boolean> => {
+          let didWait = false;
+          while (!hasTimedOut) {
+            const stopping = [...concurrentOwners].filter((owner) => {
+              const state = this.core.state.componentStates.get(owner);
+              const component = this.core.registry.getComponent(owner);
+              return (
+                (state === 'stopping' || state === 'force-stopping') &&
+                (component === undefined ||
+                  !requestingComponents.has(component))
+              );
+            });
+            if (stopping.length === 0) {
+              break;
+            }
+            const settlements = stopping
+              .map((owner) => this.core.componentStop.settledStops(owner))
+              .filter((settlement) => settlement !== undefined);
+            // Every claim of `stopping` is taken under the stop net, so a settlement is
+            // always there; an owner without one leaves nothing to wait on, rather than
+            // a poll that would never end without a deadline.
+            if (settlements.length === 0) {
+              break;
+            }
+            const settled = Promise.all(settlements);
+            didWait = true;
+            await (timeoutPromise
+              ? Promise.race([settled, timeoutPromise])
+              : settled);
+          }
+          return didWait;
+        };
         let isHalted = await runStopLoop(stopOrder);
-        while (!isHalted && !hasTimedOut) {
-          const stopping = [...concurrentOwners].filter((owner) => {
-            const state = this.core.state.componentStates.get(owner);
-            const component = this.core.registry.getComponent(owner);
-            return (
-              (state === 'stopping' || state === 'force-stopping') &&
-              (component === undefined || !requestingComponents.has(component))
-            );
-          });
-          if (stopping.length === 0) {
-            break;
-          }
-          const settlements = stopping
-            .map((owner) => this.core.componentStop.settledStops(owner))
-            .filter((settlement) => settlement !== undefined);
-          // Every claim of `stopping` is taken under the stop net, so a settlement is
-          // always there; an owner without one leaves nothing to wait on, rather than
-          // a poll that would never end without a deadline.
-          if (settlements.length === 0) {
-            break;
-          }
-          const settled = Promise.all(settlements);
-          await (timeoutPromise
-            ? Promise.race([settled, timeoutPromise])
-            : settled);
+        if (!isHalted) {
+          await waitForConcurrentStops();
         }
         // One that has settled no longer needs the dependencies skipped on its account:
         // go back to them once, in the same order, rather than leave them running.
@@ -1478,6 +1490,12 @@ export class ShutdownPassRunner {
         while (!isHalted && !hasTimedOut) {
           await joinStarts();
           await joinRunningStarts();
+          // A return that reached a component another caller is stopping skipped that
+          // component's dependencies: wait for that stop, as after the loop, and count
+          // the wait so the return is made again once it settles.
+          if (await waitForConcurrentStops()) {
+            joinedStartWork++;
+          }
           if (
             hasTimedOut ||
             (!didTryMore && joinedStartWork === joinedAtLastDecision)
