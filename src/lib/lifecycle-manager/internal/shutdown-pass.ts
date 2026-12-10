@@ -421,9 +421,13 @@ export class ShutdownPassRunner {
       retryStalled: shouldRetryStalled,
       haltOnStall: shouldHaltOnStall,
       allowStopWithPendingStarts,
-      waitForAbandonedStarts: shouldWaitForAbandonedStarts,
+      waitForAbandonedStarts: isWaitForAbandonedStartsSet,
       abortPendingStarts: shouldAbortPendingStarts,
     } = options;
+    // `allowStopWithPendingStarts` takes precedence: with it, no start is waited for -
+    // not even an abandoned one whose stall keeps its dependencies up.
+    const shouldWaitForAbandonedStarts =
+      isWaitForAbandonedStartsSet && !allowStopWithPendingStarts;
 
     let hasTimedOut = false;
     // Whether the deadline has passed, firing it if so. Set once the deadline is armed.
@@ -787,8 +791,10 @@ export class ShutdownPassRunner {
           }
         }
         // A component this pass skipped - for a concurrent stop or for startup work -
-        // still uses its own dependencies until this pass has stopped it, or, a stall it
-        // is retrying, retried it.
+        // still uses its own dependencies until this pass has stopped it. One that
+        // stalled meanwhile holds them until this pass has retried it, when it retries
+        // stalls, or, under `haltOnStall` without retries, for as long as it stays
+        // stalled, as a stall found when the pass began does.
         for (const owners of [
           concurrentlyProtectedSkips,
           startProtectedSkips,
@@ -796,7 +802,7 @@ export class ShutdownPassRunner {
           for (const owner of owners) {
             if (
               (!hasSettled(owner) ||
-                (shouldRetryStalled &&
+                ((shouldRetryStalled || shouldHaltOnStall) &&
                   this.core.state.stalledComponents.has(owner) &&
                   !attemptedStopNames.has(owner))) &&
               reaches(owner)
@@ -970,9 +976,61 @@ export class ShutdownPassRunner {
           );
         }
         let didJoinStarts = false;
-        // Late cleanups this pass waited for: a stall of one halts the pass under
-        // `haltOnStall`, as a concurrent stop's does.
-        const joinedCleanupNames = new Set<string>();
+        // Startup work this pass waited for that may stop its component - a late start's
+        // cleanup, or a start that came up under the pass and is stopped by it - with the
+        // stall record its component had as the wait began. A new stall of that stop
+        // halts the pass under `haltOnStall`, as a failure of its own stop does. A stall
+        // recorded before the wait is not the joined work's: one the pass retries, say,
+        // whose forced start then failed without bringing it up.
+        const joinedStopWork = new Map<
+          string,
+          ComponentStallInfo | undefined
+        >();
+        const recordJoinedStopWork = (name: string): void => {
+          if (!joinedStopWork.has(name)) {
+            joinedStopWork.set(
+              name,
+              this.core.state.stalledComponents.get(name),
+            );
+          }
+        };
+        // The component whose failure halts the pass under `haltOnStall`: a concurrent
+        // owner that stalled, joined work whose stop stalled, or any stop under this
+        // pass - its own, a joined start's, or a late cleanup's - refused for invalid
+        // options and left running. Not one whose start is still in progress: that is
+        // still startup work, not a stop that failed.
+        const findHaltingFailure = (): string | undefined => {
+          if (!shouldHaltOnStall) {
+            return undefined;
+          }
+          for (const owner of concurrentOwners) {
+            if (
+              this.core.state.stalledComponents.has(owner) &&
+              !isStartStillInProgress(owner)
+            ) {
+              return owner;
+            }
+          }
+          for (const [name, stallBefore] of joinedStopWork) {
+            const stall = this.core.state.stalledComponents.get(name);
+            if (
+              stall !== undefined &&
+              stall !== stallBefore &&
+              !isStartStillInProgress(name)
+            ) {
+              return name;
+            }
+          }
+          for (const name of invalidOptionsRefusals.keys()) {
+            if (
+              isRunningByRecord(this.core, name) &&
+              !isStartStillInProgress(name)
+            ) {
+              return name;
+            }
+          }
+          return undefined;
+        };
         const joinStarts = async (): Promise<void> => {
           if (didJoinStarts) {
             return;
@@ -1004,6 +1062,7 @@ export class ShutdownPassRunner {
               !requestingStarts.has(settlement) &&
               !isSkippedTimedOutStart(settlement)
             ) {
+              recordJoinedStopWork(settlement.name);
               if (shouldWaitForAbandonedStarts) {
                 await settlement.promise;
                 // Settled with `start()` still running: a component that owns its
@@ -1031,11 +1090,13 @@ export class ShutdownPassRunner {
                 await settlement.promise;
               }
             }
-            if (settlement?.recovery !== undefined) {
-              joinedCleanupNames.add(settlement.name);
-            }
             if (hasTimedOut) {
               return;
+            }
+            // A stop that failed here halts the pass before it waits on more starts:
+            // one with no startup deadline could otherwise hold it indefinitely.
+            if (findHaltingFailure() !== undefined) {
+              break;
             }
           }
           for (const name of startingAtPassStart) {
@@ -1103,11 +1164,11 @@ export class ShutdownPassRunner {
               dependsOn(cleanupName, name)
             ) {
               joinedStartWork++;
-              joinedCleanupNames.add(cleanupName);
+              recordJoinedStopWork(cleanupName);
               await (timeoutPromise === null
                 ? cleanupEnded
                 : Promise.race([cleanupEnded, timeoutPromise]));
-              if (hasTimedOut) {
+              if (hasTimedOut || findHaltingFailure() !== undefined) {
                 return;
               }
             }
@@ -1119,7 +1180,7 @@ export class ShutdownPassRunner {
             return;
           }
           await joinActiveCleanups(name);
-          if (hasTimedOut) {
+          if (hasTimedOut || findHaltingFailure() !== undefined) {
             return;
           }
           for (const settlement of otherRunningStarts()) {
@@ -1133,6 +1194,7 @@ export class ShutdownPassRunner {
                 dependsOn(settlement.name, name))
             ) {
               joinedStartWork++;
+              recordJoinedStopWork(settlement.name);
               await (shouldWaitForAbandonedStarts
                 ? settlement.rawStartSettled
                 : Promise.race([
@@ -1144,7 +1206,7 @@ export class ShutdownPassRunner {
               if (shouldWaitForAbandonedStarts && settlement.recovery) {
                 await settlement.recovery;
               }
-              if (hasTimedOut) {
+              if (hasTimedOut || findHaltingFailure() !== undefined) {
                 return;
               }
             }
@@ -1245,8 +1307,29 @@ export class ShutdownPassRunner {
             ) {
               continue;
             }
+            // A stop owned by another caller, or one the pass joined, may have failed
+            // while this pass awaited it or an unrelated component. Apply the same halt
+            // policy as when that stall was already visible when the loop first reached
+            // its component.
+            const haltForJoinedFailure = (): boolean => {
+              const failure = findHaltingFailure();
+              if (failure === undefined) {
+                return false;
+              }
+              for (const skipped of names.slice(index)) {
+                haltSkippedNames.add(skipped);
+              }
+              this.core.logger.warn(
+                'Halting shutdown after component stop failure (haltOnStall=true)',
+                { params: { componentName: failure } },
+              );
+              return true;
+            };
             if (currentStarts.has(name) || startupDependencies.has(name)) {
               await joinStarts();
+              if (isPastDeadline() || haltForJoinedFailure()) {
+                return true;
+              }
             }
             if (
               currentStarts.has(name) &&
@@ -1256,29 +1339,7 @@ export class ShutdownPassRunner {
               continue;
             }
             await joinRunningStarts(name);
-            if (isPastDeadline()) {
-              return true;
-            }
-
-            // A stop owned by another caller may have stalled while this pass awaited
-            // an unrelated component. Apply the same halt policy as when that stall
-            // was already visible when the loop first reached its component.
-            const concurrentStall =
-              shouldHaltOnStall && this.core.state.stalledComponents.size > 0
-                ? [...concurrentOwners, ...joinedCleanupNames].find(
-                    (owner) =>
-                      this.core.state.stalledComponents.has(owner) &&
-                      !isStartStillInProgress(owner),
-                  )
-                : undefined;
-            if (concurrentStall !== undefined) {
-              for (const skipped of names.slice(index)) {
-                haltSkippedNames.add(skipped);
-              }
-              this.core.logger.warn(
-                'Halting shutdown after component stop failure (haltOnStall=true)',
-                { params: { componentName: concurrentStall } },
-              );
+            if (isPastDeadline() || haltForJoinedFailure()) {
               return true;
             }
 

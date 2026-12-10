@@ -2052,10 +2052,11 @@ export class ComponentStart {
     // - If the component explicitly self-reported an unexpected stop *with
     //   its own error*, keep that more specific lifecycle outcome instead of
     //   overwriting it with a later throw from the same start() promise.
-    // - If the competing failure is the manager's startup timeout, or the shutdown
-    //   cue's reason thrown back, also keep the unexpected-stop result, even when reportUnexpectedStop() did not
-    //   provide an error, because the timeout is only an observation made
-    //   after the component already told us it had stopped.
+    // - If the competing failure is the manager's startup timeout, or a failure
+    //   linked to the shutdown cue's abort, also keep the unexpected-stop result, even
+    //   when reportUnexpectedStop() did not provide an error, because the timeout or
+    //   the abort is only an observation made after the component already told us it
+    //   had stopped.
     // - Otherwise, let the later thrown startup error win. This preserves
     //   useful diagnostic detail for cases where reportUnexpectedStop() was
     //   only used as a state signal and did not explain why startup failed.
@@ -2063,8 +2064,7 @@ export class ComponentStart {
     if (
       this.hasStoppedUnexpectedlyDuringStart(name) &&
       (isStartupTimeout ||
-        (run.abort.shutdownReason !== undefined &&
-          error === run.abort.shutdownReason) ||
+        wasInterruptedByShutdown ||
         this.core.state.componentUnexpectedStopHadError.get(name) === true)
     ) {
       return {
@@ -2311,16 +2311,20 @@ function probeSettledBeforeCue(
   if (!isObjectLike(rawStart)) {
     return Promise.resolve(true);
   }
-  // Only a plain native promise is followed through its own state. Anything else - a
-  // subclass, a proxy - is followed through its `then`, which may settle apart from
-  // that state, so its state does not tell: taken as settled, as below.
-  let prototype: unknown;
+  // A value is followed through its `then`. Only when that is the built-in one - a
+  // plain native promise, or a subclass that inherits it - does the promise's own state
+  // say when the start settles. Any other `then`, one that throws when read, or a
+  // promise from another realm, whose built-in `then` is not this one, may settle apart
+  // from that state, so its state does not tell: taken as settled, as below. A proxy
+  // that reports the built-in `then` is not a promise the built-in `then` can read, and
+  // is taken as settled there.
+  let then: unknown;
   try {
-    prototype = Reflect.getPrototypeOf(rawStart);
+    then = (rawStart as { then?: unknown }).then;
   } catch {
     return Promise.resolve(true);
   }
-  if (prototype !== Promise.prototype) {
+  if (then !== Promise.prototype.then) {
     return Promise.resolve(true);
   }
   let hasSettled = false;

@@ -503,3 +503,58 @@ test('a promise subclass whose then follows other work is stopped by the manager
   expect((await shutdown).success).toBe(true);
   expect(component.stops).toBe(1);
 });
+
+test('a promise subclass that inherits the built-in then and is pending at the cue is left to the component', async () => {
+  const { logger, manager } = setup();
+  class Work<T> extends Promise<T> {}
+  class Subclassed extends LateStart {
+    public override start(signal: AbortSignal): Promise<void> {
+      void super.start(signal);
+      return new Work<void>((resolve) => {
+        void this.gate.promise.then(resolve);
+      });
+    }
+  }
+  const component = new Subclassed(logger, {
+    ownsLateStartCleanup: true,
+    startupTimeoutMS: 0,
+  });
+  await manager.registerComponent(component);
+
+  const starting = manager.startComponent('late');
+  await sleep(0);
+  const shutdown = manager.stopAllComponents({ abortPendingStarts: true });
+  component.gate.resolve();
+
+  expect((await starting).code).toBe('shutdown_in_progress');
+  expect((await shutdown).success).toBe(true);
+  expect(component.stops).toBe(0);
+});
+
+test.each(['AbortError', 'cause'])(
+  'a start that reports an unexpected stop and then throws a failure linked to the shutdown cue answers component_unexpected_stop (%p)',
+  async (form) => {
+    const { logger, manager } = setup();
+    class Reporting extends LateStart {
+      public override async start(signal: AbortSignal): Promise<void> {
+        await super.start(signal);
+        this.reportUnexpectedStop();
+        if (form === 'AbortError') {
+          throw new DOMException('aborted', 'AbortError');
+        }
+        throw new Error('connect aborted', { cause: signal.reason });
+      }
+    }
+    const component = new Reporting(logger, { startupTimeoutMS: 0 });
+    await manager.registerComponent(component);
+
+    const starting = manager.startComponent('late');
+    await sleep(0);
+    const shutdown = manager.stopAllComponents({ abortPendingStarts: true });
+    component.gate.resolve();
+
+    expect((await starting).code).toBe('component_unexpected_stop');
+    await shutdown;
+    expect(manager.getComponentStatus('late')?.state).toBe('stopped');
+  },
+);
