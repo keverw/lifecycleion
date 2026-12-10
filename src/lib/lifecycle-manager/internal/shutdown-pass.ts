@@ -706,6 +706,10 @@ export class ShutdownPassRunner {
       // then it may still be running on them.
       const concurrentOwners = new Set<string>();
       const concurrentlyProtectedSkips = new Set<string>();
+      // Dependencies the loop skipped to keep them up for startup work. Once that work
+      // has settled - into a stall, say, with nothing left in progress - they were never
+      // tried, not still stopping.
+      const startProtectedSkips = new Set<string>();
       // Stalls the pass finds recorded - as it begins or when the loop reaches them - and
       // leaves as they are: not retried (`retryStalled: false`), or retried with nothing
       // to run. No new failure, so they do not halt it; under `haltOnStall` their
@@ -1118,6 +1122,7 @@ export class ShutdownPassRunner {
           refreshProtectedDependencies();
           if (protectedDependencies.has(name)) {
             stoppingComponents.add(name);
+            startProtectedSkips.add(name);
             return true;
           }
           if (isProtectedByConcurrentOwner(name)) {
@@ -1476,6 +1481,29 @@ export class ShutdownPassRunner {
 
         return inProgressOwnerDependencies.has(name);
       };
+      // Whether startup work still unfinished - a start in progress, a `start()` call
+      // still running, or a late start's cleanup - needs `name`.
+      const isProtectedByUnfinishedStart = (name: string): boolean => {
+        const { state } = this.core;
+        const owners = new Set<string>([
+          ...joinProtectedStarts,
+          ...startingAtPassStart,
+          ...state.runningStartsByName.keys(),
+          ...state.pendingBulkStartupCleanup.keys(),
+        ]);
+        for (const owner of owners) {
+          if (
+            owner !== name &&
+            (isStartStillInProgress(owner) ||
+              state.runningStartsByName.has(owner) ||
+              state.pendingBulkStartupCleanup.has(owner)) &&
+            dependsOn(owner, name)
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
       // A dependency kept up for an unfinished start is settled by the same rules, read
       // fresh: one that has since stopped is not in progress, whatever still needs it.
       // One still running was deliberately left up and never stopped by this pass, so it
@@ -1483,6 +1511,11 @@ export class ShutdownPassRunner {
       for (const name of Array.from(stoppingComponents)) {
         if (
           (finalStalledNames.has(name) && !isStartStillInProgress(name)) ||
+          (startProtectedSkips.has(name) &&
+            !attemptedStopNames.has(name) &&
+            !isStartStillInProgress(name) &&
+            !isNeededByInProgressOwner(name) &&
+            !isProtectedByUnfinishedStart(name)) ||
           ((concurrentOwners.has(name) ||
             concurrentlyProtectedSkips.has(name)) &&
             !protectedDependencies.has(name) &&
@@ -1521,7 +1554,9 @@ export class ShutdownPassRunner {
       // still running after a failed stop, or for a stall the pass left as it was.
       const wasNotAttempted = (name: string): boolean =>
         haltSkippedNames.has(name) ||
-        (concurrentlyProtectedSkips.has(name) && !attemptedStopNames.has(name));
+        ((concurrentlyProtectedSkips.has(name) ||
+          startProtectedSkips.has(name)) &&
+          !attemptedStopNames.has(name));
       const failedToStopComponents = stillRunningComponents.filter(
         (name) => !wasNotAttempted(name),
       );

@@ -223,3 +223,44 @@ test('a shutdown keeps a dependency up for a late start that came up mid-pass an
     await logger.close();
   }
 });
+
+test('a late start whose cleanup stalls mid-pass is reported as a stall, not as cleanup still in progress', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const other = new Plain(logger, 'other');
+  const gate = deferred();
+  let databaseStops = 0;
+  worker.start = () => gate.promise;
+  worker.stop = () => Promise.reject(new Error('stop failed'));
+  worker.onShutdownForce = () => {
+    throw new Error('force failed');
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  other.stop = async () => {
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  database.stop = () => {
+    databaseStops++;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.registerComponent(other);
+  await manager.startComponent('database');
+  await manager.startComponent('other');
+  try {
+    await manager.startComponent('worker');
+    const result = await manager.stopAllComponents({ timeoutMS: 2000 });
+    expect(manager.getComponentStatus('worker')?.state).toBe('stalled');
+    expect(databaseStops).toBe(0);
+    expect(result.code).toBe('partial_state');
+    expect(result.stalledComponents.map((stall) => stall.name)).toContain(
+      'worker',
+    );
+    expect(result.reason).toContain('Not attempted: database');
+  } finally {
+    await logger.close();
+  }
+});
