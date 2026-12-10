@@ -125,7 +125,7 @@ When a console shim invokes a callback while Lifecycleion is writing a terminal 
 function reportToHost(error: Error, renderForConsole?: () => string): void;
 ```
 
-Publishes an `Error` you already hold on the standard `'error'` channel, with the same dispatch-first fallback chain `reportCallbackError()` uses (see [The Reporting Pattern](#the-reporting-pattern)). Use it when the `Error` is already well-formed - its own `cause` chain, its own details - and listeners should see exactly that. `reportCallbackError()` is the normalizer for the other case: a raw thrown value, which it wraps in an `Error` whose message names the callback. `renderForConsole` is consulted only when the report reaches the console uncancelled.
+Publishes an `Error` you already hold on the standard `'error'` channel, with the same dispatch-first fallback chain `reportCallbackError()` uses (see [The Reporting Pattern](#the-reporting-pattern)). Use it when the `Error` is already well-formed - its own `cause` chain, its own details - and listeners should see exactly that. `reportCallbackError()` is the normalizer for the other case: a raw thrown value, which it wraps in an `Error` whose message names the callback. `renderForConsole` is consulted only when the report reaches the console uncanceled.
 
 ### Keeping `this`
 

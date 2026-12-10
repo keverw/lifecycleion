@@ -299,6 +299,7 @@ export class StopOutcomes {
 
     return this.core.dispatcher.withTransition(() => {
       this.core.state.stalledComponents.set(name, stallInfo);
+      this.core.state.activeShutdownPass?.notifyFailure();
       this.stallDetails.set(stallInfo, {
         gracefulTimedOut: options.gracefulTimedOut,
         crashed: options.crashed === true,
@@ -465,4 +466,19 @@ export class StopOutcomes {
       resolve();
     }
   }
+}
+
+/**
+ * Whether a stop's result is a failure of that stop: not a success, and not a stop
+ * another operation already owned.
+ */
+export function isFailedStop(
+  result: ComponentOperationResult | undefined,
+): boolean {
+  return (
+    result !== undefined &&
+    !result.success &&
+    result.code !== 'component_already_stopping' &&
+    result.code !== 'component_already_starting'
+  );
 }

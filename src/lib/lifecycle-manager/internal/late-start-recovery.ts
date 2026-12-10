@@ -3,6 +3,7 @@ import { reportCallbackError } from '../../safe-handle-callback';
 import { toError } from '../../to-error';
 import type { ManagerCore } from './manager-core';
 import type { StartSettlement } from './manager-state';
+import { isFailedStop } from './stop-outcomes';
 
 /**
  * Late-start recovery: a start the manager stopped waiting for - its deadline passed,
@@ -265,6 +266,10 @@ export class LateStartRecovery {
           !pass.invalidOptionsRefusals.has(name)
         ) {
           pass.invalidOptionsRefusals.set(name, stopResult.error);
+        }
+        if (pass !== null && isFailedStop(stopResult)) {
+          pass.failedStops.add(name);
+          pass.notifyFailure();
         }
 
         if (!stopResult.success) {

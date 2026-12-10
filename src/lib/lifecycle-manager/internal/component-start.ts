@@ -56,6 +56,7 @@ import {
 import { takeRestartStartDispatch } from './restart-dispatch';
 import { readComponentStatus } from './read-status';
 import { isGivenUp } from './start-settlements';
+import { isFailedStop } from './stop-outcomes';
 
 /** The running registration and start options approved before restart stops it. */
 export interface RestartStartSnapshot {
@@ -1859,6 +1860,10 @@ export class ComponentStart {
       !shutdownPass.invalidOptionsRefusals.has(name)
     ) {
       shutdownPass.invalidOptionsRefusals.set(name, stopResult.error);
+    }
+    if (shutdownPass !== null && isFailedStop(stopResult)) {
+      shutdownPass.failedStops.add(name);
+      shutdownPass.notifyFailure();
     }
     const shutdownReason = 'Shutdown triggered during component startup';
 

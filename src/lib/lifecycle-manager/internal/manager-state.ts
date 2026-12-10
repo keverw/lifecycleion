@@ -136,6 +136,20 @@ export interface ShutdownPass {
    */
   readonly invalidOptionsRefusals: Map<string, Error | undefined>;
 
+  /**
+   * Components whose stop under this pass, run by someone other than the pass's own
+   * stop loop, failed: the stop a start in flight as it began runs on itself once
+   * `start()` settles, and a late start's cleanup. Under `haltOnStall` the pass halts
+   * on one still running or stalled, as on a failure of its own stop.
+   */
+  readonly failedStops: Set<string>;
+
+  /**
+   * Wakes the pass from a wait when a stop under it fails or a stall is recorded, so it
+   * can apply `haltOnStall` at once rather than after that wait ends.
+   */
+  notifyFailure: () => void;
+
   /** The options the pass runs with. */
   readonly options: ShutdownPassOptions;
 
