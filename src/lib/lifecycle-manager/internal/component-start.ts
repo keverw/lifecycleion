@@ -743,6 +743,9 @@ export class ComponentStart {
         (bulkStartup.hasExpired() || Date.now() >= bulkStartup.deadline)
       ) {
         bulkStartup.onTimeout();
+        // `start()` settling lifted the instance's block before this saw the deadline:
+        // taken back, so nothing starts it again before late cleanup has run.
+        this.core.startSettlements.holdInstanceBlock(run.settlement);
         this.monitorLateStart(run, startPromise);
         // The bulk budget, not the component's own timeout, which `start()` beat.
         throw this.recordStartupTimeout(run, run.bulkBudgetMS ?? run.timeoutMS);
@@ -2049,8 +2052,8 @@ export class ComponentStart {
     // - If the component explicitly self-reported an unexpected stop *with
     //   its own error*, keep that more specific lifecycle outcome instead of
     //   overwriting it with a later throw from the same start() promise.
-    // - If the competing failure is the manager's startup timeout, also keep
-    //   the unexpected-stop result, even when reportUnexpectedStop() did not
+    // - If the competing failure is the manager's startup timeout, or the shutdown
+    //   cue's reason thrown back, also keep the unexpected-stop result, even when reportUnexpectedStop() did not
     //   provide an error, because the timeout is only an observation made
     //   after the component already told us it had stopped.
     // - Otherwise, let the later thrown startup error win. This preserves
@@ -2060,6 +2063,8 @@ export class ComponentStart {
     if (
       this.hasStoppedUnexpectedlyDuringStart(name) &&
       (isStartupTimeout ||
+        (run.abort.shutdownReason !== undefined &&
+          error === run.abort.shutdownReason) ||
         this.core.state.componentUnexpectedStopHadError.get(name) === true)
     ) {
       return {
@@ -2304,6 +2309,18 @@ function probeSettledBeforeCue(
     return undefined;
   }
   if (!isObjectLike(rawStart)) {
+    return Promise.resolve(true);
+  }
+  // Only a plain native promise is followed through its own state. Anything else - a
+  // subclass, a proxy - is followed through its `then`, which may settle apart from
+  // that state, so its state does not tell: taken as settled, as below.
+  let prototype: unknown;
+  try {
+    prototype = Reflect.getPrototypeOf(rawStart);
+  } catch {
+    return Promise.resolve(true);
+  }
+  if (prototype !== Promise.prototype) {
     return Promise.resolve(true);
   }
   let hasSettled = false;

@@ -970,6 +970,9 @@ export class ShutdownPassRunner {
           );
         }
         let didJoinStarts = false;
+        // Late cleanups this pass waited for: a stall of one halts the pass under
+        // `haltOnStall`, as a concurrent stop's does.
+        const joinedCleanupNames = new Set<string>();
         const joinStarts = async (): Promise<void> => {
           if (didJoinStarts) {
             return;
@@ -1028,6 +1031,9 @@ export class ShutdownPassRunner {
                 await settlement.promise;
               }
             }
+            if (settlement?.recovery !== undefined) {
+              joinedCleanupNames.add(settlement.name);
+            }
             if (hasTimedOut) {
               return;
             }
@@ -1079,6 +1085,10 @@ export class ShutdownPassRunner {
         const joinActiveCleanups = async (name?: string): Promise<void> => {
           for (const [cleanupName, cleanupEnded] of this.core.lateStartRecovery
             .activeCleanups) {
+            // A pass past its deadline has answered: it walks no more caller code.
+            if (hasTimedOut) {
+              return;
+            }
             const cleanupComponent =
               this.core.registry.getComponent(cleanupName);
             if (
@@ -1093,6 +1103,7 @@ export class ShutdownPassRunner {
               dependsOn(cleanupName, name)
             ) {
               joinedStartWork++;
+              joinedCleanupNames.add(cleanupName);
               await (timeoutPromise === null
                 ? cleanupEnded
                 : Promise.race([cleanupEnded, timeoutPromise]));
@@ -1112,6 +1123,9 @@ export class ShutdownPassRunner {
             return;
           }
           for (const settlement of otherRunningStarts()) {
+            if (hasTimedOut) {
+              return;
+            }
             if (
               (shouldWaitForAbandonedStarts || !isGivenUp(settlement)) &&
               (name === undefined ||
@@ -1251,7 +1265,7 @@ export class ShutdownPassRunner {
             // was already visible when the loop first reached its component.
             const concurrentStall =
               shouldHaltOnStall && this.core.state.stalledComponents.size > 0
-                ? [...concurrentOwners].find(
+                ? [...concurrentOwners, ...joinedCleanupNames].find(
                     (owner) =>
                       this.core.state.stalledComponents.has(owner) &&
                       !isStartStillInProgress(owner),
@@ -1493,7 +1507,8 @@ export class ShutdownPassRunner {
           // A return that reached a component another caller is stopping skipped that
           // component's dependencies: wait for that stop, as after the loop, and count
           // the wait so the return is made again once it settles.
-          if (await waitForConcurrentStops()) {
+          const didWaitForStops = await waitForConcurrentStops();
+          if (didWaitForStops) {
             joinedStartWork++;
           }
           if (
@@ -1513,7 +1528,13 @@ export class ShutdownPassRunner {
                   this.core.state.stalledComponents.has(name))),
           );
           if (releasedSkips.length === 0) {
-            break;
+            // Startup work can begin while a concurrent stop is waited for - a late
+            // start it let come up: joined on the next round before the pass answers.
+            if (!didWaitForStops) {
+              break;
+            }
+            didTryMore = false;
+            continue;
           }
           const attemptedBefore = attemptedStopNames.size;
           isHalted = await runStopLoop(releasedSkips);

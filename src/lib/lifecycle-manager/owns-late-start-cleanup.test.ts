@@ -440,3 +440,66 @@ test.each([false, true])(
     expect(manager.getComponentStatus('late')?.state).toBe('stopped');
   },
 );
+
+test.each([false, true])(
+  'a start that reports an unexpected stop and then throws the shutdown cue answers component_unexpected_stop (%p)',
+  async (doesOwnCleanup) => {
+    const { logger, manager } = setup();
+    class Reporting extends LateStart {
+      public override async start(signal: AbortSignal): Promise<void> {
+        await super.start(signal);
+        this.reportUnexpectedStop();
+        signal.throwIfAborted();
+      }
+    }
+    const component = new Reporting(logger, {
+      ownsLateStartCleanup: doesOwnCleanup,
+      startupTimeoutMS: 0,
+    });
+    await manager.registerComponent(component);
+
+    const starting = manager.startComponent('late');
+    await sleep(0);
+    const shutdown = manager.stopAllComponents({ abortPendingStarts: true });
+    component.gate.resolve();
+
+    expect((await starting).code).toBe('component_unexpected_stop');
+    await shutdown;
+    expect(manager.getComponentStatus('late')?.state).toBe('stopped');
+  },
+);
+
+test('a promise subclass whose then follows other work is stopped by the manager when it fulfills before the cue', async () => {
+  const { logger, manager } = setup();
+  const work = deferred();
+  class Forwarding<T> extends Promise<T> {
+    public override then<A = T, B = never>(
+      onfulfilled?: ((value: T) => A | PromiseLike<A>) | null,
+      onrejected?: ((reason: unknown) => B | PromiseLike<B>) | null,
+    ): Promise<A | B> {
+      return work.promise.then(
+        onfulfilled as unknown as (value: void) => A,
+        onrejected,
+      );
+    }
+  }
+  class Subclassed extends LateStart {
+    public override start(signal: AbortSignal): Promise<void> {
+      void super.start(signal);
+      return new Forwarding<void>(() => {});
+    }
+  }
+  const component = new Subclassed(logger, {
+    ownsLateStartCleanup: true,
+    startupTimeoutMS: 0,
+  });
+  await manager.registerComponent(component);
+
+  const starting = manager.startComponent('late');
+  await sleep(0);
+  work.resolve();
+  const shutdown = manager.stopAllComponents({ abortPendingStarts: true });
+  await starting;
+  expect((await shutdown).success).toBe(true);
+  expect(component.stops).toBe(1);
+});

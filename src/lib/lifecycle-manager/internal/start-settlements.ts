@@ -327,6 +327,26 @@ export class StartSettlements {
     }
   }
 
+  /**
+   * Take back the block a settled start lifted, for a start handed to late-start
+   * recovery after it settled - one that fulfilled past a bulk deadline: the instance
+   * stays blocked until that recovery releases it.
+   */
+  public holdInstanceBlock(settlement: StartSettlement): void {
+    const { component } = settlement;
+    if (
+      component === undefined ||
+      settlement.hasReleasedInstanceBlock !== true
+    ) {
+      return;
+    }
+    settlement.hasReleasedInstanceBlock = false;
+    this.core.state.startBlockedInstances.set(
+      component,
+      (this.core.state.startBlockedInstances.get(component) ?? 0) + 1,
+    );
+  }
+
   /** A `start()` call has begun: tracked until it settles or its name is released. */
   public addRunningStart(settlement: StartSettlement): void {
     if (settlement.component !== undefined) {
