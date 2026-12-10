@@ -257,6 +257,16 @@ export class LateStartRecovery {
         const stopResult =
           await this.core.componentStop.stopComponentInternal(name);
 
+        // A refusal is the active pass's to report, as one its own stop met would be.
+        const pass = this.core.state.activeShutdownPass;
+        if (
+          stopResult.code === 'invalid_options' &&
+          pass !== null &&
+          !pass.invalidOptionsRefusals.has(name)
+        ) {
+          pass.invalidOptionsRefusals.set(name, stopResult.error);
+        }
+
         if (!stopResult.success) {
           this.core.logger
             .entity(name)

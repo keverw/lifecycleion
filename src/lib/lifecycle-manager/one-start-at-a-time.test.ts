@@ -217,6 +217,8 @@ test('a shutdown keeps a dependency up for a late start that came up mid-pass an
     expect(manager.isComponentRunning('worker')).toBe(true);
     expect(databaseStops).toBe(0);
     expect(result.success).toBe(false);
+    expect(result.code).toBe('invalid_options');
+    expect(result.error).toBeInstanceOf(Error);
   } finally {
     Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 100 });
     await manager.stopAllComponents();
@@ -262,5 +264,81 @@ test('a late start whose cleanup stalls mid-pass is reported as a stall, not as 
     expect(result.reason).toContain('Not attempted: database');
   } finally {
     await logger.close();
+  }
+});
+
+test('a start() rejected after its deadline frees the instance as soon as the rejection is seen', async () => {
+  const { logger, manager } = setup();
+  const { worker, first } = hangingStart(logger);
+  await manager.registerComponent(worker);
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    // Retried from the first reaction to the rejection that runs after the manager's.
+    const retry = first.promise.then(
+      () => undefined,
+      () => manager.startComponent('worker'),
+    );
+    first.reject(new Error('gave up'));
+    expect((await retry)?.success).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('an instance cannot be registered again while its start() from an earlier registration still runs', async () => {
+  const { logger, manager } = setup();
+  const { worker, first } = hangingStart(logger);
+  await manager.registerComponent(worker);
+  try {
+    expect((await manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect((await manager.unregisterComponent('worker')).success).toBe(true);
+    const refused = await manager.registerComponent(worker);
+    expect(refused.success).toBe(false);
+    expect(refused.registered).toBe(false);
+    expect(refused.code).toBe('component_already_starting');
+    expect(manager.hasComponent('worker')).toBe(false);
+
+    first.reject(new Error('gave up'));
+    await first.promise.catch(() => {});
+    expect((await manager.registerComponent(worker)).success).toBe(true);
+    expect((await manager.startComponent('worker')).success).toBe(true);
+  } finally {
+    first.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('an instance cannot be registered with another manager while its start() still runs in the first', async () => {
+  const first = setup();
+  const second = setup({ logger: first.logger });
+  const { worker, first: gate } = hangingStart(first.logger);
+  await first.manager.registerComponent(worker);
+  try {
+    expect((await first.manager.startComponent('worker')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect((await first.manager.unregisterComponent('worker')).success).toBe(
+      true,
+    );
+    const refused = await second.manager.registerComponent(worker, {
+      autoStart: true,
+    });
+    expect(refused.code).toBe('component_already_starting');
+    expect(second.manager.hasComponent('worker')).toBe(false);
+
+    gate.reject(new Error('gave up'));
+    await gate.promise.catch(() => {});
+    expect((await second.manager.registerComponent(worker)).success).toBe(true);
+    expect((await second.manager.startComponent('worker')).success).toBe(true);
+  } finally {
+    gate.resolve();
+    await second.manager.stopAllComponents();
+    await first.logger.close();
   }
 });

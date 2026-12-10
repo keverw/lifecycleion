@@ -70,12 +70,13 @@ export class StartSettlements {
       rawStartDone: new Promise<void>((resolve) => {
         resolveRawStart = resolve;
       }),
-      settleRawStart: () => {
+      settleRawStart: (didFulfill = true) => {
         settlement.rawStartPending = false;
         this.deleteRunningStart(settlement);
         // A late start the manager will clean up stays blocked until its recovery has
-        // taken the component, so a retry cannot slip in between.
-        if (settlement.isAwaitingLateStart !== true) {
+        // taken the component, so a retry cannot slip in between. One that rejected
+        // leaves recovery nothing to stop.
+        if (settlement.isAwaitingLateStart !== true || !didFulfill) {
           this.releaseInstanceBlock(settlement);
         }
         resolveRawStart();
@@ -154,8 +155,12 @@ export class StartSettlements {
   }
 
   /** A raw start has settled: its settlement withdrawn if the attempt has too. */
-  public markRawStartSettled(settlement: StartSettlement, claim: symbol): void {
-    settlement.settleRawStart();
+  public markRawStartSettled(
+    settlement: StartSettlement,
+    claim: symbol,
+    didFulfill: boolean,
+  ): void {
+    settlement.settleRawStart(didFulfill);
     if (settlement.didSettle) {
       this.deleteStartSettlement(claim);
     }
@@ -289,8 +294,9 @@ export class StartSettlements {
 
   /**
    * Whether `component` may not be started now: a `start()` call of it is still running,
-   * or one that settled is still being handed to its late-start recovery. Holds across
-   * unregistering and registering the same instance again.
+   * or one that settled is still being handed to its late-start recovery. Held by the
+   * instance, for every manager: registering it again, here or elsewhere, is refused
+   * while it holds.
    */
   public isInstanceStartBlocked(component: BaseComponent): boolean {
     return (this.core.state.startBlockedInstances.get(component) ?? 0) > 0;

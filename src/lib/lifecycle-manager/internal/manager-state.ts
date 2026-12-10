@@ -11,6 +11,10 @@ import type {
 import type { DependencyRead } from './dependency-policy';
 import type { ShutdownPassOptions } from './manager-config';
 
+// One table for every manager in this module copy: a `start()` call still running keeps
+// its instance from being registered anywhere until it settles.
+const START_BLOCKED_INSTANCES = new WeakMap<BaseComponent, number>();
+
 /** A start and any automatic cleanup it still owns. */
 export interface StartSettlement {
   readonly name: string;
@@ -36,9 +40,10 @@ export interface StartSettlement {
   readonly rawStartDone: Promise<void>;
   /**
    * Clears `rawStartPending`, withdraws it from `runningStarts`, and resolves
-   * `rawStartDone` and `rawStartSettled`.
+   * `rawStartDone` and `rawStartSettled`. `didFulfill` is false when `start()` rejected or
+   * threw: there is nothing for a late-start cleanup to stop, so the instance is free.
    */
-  readonly settleRawStart: () => void;
+  readonly settleRawStart: (didFulfill?: boolean) => void;
   /**
    * Resolves once `start()` itself has settled - unlike `rawStartDone`, not when the
    * manager releases this settlement. What a shutdown waits on for a `start()` call it
@@ -297,9 +302,10 @@ export class LifecycleManagerState {
   public runningComponentsMarked = 0;
   // Each component instance with a `start()` call still running, or one whose late
   // start's recovery has not yet decided whether to stop it. Keyed by the instance, not
-  // its registration, so unregistering and registering the same object again does not
-  // lift it. The one-start-at-a-time rule reads this.
-  public readonly startBlockedInstances = new WeakMap<BaseComponent, number>();
+  // its registration, and shared by every manager: an instance held here cannot be
+  // registered again, with this manager or another, until it is released. The
+  // one-start-at-a-time rule reads this.
+  public readonly startBlockedInstances = START_BLOCKED_INSTANCES;
   // The shutdown pass that most recently began, when it asked to abort pending starts
   // (`abortPendingStarts`), keyed by its `shutdownToken`. A start whose caller code began
   // that pass after the start claimed its component - before it could be interrupted -

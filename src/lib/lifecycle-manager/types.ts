@@ -1057,6 +1057,9 @@ export type InsertPosition = 'start' | 'end' | 'before' | 'after';
 export type RegistrationFailureCode =
   | 'duplicate_name'
   | 'duplicate_instance'
+  // A start() of this instance from an earlier registration, with this manager or
+  // another, is still running.
+  | 'component_already_starting'
   | 'shutdown_in_progress'
   | 'startup_in_progress'
   | 'target_not_found'

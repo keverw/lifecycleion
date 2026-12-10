@@ -5,6 +5,7 @@ import type { BaseComponent } from '../base-component';
 import { ComponentLifecycle } from '../component-lifecycle';
 import {
   LIFECYCLE_MANAGER_MESSAGE_DUPLICATE_COMPONENT_INSTANCE,
+  LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
   LIFECYCLE_MANAGER_MESSAGE_DUPLICATE_COMPONENT_INSTANCE_EXTERNAL,
   LIFECYCLE_MANAGER_MESSAGE_REGISTER_REQUIRED_DEPENDENCY_DURING_STARTUP,
   LIFECYCLE_MANAGER_MESSAGE_REGISTER_SHUTDOWN_IN_PROGRESS,
@@ -531,6 +532,21 @@ export class RegistrationOperations {
           logLine: isRegisteredHere
             ? 'Component instance already registered'
             : 'Component instance already registered with another lifecycle manager',
+        }),
+      );
+    }
+
+    // One start at a time per instance: a `start()` from an earlier registration, here or
+    // with another manager, still running keeps the instance out of every registry, so
+    // nothing reaches its hooks or stops what it depends on beside that call.
+    if (this.core.startSettlements.isInstanceStartBlocked(component)) {
+      return refused(
+        this.refuseRegistration({
+          ...refusal,
+          code: 'component_already_starting',
+          message: LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
+          logLine:
+            'Cannot register component - an earlier start() of it is still running',
         }),
       );
     }

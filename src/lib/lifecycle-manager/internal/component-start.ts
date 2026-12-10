@@ -1291,8 +1291,12 @@ export class ComponentStart {
         onObservationFailure: (error) => {
           adoptionFailure = { error };
         },
-        onSettled: (): void =>
-          this.core.startSettlements.markRawStartSettled(settlement, claim),
+        onSettled: (didFulfill): void =>
+          this.core.startSettlements.markRawStartSettled(
+            settlement,
+            claim,
+            didFulfill,
+          ),
       });
       if (adoptionFailure) {
         observeRejection(startPromise, noop);
@@ -1310,7 +1314,7 @@ export class ComponentStart {
       observeRejection(startPromise, noop);
     } catch (error) {
       if (!didRawStartObservationFail) {
-        settlement.settleRawStart();
+        settlement.settleRawStart(false);
       }
       run.didStartHookFail = didReadStartHook;
       throw error;
@@ -1353,11 +1357,19 @@ export class ComponentStart {
         attachIntrinsicReactions(
           rawStart as object,
           () => {
-            this.core.startSettlements.markRawStartSettled(settlement, claim);
+            this.core.startSettlements.markRawStartSettled(
+              settlement,
+              claim,
+              true,
+            );
             resolve();
           },
           (reason) => {
-            this.core.startSettlements.markRawStartSettled(settlement, claim);
+            this.core.startSettlements.markRawStartSettled(
+              settlement,
+              claim,
+              false,
+            );
             // Preserve the raw hook's arbitrary rejection value.
             // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
             reject(reason);

@@ -3521,7 +3521,7 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       );
     });
 
-    test('a re-registered instance is not started again while its earlier timed-out start() is still running', async () => {
+    test('an instance is not registered again while its earlier timed-out start() is still running', async () => {
       const lifecycle = new LifecycleManager({ logger });
 
       class ReRegisteredStartComponent extends BaseComponent {
@@ -3558,18 +3558,16 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       const unregisterResult = await lifecycle.unregisterComponent('test');
       expect(unregisterResult.success).toBe(true);
 
-      const registerResult = await lifecycle.registerComponent(component);
-      expect(registerResult.success).toBe(true);
-
-      // One start at a time, by instance: registering the same object again does not
-      // let it start beside its first start() that is still running.
-      const refused = await lifecycle.startComponent('test');
+      // One start at a time, by instance: the same object cannot come back while its
+      // first start() is still running.
+      const refused = await lifecycle.registerComponent(component);
       expect(refused.code).toBe('component_already_starting');
 
       // The first start() settles; its late completion belongs to the old
-      // registration, so nothing is stopped, and the instance can start again.
+      // registration, so nothing is stopped, and the instance can come back.
       await sleep(80);
       expect(component.stopCalledCount).toBe(0);
+      expect((await lifecycle.registerComponent(component)).success).toBe(true);
       const secondResult = await lifecycle.startComponent('test');
       expect(secondResult.code).toBe('component_startup_timeout');
       await sleep(160);
