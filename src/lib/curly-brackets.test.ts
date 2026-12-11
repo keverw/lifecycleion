@@ -828,7 +828,7 @@ describe('CurlyBrackets options are read once, at compile time', () => {
   });
 
   test('the options still take effect', () => {
-    // Snapshotting must not quietly stop honouring them - the cut below comes from the
+    // Snapshotting must not quietly stop honoring them - the cut below comes from the
     // supplied `maxRenderLength`, not from the default.
     const truncations: TruncationInfo[] = [];
 

@@ -2998,7 +2998,7 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       ).toBe('start rejected after stop signal');
     });
 
-    test('startComponent keeps the descriptive reason when a timed-out component signalled a stop without an error', async () => {
+    test('startComponent keeps the descriptive reason when a timed-out component signaled a stop without an error', async () => {
       // `reportUnexpectedStop()` with no argument records `null`, not `undefined`, so a
       // guard that screens only for `undefined` hands `null` to `describeError` - which
       // answers `Non-error value thrown: null`, a non-empty string that then defeats the

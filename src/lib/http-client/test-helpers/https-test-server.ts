@@ -225,7 +225,7 @@ export function getRevocationFixtures(): RevocationFixtures {
  * use, so the enforcement tests switch themselves on wherever `crl` works and
  * a future regression shows up as skipped tests rather than green ones.
  *
- * Probing is not a substitute for testing our own behaviour: the normalization
+ * Probing is not a substitute for testing our own behavior: the normalization
  * this adapter performs is asserted separately and runs everywhere.
  */
 export async function detectCRLEnforcement(): Promise<boolean> {

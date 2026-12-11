@@ -184,7 +184,7 @@ function boxPromiseValue<T>(value: T): PromiseResultBox<T> {
  * promise's internal state answers.
  *
  * Everything else is followed the standard way, as `await` follows it. A `then` a
- * `Promise` subclass defines on its prototype is its behaviour - a lazy promise that
+ * `Promise` subclass defines on its prototype is its behavior - a lazy promise that
  * starts its work there, say - and skipping it would skip the work and report success. A
  * proxy around a promise has no internal slot for the native `then` to read, but it can
  * have a `then` that works - one its `get` trap binds to the promise - and succeeds or
@@ -224,7 +224,7 @@ function boxPromiseValue<T>(value: T): PromiseResultBox<T> {
  * with one, or a promise given such a prototype - never settles, and its rejection goes
  * unhandled, exactly as `await` would leave it. Telling that apart from a lazy promise
  * that starts its work in `then` would mean second-guessing the class, which is the
- * value's own behaviour to define.
+ * value's own behavior to define.
  *
  * Known limit: a broken native promise - one whose `constructor` misbehaves - cannot be
  * adopted without modifying it.

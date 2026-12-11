@@ -1328,7 +1328,7 @@ describe('Logger', () => {
       expect(wasNotCancelled).toBe(false);
     });
 
-    test('leaves the event uncancelled when preventDefault is opted out', () => {
+    test('leaves the event uncanceled when preventDefault is opted out', () => {
       logger.registerReportErrorListener('Uncaught exception', {
         preventDefault: false,
       });
@@ -1382,7 +1382,7 @@ describe('Logger', () => {
 
       expect(closingLogger.isReportErrorListenerRegistered()).toBe(false);
 
-      // A closed logger's handleLog is a no-op, so cancelling would leave the error with
+      // A closed logger's handleLog is a no-op, so canceling would leave the error with
       // nowhere to go: not a sink, and not the console either.
       const consoled: unknown[] = [];
       const originalConsoleError = console.error;
@@ -1623,7 +1623,7 @@ describe('Logger', () => {
       // What the guard actually protects: a sink is user code, and one that drives
       // safeHandleCallback with a failing callback reports on the same 'error' channel
       // synchronously, while this listener is still logging. The nested report is left
-      // uncancelled and unlogged, so safe-handle-callback's console fall-through takes
+      // uncanceled and unlogged, so safe-handle-callback's console fall-through takes
       // it once instead of feeding it back into the sink that is already failing.
       const sink = new ArraySink();
       const reentrantSink = {
@@ -1975,7 +1975,7 @@ describe('Logger', () => {
     test('keeps the registration when a live unregister could not take it off', async () => {
       // Clearing the state unconditionally was right only on the `close()` path, where the
       // listener is inert because `_closed` is set first. On a live logger it left the
-      // closure attached and still cancelling events while
+      // closure attached and still canceling events while
       // `isReportErrorListenerRegistered()` answered `false`, so the next `register` put a
       // *second* one on and every reported error was logged twice.
       const liveLogger = new Logger({ sinks: [], callProcessExit: false });
@@ -1997,7 +1997,7 @@ describe('Logger', () => {
       }
 
       // And said so. `'success'` claimed the listener was off while the closure went on
-      // receiving every global `'error'` and cancelling it, and it contradicted
+      // receiving every global `'error'` and canceling it, and it contradicted
       // `isReportErrorListenerRegistered()` below - so a caller had no way to tell a
       // removal that happened from one that did not. `'not_available'` is what the
       // matching `register` answers for the same refusal.
@@ -2790,7 +2790,7 @@ describe('Logger - a redactedKeys list that will not be read twice', () => {
     // `tags && tags.length > 0` was an unguarded read of a caller-supplied list, in the
     // same object literal where `redactedKeys` is snapshotted for exactly this reason: a
     // `length` that throws threw straight out of the log call, and the caller's own array
-    // travelled to every sink by reference with its traps still attached.
+    // traveled to every sink by reference with its traps still attached.
     const sink = new ArraySink();
     const logger = new Logger({
       sinks: [sink],

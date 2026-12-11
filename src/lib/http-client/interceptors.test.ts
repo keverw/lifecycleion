@@ -384,7 +384,7 @@ describe('RequestInterceptorManager', () => {
       );
 
       // Not the interceptor's request: the cancel says what happened, and carries no
-      // reason of its own, as the caller reads that from whatever cancelled.
+      // reason of its own, as the caller reads that from whatever canceled.
       expect(isInterceptorCancel(result)).toBe(true);
       expect(result).toEqual({ cancel: true });
       expect(calls).toEqual(cancellingInterceptor === 1 ? [1] : [1, 2]);

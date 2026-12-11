@@ -755,7 +755,7 @@ export class NamedPipeSink implements LogSink {
       // the second, blocking open remained pinned in libuv after `close()` resolved.
       // Asked again because both answers above came from an await. `close()` bounds its
       // own drain and cleanup, so an attempt started before it can resume after shutdown
-      // has finished. The descriptor is cancellable now, but installing it after `closed`
+      // has finished. The descriptor is cancelable now, but installing it after `closed`
       // would still leak ownership into a sink that can never write again.
       //
       // `closed`, not `closing`: while a close is merely draining it is parked on the

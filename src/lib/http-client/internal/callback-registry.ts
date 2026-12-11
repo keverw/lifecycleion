@@ -125,7 +125,7 @@ interface FilterFields {
  *
  * The walk stops at a realm's root prototype (see `isRealmRootPrototype`), so a plain
  * object from a `vm` context or an iframe stops at that realm's `Object.prototype` as one
- * from this realm stops at ours. An inherited method is behaviour rather than a field and
+ * from this realm stops at ours. An inherited method is behavior rather than a field and
  * is skipped; an own field is a field whatever its value. A chain over
  * {@link MAX_PROTOTYPE_DEPTH} prototypes deep, past the filter's own, throws a `RangeError`.
  */

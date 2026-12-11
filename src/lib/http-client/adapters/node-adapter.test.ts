@@ -1096,7 +1096,7 @@ test('a factory that fails after a cancel answered the request is not told to th
     {
       signal: controller.signal,
       streamResponse: async () => {
-        // Cancelled while the sink is opening, and the factory then fails.
+        // Canceled while the sink is opening, and the factory then fails.
         controller.abort();
         await new Promise((resolve) => setTimeout(resolve, 10));
         throw new Error('cannot open sink');
@@ -3107,7 +3107,7 @@ describe('NodeAdapter.send() — unit branches without server', () => {
       controller.abort();
 
       // Let the in-flight write finish after the abort to confirm the adapter
-      // still classifies the request as cancelled rather than a write failure.
+      // still classifies the request as canceled rather than a write failure.
       pendingCallback?.(null);
 
       let caught: Error | undefined;
@@ -9297,7 +9297,7 @@ describe('NodeAdapter via HTTPClient', () => {
     // The other half of the same contract. Every path that *resolves* carries
     // `requestBodySettled` on the response; a path that *throws* has no response to carry
     // it, and the promise lives in this adapter's closure - so it is tagged onto the error
-    // instead. Without it `HTTPClient` built its cancelled response without the field, and
+    // instead. Without it `HTTPClient` built its canceled response without the field, and
     // `await undefined` reported a clean upload for a body torn down mid-flight.
     const server = net.createServer((socket) => {
       socket.on('error', () => {
@@ -11565,11 +11565,11 @@ describe('NodeAdapter — crl option (normalization)', () => {
   });
 
   test('a DAMAGED delimiter is refused, not just an exact one', async () => {
-    // The check cannot be a search for well-formed armour. A delimiter that
+    // The check cannot be a search for well-formed armor. A delimiter that
     // lost or gained a hyphen still marks a CRL that was cut short, but it
     // matches no exact-string search — so the entry would be dropped and the
     // bundle would enforce silently with one CRL missing. Every one of these
-    // produces blocks.length === 1 and would pass an exact-armour check.
+    // produces blocks.length === 1 and would pass an exact-armor check.
     const damaged = [
       '----BEGIN X509 CRL-----\nQkJCQg==', // one hyphen short
       '------BEGIN X509 CRL-----\nQkJCQg==', // one too many
@@ -11625,7 +11625,7 @@ describe('NodeAdapter — crl option (normalization)', () => {
   test('anything outside a complete block is refused', async () => {
     // The rule is exact: PEM blocks separated by whitespace, nothing else. A
     // heuristic that admits commentary while still catching a truncated CRL
-    // swaps one failure for the other however it is narrowed — an exact-armour
+    // swaps one failure for the other however it is narrowed — an exact-armor
     // search misses `----BEGIN`, any-triple-hyphen refuses a Markdown rule,
     // fused-hyphens refuse an issuer CN of `ACME---Production`. A parser cannot
     // tell prose from half a CRL, so neither is accepted.
@@ -13972,7 +13972,7 @@ for (const [label, contentEncoding] of [
   test(`${label} during an early-ack upload is not reported as an upload failure`, async () => {
     // The decoded body destroys its response when the body fails to decode, or when its
     // coding chain is refused, and with the response still arriving that takes the
-    // socket - and the upload still running on it - down too. Not recognised as this
+    // socket - and the upload still running on it - down too. Not recognized as this
     // adapter's own, the writer's failure would then reach the host's `'error'` channel
     // as a late upload failure, for a connection this adapter had torn down itself.
     const server = http.createServer((req, res) => {
@@ -13981,7 +13981,7 @@ for (const [label, contentEncoding] of [
         setTimeout(() => req.resume(), 5);
       });
       req.on('error', () => {});
-      // Labelled gzip, sent plain, and large enough that the raw response has not finished
+      // Labeled gzip, sent plain, and large enough that the raw response has not finished
       // arriving when the first chunk fails to decode.
       res.writeHead(503, {
         'content-encoding': contentEncoding,
@@ -17801,7 +17801,7 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
-  // Each cancelled at a write's progress: the file part's head (the second write, after
+  // Each canceled at a write's progress: the file part's head (the second write, after
   // the boundary), the last before its file is opened, or its first chunk (the third),
   // after which the file's next read never answers.
   test.each([

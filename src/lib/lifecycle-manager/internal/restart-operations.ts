@@ -244,7 +244,7 @@ export class RestartOperations {
           // `shutdown_timeout` after stopping more components, startup skipped either way.
           waitForAbandonedStarts: false,
           // Not a request to stay down: the starts it would interrupt are ones this
-          // restart waits for and then starts again. Cancelling them would only turn a
+          // restart waits for and then starts again. Canceling them would only turn a
           // slow start into a failed one ahead of the same start, and a global setting
           // meant for signal or logger shutdowns must not reach a restart.
           abortPendingStarts: false,

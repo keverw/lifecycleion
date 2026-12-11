@@ -96,7 +96,7 @@ async function runTests(): Promise<void> {
   await test('captureResourceErrors logs a failed object element', async () => {
     // `<object>` carries its URL in `data`. While only `src`, `href`, and `currentSrc`
     // were read it classified as "names no resource", so a broken `<object>` was neither
-    // logged nor cancelled while an equivalent broken `<img>` was.
+    // logged nor canceled while an equivalent broken `<img>` was.
     const sink = new ArraySink();
     const logger = new Logger({ sinks: [sink], callProcessExit: false });
 
@@ -140,7 +140,7 @@ async function runTests(): Promise<void> {
   await test('a component CustomEvent named error is left alone', async () => {
     // A capturing listener sees every 'error' event in the document, not just failed
     // loads. A component that dispatches its own cancelable 'error' and branches on the
-    // result must keep its answer: cancelling it here would suppress that component's
+    // result must keep its answer: canceling it here would suppress that component's
     // fallback, and describing it would log 'Failed to load MY-WIDGET' for something
     // that never loaded anything.
     const sink = new ArraySink();

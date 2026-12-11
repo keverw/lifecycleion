@@ -432,7 +432,7 @@ describe('errorToString', () => {
       expect(render({ cause: inner }, ['cause']).includes(SECRET)).toBe(false);
     });
 
-    it("should honour a thrown plain object's own sensitiveFieldNames once it is wrapped as a cause", () => {
+    it("should honor a thrown plain object's own sensitiveFieldNames once it is wrapped as a cause", () => {
       // The reporting paths no longer render a thrown value directly: `reportCallbackError`
       // and the `Logger` error listener both wrap a non-`Error` as `new Error(..., { cause })`.
       // A thrown object naming its own sensitive fields then arrived one level down, was
@@ -729,7 +729,7 @@ describe('errorToString', () => {
       );
     });
 
-    it('should honour every redactFunction return shape, like the logger', () => {
+    it('should honor every redactFunction return shape, like the logger', () => {
       const token = 'sk-live-51H8x9QcAbCdEf';
 
       // Same contract as `redactedKeys`, verified against it rather than restated.
@@ -1116,7 +1116,7 @@ describe('errorToString', () => {
     it('should fall back to the console when no render handler was given', () => {
       // The three rungs every failure channel in this library uses: a handler, then the
       // console, then nothing. Silence by default would have left the swallow this channel
-      // exists to end as the behaviour almost everyone gets - the reporter fires only when
+      // exists to end as the behavior almost everyone gets - the reporter fires only when
       // a read actually threw, never for the ordinary degradations like `[circular]` or
       // `[max depth exceeded]`, so it is no more chatty than `onFormatError`.
       const bag: Record<string, unknown> = {};

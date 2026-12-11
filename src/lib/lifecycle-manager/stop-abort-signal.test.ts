@@ -682,13 +682,13 @@ test.each(THROWING_LISTENERS)(
   },
 );
 
-// Ways a hook honors its signal by rejecting: a cancellable call's `AbortError`, the
+// Ways a hook honors its signal by rejecting: a cancelable call's `AbortError`, the
 // abort reason itself, and an error of its own that carries the reason as its cause.
 const HONORS_BY_REJECTING: Array<
   [string, (signal: AbortSignal) => Promise<void>]
 > = [
   [
-    'an AbortError from a cancellable call',
+    'an AbortError from a cancelable call',
     (signal) => delay(5_000, undefined, { signal }),
   ],
   [

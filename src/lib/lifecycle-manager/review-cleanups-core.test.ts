@@ -115,7 +115,7 @@ describe('LifecycleManager - review cleanups', () => {
     expect(component._isRegisteredWithManager()).toBe(false);
   });
 
-  test('a neighbour named with the empty string is described', async () => {
+  test('a neighbor named with the empty string is described', async () => {
     const { logger, manager } = setupWithSink();
     const unnamed = new Plain(logger, 'unnamed');
     unnamed.getName = (): string => '';

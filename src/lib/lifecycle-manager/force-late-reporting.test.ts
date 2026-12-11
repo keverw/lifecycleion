@@ -97,7 +97,7 @@ for (const phase of ['graceful', 'force', 'escalated-force'] as const) {
     expect(manager.getComponentStatus('a')?.state).toBe('stalled');
     // The deadline observer owns the actual rejection once installed.
     // The foreground catch must still update state and return the error. A rejection
-    // that beat the deferred deadline - in either phase - is labelled as the failure
+    // that beat the deferred deadline - in either phase - is labeled as the failure
     // the result records, not as one after the deadline, which the result does not report.
     const reports = sink.logs.filter((entry) =>
       phase === 'graceful'

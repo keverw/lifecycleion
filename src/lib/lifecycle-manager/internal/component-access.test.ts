@@ -129,7 +129,7 @@ test('includeStalled does not enter a stalled component whose start() is still r
   expect(message.sent).toBe(false);
   expect(value.found).toBe(false);
   expect(calls).toBe(0);
-  // Refused, but still labelled `stalled` - as health and the broadcast skip label it -
+  // Refused, but still labeled `stalled` - as health and the broadcast skip label it -
   // whether or not the caller opted into stalled components.
   expect(message.code).toBe('stalled');
   expect(value.code).toBe('stalled');

@@ -1601,7 +1601,7 @@ describe('HTTPClient — basic HTTP methods', () => {
 
   test("a cancel during that wait keeps the caller's abort reason", async () => {
     // Every other abort path reads the signal's reason onto the error; this one built
-    // the cancelled response and broke to the failure block with the reason unset.
+    // the canceled response and broke to the failure block with the reason unset.
     const controller = new AbortController();
 
     const adapter: HTTPAdapter = {
@@ -3088,7 +3088,7 @@ describe('HTTPClient — cancellation', () => {
     const [res1, res2] = await Promise.all([p1, p2]);
     expect(res1.isCancelled).toBe(true);
     expect(res1.isFailed).toBe(true);
-    // unlabeled may or may not finish — just check it didn't get cancelled by the label stop
+    // unlabeled may or may not finish — just check it didn't get canceled by the label stop
     expect(res2.isCancelled).toBe(false);
   });
 
@@ -3810,7 +3810,7 @@ describe('HTTPClient — cancel reason via AbortError-throwing adapters', () => 
   test('a caller signal that outlives hundreds of requests still delivers an abort', async () => {
     // A source that outlives hundreds of finished requests, each of which released
     // its listener, with a full collection forced in between where the runtime offers
-    // one: the request still in flight must still be cancelled, with the caller's
+    // one: the request still in flight must still be canceled, with the caller's
     // reason, and nothing released earlier may interfere.
     const adapter: HTTPAdapter = {
       getType: () => 'mock',
@@ -7740,7 +7740,7 @@ describe('HTTPClient — redirect', () => {
 
   test('a cancel while an answered 3xx is read keeps the redirect it showed, as the answer reported it', async () => {
     // A body getter that cancels, then throws or answers, with redirects followed or
-    // not: the request is cancelled before any hop is followed every way, and reports
+    // not: the request is canceled before any hop is followed every way, and reports
     // the same target.
     const cases = [true, false].flatMap((isFollowing) =>
       [true, false].flatMap((doesThrow) =>
@@ -10033,7 +10033,7 @@ describe('HTTPClient — builder state', () => {
   test('cancel during retry delay keeps requestBodySettled from the retried response', async () => {
     // The resolved-response retry path nulled `adapterResponse` on a cancel during the
     // backoff and carried no upload promise of its own, so the hop loop had nowhere to
-    // read it: a bodied `POST` early-acked with a `503` and cancelled while waiting to
+    // read it: a bodied `POST` early-acked with a `503` and canceled while waiting to
     // retry answered `undefined` - the documented "the body went out" - for an upload the
     // adapter had torn down. The throw path already carried it; this is the other half.
     const uploadFailure = new Error('upload torn down');
@@ -12015,7 +12015,7 @@ describe('HTTPClient — phase-aware interceptors', () => {
 
     expect(res.isCancelled).toBe(true);
     expect(res.isFailed).toBe(true);
-    // Only one adapter call — the initial attempt. Retry was cancelled by interceptor.
+    // Only one adapter call — the initial attempt. Retry was canceled by interceptor.
     expect(callCount).toBe(1);
     expect(attemptLifecycle).toEqual(['start:1', 'end:1', 'start:2', 'end:2']);
   });
@@ -13695,7 +13695,7 @@ test('a redirect hop MockAdapter answers with its own 404 counts as followed, as
     });
     const builder = client.get('/start');
     const sending = builder.send();
-    // Cancelled while the hop's answer is delayed, after the mock chose it.
+    // Canceled while the hop's answer is delayed, after the mock chose it.
     setTimeout(() => builder.cancel('stop'), 25);
     const response = await sending;
 
@@ -13715,7 +13715,7 @@ test("a redirect hop the runtime's fetch refuses to dispatch as it is cancelled 
         new Response(null, { status: 302, headers: { location: '/next' } }),
       );
     }
-    // Cancelled in the same turn the runtime refuses to dispatch it.
+    // Canceled in the same turn the runtime refuses to dispatch it.
     builder.cancel('stop');
     return Promise.reject(
       new TypeError('fetch failed', {
@@ -13760,7 +13760,7 @@ test("a redirect hop cancelled with an error a fetch refusal carries is still fo
         new Response(null, { status: 302, headers: { location: '/next' } }),
       );
     }
-    // Sent, then cancelled: rejected with the signal's reason as given.
+    // Sent, then canceled: rejected with the signal's reason as given.
     controller.abort(reason);
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the signal's reason, as `fetch` rejects with it
     return Promise.reject(init?.signal?.reason);

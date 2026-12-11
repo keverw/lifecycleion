@@ -1411,7 +1411,7 @@ test('a misspelled config or request option is refused rather than read as absen
   expect(() => client.get('/x', { [passphrase]: 1 } as never)).toThrow(
     'HTTPRequestOptions has no field by that name',
   );
-  // Nor with a capitalised word or an acronym after it.
+  // Nor with a capitalized word or an acronym after it.
   for (const key of [`${passphrase}Secret`, `${passphrase}AB`]) {
     expect(() => new HTTPClient({ adapter, [key]: 1 })).toThrow(
       'HTTPClient config has no field by that name',
@@ -1525,7 +1525,7 @@ test('a cancel reason or request ID that is not a string is refused rather than 
   expect(() => builder.cancel(7 as never)).toThrow(
     'HTTPRequestBuilder.cancel() reason must be a string (got number)',
   );
-  // Refused, not applied: the builder can still be cancelled, or sent.
+  // Refused, not applied: the builder can still be canceled, or sent.
   expect(builder.state).toBe('pending');
   expect(builder.cancel('logout')).toBe('cancelled');
   expect(client.cancelAll()).toBe(0);
@@ -1752,7 +1752,7 @@ test('a cancel counts only when it is what cancels the request', async () => {
   await Promise.resolve();
 
   expect(client.cancel(builder.requestID, 'by client')).toBe(1);
-  // Already cancelled, by the client.
+  // Already canceled, by the client.
   expect(builder.cancel('by builder')).toBe('already_cancelled');
   expect(client.cancelAll()).toBe(0);
 
@@ -4248,7 +4248,7 @@ async function sendThroughInterceptorPhase(
 test('a cancel that lands mid-chain reports the request as it was before the interceptors ran', async () => {
   for (const [phase, path, reportedURL] of INTERCEPTOR_PHASE_CASES) {
     // The first cancels, and hands on a request the client would refuse to send; the
-    // second never runs. The chain ends cancelled, so that request is never read.
+    // second never runs. The chain ends canceled, so that request is never read.
     const { response, builder, sent, observed } =
       await sendThroughInterceptorPhase(phase, path, [
         (request, builder) => {
@@ -4298,7 +4298,7 @@ test('an interceptor that edits the request in place and is then cancelled leave
     expect(observed[0].requestURL).toBe(reportedURL);
     expect(observed[0].headers).not.toHaveProperty('authorization');
     // A JSON body is frozen for every phase's interceptors, and a body assigned in its
-    // place goes nowhere once the request is cancelled.
+    // place goes nowhere once the request is canceled.
     expect(observed[0].rawBody).toEqual({ a: 1 });
     // Nor did the edit reach the hop that answered, in the redirect phase.
     expect(sent.map((request) => 'authorization' in request.headers)).toEqual(
@@ -4577,7 +4577,7 @@ test('a cancel between redirect hops starts no further attempt', async () => {
   const response = await builder.send();
 
   expect(response.isCancelled).toBe(true);
-  // The cancelled hop starts no attempt at all, so nothing can write `sending` over it.
+  // The canceled hop starts no attempt at all, so nothing can write `sending` over it.
   expect(states).toEqual(['sending']);
   expect(client.listRequests().requests).toEqual([]);
 });
@@ -4962,7 +4962,7 @@ test('a cancel made before an early failure ends the request cancelled, as its t
 });
 
 test('late cancels: a timeout, a redirect hop, an earlier reason, redirect callbacks and the tracker', async () => {
-  // A late cancel after a timed-out final attempt ends the request cancelled.
+  // A late cancel after a timed-out final attempt ends the request canceled.
   const timeoutClient = new HTTPClient({
     baseURL: 'http://api.test',
     timeout: 30,
@@ -5046,7 +5046,7 @@ test('late cancels: a timeout, a redirect hop, an earlier reason, redirect callb
   await reasoned.send();
   expect(reasoned.error?.cancelReason).toBe('mine');
 
-  // builder.cancel() marks the tracked request cancelled, as client.cancel does.
+  // builder.cancel() marks the tracked request canceled, as client.cancel does.
   const trackedClient = new HTTPClient({
     adapter,
     baseURL: 'http://api.test',
@@ -5300,7 +5300,7 @@ test('a cancel held during setup holds against a setup throw and a caller signal
     baseURL: 'http://api.test',
   });
 
-  // A later setup value throws: send() still rejects, but the builder ends cancelled.
+  // A later setup value throws: send() still rejects, but the builder ends canceled.
   let held: RequestCancelResult | undefined;
   const throwing: ReturnType<HTTPClient['get']> = client.get('/x').headers({
     'x-a': {
@@ -5759,7 +5759,7 @@ test('request builder validation, json(), the query kept as written, send() orde
     'http://a.test/x?a=1&b=2#h#i',
   );
 
-  // A second send() says once-only, even when the first ended cancelled by a signal.
+  // A second send() says once-only, even when the first ended canceled by a signal.
   const controller = new AbortController();
   controller.abort();
   const once = client.get('/x').signal(controller.signal);
@@ -13481,7 +13481,7 @@ test("detectedRedirectURL does not copy the request's userinfo onto a relative L
     );
   }
 
-  // A hop the client loop detected and then did not follow: cancelled before it went out.
+  // A hop the client loop detected and then did not follow: canceled before it went out.
   const cancelling = new HTTPClient({ adapter, followRedirects: true });
   cancelling.addRequestInterceptor(() => ({ cancel: true as const }), {
     phases: ['redirect'],
@@ -13538,7 +13538,7 @@ test('a late cancel at a Location that does not resolve counts no followed hop',
       followRedirects: true,
     });
     const builder = client.get('/x');
-    // Cancelled from the interceptor, which then throws: the `interceptor_error` this
+    // Canceled from the interceptor, which then throws: the `interceptor_error` this
     // ends with is turned into a cancel after the loop.
     client.addRequestInterceptor(
       () => {
@@ -20478,7 +20478,7 @@ test('a Location sent as raw UTF-8 bytes is followed to the URL it names, on Nod
 });
 
 test('a cancel does not wait on an interceptor that never settles', async () => {
-  // A token refresh that hung: `cancel()` answers that it cancelled the request, so
+  // A token refresh that hung: `cancel()` answers that it canceled the request, so
   // `send()` settles as that cancel, in each phase the interceptor can hang in.
   const adapter: HTTPAdapter = {
     getType: () => 'mock',

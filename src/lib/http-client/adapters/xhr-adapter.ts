@@ -405,12 +405,12 @@ export class XHRAdapter implements HTTPAdapter {
       };
 
       /**
-       * Stop a send the caller cancelled once it is sent. The answer is read first, before
+       * Stop a send the caller canceled once it is sent. The answer is read first, before
        * `abort()`, which resets the status to `0`, where the headers did not report it: a
        * timeout that lands once the headers are in has a real answer behind it, and
        * FetchAdapter carries it out on the abort so the client reports a terminal stream
        * error with that status rather than a retryable plain timeout (or, behind a redirect
-       * the browser followed, the refused redirect; a cancel stays cancelled either way).
+       * the browser followed, the refused redirect; a cancel stays canceled either way).
        *
        * Done already - a cancel from a download progress event the runtime fires once the
        * response is complete, just before `load` (Chromium flushes its last throttled one
@@ -511,7 +511,7 @@ export class XHRAdapter implements HTTPAdapter {
        * Whether `status` is one no server may send - an XHR outside a browser may report
        * one - and so ends the send where it is first read, before the headers or body are
        * read or any of it reported (see `malformedStatusAnswer`), the XHR stopped - or, for
-       * a send the caller has cancelled, as that cancel. Settled once, whichever reads it.
+       * a send the caller has canceled, as that cancel. Settled once, whichever reads it.
        * Asked by `takeAnswer` alone, once it has seen no redirect the browser followed.
        */
       const endOnMalformedStatus = (status: number): boolean => {
@@ -666,7 +666,7 @@ export class XHRAdapter implements HTTPAdapter {
           }
 
           // Not sent yet - the 0% upload callback, or the caller's code while the request
-          // was prepared, cancelled it: answered here, and never sent.
+          // was prepared, canceled it: answered here, and never sent.
           if (!didSend) {
             reject(makeAbortError());
             return;
@@ -801,7 +801,7 @@ export class XHRAdapter implements HTTPAdapter {
       //
       // Listened on only when upload progress was asked for, and only for a body with bytes
       // to send. A listener on `upload` makes a browser preflight a cross-origin request -
-      // the XHR standard exempts a request with no body, but not every engine need honour
+      // the XHR standard exempts a request with no body, but not every engine need honor
       // that - so a request with no progress hook goes out as `fetch` would send it, and a
       // body of no bytes has no upload to report on: its final event, `0` bytes, fires when
       // the request ends.
@@ -864,7 +864,7 @@ export class XHRAdapter implements HTTPAdapter {
         return;
       }
 
-      // The final download event, the only one at 100%. Not for a download cancelled
+      // The final download event, the only one at 100%. Not for a download canceled
       // already, which reports no completion - from its last progress event, which a
       // runtime may fire once the response is complete, or from the final upload event,
       // whose cancel can reach a redirect's settle again through the `abort` event.
@@ -883,7 +883,7 @@ export class XHRAdapter implements HTTPAdapter {
        *
        * A cancel from the final upload or download callback ends it as the redirect too,
        * on every path that sees one - as a cancel over any other answer carries that
-       * answer out - and the client reports the request cancelled. The redirect is fixed
+       * answer out - and the client reports the request canceled. The redirect is fixed
        * before those callbacks run (see `followedRedirectURL`): their cancel may reach a
        * settle again, through `abort()` and its event, before this one resolves.
        */
@@ -1346,7 +1346,7 @@ export class XHRAdapter implements HTTPAdapter {
           // final upload event fires before the body is read, so a refused body sees it
           // too. A cancel from that upload callback, which `onAbort` leaves to this
           // listener, ends the send as the cancel over the answer, as FetchAdapter and
-          // MockAdapter end one, rather than answering as though nothing had cancelled it
+          // MockAdapter end one, rather than answering as though nothing had canceled it
           // - and before the body is copied for nothing.
           if (!endUploadWithAnswer(answer)) {
             return;
@@ -1524,7 +1524,7 @@ export class XHRAdapter implements HTTPAdapter {
        * End the send on an abort, or on a timeout the runtime's XHR fired itself: over an
        * answer, with it carried out (behind a redirect the browser followed, the redirect).
        * Whether it came from the signal or not - a browser aborts a request whose page is
-       * leaving - the client sorts it: one the caller's cancel made stays cancelled, and
+       * leaving - the client sorts it: one the caller's cancel made stays canceled, and
        * one no one asked for is the adapter's failure. `answer` is the one the
        * caller has, `undefined` for none: told explicitly, so no caller hands over another
        * by omission. Once the send has settled - its own `abort()` after an answer - it
@@ -1591,7 +1591,7 @@ export class XHRAdapter implements HTTPAdapter {
       // adapter. Here, once every refusal above has passed, so a request refused before
       // it is sent reports no upload start.
       //
-      // Nor for one cancelled already, as FetchAdapter reports none for a request aborted
+      // Nor for one canceled already, as FetchAdapter reports none for a request aborted
       // at dispatch: answered by the abort listener (see `didSend`), or by a signal that
       // reads aborted without telling its listeners. Asked again after the 0% callback,
       // which may cancel, so the request is not sent once it is.
@@ -1629,7 +1629,7 @@ export class XHRAdapter implements HTTPAdapter {
       // A form as XHR is handed it, a new one with each file under the name it is sent by
       // (see `formAsSent`): XHR would send a name with a path in it. Built last, as
       // FetchAdapter builds it, so a file's own getters are not read for a request refused
-      // or cancelled, and an entry the 0% callback added is named too. A getter that
+      // or canceled, and an entry the 0% callback added is named too. A getter that
       // throws fails the request once, non-retryable (see `bodyAsSent`).
       let sentBody: unknown;
       try {
@@ -1642,7 +1642,7 @@ export class XHRAdapter implements HTTPAdapter {
         return;
       }
 
-      // Again once it is built: a file's getter may have cancelled the request, which the
+      // Again once it is built: a file's getter may have canceled the request, which the
       // abort listener has answered already.
       if (endedBeforeSend()) {
         return;
@@ -1652,7 +1652,7 @@ export class XHRAdapter implements HTTPAdapter {
       // `InvalidStateError` or a body it cannot read (a buffer detached since it was
       // checked) - network failures arrive as events - and an XHR outside a browser may
       // throw for its own reasons; each fails the same way on every attempt, so it is
-      // refused as non-retryable - unless the request was cancelled as it was handed
+      // refused as non-retryable - unless the request was canceled as it was handed
       // over, which stays the cancel, as FetchAdapter keeps one that lands while `fetch`
       // dispatches. Refused in the adapter's own words, without the runtime's error, as
       // `open` is: an XHR outside a browser may quote the URL it was sending.

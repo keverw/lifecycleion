@@ -187,7 +187,7 @@ export class HTTPRequestBuilder<T = unknown> {
   private _startedAt: number | null = null;
   private _completedAt: number | null = null;
   private _cancelFn: ((reason?: string) => RequestCancelResult) | null = null;
-  /** A cancel made after `send()` began but before the request could be cancelled. */
+  /** A cancel made after `send()` began but before the request could be canceled. */
   private _setupCancel: { reason: string | undefined } | null = null;
   /** Set once the client's synchronous setup has returned; see `_sendRequest`. */
   private _isSetupDone = false;
@@ -557,13 +557,13 @@ export class HTTPRequestBuilder<T = unknown> {
 
   /**
    * Cancels the request, and says what that did (see {@link RequestCancelResult}):
-   * `'cancelled'` when this call cancelled it, `'already_cancelled'` when something else
+   * `'cancelled'` when this call canceled it, `'already_cancelled'` when something else
    * had, and `'already_settled'` when it had already completed or failed.
    *
-   * Calling cancel() before send() marks the builder as cancelled so that
+   * Calling cancel() before send() marks the builder as canceled so that
    * send() rejects instead of dispatching the request - unless the request's signal has
    * already aborted: that call answers `'already_cancelled'`, and send() resolves with the
-   * request cancelled by that signal, whatever `signal()` sets afterwards.
+   * request canceled by that signal, whatever `signal()` sets afterwards.
    */
   public cancel(reason?: string): RequestCancelResult {
     assertCancelReason(reason, 'HTTPRequestBuilder.cancel()');
@@ -574,7 +574,7 @@ export class HTTPRequestBuilder<T = unknown> {
       return 'already_cancelled';
     }
 
-    // Pre-send cancel: mark as cancelled so send() is blocked. A caller signal that has
+    // Pre-send cancel: mark as canceled so send() is blocked. A caller signal that has
     // aborted already cancels the request, with its own reason, once it is sent - kept, so
     // a later `signal()` cannot take that back.
     if (!this._sent) {
@@ -593,7 +593,7 @@ export class HTTPRequestBuilder<T = unknown> {
     }
 
     // Answered by the request itself while it is in flight: `'cancelled'` only when this
-    // call is what cancelled it.
+    // call is what canceled it.
     if (this._cancelFn) {
       return this._cancelFn(reason);
     }
@@ -601,15 +601,15 @@ export class HTTPRequestBuilder<T = unknown> {
     // Setup is over and wired no cancel function: the request failed during setup (its
     // `send()` rejection is on its way), so there is nothing to cancel.
     if (this._isSetupDone) {
-      // A cancel held during that setup still ends the builder cancelled; see `send()`.
+      // A cancel held during that setup still ends the builder canceled; see `send()`.
       return this._setupCancel ? 'already_cancelled' : 'already_settled';
     }
 
     // `send()` is still setting the request up - caller code such as a header value's
-    // `toString` runs before the request can be cancelled - so the cancel is held and
+    // `toString` runs before the request can be canceled - so the cancel is held and
     // applied the moment it can be. Only the first is held; a later one finds it.
     // A caller signal that has aborted already - or the one a pre-send `cancel()` found
-    // aborted, which the request is sent with - ends the request as cancelled once setup
+    // aborted, which the request is sent with - ends the request as canceled once setup
     // is done, so there is nothing left for this call to cancel.
     if (
       this._setupCancel ||
@@ -625,7 +625,7 @@ export class HTTPRequestBuilder<T = unknown> {
   // --- Execute ---
 
   public async send<U = T>(): Promise<HTTPResponse<U>> {
-    // Once-only first: a request that ended cancelled - by a signal, `client.cancel()` -
+    // Once-only first: a request that ended canceled - by a signal, `client.cancel()` -
     // was sent, and a second send is refused for that, not for a `cancel()` never made.
     if (this._sent) {
       throw new Error(
@@ -737,7 +737,7 @@ export class HTTPRequestBuilder<T = unknown> {
     });
     // The client's setup runs synchronously inside that call, up to wiring the request's
     // cancel function - so once it returns, a request with none has already failed (or
-    // was cancelled), and `cancel()` holds nothing.
+    // was canceled), and `cancel()` holds nothing.
     this._isSetupDone = true;
 
     return (await pending) as unknown as HTTPResponse<U>;

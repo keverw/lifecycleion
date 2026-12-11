@@ -3637,7 +3637,7 @@ test('a body the mock refuses is not labelled JSON on a HEAD route or under a si
   expect(cut.isStreamError).toBe(true);
   expect(cut.headers['content-type']).toBeUndefined();
 
-  // A JSON body is still labelled on a HEAD route.
+  // A JSON body is still labeled on a HEAD route.
   const json = await adapter.send(
     makeAdapterRequest({ requestURL: '/json', method: 'HEAD' }),
   );

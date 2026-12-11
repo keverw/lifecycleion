@@ -276,8 +276,8 @@ type InterceptorPhaseEnd =
   | { isCancelled: true; cancelReason: string | undefined };
 
 /**
- * How a phase's interceptor run ends, read once the phase has its result: cancelled when
- * the chain answered a cancel or the request was cancelled - while the interceptors ran,
+ * How a phase's interceptor run ends, read once the phase has its result: canceled when
+ * the chain answered a cancel or the request was canceled - while the interceptors ran,
  * or while the phase copied and checked their result - and otherwise with the request to
  * send. `result` is `undefined` when that copy or check failed after the cancel landed,
  * which ends the phase as the cancel, not as the failure. Each phase reports a cancel
@@ -918,8 +918,8 @@ export class BaseHTTPClient {
   /**
    * Cancel one in-flight request by id.
    *
-   * @returns How many requests this call cancelled - `1`, or `0` when no request with
-   *          that id was in flight or it was cancelled already, so a `cancel('typo')` that
+   * @returns How many requests this call canceled - `1`, or `0` when no request with
+   *          that id was in flight or it was canceled already, so a `cancel('typo')` that
    *          matched nothing is visible without calling `listRequests()` first.
    */
   public cancel(requestID: string, reason?: string): number {
@@ -933,26 +933,26 @@ export class BaseHTTPClient {
     return this._tracker.cancel(requestID, reason);
   }
 
-  /** @returns How many requests were cancelled. */
+  /** @returns How many requests were canceled. */
   public cancelAll(reason?: string): number {
     assertCancelReason(reason, 'HTTPClient.cancelAll()');
     return this._tracker.cancelAll(reason);
   }
 
-  /** @returns How many requests were cancelled. */
+  /** @returns How many requests were canceled. */
   public cancelOwn(reason?: string): number {
     assertCancelReason(reason, 'HTTPClient.cancelOwn()');
     return this._tracker.cancelOwn(this._clientID, reason);
   }
 
-  /** @returns How many requests were cancelled. */
+  /** @returns How many requests were canceled. */
   public cancelAllWithLabel(label: string, reason?: string): number {
     assertLabelArgument(label, 'cancelAllWithLabel');
     assertCancelReason(reason, 'HTTPClient.cancelAllWithLabel()');
     return this._tracker.cancelAllWithLabel(label, reason);
   }
 
-  /** @returns How many requests were cancelled. */
+  /** @returns How many requests were canceled. */
   public cancelOwnWithLabel(label: string, reason?: string): number {
     assertLabelArgument(label, 'cancelOwnWithLabel');
     assertCancelReason(reason, 'HTTPClient.cancelOwnWithLabel()');
@@ -1380,7 +1380,7 @@ export class BaseHTTPClient {
     };
 
     // Wire builder.cancel() to our abort controller. It answers whether this call is what
-    // cancelled the request: not once it already is - by an earlier `cancel()`, a client
+    // canceled the request: not once it already is - by an earlier `cancel()`, a client
     // or tracker cancel of the same controller, or the caller's own signal.
     // Through the tracker's own cancel, so the tracked state reads `cancelled` at once,
     // as it does after `client.cancel()`.
@@ -1435,7 +1435,7 @@ export class BaseHTTPClient {
        * timeout that cut it, or a failure of the sink, the response or the factory (see
        * `settleByStreamEnd`): a cancel that landed after it - the caller's own signal,
        * aborted from the factory's cleanup listener - does not turn the request
-       * cancelled below.
+       * canceled below.
        */
       let wasSettledByStreamEnd = false;
 
@@ -1574,10 +1574,10 @@ export class BaseHTTPClient {
           }
         } catch (error) {
           // A cancel made before the failure - while the chain's result was copied, by a
-          // getter that cancelled and then threw, say - told its caller it cancelled the
-          // request, so it ends cancelled, as the cancel below ends it: reported from
+          // getter that canceled and then threw, say - told its caller it canceled the
+          // request, so it ends canceled, as the cancel below ends it: reported from
           // `finalRequest`, not from what the interceptors returned. (The chain answers a
-          // cancel itself for an interceptor that cancelled and then threw.)
+          // cancel itself for an interceptor that canceled and then threw.)
           if (!cancelSignal.aborted) {
             // The interceptor's request may be what failed - a `requestURL` getter that
             // throws - so its URL is read best-effort, falling back to the request's own,
@@ -1637,7 +1637,7 @@ export class BaseHTTPClient {
               );
 
             // The reads above run the interceptor's own getters, and a cancel made in one
-            // was told it cancelled the request: it ends cancelled, below, as one made
+            // was told it canceled the request: it ends canceled, below, as one made
             // before the failure does.
             if (!cancelSignal.aborted) {
               // And counted as it is there: `0`, a setup error before any attempt, not the
@@ -2036,7 +2036,7 @@ export class BaseHTTPClient {
               statusCode: adapterResponse.status,
             };
 
-            // `target`: the redirect target the cancelled response reports.
+            // `target`: the redirect target the canceled response reports.
             const cancelledBeforeFollowing = (target: string | undefined) =>
               this._buildResponse<T>({
                 adapterResponse: null,
@@ -2053,7 +2053,7 @@ export class BaseHTTPClient {
                 },
               });
 
-            // Nothing more runs for a request already cancelled - from this hop's
+            // Nothing more runs for a request already canceled - from this hop's
             // `onAttemptEnd`, or a `body` getter, say: not the redirect-phase observers,
             // nor the interceptors. Its redirect is reported as the answer reported it,
             // as a cancel while the answer was read reports it (see `endCancelled`): no
@@ -2111,7 +2111,7 @@ export class BaseHTTPClient {
               cancelSignal,
             );
 
-            // Nor the interceptors, once one of those observers cancelled it: with the
+            // Nor the interceptors, once one of those observers canceled it: with the
             // target those observers were handed.
             if (cancelSignal.aborted) {
               response = cancelledBeforeFollowing(detectedTargetURL);
@@ -2151,7 +2151,7 @@ export class BaseHTTPClient {
 
             // A hop that failed before it went out, as every such failure reports it: the
             // URL it would have gone to is its `requestURL` and its `redirectHistory`
-            // entry both, as for a hop that is followed or cancelled.
+            // entry both, as for a hop that is followed or canceled.
             const buildUnsentHopResponse = (requestURL: string) =>
               this._buildResponse<T>({
                 adapterResponse: null,
@@ -2344,7 +2344,7 @@ export class BaseHTTPClient {
                   );
 
                 // The reads above run the interceptors' getters; a cancel made in one
-                // ends the hop cancelled, below, as one made before the failure does.
+                // ends the hop canceled, below, as one made before the failure does.
                 if (!cancelSignal.aborted) {
                   observerRequest = failedObserverRequest;
                   response = buildUnsentHopResponse(failedRequestURL);
@@ -2618,7 +2618,7 @@ export class BaseHTTPClient {
             initialURL: initialRequestURL,
             requestURL: attemptResult.sentRequest.requestURL,
             redirectHistory,
-            // A redirect hop whose first attempt never went out - cancelled from
+            // A redirect hop whose first attempt never went out - canceled from
             // `onAttemptStart`, a body that failed on replay - was detected, not
             // followed, as a cancel between hops reports it.
             ...(currentHopInfo !== undefined &&
@@ -2653,7 +2653,7 @@ export class BaseHTTPClient {
         }
       } catch (error) {
         // As the initial phase's interceptor failure: a cancel made before it ends the
-        // request cancelled. Not one made after a stream's own end settled it (see
+        // request canceled. Not one made after a stream's own end settled it (see
         // `settleByStreamEnd`).
         const isCancelled = cancelSignal.aborted && !wasSettledByStreamEnd;
         // The one exit that settles the request without reaching `finalResponse` below,
@@ -2707,8 +2707,8 @@ export class BaseHTTPClient {
       }
 
       // A cancel that landed after the answer arrived but before the request settled -
-      // from the final `onAttemptEnd`, say - told its caller it cancelled the request, so
-      // it does: the request ends cancelled rather than settling under that answer.
+      // from the final `onAttemptEnd`, say - told its caller it canceled the request, so
+      // it does: the request ends canceled rather than settling under that answer.
       if (
         cancelSignal.aborted &&
         !response.isCancelled &&
@@ -2813,8 +2813,8 @@ export class BaseHTTPClient {
       // Only a setup failure gets here - every outcome of the request itself is answered
       // above - and `send()` rejects with it. Marked settled at once, so a `cancel()` in
       // the moment before the builder hears of it answers `'already_settled'` rather
-      // than cancelling a request that has already failed.
-      // A request a held setup cancel already cancelled stays so.
+      // than canceling a request that has already failed.
+      // A request a held setup cancel already canceled stays so.
       if (trackedRequest.state !== 'cancelled') {
         trackedRequest.state = 'failed';
       }
@@ -2972,8 +2972,8 @@ export class BaseHTTPClient {
   private async _dispatchRequestAttempts<T>(params: {
     request: ResolvedRequest;
     /**
-     * Mark the request cancelled, as `cancel()` would, when an interceptor or the stream
-     * factory cancelled it: a later `cancel()` - from that attempt's `onAttemptEnd` - then
+     * Mark the request canceled, as `cancel()` would, when an interceptor or the stream
+     * factory canceled it: a later `cancel()` - from that attempt's `onAttemptEnd` - then
      * answers `'already_cancelled'` for a request it did not cancel.
      */
     markCancelled: (reason: string | undefined) => void;
@@ -3046,7 +3046,7 @@ export class BaseHTTPClient {
     adapterResponse: AdapterResponse | null;
     sentRequest: HeldAttemptRequest;
     /**
-     * Set when the hop's first attempt ended before it was dispatched - cancelled from
+     * Set when the hop's first attempt ended before it was dispatched - canceled from
      * `onAttemptStart`, a cookie jar that threw building its `Cookie` header: a redirect
      * hop that never went out, which is no followed redirect.
      */
@@ -3260,7 +3260,7 @@ export class BaseHTTPClient {
       // of its own: a custom adapter's is copied before any callback runs (see
       // `fixedAnsweredBody`).
       let isBuiltInAdapterSend = false;
-      // Whether the attempt ended cancelled, read at each exit as the cancel signal is,
+      // Whether the attempt ended canceled, read at each exit as the cancel signal is,
       // except when the stream's own end came first (see `isStreamEndedFirst`).
       const isCancelOutcome = (): boolean =>
         cancelSignal.aborted && !isStreamEndedFirst;
@@ -3286,7 +3286,7 @@ export class BaseHTTPClient {
         timeoutController.abort();
       };
 
-      // A retry given up on while waiting for this attempt's upload to settle: cancelled
+      // A retry given up on while waiting for this attempt's upload to settle: canceled
       // during the wait, or, past its deadline, failed as a timeout, with the attempt torn
       // down, since the retry would put the body on the wire beside an upload nobody can
       // say has finished.
@@ -3380,7 +3380,7 @@ export class BaseHTTPClient {
           knownBodies,
         );
       // End an attempt that never reached the adapter - a retry interceptor that
-      // cancelled or threw, or request setup that failed. Its start event (and, once
+      // canceled or threw, or request setup that failed. Its start event (and, once
       // armed, its timer) already belong to it, and the prior upload outcome carries over.
       const endBeforeDispatch = (
         sentRequest: ReturnType<typeof reportBeforeDispatch>,
@@ -3574,7 +3574,7 @@ export class BaseHTTPClient {
             );
 
             // The reads above run the interceptors' getters; a cancel made in one ends
-            // the attempt cancelled, below, as one made before the failure does.
+            // the attempt canceled, below, as one made before the failure does.
             if (!cancelSignal.aborted) {
               return endBeforeDispatch(failedRetryReport, {
                 errorCode: isBodyCopyFailure(retryBodyCopy, error)
@@ -3819,7 +3819,7 @@ export class BaseHTTPClient {
       // below), and `undefined` for any other adapter, whose sends are not known.
       let wasSendDispatched: boolean | undefined;
       // Whether a built-in adapter sent none of this attempt - it ended, refused or
-      // cancelled, before the adapter handed the request on, with no answer - and none of
+      // canceled, before the adapter handed the request on, with no answer - and none of
       // the hop's earlier attempts either.
       const isAttemptUnsent = (): boolean =>
         wasSendDispatched === false && !didAdapterResolve;
@@ -4085,7 +4085,7 @@ export class BaseHTTPClient {
         }
         // Asked again at the last moment before the adapter is called: setting the
         // request up ran the caller's code - the adapter's `send` and built-in marks
-        // read, the cookie jar - which may have cancelled it, and an adapter handed an
+        // read, the cookie jar - which may have canceled it, and an adapter handed an
         // aborted signal may not check it before it sends.
         if (cancelSignal.aborted) {
           return endCancelledBeforeDispatch(knownBodies);
@@ -5012,7 +5012,7 @@ export class BaseHTTPClient {
         // resolved with, if it had, and to the caller with its reason.
         // `answered`: the answer whose headers had arrived before the cancel cut it off, which
         // the adapter carried on the error. Its status goes to `onAttemptEnd`, and the
-        // redirect it detected to the cancelled response, though none is followed, as does
+        // redirect it detected to the canceled response, though none is followed, as does
         // the redirect of an answer `send()` resolved with that the cancel cut off; the
         // response itself reports no status or headers, as a cancel that lands after an
         // answer resolved reports none (see the late cancel in `send`).
@@ -5062,7 +5062,7 @@ export class BaseHTTPClient {
                   },
                 }
               : answeredRedirectReport !== undefined
-                ? // An answer `send()` resolved with, cancelled while it was read - a
+                ? // An answer `send()` resolved with, canceled while it was read - a
                   // `body` getter that cancels, then throws: the redirect it showed, as
                   // far as it was read.
                   {
@@ -5236,7 +5236,7 @@ export class BaseHTTPClient {
           // A per-attempt timeout falls through to the timeout and network retry path
           // below, even once the adapter had answered: the attempt timed out. An
           // AbortError thrown while reading an answered response, with neither the
-          // request cancelled nor the attempt timed out, is not a cancel either: it falls
+          // request canceled nor the attempt timed out, is not a cancel either: it falls
           // through to the answered response's adapter_error below.
           // A factory's own decline is that cancel even once the timer has fired: it was
           // the first cause, and nothing was opened to time out.
@@ -5698,7 +5698,7 @@ export class BaseHTTPClient {
      */
     answeredResponse?: AnsweredResponse;
     /**
-     * A redirect target detected but never dispatched - refused, cancelled or failed
+     * A redirect target detected but never dispatched - refused, canceled or failed
      * before its hop went out. It is the redirect detected and not followed: reported
      * as `detectedRedirectURL` (none, for a `Location` that did not resolve - the hop is
      * still a redirect detected), and - when the caller already recorded it as the last
@@ -5807,7 +5807,7 @@ export class BaseHTTPClient {
     if (!adapterResponse) {
       // No adapter response means the attempt threw, so the upload's promise arrives
       // separately rather than on a response object. Omitting it here would report the
-      // documented *success* value - `await undefined` is `undefined` - for a cancelled
+      // documented *success* value - `await undefined` is `undefined` - for a canceled
       // or timed-out upload, which is the one case where a caller most needs the real
       // answer.
       return respond({
@@ -5945,7 +5945,7 @@ export class BaseHTTPClient {
    * Build an HTTPClientError from a failed response.
    *
    * Error code priority:
-   * 1. isCancelled → cancelled, whatever the override
+   * 1. isCancelled → canceled, whatever the override
    * 2. isTimeout → timeout, over every override but a stream code or
    *    response_too_large: a streamed-body failure keeps its stream_* code, and a body
    *    over the limit its response_too_large, while still surfacing `isTimeout: true`
@@ -6117,7 +6117,7 @@ export class BaseHTTPClient {
       });
 
       // A cancel that lands after the parent's chain answers is the chain's below to
-      // answer: it runs no interceptor once the request is cancelled.
+      // answer: it runs no interceptor once the request is canceled.
       if (isInterceptorCancel(current)) {
         return { result: current, isIntercepted: true, isBodyHandedOut };
       }
@@ -7734,7 +7734,7 @@ function awaitAdapterSend<T>(
  * Never throws and never rejects, whatever the adapter handed over: adoption happens at
  * the attempt runner, and this wait observes the adopted outcome's settlement either way,
  * never its value. A cancel ends the wait, answering `'cancelled'`, and the caller ends
- * the request as cancelled rather than dispatching.
+ * the request as canceled rather than dispatching.
  *
  * Bounded by `stallMS`, the request's own per-attempt timeout, as a *stall* bound: the
  * clock restarts every time the upload reports progress, so what fails is an upload that
@@ -7871,7 +7871,7 @@ function reportUploadSettleDeadline(
 
 /**
  * Waits for a request's observers, or for a cancel when given its signal: an observer that
- * never settles must not leave a cancelled request unsettled, as an interceptor cannot.
+ * never settles must not leave a canceled request unsettled, as an interceptor cannot.
  * The one it was waiting on carries on by itself, and the chain runs none after it.
  */
 async function observedUntilCancelled(

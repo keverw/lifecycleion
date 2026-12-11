@@ -2210,7 +2210,7 @@ describe('LifecycleManager - review regressions', () => {
     expect(manager.getComponentStatus('a')?.state).toBe('stopped');
   });
 
-  test('dependencies with hostile array behaviour are copied inside the guard', async () => {
+  test('dependencies with hostile array behavior are copied inside the guard', async () => {
     const { logger, manager } = setup();
     const hostile = new Plain(logger, 'hostile');
     await manager.registerComponent(new Plain(logger, 'a'));

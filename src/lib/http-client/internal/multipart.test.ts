@@ -653,7 +653,7 @@ describe('serializeMultipartFormData', () => {
     expect(readCount).toBeGreaterThanOrEqual(1);
     expect(binaryChunkWriteCount).toBe(1);
     expect(cancelCount).toBe(1);
-    // The reader is cancelled *and* the truncated body is reported as a failed upload.
+    // The reader is canceled *and* the truncated body is reported as a failed upload.
     expect(caught?.message).toBe(
       'Request stream closed before the body was fully written',
     );
@@ -756,7 +756,7 @@ describe('serializeMultipartFormData', () => {
   test('sanitized Content-Type: size matches actual byte length', async () => {
     // The size calculation and the serializer must agree on the sanitized type. A plain
     // type exercises the same path now that no runtime lets a CR/LF one through a
-    // `FormData`; the sanitizer's own behaviour is pinned in the test above.
+    // `FormData`; the sanitizer's own behavior is pinned in the test above.
     const fd = new FormData();
     fd.append('file', new File(['data'], 'test.txt', { type: 'text/plain' }));
 
@@ -1345,7 +1345,7 @@ describe('serializeMultipartFormData', () => {
 
     expect(readCount).toBe(1);
     expect(cancelCount).toBe(1);
-    // The reader is cancelled *and* the truncated body is reported as a failed upload.
+    // The reader is canceled *and* the truncated body is reported as a failed upload.
     expect(caught?.message).toBe(
       'Request stream closed before the body was fully written',
     );

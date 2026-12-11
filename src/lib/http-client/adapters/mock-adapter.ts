@@ -504,7 +504,7 @@ export class MockAdapter implements HTTPAdapter {
     }
 
     // --- 1. Pre-flight abort check ---
-    // Throw immediately if the signal was already cancelled before we even start.
+    // Throw immediately if the signal was already canceled before we even start.
     if (isSignalAborted(signal)) {
       throwAbortError();
     }
@@ -512,7 +512,7 @@ export class MockAdapter implements HTTPAdapter {
     // The body's own length, as NodeAdapter frames every body with one - a caller's is
     // replaced - and `0` for a bodiless request whose method Node sends one for (see
     // `requestBodyLength`). A form's entries are read once, here, once the request is known
-    // to go ahead - so a part's getters are not read for one refused or cancelled - and
+    // to go ahead - so a part's getters are not read for one refused or canceled - and
     // both the `content-length` and what the route is handed are made from that read, each
     // file under the name it is sent by (see `entriesAsSent`) - refused, as NodeAdapter
     // refuses it, where a file's `name`, `type` or `lastModified` getter throws.
@@ -579,8 +579,8 @@ export class MockAdapter implements HTTPAdapter {
     // `req.headers` changes what it was handed, not what was sent.
     const effectiveRequestHeaders = mergeObservedHeaders(materializedHeaders);
 
-    // A file's getter, read above, may have cancelled the request: then no upload starts,
-    // as none starts for one cancelled already.
+    // A file's getter, read above, may have canceled the request: then no upload starts,
+    // as none starts for one canceled already.
     if (isSignalAbortedQuietly(signal)) {
       throwAbortError();
     }
@@ -1127,9 +1127,9 @@ export class MockAdapter implements HTTPAdapter {
     }
 
     // A body never serialized - a HEAD route's, or one under a simulated stream error - is
-    // labelled as the GET, or the answer without the error, would have sent it, by its
+    // labeled as the GET, or the answer without the error, would have sent it, by its
     // type: the one body that serializes to nothing, an object whose `toJSON` answers
-    // `undefined`, is labelled `json` here where its GET carries no `content-type`. Not
+    // `undefined`, is labeled `json` here where its GET carries no `content-type`. Not
     // serialized to tell, which would call the route's `toJSON` for a body never sent.
     const isRouteBodyUnserialized =
       routeMethod === 'HEAD' || simulatedStreamErrorCode !== undefined;
@@ -1164,7 +1164,7 @@ export class MockAdapter implements HTTPAdapter {
     // any body progress: a route mistake found there does not follow a completed download.
     // Signal upload complete - by the `content-length` sent, a form's included, as
     // NodeAdapter reports the bytes it wrote - then report download size based on
-    // serialised body.
+    // serialized body.
     guardedUploadProgress?.(
       completeProgressEvent(bodyLength ?? knownBodyByteLength(sentBody)),
     );
@@ -2025,14 +2025,14 @@ function isRouteBinaryBody(body: unknown): body is Uint8Array | ArrayBuffer {
 }
 
 /**
- * The type a route body is labelled with when the route sets none: `text` for a string,
+ * The type a route body is labeled with when the route sets none: `text` for a string,
  * `json` for an array or a plain object, and `binary` for anything else - bytes, and a
  * body it refuses (a `Proxy` over an `ArrayBuffer` or a `Uint8Array`, a `Map`). The caller sets no
- * `content-type` for `binary`, so those are labelled nothing - a HEAD route or a
+ * `content-type` for `binary`, so those are labeled nothing - a HEAD route or a
  * simulated stream error never serializes the body, and those must not call it JSON
  * either. `toJSON` is not called here, so an object whose top-level `toJSON` answers
- * `undefined` is still labelled `json`: on a HEAD or a simulated stream error, where its
- * GET, which sends nothing, is labelled nothing.
+ * `undefined` is still labeled `json`: on a HEAD or a simulated stream error, where its
+ * GET, which sends nothing, is labeled nothing.
  */
 function inferContentType(body: unknown): ContentType {
   if (typeof body === 'string') {

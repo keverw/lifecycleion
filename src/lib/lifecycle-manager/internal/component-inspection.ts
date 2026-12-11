@@ -62,7 +62,7 @@ const HEALTH_CHECK_TIMEOUT_RESULT: ComponentHealthResult = Object.freeze({
 
 /**
  * Why a health hook must not be entered now, or `undefined` if it may be: the shared
- * rule (see `isComponentEnterable()`), labelled as every refusal is (see
+ * rule (see `isComponentEnterable()`), labeled as every refusal is (see
  * `unavailableComponentCode()`). `isCurrent` is the caller's, as `readAvailability()`
  * takes it: whether the checked instance is still the one registered under `name`.
  * It is asked after the rule, whose overridable `isComponentRunning()` can replace

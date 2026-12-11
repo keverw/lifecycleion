@@ -289,7 +289,7 @@ export class FetchAdapter implements HTTPAdapter {
     // A form as `fetch` is handed it, a new one with each file under the name it is sent
     // by (see `formAsSent`): `fetch` would send a name with a path in it. Built last, once
     // every refusal and abort check above has passed and the 0% callback has run, so a
-    // file's own getters are not read for a request refused or cancelled, and an entry
+    // file's own getters are not read for a request refused or canceled, and an entry
     // that callback added is named too.
     let sentBody: unknown;
     try {
@@ -302,7 +302,7 @@ export class FetchAdapter implements HTTPAdapter {
       throw error;
     }
 
-    // Again once it is built: a file's getter may have cancelled the request.
+    // Again once it is built: a file's getter may have canceled the request.
     if (isSignalAbortedQuietly(signal)) {
       throw abortReasonOf(signal);
     }
@@ -466,8 +466,8 @@ export class FetchAdapter implements HTTPAdapter {
       // browser adapters match the server/mock adapters' completion semantics.
       reportUploadEnded();
 
-      // Not for a request that callback cancelled, which reports no completion, as a
-      // cancelled download never does: the client sorts the redirect from the cancel.
+      // Not for a request that callback canceled, which reports no completion, as a
+      // canceled download never does: the client sorts the redirect from the cancel.
       if (!isSignalAbortedQuietly(signal)) {
         guardedDownloadProgress?.(completeProgressEvent(0));
       }
@@ -496,8 +496,8 @@ export class FetchAdapter implements HTTPAdapter {
 
       // No body is handed over for it, so its download ends at `0` bytes, as the opaque
       // redirect's and XHRAdapter's followed redirect's do. Not for a request the upload
-      // callback cancelled, which reports no completion: answered all the same, as the
-      // opaque redirect is, so the client keeps the target the cancelled response reports.
+      // callback canceled, which reports no completion: answered all the same, as the
+      // opaque redirect is, so the client keeps the target the canceled response reports.
       if (!isSignalAbortedQuietly(signal)) {
         guardedDownloadProgress?.(completeProgressEvent(0));
       }
@@ -563,7 +563,7 @@ export class FetchAdapter implements HTTPAdapter {
 
     // A cancel from that callback ends the request as a cancel over the answer, as the
     // body read below ends one, and as NodeAdapter ends it: a bodiless answer has no read
-    // to stop, and would otherwise resolve as though it had not been cancelled.
+    // to stop, and would otherwise resolve as though it had not been canceled.
     // The body is let go of, as on every abort once the headers are in.
     if (isSignalAbortedQuietly(signal)) {
       letGoOfBody();
@@ -593,7 +593,7 @@ export class FetchAdapter implements HTTPAdapter {
       // `signal` is the composite attempt signal — this adapter cannot tell a
       // per-attempt timeout from a caller cancel. So the response metadata rides
       // out with the error, the way NodeAdapter tags its aborts, and the client
-      // sorts it: cancel stays cancelled, a post-header timeout becomes a
+      // sorts it: cancel stays canceled, a post-header timeout becomes a
       // terminal stream error with the real status.
       if (isAbortError(error) || isSignalAbortedQuietly(signal)) {
         throw markResponseStreamAbort(error, status, responseHeadersForBody);
@@ -664,7 +664,7 @@ const ABORTED_READ = Symbol('aborted read');
  *
  * A `body` that is a web stream is read chunk by chunk, each chunk
  * copied as it arrives, so a source that refills one buffer cannot change the body, and,
- * with a limit, one over it is cancelled - the rest neither downloaded nor held - rather
+ * with a limit, one over it is canceled - the rest neither downloaded nor held - rather
  * than buffered whole by `arrayBuffer()` and refused afterwards. Any other (a polyfill's,
  * a test double's) is read whole through `arrayBuffer()`, and checked after
  * where there is a limit.
@@ -779,7 +779,7 @@ async function readResponseBody(
     throw error;
   }
 
-  // Cancelled, not awaited: the cancel settles once the stream has let go, and the
+  // Canceled, not awaited: the cancel settles once the stream has let go, and the
   // answer here does not depend on when that is. The reader's lock is released on every
   // exit, as `arrayBuffer()` leaves the stream unlocked.
   try {
@@ -1229,7 +1229,7 @@ function abortReasonOf(signal: AbortSignal | undefined): unknown {
 
 /**
  * Let go of a body that will not be read, ignoring one that refuses: a web stream, or the
- * reader it is locked to, is cancelled, and a polyfilled `fetch`'s Node `Readable` - which
+ * reader it is locked to, is canceled, and a polyfilled `fetch`'s Node `Readable` - which
  * has no `cancel` - is destroyed, so its socket is not held with the body unread.
  */
 function cancelBodyQuietly(body: unknown): void {
@@ -1237,7 +1237,7 @@ function cancelBodyQuietly(body: unknown): void {
     return;
   }
 
-  // The body is being discarded: a locked or already-cancelled stream, or a cancel that
+  // The body is being discarded: a locked or already-canceled stream, or a cancel that
   // throws or rejects, has nothing to add (see `callQuietly`).
   const cancel = readUnknownMember(body, 'cancel');
 

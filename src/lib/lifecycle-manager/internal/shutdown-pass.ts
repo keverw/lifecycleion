@@ -610,7 +610,7 @@ export class ShutdownPassRunner {
               settlement.component &&
             !requestingStarts.has(settlement),
         );
-      // Optional bulk-start failures are labelled failed, not starting-timed-out.
+      // Optional bulk-start failures are labeled failed, not starting-timed-out.
       // The settlement records whether late startup is still pending in either case.
       const timedOutStarts = new Set(
         startsToJoin.filter((settlement) =>
@@ -2056,7 +2056,7 @@ export class ShutdownPassRunner {
 
       if (hasTimedOut && pendingShutdownOperation !== null) {
         // The public timeout remains an early return, and the operation it raced cannot
-        // be cancelled. Per-component `stopping` state continues to prevent overlap, but
+        // be canceled. Per-component `stopping` state continues to prevent overlap, but
         // the process-wide shutdown latch must be released so logger.exit() and a later
         // shutdown/escalation are not held forever by a stop() that never settles.
         observeRejection(pendingShutdownOperation, (error: unknown) => {

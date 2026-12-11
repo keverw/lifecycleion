@@ -429,7 +429,7 @@ export interface StopAllOptions {
    * stay protected unless allowStopWithPendingStarts is explicitly enabled. Neither is a
    * start requesting through its component's own `lifecycle` handle, even after it has
    * yielded. A start() that yields and then awaits the manager's own stopAllComponents()
-   * cannot be recognised as the requester: the pass joins it, so that wait lasts until
+   * cannot be recognized as the requester: the pass joins it, so that wait lasts until
    * this deadline - or, when this is zero, until the start's own startup timeout, if any.
    */
   timeoutMS?: number | null;
@@ -442,7 +442,7 @@ export interface StopAllOptions {
    * waits, within timeoutMS, for such a stop still in flight, and stops those
    * dependencies once it has settled - unless the component requested the pass through
    * its own `lifecycle` handle, when that stop may be awaiting the pass. Only that direct
-   * request is recognised: a stop that awaits the pass indirectly is still waited for.
+   * request is recognized: a stop that awaits the pass indirectly is still waited for.
    */
   haltOnStall?: boolean;
   /**

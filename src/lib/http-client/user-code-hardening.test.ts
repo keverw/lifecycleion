@@ -114,7 +114,7 @@ function errorMessages(values: unknown[]): string[] {
 }
 
 describe('NodeAdapter: a sink returned after its request was torn down', () => {
-  // The factory's `await` is the window: the request is cancelled, times out or loses
+  // The factory's `await` is the window: the request is canceled, times out or loses
   // its socket, and the factory then hands back a `fs.WriteStream` whose open is still
   // in flight. The adapter destroys it, but `destroy()` does not suppress an error the
   // stream is already on its way to emitting - and with no `'error'` listener on it,
@@ -172,7 +172,7 @@ describe('NodeAdapter: a sink returned after its request was torn down', () => {
       baseURL: url,
     });
 
-    // Cancelled from inside the factory, so the cancel always lands while it is still
+    // Canceled from inside the factory, so the cancel always lands while it is still
     // setting up, however slowly the response arrives.
     const builder = client.get('/').streamResponse(() => {
       builder.cancel('bye');

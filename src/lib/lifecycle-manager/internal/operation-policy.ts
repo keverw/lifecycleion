@@ -98,7 +98,7 @@ const ABORT_LINK_MAX_CAUSE_HOPS = 16;
  * means the thrown value is `reason` itself, or an `AbortError` (`name`; the
  * `DOMException` `fetch` and timers reject with, or a library's own), or carries either
  * on its `cause` chain - a library wrapping the reason, or the `AbortError` its own
- * cancellable call threw. Anything else is a failure unrelated to the abort, and is
+ * cancelable call threw. Anything else is a failure unrelated to the abort, and is
  * reported as it would be had the signal never aborted.
  *
  * The thrown value is the component's, so every member is read through `readMember()`:

@@ -303,7 +303,7 @@ test.each(['answered', 'thrown'] as const)(
       { hosts: ['api.example.com'], methods: ['GET'] },
     );
     const builder = client.get('https://api.example.com/x');
-    // Cancelled during the wait before the retry, after the retry-phase observers ran.
+    // Canceled during the wait before the retry, after the retry-phase observers ran.
     client.addResponseObserver(
       () => {
         setTimeout(() => builder.cancel(), 20);
@@ -789,7 +789,7 @@ test('a request body for the observers that cannot be built is reported once for
   const form = new FormData();
   form.append('field', 'value');
   const builder = client.put('https://api.example.com/x').body(form);
-  // Cancelled during the wait before the retry, after the retry-phase observer ran, so
+  // Canceled during the wait before the retry, after the retry-phase observer ran, so
   // the final-phase error observer is handed the same attempt's request.
   client.addResponseObserver(
     (_response, request) => {

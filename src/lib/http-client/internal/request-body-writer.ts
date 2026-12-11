@@ -147,7 +147,7 @@ export function writeChunkWithBackpressure(
       // error anywhere.
       //
       // Usually a real `ClientRequest` also emits `'error'` and the adapter turns that into
-      // a transport failure - but not always, and this file's own neighbour says so:
+      // a transport failure - but not always, and this file's own neighbor says so:
       // "some runtimes (e.g. Bun) do not emit 'error' on req.destroy()". In exactly that
       // case this listener is the only one that runs, so it has to be the one that tells
       // the truth. A truncated write is a failed write.

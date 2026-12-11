@@ -120,7 +120,7 @@ export class ComponentMetadataReader {
   }
 
   /**
-   * Report a broken `getDependencies()` once per registration of the component, labelled
+   * Report a broken `getDependencies()` once per registration of the component, labeled
    * only then: its lists are read for every component on every stop, restart and
    * unregister, recursively in a shutdown pass, and on every start - a report per read
    * flooded the channel with the same failure.
@@ -148,8 +148,8 @@ export class ComponentMetadataReader {
    * Named before the mark, and only for the report actually made - not for every failing
    * read of an already-reported component. The name lookup can run the component's own
    * `getName()`, which may throw too: that must neither escape - these reads answer, never
-   * throw - nor leave a mark for a report that was never labelled. The failure is still
-   * reported, unlabelled and unmarked, so a later read that can name the component
+   * throw - nor leave a mark for a report that was never labeled. The failure is still
+   * reported, unlabeled and unmarked, so a later read that can name the component
    * reports it once more. Unmarked, it is held in `unlabelled` only while it is made: an
    * error listener that reads the same component again must not report - and recurse -
    * again.

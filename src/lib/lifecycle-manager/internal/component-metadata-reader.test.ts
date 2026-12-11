@@ -153,7 +153,7 @@ test('an optional read whose name lookup throws answers required, reports unlabe
       }
       return 'recorded';
     });
-    // A listener that reads the same component again while the unlabelled report is
+    // A listener that reads the same component again while the unlabeled report is
     // being made must not report - and recurse - again.
     const reenter = (): void => {
       expect(reader.isComponentOptional(component)).toBe(false);
@@ -253,7 +253,7 @@ test('a dependency report whose name lookup throws is made unlabelled and unmark
     expect(reports[0].cause).toBe(failure);
     expect(reader.reportMarks(component).dependencies).toBe(false);
 
-    // Unmarked: a later read that can name the component makes the one labelled report.
+    // Unmarked: a later read that can name the component makes the one labeled report.
     canName = true;
     reader.reportDependencyReadFailureOnce(component, 'shutdown', failure);
     reader.reportDependencyReadFailureOnce(component, 'shutdown', failure);

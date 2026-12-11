@@ -1524,10 +1524,10 @@ export class RegistrationOperations {
   }
 
   /**
-   * Where the registry entry at `index` sits, described by its neighbours, as a
+   * Where the registry entry at `index` sits, described by its neighbors, as a
    * registration reports it. Read at report time, from the registry as it is then: an
    * auto-start can register or remove components around the new one, and a position
-   * captured before it would describe a registry that has moved on. Neighbours are
+   * captured before it would describe a registry that has moved on. Neighbors are
    * tested against `undefined`, not for truthiness, so one named `''` is described too.
    */
   private describeRegistryPosition(
@@ -1632,7 +1632,7 @@ export class RegistrationOperations {
    * component itself (`requestingComponents`): the pass does not wait for a stop of it
    * that another caller has in flight, which may be awaiting the pass too. Unlike the
    * synchronous check, this still holds once the hook has yielded, which no
-   * runtime-neutral check of the caller can recognise - and it holds until the request
+   * runtime-neutral check of the caller can recognize - and it holds until the request
    * settles, since `stopAllComponents()` and `restartAllComponents()` are overridable,
    * and an override may await before it reaches the pass.
    */

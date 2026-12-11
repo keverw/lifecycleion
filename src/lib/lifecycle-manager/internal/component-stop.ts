@@ -1257,7 +1257,7 @@ export class ComponentStop {
           timeoutMS: preparation.timeoutMS,
         }),
       lateFailureMessage: 'Component stop failed after deadline fired',
-      // Labelled as the result records it: a rejection unrelated to the abort that
+      // Labeled as the result records it: a rejection unrelated to the abort that
       // beat the deferred deadline is the graceful phase's own failure (`error`), not
       // one after a timeout.
       getReport: () => ({
@@ -1712,7 +1712,7 @@ export class ComponentStop {
         (run.forceOutcome === 'pending' && this.isForceAttemptSuperseded(run))
           ? { message: ABANDONED_FORCE_MESSAGE, level: 'warn' }
           : {
-              // Labelled as the result records it: a rejection unrelated to the
+              // Labeled as the result records it: a rejection unrelated to the
               // abort that beat the deferred deadline is the stall's own failure,
               // not one after a timeout.
               message:

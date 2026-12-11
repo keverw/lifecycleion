@@ -63,7 +63,7 @@ function readAvailability(
     !isUnavailable &&
     isComponentRunningMember(isRunningMember, state);
   const isStalled = context.stalledComponents.has(componentName);
-  // Labelled as `checkComponentHealth()` labels its refusals (see
+  // Labeled as `checkComponentHealth()` labels its refusals (see
   // `unavailableComponentCode()`): by the stall, not by availability, so the same
   // component does not answer `stopped` here and `stalled` there.
   const refusalCode =

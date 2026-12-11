@@ -221,7 +221,7 @@ describe('LifecycleManager - hostile thrown values', () => {
       expect(rejections).toEqual([]);
       expect(reports.length).toBe(1);
       // The manager's logger is guarded, so the shutdown pass carries on instead of
-      // rejecting with `isShuttingDown` already latched. The report is labelled by the
+      // rejecting with `isShuttingDown` already latched. The report is labeled by the
       // logger method rather than by the operation, which the guard cannot see.
       expect((reports[0] as Error).message).toContain(
         'lifecycle-manager logger.info',
@@ -343,7 +343,7 @@ describe('LifecycleManager - hostile thrown values', () => {
       // The late rejection's report went through the broken logger.
       expect(brokenCalls).toBeGreaterThan(0);
       expect(rejections).toEqual([]);
-      // Each broken call was contained by the guarded logger and reported, labelled by
+      // Each broken call was contained by the guarded logger and reported, labeled by
       // the logger method.
       expect(reports).toHaveLength(brokenCalls);
       for (const report of reports) {

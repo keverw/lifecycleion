@@ -220,7 +220,7 @@ export interface AdapterResponse {
   isTransportError?: boolean;
   /**
    * Set to `false` when no attempt can succeed, whatever the method — a rejected
-   * TLS certificate, say. Honoured for every method, and it overrides
+   * TLS certificate, say. Honored for every method, and it overrides
    * `retryNonIdempotentMethods`.
    *
    * Do **not** set it for a failure that merely might have been delivered, such
@@ -414,7 +414,7 @@ export interface WritableLike {
    * them off again afterwards, and with neither method it has no way to. It then attaches
    * one permanent listener per event to the writable and registers each request behind
    * that, rather than adding one per request to a writable reused across many of them.
-   * Behaviour is the same either way; the listener is what defining one saves. Either
+   * Behavior is the same either way; the listener is what defining one saves. Either
    * name works - both are `EventEmitter`'s, and a Node stream has both.
    */
   off?(
@@ -463,7 +463,7 @@ export interface StreamResponseInfo {
  */
 export interface StreamResponseContext {
   /**
-   * Fires when this attempt is cancelled, times out or fails before its body is delivered
+   * Fires when this attempt is canceled, times out or fails before its body is delivered
    * whole - the sink or the response failing, the factory throwing or returning
    * something it should not - and when the factory declines (`null` or
    * `{ cancel: true }`); never once the body is delivered.
@@ -550,7 +550,7 @@ export interface AttemptEndEvent {
   /**
    * Whether a retry was scheduled when this attempt ended. Each attempt reports its end
    * once, so `true` is not revised: the request can still end before the retry starts -
-   * cancelled during the wait, or failed while waiting for this attempt's upload to
+   * canceled during the wait, or failed while waiting for this attempt's upload to
    * settle - and the response says how it ended.
    */
   willRetry: boolean;
@@ -809,7 +809,7 @@ export interface HTTPResponse<T = unknown> {
    * after those observers, may still rewrite or cancel the hop.
    *
    * A hop whose redirect phase has begun - its observers have run - and that is then
-   * cancelled, refused or fails before it goes out ends with that same target, without
+   * canceled, refused or fails before it goes out ends with that same target, without
    * any userinfo, on its final response and error. A redirect that ends the request before
    * that phase - `redirect_disabled`, `redirect_loop`, or a cancel from `onAttemptEnd` or
    * while the answer is read - reports the answer's own target under the first rule.
@@ -925,7 +925,7 @@ export interface HTTPClientError {
    */
   isRetriesExhausted: boolean;
   /**
-   * Optional reason string when the request was cancelled with an explicit string reason.
+   * Optional reason string when the request was canceled with an explicit string reason.
    * Set by: `builder.cancel('...')`, a client cancel (`client.cancel(id, '...')`,
    * `cancelAll('...')` and the rest), a request interceptor returning
    * `{ cancel: true, reason: '...' }`, a StreamResponseFactory returning
@@ -1326,11 +1326,11 @@ export type ErrorObserver = (
 
 /**
  * What `HTTPRequestBuilder.cancel()` did:
- * - `'cancelled'`: this call cancelled the request (before `send()`, or in flight), and it
- *   ends cancelled.
- * - `'already_cancelled'`: it was cancelled already - by an earlier `cancel()`,
+ * - `'cancelled'`: this call canceled the request (before `send()`, or in flight), and it
+ *   ends canceled.
+ * - `'already_cancelled'`: it was canceled already - by an earlier `cancel()`,
  *   `client.cancel()`, an interceptor, the stream factory or the caller's signal.
- * - `'already_settled'`: it had already completed or failed; nothing was cancelled.
+ * - `'already_settled'`: it had already completed or failed; nothing was canceled.
  */
 export type RequestCancelResult =
   'cancelled' | 'already_cancelled' | 'already_settled';

@@ -192,7 +192,7 @@ export class ComponentRegistry {
     }
 
     // Targets must be published, but placement is adjacent to that exact instance
-    // in the reserved order. Translating through its next committed neighbour would
+    // in the reserved order. Translating through its next committed neighbor would
     // put an "after" insertion beyond an interleaved provisional component.
     const target = this.getComponent(targetComponentName ?? '');
     if (target === undefined) {

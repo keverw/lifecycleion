@@ -867,7 +867,7 @@ describe('FetchAdapter', () => {
       );
     (globalThis as any).fetch = () => {
       const rejection = Promise.reject(nodeRefusal());
-      // Cancelled after fetch refuses the signal, before the adapter's catch runs.
+      // Canceled after fetch refuses the signal, before the adapter's catch runs.
       signal.aborted = true;
       return rejection;
     };
@@ -3012,7 +3012,7 @@ describe('FetchAdapter aborts while reading the body', () => {
         headers: new Headers(headers),
         arrayBuffer: () =>
           new Promise((_resolve, reject) => {
-            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejecting with the abort reason is the behaviour under test
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejecting with the abort reason is the behavior under test
             const fail = () => reject(init?.signal?.reason);
 
             if (init?.signal?.aborted) {
@@ -3147,7 +3147,7 @@ describe('FetchAdapter aborts while reading the body', () => {
           new Promise((_resolve, reject) => {
             // Per the Fetch Standard the rejection is the abort reason itself,
             // so this is a bare string rather than an AbortError.
-            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejecting with a non-Error is the behaviour under test
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejecting with a non-Error is the behavior under test
             const fail = () => reject(init?.signal?.reason);
 
             if (init?.signal?.aborted) {
@@ -3173,7 +3173,7 @@ describe('FetchAdapter aborts while reading the body', () => {
 
     const response = await pending;
 
-    // Cancelled, with the caller's own reason preserved...
+    // Canceled, with the caller's own reason preserved...
     expect(response.isCancelled).toBe(true);
     expect(builder.error?.cancelReason).toBe('stop');
 
@@ -3291,7 +3291,7 @@ describe('FetchAdapter aborts while reading the body', () => {
 
     const pending = client.get('/slow-body').signal(controller.signal).send();
 
-    // Let the body read start before cancelling, so this exercises the
+    // Let the body read start before canceling, so this exercises the
     // post-header abort path rather than a pre-flight one.
     await new Promise((resolve) => setTimeout(resolve, 10));
     controller.abort();
@@ -5094,7 +5094,7 @@ describe('FetchAdapter - a body that only fails to decode', () => {
     },
   );
 
-  test("is the runtime's decoding failure: a 3xx labelled gzip and sent plain is followed, a 503 retried", async () => {
+  test("is the runtime's decoding failure: a 3xx labeled gzip and sent plain is followed, a 503 retried", async () => {
     const http = await import('node:http');
     let busy = 0;
     const server = http.createServer((request, response) => {
@@ -5842,7 +5842,7 @@ describe('FetchAdapter: a cancel over an answer keeps the redirect', () => {
     expect(builder.error?.code).toBe('cancelled');
     expect(response.wasRedirectDetected).toBe(true);
     expect(response.detectedRedirectURL).toBe('https://api.test/landing');
-    // A cancelled request reports no completed download.
+    // A canceled request reports no completed download.
     expect(downloads).toEqual([]);
   });
 

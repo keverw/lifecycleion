@@ -644,7 +644,7 @@ describe('XHRAdapter', () => {
       expect(uploads).toEqual([0, 1]);
     }
 
-    // A send the caller cancelled stays the cancel.
+    // A send the caller canceled stays the cancel.
     const controller = new AbortController();
     const cancelled = new XHRAdapter().send({
       requestURL: 'https://api.test/odd',
@@ -6856,7 +6856,7 @@ describe('XHRAdapter - one way to end at a followed redirect, and a hidden timeo
     const response = await promise;
 
     expect(response.wasRedirectDetected).toBe(true);
-    // The client sorts the redirect from the cancel; a cancelled download completes for no one.
+    // The client sorts the redirect from the cancel; a canceled download completes for no one.
     expect(downloads).toEqual([]);
   });
 
@@ -6888,7 +6888,7 @@ describe('XHRAdapter - one way to end at a followed redirect, and a hidden timeo
     const response = await promise;
 
     expect(response.wasRedirectDetected).toBe(true);
-    // The client sorts the redirect from the cancel; a cancelled download completes for no one.
+    // The client sorts the redirect from the cancel; a canceled download completes for no one.
     expect(downloads).toEqual([]);
   });
 
@@ -7135,7 +7135,7 @@ describe('XHRAdapter - the final upload event on an error after the answer', () 
     });
     const xhr = lastXHR;
 
-    // A shim with no state changes, done, cancelled before its `error` is dispatched.
+    // A shim with no state changes, done, canceled before its `error` is dispatched.
     xhr.readyState = 4;
     xhr.status = 200;
     controller.abort();

@@ -252,7 +252,7 @@ export abstract class BaseComponent {
    * itself, an `AbortError`, or an error carrying either on its `cause` chain - is
    * answered `shutdown_in_progress`; any other failure is answered `error`, as without
    * the option. Like the stop signals, it aborts only when the manager no longer needs
-   * this call's work. Pass it to cancellable work (`fetch`, `listen`, a pool connect)
+   * this call's work. Pass it to cancelable work (`fetch`, `listen`, a pool connect)
    * or check `signal.aborted` between steps; settling promptly once it aborts releases the
    * dependencies the manager keeps up for this start. It is scoped to this start, not
    * to the run it begins. Declaring `start()` without the parameter is fine.
