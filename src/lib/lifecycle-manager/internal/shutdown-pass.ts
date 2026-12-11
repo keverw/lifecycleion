@@ -458,6 +458,10 @@ export class ShutdownPassRunner {
     // This pass's stop list, out here for the same reason: the `catch` reconciles over
     // it exactly as the normal path does. `null` until the list is known.
     let stopCandidateNames: readonly string[] | null = null;
+    // Stalls recorded as the pass began. One whose stall has since cleared with its
+    // component settled down - a carried-over force retry, or its original stop
+    // completing late - was stopped while the pass ran, even if not by the pass.
+    let stallsAtPassStartNames: ReadonlySet<string> = new Set();
     // Components still starting when the pass began; see where it is filled in.
     let startingAtPassStart: readonly string[] = [];
     // For each of those not also running as the pass began: its stop attempt at that
@@ -495,6 +499,22 @@ export class ShutdownPassRunner {
             !pass.cameUp.has(name) &&
             startOnlyBaselines.get(name) ===
               this.core.state.componentStopAttemptTokens.get(name))
+        ) {
+          continue;
+        }
+
+        stoppedComponents.add(name);
+        stoppingComponents.delete(name);
+      }
+      for (const name of stallsAtPassStartNames) {
+        const state = this.core.state.componentStates.get(name);
+        if (
+          excludedNames?.has(name) ||
+          state === undefined ||
+          this.core.state.stalledComponents.has(name) ||
+          this.core.state.runningComponents.has(name) ||
+          this.core.claims.isInFlight(name) ||
+          this.core.state.runningStartsByName.has(name)
         ) {
           continue;
         }
@@ -568,6 +588,7 @@ export class ShutdownPassRunner {
       const stalledComponentNames = new Set(
         this.core.state.stalledComponents.keys(),
       );
+      stallsAtPassStartNames = stalledComponentNames;
 
       // Filter to running components, plus stalled ones if retrying. The override is
       // still asked, but the manager's own record decides: an override that hides a
@@ -752,9 +773,6 @@ export class ShutdownPassRunner {
             this.core.claims.isInFlight(name))
         ) {
           concurrentOwners.add(name);
-          // Reconciled with the pass's stops: one that succeeds while the pass waits on
-          // it is reported stopped, as if this pass had retried it.
-          stopCandidateNames = [...(stopCandidateNames ?? []), name];
         }
       }
       const isHeldStallReleased = (owner: string): boolean =>
@@ -996,8 +1014,9 @@ export class ShutdownPassRunner {
         // pass, and drops those since resolved: a clean pass does no work here per
         // component.
         const findHaltingFailure = (): string | undefined => {
-          // A pass past its deadline is over: it halts for nothing more.
-          if (!shouldHaltOnStall || hasTimedOut) {
+          // A pass past its deadline is over: it halts for nothing more. The clock is
+          // read too, as continuations can run past the deadline before its timer does.
+          if (!shouldHaltOnStall || isPastDeadline()) {
             return undefined;
           }
           // Any stall recorded since the pass began is a new failure, whoever's stop
@@ -1059,7 +1078,7 @@ export class ShutdownPassRunner {
           );
           while (!isDone) {
             // Past its deadline the pass waits on nothing more either.
-            if (hasTimedOut || findHaltingFailure() !== undefined) {
+            if (isPastDeadline() || findHaltingFailure() !== undefined) {
               return true;
             }
             await Promise.race([
@@ -1219,7 +1238,7 @@ export class ShutdownPassRunner {
                   ? cleanupEnded
                   : Promise.race([cleanupEnded, timeoutPromise]),
               );
-              if (hasTimedOut || findHaltingFailure() !== undefined) {
+              if (isPastDeadline() || findHaltingFailure() !== undefined) {
                 return;
               }
             }
@@ -1234,7 +1253,7 @@ export class ShutdownPassRunner {
             return;
           }
           await joinActiveCleanups(name);
-          if (hasTimedOut || findHaltingFailure() !== undefined) {
+          if (isPastDeadline() || findHaltingFailure() !== undefined) {
             return;
           }
           for (const settlement of otherRunningStarts()) {
@@ -1264,7 +1283,7 @@ export class ShutdownPassRunner {
               ) {
                 await waitUnlessHalted(settlement.recovery);
               }
-              if (hasTimedOut || findHaltingFailure() !== undefined) {
+              if (isPastDeadline() || findHaltingFailure() !== undefined) {
                 return;
               }
             }
@@ -1477,14 +1496,13 @@ export class ShutdownPassRunner {
             ) {
               invalidOptionsRefusals.set(name, result.error);
             }
-            // A stop that fails past the pass's deadline - after the pass answered, or
-            // before its timer ran - is not the pass's to halt for: the timeout stands.
-            if (!result.success && isPastDeadline()) {
-              return true;
-            }
-
             if (result.success) {
               stoppedComponents.add(name);
+              // A stop that ends past the deadline - before the timer ran, say - ends
+              // the pass as a timeout, its component still reported stopped.
+              if (isPastDeadline()) {
+                return true;
+              }
             } else if (this.core.componentStop.didRetryAttemptNothing(result)) {
               // A stalled retry with no force handler attempted nothing, so nothing
               // failed anew: the stall stands as recorded and is reported with the
@@ -1544,6 +1562,11 @@ export class ShutdownPassRunner {
                       ),
                   },
                 });
+              // A stop that fails past the pass's deadline - after the pass answered, or
+              // before its timer ran - is not the pass's to halt for: the timeout stands.
+              if (isPastDeadline()) {
+                return true;
+              }
 
               if (shouldHaltOnStall) {
                 for (const skipped of names.slice(index + 1)) {

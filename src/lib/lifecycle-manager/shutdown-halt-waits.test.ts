@@ -853,7 +853,11 @@ test("a pass's own stop that fails after its deadline does not halt or log for i
   });
   const worker = new Plain(logger, 'worker');
   const workerStop = deferred();
-  worker.stop = () => workerStop.promise;
+  let isStopEntered = false;
+  worker.stop = () => {
+    isStopEntered = true;
+    return workerStop.promise;
+  };
   worker.onShutdownForce = () => {
     throw new Error('force failed');
   };
@@ -862,9 +866,10 @@ test("a pass's own stop that fails after its deadline does not halt or log for i
   await manager.startComponent('worker');
   try {
     const result = await manager.stopAllComponents({
-      timeoutMS: 30,
+      timeoutMS: 200,
       haltOnStall: true,
     });
+    expect(isStopEntered).toBe(true);
     expect(result.code).toBe('shutdown_timeout');
     workerStop.reject(new Error('stop failed'));
     while (manager.getStalledComponentNames().length === 0) {
@@ -876,6 +881,12 @@ test("a pass's own stop that fails after its deadline does not halt or log for i
         entry.message.includes('Halting shutdown after component stop failure'),
       ),
     ).toEqual([]);
+    // The failure itself is still logged.
+    expect(
+      sink.logs.some((entry) =>
+        entry.message.startsWith('Component failed to stop'),
+      ),
+    ).toBe(true);
   } finally {
     repair(worker);
     await manager.stopAllComponents({ retryStalled: true });
@@ -892,11 +903,18 @@ test('a force retry from an earlier pass that succeeds while the pass waits is r
   await manager.startComponent('worker');
   try {
     await manager.stopComponent('worker');
-    Object.assign(worker, { onShutdownForce: () => forceRetry.promise });
+    let isForceEntered = false;
+    Object.assign(worker, {
+      onShutdownForce: () => {
+        isForceEntered = true;
+        return forceRetry.promise;
+      },
+    });
     const first = await manager.stopAllComponents({
-      timeoutMS: 30,
+      timeoutMS: 200,
       retryStalled: true,
     });
+    expect(isForceEntered).toBe(true);
     expect(first.code).toBe('shutdown_timeout');
     const second = manager.stopAllComponents({
       timeoutMS: 1000,
@@ -981,6 +999,98 @@ test('failed stops that recover during the pass are not checked again', async ()
     expect(workerReads).toBeLessThan(count * 10);
   } finally {
     await Promise.all(starting);
+    await logger.close();
+  }
+});
+
+function busyWait(ms: number): void {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    // Holds the thread past the deadline, so continuations run before its timer.
+  }
+}
+
+test('a last stop that succeeds past the deadline before its timer runs answers shutdown_timeout', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  worker.stop = () => {
+    busyWait(60);
+    return Promise.resolve();
+  };
+  await manager.registerComponent(worker);
+  await manager.startComponent('worker');
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(result.stoppedComponents).toEqual(['worker']);
+  } finally {
+    await logger.close();
+  }
+});
+
+test('a joined failure recorded past the deadline before its timer runs answers shutdown_timeout', async () => {
+  const { logger, manager } = setup();
+  const cache = new Plain(logger, 'cache');
+  const cacheStop = deferred();
+  cache.stop = () => cacheStop.promise;
+  Object.defineProperty(cache, 'shutdownGracefulTimeoutMS', { value: 10 });
+  cache.onShutdownForce = () => {
+    busyWait(80);
+    throw new Error('force failed');
+  };
+  await manager.registerComponent(cache);
+  await manager.startComponent('cache');
+  const cacheStopping = manager.stopComponent('cache');
+  try {
+    const result = await manager.stopAllComponents({
+      timeoutMS: 40,
+      haltOnStall: true,
+    });
+    expect(manager.getStalledComponentNames()).toEqual(['cache']);
+    expect(result.code).toBe('shutdown_timeout');
+  } finally {
+    await cacheStopping;
+    repair(cache);
+    await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});
+
+test('a stall whose original stop completes late during the pass is reported stopped', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const head = new Plain(logger, 'head');
+  const workerStop = deferred();
+  worker.stop = () => workerStop.promise;
+  Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 5 });
+  worker.onShutdownForce = () => {
+    throw new Error('force failed');
+  };
+  head.stop = async () => {
+    workerStop.resolve();
+    while (manager.getComponentStatus('worker')?.state !== 'stopped') {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.registerComponent(head);
+  await manager.startAllComponents();
+  try {
+    await manager.stopComponent('worker');
+    expect(manager.getStalledComponentNames()).toEqual(['worker']);
+    const result = await manager.stopAllComponents({
+      timeoutMS: 1000,
+      retryStalled: false,
+    });
+    expect(result.success).toBe(true);
+    expect([...result.stoppedComponents].sort()).toEqual([
+      'db',
+      'head',
+      'worker',
+    ]);
+  } finally {
     await logger.close();
   }
 });
