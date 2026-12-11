@@ -129,9 +129,10 @@ export interface ShutdownPass {
   readonly cameUp: Set<string>;
 
   /**
-   * Components whose late-start cleanup stopped them while this pass was active. That
-   * stop leaves the failed start's state (`starting-timed-out`, say) rather than
-   * `stopped`, so the pass reads this record to report them stopped.
+   * Components whose late-start cleanup stop finished while this pass was active, at
+   * once or after stalling. That stop leaves the failed start's state
+   * (`starting-timed-out`, say) rather than `stopped`, so the pass reads this record to
+   * report them stopped.
    */
   readonly lateCleanupStops: Set<string>;
 

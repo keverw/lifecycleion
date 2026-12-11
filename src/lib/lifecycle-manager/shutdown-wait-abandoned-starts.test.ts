@@ -212,3 +212,69 @@ test('waitForAbandonedStarts waits for start() itself when the component owns it
     await manager.stopAllComponents();
   }
 });
+
+test('a late start whose automatic stop stalls and then finishes during the pass is reported stopped', async () => {
+  const { logger, manager } = setup();
+  // Unrelated, stopped after the worker, slowly enough for its stalled stop to finish
+  // first.
+  const slow = new Plain(logger, 'slow');
+  slow.stop = () => new Promise((resolve) => setTimeout(resolve, 150));
+  const worker = new Plain(logger, 'worker');
+  const start = deferred();
+  const stop = deferred();
+  worker.start = () => start.promise;
+  worker.stop = () => stop.promise;
+  Object.defineProperty(worker, 'onShutdownForce', { value: undefined });
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 20 });
+  await manager.registerComponent(slow);
+  await manager.registerComponent(worker);
+  await manager.startComponent('slow');
+  const starting = manager.startComponent('worker');
+  try {
+    expect((await starting).code).toBe('component_startup_timeout');
+    manager.on('component:stalled', () => {
+      setTimeout(() => stop.resolve(), 20);
+    });
+    const shutdown = manager.stopAllComponents({
+      timeoutMS: 2000,
+      haltOnStall: false,
+      waitForAbandonedStarts: true,
+    });
+    start.resolve();
+    const result = await shutdown;
+    expect(result.success).toBe(true);
+    expect(manager.getComponentStatus('worker')?.state).toBe(
+      'starting-timed-out',
+    );
+    expect([...result.stoppedComponents].sort()).toEqual(['slow', 'worker']);
+  } finally {
+    start.resolve();
+    stop.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a late start stopped before the pass began is not reported by it', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  const start = deferred();
+  worker.start = () => start.promise;
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  await manager.registerComponent(worker);
+  const starting = manager.startComponent('worker');
+  try {
+    expect((await starting).code).toBe('component_startup_timeout');
+    const stopped = new Promise<void>((resolve) => {
+      manager.on('component:stopped', () => resolve());
+    });
+    start.resolve();
+    await stopped;
+    const result = await manager.stopAllComponents();
+    expect(result.stoppedComponents).toEqual([]);
+  } finally {
+    start.resolve();
+    await logger.close();
+  }
+});

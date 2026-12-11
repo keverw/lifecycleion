@@ -257,6 +257,11 @@ export class StopOutcomes {
         name,
         isLateStartCleanupStop ? lateCleanup.state : 'stopped',
       );
+      // Credited to the pass active as it stops - right away or once a stall of it
+      // resolves - which reports it stopped though its state is not `stopped`.
+      if (isLateStartCleanupStop) {
+        this.core.state.activeShutdownPass?.lateCleanupStops.add(name);
+      }
       this.core.state.runningComponents.delete(name);
       this.core.state.stalledComponents.delete(name);
       // The stop is over, so no earlier attempt of it is left to finish it.

@@ -267,9 +267,6 @@ export class LateStartRecovery {
         ) {
           pass.invalidOptionsRefusals.set(name, stopResult.error);
         }
-        if (pass !== null && stopResult.success) {
-          pass.lateCleanupStops.add(name);
-        }
         if (pass !== null && isFailedStop(stopResult)) {
           pass.failedStops.add(name);
           pass.unsettledFailedStops.add(name);

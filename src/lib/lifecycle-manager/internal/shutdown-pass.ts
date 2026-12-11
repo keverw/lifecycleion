@@ -1396,8 +1396,25 @@ export class ShutdownPassRunner {
             }
             // A stall this pass is retrying, with a forced start of it in flight: joined
             // here, and retried below once that start has settled without bringing it up.
+            // Or a stall of a stop already in flight when the loop first reached it - the
+            // automatic stop of a start that fulfilled under an earlier pass, say - which
+            // the pass goes back to once that stop has stalled.
             const isRetryingStall =
-              shouldRetryStalled && stalledComponentNames.has(name);
+              shouldRetryStalled &&
+              (stalledComponentNames.has(name) ||
+                (concurrentOwners.has(name) &&
+                  this.core.state.stalledComponents.has(name)));
+            // A stop of a start's component already in flight is owned as another
+            // caller's stop is: it holds its dependencies until it settles, and the pass
+            // retries it should it stall.
+            const skipStartOwnedStop = (): void => {
+              const state = this.core.state.componentStates.get(name);
+              if (state === 'stopping' || state === 'force-stopping') {
+                stoppingComponents.add(name);
+                concurrentOwners.add(name);
+                concurrentlyProtectedSkips.add(name);
+              }
+            };
             // Automatic cleanup already owns teardown; unrelated stops can proceed
             // before we join it at a dependency boundary or at the end of the pass.
             if (
@@ -1405,6 +1422,7 @@ export class ShutdownPassRunner {
               !this.core.registry.isComponentUp(name) &&
               !isRetryingStall
             ) {
+              skipStartOwnedStop();
               continue;
             }
             // A stop owned by another caller, or one the pass joined, may have failed
@@ -1441,6 +1459,7 @@ export class ShutdownPassRunner {
               !this.core.registry.isComponentUp(name) &&
               !(isRetryingStall && !isStartStillInProgress(name))
             ) {
+              skipStartOwnedStop();
               continue;
             }
             await joinRunningStarts(name);

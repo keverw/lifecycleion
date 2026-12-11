@@ -241,3 +241,50 @@ test('retryStalled retries a concurrent stop that stalls during the pass before 
     await logger.close();
   }
 });
+
+test('retryStalled retries an automatic stop carried over from an expired pass once it stalls', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const start = deferred();
+  const stop = deferred();
+  let forceAttempts = 0;
+  worker.start = () => start.promise;
+  worker.stop = () => stop.promise;
+  worker.onShutdownForce = () => {
+    forceAttempts++;
+    if (forceAttempts === 1) {
+      throw new Error('force failed');
+    }
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 0 });
+  Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 100 });
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('worker');
+  try {
+    // The start fulfills under the first pass, which times out while the stop the
+    // manager runs on it is still in its graceful phase.
+    const first = manager.stopAllComponents({ timeoutMS: 50 });
+    await sleep(10);
+    start.resolve();
+    expect((await first).code).toBe('shutdown_timeout');
+    expect(manager.getComponentStatus('worker')?.state).toBe('stopping');
+
+    const result = await manager.stopAllComponents({
+      timeoutMS: 2000,
+      retryStalled: true,
+      haltOnStall: false,
+    });
+    expect(result.success).toBe(true);
+    expect(forceAttempts).toBe(2);
+    expect([...result.stoppedComponents].sort()).toEqual(['db', 'worker']);
+  } finally {
+    start.resolve();
+    stop.resolve();
+    await starting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
