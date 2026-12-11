@@ -835,6 +835,7 @@ export class ShutdownPassRunner {
         }
         hasTimedOut = true;
         resolveTimeout('timeout');
+        pass.notifyFailure();
         this.core.logger.warn(
           'Shutdown timeout exceeded, halting further stop attempts',
           { params: { timeoutMS: effectiveTimeout } },
@@ -991,7 +992,8 @@ export class ShutdownPassRunner {
         // only as they are: a clean pass does no work here per component.
         const { failedStops } = pass;
         const findHaltingFailure = (): string | undefined => {
-          if (!shouldHaltOnStall) {
+          // A pass past its deadline is over: it halts for nothing more.
+          if (!shouldHaltOnStall || hasTimedOut) {
             return undefined;
           }
           // Any stall recorded since the pass began is a new failure, whoever's stop
@@ -999,8 +1001,12 @@ export class ShutdownPassRunner {
           // not reached yet - or a start's own stop begun under an earlier pass.
           for (const name of pass.newStalls) {
             const stall = this.core.state.stalledComponents.get(name);
+            // One that has recovered since is no new failure, and is not checked again.
+            if (stall === undefined) {
+              pass.newStalls.delete(name);
+              continue;
+            }
             if (
-              stall !== undefined &&
               stall !== stallsAtPassStart.get(name) &&
               !isStartStillInProgress(name)
             ) {
@@ -1048,7 +1054,8 @@ export class ShutdownPassRunner {
             },
           );
           while (!isDone) {
-            if (findHaltingFailure() !== undefined) {
+            // Past its deadline the pass waits on nothing more either.
+            if (hasTimedOut || findHaltingFailure() !== undefined) {
               return true;
             }
             await Promise.race([
@@ -1769,10 +1776,16 @@ export class ShutdownPassRunner {
       // fresh: one that has since stopped is not in progress, whatever still needs it.
       // One still running was deliberately left up and never stopped by this pass, so it
       // stays in progress (`cleanup_incomplete`) rather than becoming a failed stop.
-      // A component a `haltOnStall` break never reached may have a stop of another
-      // caller's still in flight: that cleanup is still in progress, not unattempted.
-      for (const name of haltSkippedNames) {
-        if (this.core.claims.isInFlight(name)) {
+      // Work still running on a component as the pass ends is cleanup in progress,
+      // however the pass left it - a stop of another caller's a `haltOnStall` break
+      // never reached, a force retry from an earlier pass outside this one's plan, or
+      // a forced start of a stall - not a component the pass never tried.
+      for (const [name, state] of this.core.state.componentStates) {
+        if (
+          state === 'stopping' ||
+          state === 'force-stopping' ||
+          (state === 'starting' && this.core.state.stalledComponents.has(name))
+        ) {
           stoppingComponents.add(name);
         }
       }
