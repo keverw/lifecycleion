@@ -194,7 +194,7 @@ describe('stringifyValue - redaction', () => {
     }
   });
 
-  test('honours the redactFunction contract', () => {
+  test('honors the redactFunction contract', () => {
     const value = { e: 'johndoe@example.com' };
 
     expect(
@@ -301,7 +301,7 @@ describe('redactValue', () => {
     );
   });
 
-  test('honours the same redactFunction contract as stringifyValue', () => {
+  test('honors the same redactFunction contract as stringifyValue', () => {
     const value = { e: 'johndoe@example.com' };
 
     const shapes: StringifyRedactFunctionLike[] = [
@@ -2723,7 +2723,7 @@ describe('maxRenderLength and onTruncate', () => {
     }
   });
 
-  it('honours Infinity and falls back on anything else unusable', () => {
+  it('honors Infinity and falls back on anything else unusable', () => {
     expect(
       stringifyValue(big, { maxRenderLength: Number.POSITIVE_INFINITY }).length,
     ).toBe(2_000_000);

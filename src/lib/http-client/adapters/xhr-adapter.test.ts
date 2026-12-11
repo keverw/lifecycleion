@@ -646,7 +646,7 @@ describe('XHRAdapter', () => {
 
     // A send the caller canceled stays the cancel.
     const controller = new AbortController();
-    const cancelled = new XHRAdapter().send({
+    const canceled = new XHRAdapter().send({
       requestURL: 'https://api.test/odd',
       method: 'GET',
       headers: {},
@@ -660,7 +660,7 @@ describe('XHRAdapter', () => {
     Object.defineProperty(controller.signal, 'aborted', { value: true });
     lastXHR.simulateLoad();
 
-    const failure = await cancelled.then(
+    const failure = await canceled.then(
       () => null,
       (error: unknown) => error,
     );
@@ -669,7 +669,7 @@ describe('XHRAdapter', () => {
 
   test('a cancel that reads a status no server may send stops the XHR once', async () => {
     const controller = new AbortController();
-    const cancelled = new XHRAdapter().send({
+    const canceled = new XHRAdapter().send({
       requestURL: 'https://api.test/odd',
       method: 'GET',
       headers: {},
@@ -684,7 +684,7 @@ describe('XHRAdapter', () => {
     lastXHR.status = 99;
     controller.abort();
 
-    const failure = await cancelled.then(
+    const failure = await canceled.then(
       () => null,
       (error: unknown) => error,
     );
@@ -2933,7 +2933,7 @@ describe('XHRAdapter', () => {
     expect(lastXHR.sentBody).not.toBeNull();
   });
 
-  test('a cancel after a browser-followed redirect still ends cancelled', async () => {
+  test('a cancel after a browser-followed redirect still ends canceled', async () => {
     const client = new HTTPClient({
       adapter: new XHRAdapter(),
       baseURL: 'https://api.test',
@@ -2947,8 +2947,8 @@ describe('XHRAdapter', () => {
     builder.cancel();
     lastXHR.simulateAbort();
     const response = await sending;
-    expect(response.isCancelled).toBe(true);
-    expect(builder.error?.code).toBe('cancelled');
+    expect(response.isCanceled).toBe(true);
+    expect(builder.error?.code).toBe('canceled');
   });
 
   test('response header names are lowercased in ASCII only', async () => {
@@ -5299,7 +5299,7 @@ describe('XHRAdapter - aborts without DOMException and dropped request headers',
     });
   });
 
-  test('through the client, a cancel without DOMException ends cancelled', async () => {
+  test('through the client, a cancel without DOMException ends canceled', async () => {
     await withoutDOMException(async () => {
       const client = new HTTPClient({
         adapter: new XHRAdapter(),
@@ -5320,8 +5320,8 @@ describe('XHRAdapter - aborts without DOMException and dropped request headers',
         new Promise((resolve) => setTimeout(() => resolve('pending'), 50)),
       ]);
       expect(outcome).not.toBe('pending');
-      expect((outcome as { isCancelled: boolean }).isCancelled).toBe(true);
-      expect(builder.error?.code).toBe('cancelled');
+      expect((outcome as { isCanceled: boolean }).isCanceled).toBe(true);
+      expect(builder.error?.code).toBe('canceled');
     });
   });
 
@@ -6243,7 +6243,7 @@ describe('XHRAdapter - the answer read once', () => {
     expect(FakeXHR.instances.length - before).toBe(1);
     expect(builder.error?.code).toBe('stream_response_error');
     expect(response.status).toBe(503);
-    expect(response.isCancelled).toBe(false);
+    expect(response.isCanceled).toBe(false);
   });
 
   test('an upload progress event that throws when read refuses the send', async () => {
@@ -6637,7 +6637,7 @@ describe('XHRAdapter - shims, early cancels and odd sizes', () => {
   });
 });
 
-describe('XHRAdapter - totals, listener removal and a send cancelled as it throws', () => {
+describe('XHRAdapter - totals, listener removal and a send canceled as it throws', () => {
   test('an upload total the runtime marks not computable does not reach the final event', async () => {
     const uploads: Array<{ loaded: number; total: number }> = [];
     const promise = new XHRAdapter().send({
@@ -6718,7 +6718,7 @@ describe('XHRAdapter - totals, listener removal and a send cancelled as it throw
     }
   });
 
-  test('a send that throws as the request is cancelled ends as the cancel', async () => {
+  test('a send that throws as the request is canceled ends as the cancel', async () => {
     const controller = new AbortController();
     const realSend = Object.getOwnPropertyDescriptor(FakeXHR.prototype, 'send');
     FakeXHR.prototype.send = () => {
@@ -6806,7 +6806,7 @@ describe('XHRAdapter - a redirect seen at the headers, and a cancel once the res
     expect(outcome[STREAM_ABORT_STATUS_KEY]).toBe(200);
   });
 
-  test('a download cancelled from its last progress event reports no completion', async () => {
+  test('a download canceled from its last progress event reports no completion', async () => {
     const controller = new AbortController();
     const downloads: number[] = [];
     const promise = new XHRAdapter().send({
@@ -7595,7 +7595,7 @@ describe('XHRAdapter - a cancel from a callback at a followed redirect', () => {
     expect(response.status).toBe(0);
   });
 
-  test('through the client, a cancel from the download event at a followed redirect ends cancelled', async () => {
+  test('through the client, a cancel from the download event at a followed redirect ends canceled', async () => {
     await withPageOrigin('https://api.test', async () => {
       const client = new HTTPClient({
         adapter: new XHRAdapter(),
@@ -7623,8 +7623,8 @@ describe('XHRAdapter - a cancel from a callback at a followed redirect', () => {
       xhr.simulateDownloadProgress(10, 0);
       const response = await sending;
 
-      expect(response.isCancelled).toBe(true);
-      expect(builder.error?.code).toBe('cancelled');
+      expect(response.isCanceled).toBe(true);
+      expect(builder.error?.code).toBe('canceled');
     });
   });
 });

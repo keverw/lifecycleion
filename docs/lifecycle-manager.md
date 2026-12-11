@@ -1244,7 +1244,7 @@ if (result.startupSkippedByShutdownRequest) {
   // Something asked us to shut down mid-restart, so nothing was started again.
   if (!result.shutdownResult.success) {
     // The shutdown phase stalled or timed out: some components may still be running.
-    console.warn('Restart cancelled with components still running');
+    console.warn('Restart canceled with components still running');
   }
 
   return;

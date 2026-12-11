@@ -744,13 +744,13 @@ export interface HTTPResponse<T = unknown> {
   contentType: ContentType;
   isJSON: boolean;
   isText: boolean;
-  isCancelled: boolean;
+  isCanceled: boolean;
   isTimeout: boolean;
   isNetworkError: boolean;
   /**
    * True when this response settled through the client's failed/error path.
    *
-   * In practice this is true for responses flagged as `isCancelled`,
+   * In practice this is true for responses flagged as `isCanceled`,
    * `isTimeout`, `isNetworkError`, `isStreamError`, or adapter
    * `isTransportError`, as well as other client-level failures that resolve to
    * `status: 0` (for example request setup, interceptor, and redirect
@@ -867,7 +867,7 @@ export interface HTTPResponse<T = unknown> {
 export type ErrorCode =
   | 'network_error'
   | 'timeout'
-  | 'cancelled'
+  | 'canceled'
   | 'redirect_disabled'
   | 'redirect_loop'
   | 'redirect_unsupported'
@@ -1185,7 +1185,7 @@ export interface ErrorObserverFilter extends PhaseFilter {
 
 /**
  * Signal returned by an interceptor to cancel the request.
- * When returned, the request is aborted and a 'cancelled' error is produced.
+ * When returned, the request is aborted and a 'canceled' error is produced.
  */
 export interface InterceptorCancel {
   cancel: true;
@@ -1326,19 +1326,19 @@ export type ErrorObserver = (
 
 /**
  * What `HTTPRequestBuilder.cancel()` did:
- * - `'cancelled'`: this call canceled the request (before `send()`, or in flight), and it
+ * - `'canceled'`: this call canceled the request (before `send()`, or in flight), and it
  *   ends canceled.
- * - `'already_cancelled'`: it was canceled already - by an earlier `cancel()`,
+ * - `'already_canceled'`: it was canceled already - by an earlier `cancel()`,
  *   `client.cancel()`, an interceptor, the stream factory or the caller's signal.
  * - `'already_settled'`: it had already completed or failed; nothing was canceled.
  */
 export type RequestCancelResult =
-  'cancelled' | 'already_cancelled' | 'already_settled';
+  'canceled' | 'already_canceled' | 'already_settled';
 
 export type RequestState =
   | 'pending'
   | 'sending'
   | 'waiting_for_retry'
   | 'completed'
-  | 'cancelled'
+  | 'canceled'
   | 'failed';

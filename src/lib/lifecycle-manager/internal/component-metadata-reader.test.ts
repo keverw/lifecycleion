@@ -137,7 +137,7 @@ test('optional reads accept only true and name only the first thrown failure', (
   });
 });
 
-test('an optional read whose name lookup throws answers required, reports unlabelled, and does not silence a later named report', () => {
+test('an optional read whose name lookup throws answers required, reports unlabeled, and does not silence a later named report', () => {
   collectReports((reports) => {
     const failure = new Error('optional failed');
     const component = componentWithReads(
@@ -229,7 +229,7 @@ test('report marks are set before synchronous error listeners reenter a metadata
   });
 });
 
-test('a dependency report whose name lookup throws is made unlabelled and unmarked, without escaping', () => {
+test('a dependency report whose name lookup throws is made unlabeled and unmarked, without escaping', () => {
   collectReports((reports) => {
     const failure = new Error('dependencies failed');
     const component = componentWithReads(() => {

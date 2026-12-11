@@ -710,7 +710,7 @@ describe('maxRenderLength and onTruncate', () => {
     expect(cuts).toHaveLength(0);
   });
 
-  it('honours a raised limit and Infinity', () => {
+  it('honors a raised limit and Infinity', () => {
     expect(
       CurlyBrackets('{{body}}'.repeat(6), { body }, undefined, {
         maxRenderLength: 20_000_000,

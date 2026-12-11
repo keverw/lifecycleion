@@ -1691,7 +1691,7 @@ describe('errorToString - what a redactFunction may return', () => {
     });
   };
 
-  it('honours an object naming only masking settings', () => {
+  it('honors an object naming only masking settings', () => {
     const rendered = render({ maskChar: '#', percent: 100 });
 
     expect(rendered).not.toContain(SECRET);
@@ -2290,7 +2290,7 @@ describe('maxRenderLength and onTruncate', () => {
     expect(cuts).toHaveLength(0);
   });
 
-  it('honours a raised limit, separately from maxRowLength', () => {
+  it('honors a raised limit, separately from maxRowLength', () => {
     const error = errorWith({ big: 'z'.repeat(2_000_000) });
 
     const bounded = errorToString(error, undefined, {});

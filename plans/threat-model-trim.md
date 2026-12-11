@@ -43,8 +43,8 @@ Each is a few lines; take them in the same pass if they are in the way, else lea
 
 ## Tests
 
-Many FetchAdapter tests fake `globalThis.fetch` with a plain object rather than a `Response`. Rewrite those to return a real `Response` over a `ReadableStream`, and delete the ones that test only polyfill behaviour (text chunks, an iterator that never settles, throwing `Response` getters).
+Many FetchAdapter tests fake `globalThis.fetch` with a plain object rather than a `Response`. Rewrite those to return a real `Response` over a `ReadableStream`, and delete the ones that test only polyfill behavior (text chunks, an iterator that never settles, throwing `Response` getters).
 
 ## Changelog
 
-Section 1 changes behaviour for a polyfilled `fetch` installed as the global, which `docs/http-client.md` describes today: say what such a `fetch` now gets, and drop the polyfill wording from the docs. Sections 2-4 change nothing a supported runtime sees: a line under internal changes, if any.
+Section 1 changes behavior for a polyfilled `fetch` installed as the global, which `docs/http-client.md` describes today: say what such a `fetch` now gets, and drop the polyfill wording from the docs. Sections 2-4 change nothing a supported runtime sees: a line under internal changes, if any.

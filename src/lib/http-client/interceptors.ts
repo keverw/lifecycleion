@@ -69,7 +69,7 @@ export interface InterceptorChainOptions {
    * chain returns a cancel of its own, with no reason: the caller reads the reason from
    * whatever canceled the request.
    */
-  isCancelled?: () => boolean;
+  isCanceled?: () => boolean;
   /**
    * What cancels the request, so a cancel does not wait on an interceptor that never
    * settles - a token refresh that hung - as the attempt does not wait on an adapter that
@@ -119,7 +119,7 @@ async function runInterceptors(
   phase: InterceptorPhase,
   context: RequestInterceptorContext,
   {
-    isCancelled,
+    isCanceled,
     cancelSignal,
     isInterceptorResult = false,
     onCopyFailure,
@@ -150,7 +150,7 @@ async function runInterceptors(
   for (const { fn, filter } of interceptors) {
     // A cancel made by an earlier interceptor, or while it ran, ends the chain: the request
     // is not dispatched, so the rest - a token refresh, say - has nothing to prepare.
-    if (isCancelled?.()) {
+    if (isCanceled?.()) {
       break;
     }
 
@@ -216,7 +216,7 @@ async function runInterceptors(
     // Asked again: the copy, the filter and the preparation above run caller code - a
     // getter, a `toJSON` - and a cancel made there ends the chain before this interceptor
     // runs, as one made by an earlier interceptor does.
-    if (isCancelled?.()) {
+    if (isCanceled?.()) {
       break;
     }
 
@@ -229,7 +229,7 @@ async function runInterceptors(
       // Adopted, not awaited as it is: an interceptor is caller code, and one returning
       // a native promise with its own `constructor` and a no-op `then` would hang the
       // request. See `adoptPromise()`.
-      ({ value: result } = await untilCancelled(
+      ({ value: result } = await untilCanceled(
         adoptPromise(
           // The context too, its `redirectHistory` with it: one shared per chain would let
           // an interceptor that pushes to it or rewrites a field change what the next is
@@ -245,7 +245,7 @@ async function runInterceptors(
       // A cancel made before the interceptor threw - by that interceptor, say - ends the
       // chain as a cancel, not a failure: whoever canceled was told the request is
       // canceled, and it never goes out, so the error is dropped as its result would be.
-      if (isCancelled?.()) {
+      if (isCanceled?.()) {
         break;
       }
       throw error;
@@ -255,7 +255,7 @@ async function runInterceptors(
     // that result is never sent, so a value that is no request - `undefined` from an
     // interceptor that canceled and returned nothing - is not refused, and a request it
     // returned is neither copied nor reported.
-    if (isCancelled?.()) {
+    if (isCanceled?.()) {
       break;
     }
 
@@ -296,7 +296,7 @@ async function runInterceptors(
   // ends an interceptor's cancel. Asked here, once, for every way out of the loop above,
   // and for a cancel made while a result was read as a cancel or not - a `Proxy` whose
   // `has` trap cancels.
-  return isCancelled?.() ? makeInterceptorCancel(undefined) : current;
+  return isCanceled?.() ? makeInterceptorCancel(undefined) : current;
 }
 
 /**
@@ -304,7 +304,7 @@ async function runInterceptors(
  * the cancel it is before looking at the value. A rejection after that is `answer`'s own,
  * handled here, and dropped as its result would be.
  */
-export function untilCancelled<T>(
+export function untilCanceled<T>(
   answer: Promise<{ value: T }>,
   signal: AbortSignal | undefined,
 ): Promise<{ value: T }> {

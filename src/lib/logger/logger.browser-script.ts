@@ -158,13 +158,13 @@ async function runTests(): Promise<void> {
     // genuinely in the event path and a capturing listener would see the event.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const wasNotCancelled = widget.dispatchEvent(
+    const wasNotCanceled = widget.dispatchEvent(
       new CustomEvent('error', { cancelable: true, bubbles: false }),
     );
 
     logger.unregisterReportErrorListener();
 
-    browserExpect(wasNotCancelled).toBe(true);
+    browserExpect(wasNotCanceled).toBe(true);
     browserExpect(sink.logs.length).toBe(0);
   });
 
@@ -191,13 +191,13 @@ async function runTests(): Promise<void> {
 
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const wasNotCancelled = widget.dispatchEvent(
+    const wasNotCanceled = widget.dispatchEvent(
       new Event('error', { cancelable: true, bubbles: false }),
     );
 
     logger.unregisterReportErrorListener();
 
-    browserExpect(wasNotCancelled).toBe(true);
+    browserExpect(wasNotCanceled).toBe(true);
     browserExpect(sink.logs.length).toBe(0);
   });
 
@@ -217,13 +217,13 @@ async function runTests(): Promise<void> {
 
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const wasNotCancelled = plain.dispatchEvent(
+    const wasNotCanceled = plain.dispatchEvent(
       new Event('error', { cancelable: true, bubbles: false }),
     );
 
     logger.unregisterReportErrorListener();
 
-    browserExpect(wasNotCancelled).toBe(true);
+    browserExpect(wasNotCanceled).toBe(true);
     browserExpect(sink.logs.length).toBe(0);
   });
 

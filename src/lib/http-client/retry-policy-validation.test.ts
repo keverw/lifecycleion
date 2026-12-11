@@ -1,14 +1,14 @@
 import { expect, test } from 'bun:test';
 import { HTTPClient } from './http-client';
 import { MockAdapter } from './adapters/mock-adapter';
-import { snapshotRetryPolicyOptions as snapshotLabelled } from './internal/retry-policy-options';
+import { snapshotRetryPolicyOptions as snapshotLabeled } from './internal/retry-policy-options';
 import type { HTTPRetryPolicyOptions as RetryPolicyOptions } from './types';
 
 /** A policy snapshotted as the client's own `retryPolicy` option is. */
 function snapshotRetryPolicyOptions(
   options: RetryPolicyOptions,
 ): RetryPolicyOptions {
-  return snapshotLabelled(options, 'HTTPClient retryPolicy');
+  return snapshotLabeled(options, 'HTTPClient retryPolicy');
 }
 
 test('sub-clients reuse only immutable validated retry snapshots', () => {

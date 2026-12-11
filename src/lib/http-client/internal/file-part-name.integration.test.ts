@@ -181,7 +181,7 @@ test('on Node, a file part is sent under the last segment of its name, through t
         assert.ok(/filename="c.txt"[^]*?\\r\\n\\r\\nz\\r\\n/.test(answer.body), answer.body);
 
         // A file's own getters are read only once the request is neither refused nor
-        // cancelled: the abort reason and the method refusal come first.
+        // canceled: the abort reason and the method refusal come first.
         class Unnamed extends File {
           get name() {
             throw new Error('name unreadable');
@@ -249,14 +249,14 @@ test('on Node, a file part is sent under the last segment of its name, through t
         // own checks have passed: a cancel from the 0% callback is still a cancel, and a
         // blocked port is still refused as one.
         const fetchClient = new HTTPClient({ adapter: new FetchAdapter(), baseURL: origin });
-        const cancelled = fetchClient.post('/').formData(unnamed);
-        cancelled.onUploadProgress((event) => {
+        const canceled = fetchClient.post('/').formData(unnamed);
+        canceled.onUploadProgress((event) => {
           if (event.progress === 0) {
-            cancelled.cancel();
+            canceled.cancel();
           }
         });
-        await cancelled.send();
-        assert.equal(cancelled.error?.code, 'cancelled', String(cancelled.error));
+        await canceled.send();
+        assert.equal(canceled.error?.code, 'canceled', String(canceled.error));
         const blocked = new HTTPClient({
           adapter: new FetchAdapter(),
           baseURL: 'http://127.0.0.1:6000',
@@ -296,7 +296,7 @@ test('on Node, a file part is sent under the last segment of its name, through t
 
         // NodeAdapter prepares a form after its 0% callback and before the first write,
         // when Node sends the headers: a hop whose form it cannot prepare, or that is
-        // cancelled from that callback or while its form is prepared, is reported
+        // canceled from that callback or while its form is prepared, is reported
         // unsent, and never reaches the server.
         const nodePaths = [];
         const redirectServer = http.createServer((request, response) => {
@@ -312,23 +312,23 @@ test('on Node, a file part is sent under the last segment of its name, through t
         const redirectOrigin =
           'http://127.0.0.1:' + redirectServer.address().port;
         let cancelHop = () => {};
-        class Cancelling extends File {
+        class Canceling extends File {
           get name() {
             cancelHop();
             return 'x.txt';
           }
         }
-        const cancelling = new FormData();
-        cancelling.append('upload', new Cancelling(['x'], 'x.txt'));
+        const canceling = new FormData();
+        canceling.append('upload', new Canceling(['x'], 'x.txt'));
         const plain = new FormData();
         plain.append('field', 'value');
         // [label, the hop's body, the hop's progress that cancels it, the error code]
         for (const [label, hopBody, cancelsAt, code] of [
           ['form cannot be prepared', unnamed, undefined, 'adapter_error'],
-          ['getter cancels', cancelling, undefined, 'cancelled'],
-          ['0% callback cancels', plain, 0, 'cancelled'],
-          ['bodiless 100% callback cancels', null, 1, 'cancelled'],
-          ['empty body 100% callback cancels', '', 1, 'cancelled'],
+          ['getter cancels', canceling, undefined, 'canceled'],
+          ['0% callback cancels', plain, 0, 'canceled'],
+          ['bodiless 100% callback cancels', null, 1, 'canceled'],
+          ['empty body 100% callback cancels', '', 1, 'canceled'],
         ]) {
           nodePaths.length = 0;
           const nodeRedirecting = new HTTPClient({
@@ -954,7 +954,7 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
           return form;
         };
         const copyController = new AbortController();
-        const cancelling = trapForm(() => copyController.abort());
+        const canceling = trapForm(() => copyController.abort());
         mock.routes.post('/copied', () => {
           copiedRuns++;
           return { status: 201 };
@@ -964,7 +964,7 @@ test('on Node, a stand-in Bun global with a version does not change how a form i
             requestURL: '/copied',
             method: 'POST',
             headers: {},
-            body: cancelling,
+            body: canceling,
             signal: copyController.signal,
           }),
           (error) => error.name === 'AbortError',
@@ -1326,7 +1326,7 @@ test('on Node, NodeAdapter loads and sends in a vm context with no AbortSignal, 
           assert.ok(loadedAtCancel < total);
           assert.ok(received <= loadedAtCancel, received + ' > ' + loadedAtCancel);
 
-          // Cancelled while waiting for its answer, with nothing left to write: only the
+          // Canceled while waiting for its answer, with nothing left to write: only the
           // abort event ends it before the server answers.
           const waitingController = new AbortController();
           const waiting = new module.exports.NodeAdapter()

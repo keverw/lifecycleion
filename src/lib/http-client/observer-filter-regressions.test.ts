@@ -264,7 +264,7 @@ test('a parent client observer that rewrites the request does not change which s
 });
 
 test.each(['answered', 'thrown'] as const)(
-  'a retry-phase observer that rewrites the request in place does not change the %s attempt the cancelled request reports',
+  'a retry-phase observer that rewrites the request in place does not change the %s attempt the canceled request reports',
   async (outcome) => {
     const client = new HTTPClient({
       adapter: {
@@ -319,7 +319,7 @@ test.each(['answered', 'thrown'] as const)(
 
     const response = await builder.send();
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(response.requestURL).toBe('https://api.example.com/x');
     expect(builder.error?.requestURL).toBe('https://api.example.com/x');
     expect(finalHeard).toEqual([
@@ -822,7 +822,7 @@ test('a request body for the observers that cannot be built is reported once for
     release();
   }
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(handed).toEqual([
     ['retry', null],
     ['final', null],

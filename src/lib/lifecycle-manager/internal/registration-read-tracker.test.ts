@@ -90,12 +90,12 @@ test('cancellation is checked before every read and perpetual generation changes
   const second = component('second');
   const tracker = new RegistrationReadTracker(() => [first, second]);
   let count = 0;
-  const cancelled = tracker.readRegistry(
+  const canceled = tracker.readRegistry(
     () => ++count,
     new Map(),
     () => count === 0,
   );
-  expect(cancelled.isSettled).toBe(false);
+  expect(canceled.isSettled).toBe(false);
   expect(count).toBe(1);
   count = 0;
   const bounded = tracker.readRegistry((item) => {

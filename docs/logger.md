@@ -682,7 +682,7 @@ redactFunction: (key) => {
 | every key names a setting, and there is one | masking with exactly those |
 | anything else                               | the default masking        |
 
-The second row covers `{}`, `{ note: 'withheld' }`, a mixed `{ percent: 10, note: 'x' }`, an array, and a class instance. All of them land exactly where `null` does - masked as though no `redactFunction` had been given at all. `{}` because every field is optional, so a config you assemble conditionally can legitimately come out empty. The rest fall back because honouring the half of an object we recognize is a guess, and the guess is what leaked before: an unrecognized shape read as a config discarded the caller's value and emitted a proportional mask of the _original_ in its place.
+The second row covers `{}`, `{ note: 'withheld' }`, a mixed `{ percent: 10, note: 'x' }`, an array, and a class instance. All of them land exactly where `null` does - masked as though no `redactFunction` had been given at all. `{}` because every field is optional, so a config you assemble conditionally can legitimately come out empty. The rest fall back because honoring the half of an object we recognize is a guess, and the guess is what leaked before: an unrecognized shape read as a config discarded the caller's value and emitted a proportional mask of the _original_ in its place.
 
 Landing where `null` does means landing there in full, the rule below on non-string values included - so an unusable request cannot quietly hand a `URL` back with its query intact.
 
@@ -694,7 +694,7 @@ redactFunction: (key): RedactFunctionResult =>
 //                                  ^^^^ now an error
 ```
 
-This is why the runtime falls back to the default rather than honouring the half it recognizes: a green build is not evidence your config parsed.
+This is why the runtime falls back to the default rather than honoring the half it recognizes: a green build is not evidence your config parsed.
 
 The `redactedKeys` list decides _what_ is redacted. This decides _how_, and only for the keys you single out.
 
@@ -1750,7 +1750,7 @@ logger.registerReportErrorListener('Uncaught exception', {
 
 **Scope:** this listens on the platform `'error'` channel, so in a browser it also receives genuine uncaught script errors, not just Lifecycleion's own callback reports. Those can arrive with no `error` object. The event's `message` is logged instead. With the default `preventDefault: true`, the console line for that traffic is suppressed as well.
 
-The channel is open on purpose. Any `'error'` event dispatched on the global object is taken as a report and logged, including a plain `new Event('error')` with no payload - it is logged as `Unknown error reported by an error event` and, with the default `preventDefault: true`, canceled. That is the reporting pattern this library uses everywhere: anything can announce a failure on the global channel rather than swallow it, and a registered logger records it. The two things the listener leaves alone are signals that belong to someone else - a `CustomEvent` named `'error'`, and an untrusted `error` event on an element - because those are dispatched to be branched on, not reported. An application that wants a global `'error'` event of its own to stay uncancelled should dispatch a `CustomEvent`.
+The channel is open on purpose. Any `'error'` event dispatched on the global object is taken as a report and logged, including a plain `new Event('error')` with no payload - it is logged as `Unknown error reported by an error event` and, with the default `preventDefault: true`, canceled. That is the reporting pattern this library uses everywhere: anything can announce a failure on the global channel rather than swallow it, and a registered logger records it. The two things the listener leaves alone are signals that belong to someone else - a `CustomEvent` named `'error'`, and an untrusted `error` event on an element - because those are dispatched to be branched on, not reported. An application that wants a global `'error'` event of its own to stay uncanceled should dispatch a `CustomEvent`.
 
 Resource-load failures (a broken `<img>` or `<script>` tag) are **not** included by default. Those `error` events fire on the element and do not bubble, so a global listener registered without capture never sees them. They behave exactly as they would with no logger involved: the element's own handlers run and the browser reports the failed request in the console.
 

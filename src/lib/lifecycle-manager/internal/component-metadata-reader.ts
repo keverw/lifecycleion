@@ -19,8 +19,8 @@ export class ComponentMetadataReader {
   private readonly reportedOptionalReadFailures = new WeakSet<BaseComponent>();
   // Components whose failure is being reported without a name - and so without a mark -
   // right now; see `reportOnce()`.
-  private readonly unlabelledOptionalReports = new WeakSet<BaseComponent>();
-  private readonly unlabelledDependencyReports = new WeakSet<BaseComponent>();
+  private readonly unlabeledOptionalReports = new WeakSet<BaseComponent>();
+  private readonly unlabeledDependencyReports = new WeakSet<BaseComponent>();
 
   constructor(private readonly nameOf: (component: BaseComponent) => string) {}
 
@@ -110,7 +110,7 @@ export class ComponentMetadataReader {
       this.reportOnce(
         component,
         this.reportedOptionalReadFailures,
-        this.unlabelledOptionalReports,
+        this.unlabeledOptionalReports,
         (label) => `lifecycle-manager isOptional of ${label}`,
         error,
       );
@@ -135,7 +135,7 @@ export class ComponentMetadataReader {
     this.reportOnce(
       component,
       this.reportedDependencyReadFailures,
-      this.unlabelledDependencyReports,
+      this.unlabeledDependencyReports,
       (label) => `lifecycle-manager ${context} dependencies of ${label}`,
       failure,
       name,
@@ -150,19 +150,19 @@ export class ComponentMetadataReader {
    * `getName()`, which may throw too: that must neither escape - these reads answer, never
    * throw - nor leave a mark for a report that was never labeled. The failure is still
    * reported, unlabeled and unmarked, so a later read that can name the component
-   * reports it once more. Unmarked, it is held in `unlabelled` only while it is made: an
+   * reports it once more. Unmarked, it is held in `unlabeled` only while it is made: an
    * error listener that reads the same component again must not report - and recurse -
    * again.
    */
   private reportOnce(
     component: BaseComponent,
     reported: WeakSet<BaseComponent>,
-    unlabelled: WeakSet<BaseComponent>,
+    unlabeled: WeakSet<BaseComponent>,
     describe: (label: string) => string,
     failure: unknown,
     name?: string,
   ): void {
-    if (reported.has(component) || unlabelled.has(component)) {
+    if (reported.has(component) || unlabeled.has(component)) {
       return;
     }
 
@@ -176,11 +176,11 @@ export class ComponentMetadataReader {
     }
 
     if (label === undefined) {
-      unlabelled.add(component);
+      unlabeled.add(component);
       try {
         reportCallbackError(describe('<unnamed component>'), failure);
       } finally {
-        unlabelled.delete(component);
+        unlabeled.delete(component);
       }
       return;
     }

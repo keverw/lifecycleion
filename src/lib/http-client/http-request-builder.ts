@@ -155,10 +155,10 @@ export class HTTPRequestBuilder<T = unknown> {
   private _signal?: AbortSignal;
   /**
    * The signal a `cancel()` before `send()` found already aborted, and so answered
-   * `'already_cancelled'` for: sent in place of whatever `signal()` sets afterwards, so
+   * `'already_canceled'` for: sent in place of whatever `signal()` sets afterwards, so
    * clearing or replacing it cannot undo the cancellation that call reported.
    */
-  private _cancellingSignal?: AbortSignal;
+  private _cancelingSignal?: AbortSignal;
   private _retryPolicy?: HTTPRetryPolicyOptions | null;
   private _retryNonIdempotentMethods?: boolean;
   private _label?: string;
@@ -557,12 +557,12 @@ export class HTTPRequestBuilder<T = unknown> {
 
   /**
    * Cancels the request, and says what that did (see {@link RequestCancelResult}):
-   * `'cancelled'` when this call canceled it, `'already_cancelled'` when something else
+   * `'canceled'` when this call canceled it, `'already_canceled'` when something else
    * had, and `'already_settled'` when it had already completed or failed.
    *
    * Calling cancel() before send() marks the builder as canceled so that
    * send() rejects instead of dispatching the request - unless the request's signal has
-   * already aborted: that call answers `'already_cancelled'`, and send() resolves with the
+   * already aborted: that call answers `'already_canceled'`, and send() resolves with the
    * request canceled by that signal, whatever `signal()` sets afterwards.
    */
   public cancel(reason?: string): RequestCancelResult {
@@ -570,29 +570,29 @@ export class HTTPRequestBuilder<T = unknown> {
     if (this._state === 'completed' || this._state === 'failed') {
       return 'already_settled';
     }
-    if (this._state === 'cancelled') {
-      return 'already_cancelled';
+    if (this._state === 'canceled') {
+      return 'already_canceled';
     }
 
     // Pre-send cancel: mark as canceled so send() is blocked. A caller signal that has
     // aborted already cancels the request, with its own reason, once it is sent - kept, so
     // a later `signal()` cannot take that back.
     if (!this._sent) {
-      if (this._cancellingSignal !== undefined) {
-        return 'already_cancelled';
+      if (this._cancelingSignal !== undefined) {
+        return 'already_canceled';
       }
       // Read once: the signal kept is the one whose state was read.
       const signal = this._signal;
       if (isSignalAbortedQuietly(signal)) {
-        this._cancellingSignal = signal;
-        return 'already_cancelled';
+        this._cancelingSignal = signal;
+        return 'already_canceled';
       }
-      this._state = 'cancelled';
+      this._state = 'canceled';
       this._preSendCancelReason = reason;
-      return 'cancelled';
+      return 'canceled';
     }
 
-    // Answered by the request itself while it is in flight: `'cancelled'` only when this
+    // Answered by the request itself while it is in flight: `'canceled'` only when this
     // call is what canceled it.
     if (this._cancelFn) {
       return this._cancelFn(reason);
@@ -602,7 +602,7 @@ export class HTTPRequestBuilder<T = unknown> {
     // `send()` rejection is on its way), so there is nothing to cancel.
     if (this._isSetupDone) {
       // A cancel held during that setup still ends the builder canceled; see `send()`.
-      return this._setupCancel ? 'already_cancelled' : 'already_settled';
+      return this._setupCancel ? 'already_canceled' : 'already_settled';
     }
 
     // `send()` is still setting the request up - caller code such as a header value's
@@ -613,13 +613,13 @@ export class HTTPRequestBuilder<T = unknown> {
     // is done, so there is nothing left for this call to cancel.
     if (
       this._setupCancel ||
-      this._cancellingSignal !== undefined ||
+      this._cancelingSignal !== undefined ||
       isSignalAbortedQuietly(this._signal)
     ) {
-      return 'already_cancelled';
+      return 'already_canceled';
     }
     this._setupCancel = { reason };
-    return 'cancelled';
+    return 'canceled';
   }
 
   // --- Execute ---
@@ -639,7 +639,7 @@ export class HTTPRequestBuilder<T = unknown> {
       );
     }
 
-    if (this._state === 'cancelled') {
+    if (this._state === 'canceled') {
       const reasonSuffix =
         this._preSendCancelReason !== undefined
           ? ` (reason: '${this._preSendCancelReason}')`
@@ -660,14 +660,10 @@ export class HTTPRequestBuilder<T = unknown> {
       this._cancelFn = null;
       // Through the getter, read afresh: `_sendRequest` changes it through its callbacks.
       const { state } = this;
-      if (
-        state !== 'completed' &&
-        state !== 'cancelled' &&
-        state !== 'failed'
-      ) {
-        // A cancel held during setup answered `'cancelled'`, so the builder ends that way
+      if (state !== 'completed' && state !== 'canceled' && state !== 'failed') {
+        // A cancel held during setup answered `'canceled'`, so the builder ends that way
         // even though setup then failed; `send()` still rejects with the setup's error.
-        this._state = this._setupCancel ? 'cancelled' : 'failed';
+        this._state = this._setupCancel ? 'canceled' : 'failed';
         this._completedAt = Date.now();
       }
       throw error;
@@ -685,7 +681,7 @@ export class HTTPRequestBuilder<T = unknown> {
         body: this._body,
         timeout: this._timeout,
         maxResponseBytes: this._maxResponseBytes,
-        signal: this._cancellingSignal ?? this._signal,
+        signal: this._cancelingSignal ?? this._signal,
         retryPolicy: this._retryPolicy,
         retryNonIdempotentMethods: this._retryNonIdempotentMethods,
         label: this._label,
@@ -701,7 +697,7 @@ export class HTTPRequestBuilder<T = unknown> {
 
           if (
             state === 'completed' ||
-            state === 'cancelled' ||
+            state === 'canceled' ||
             state === 'failed'
           ) {
             this._completedAt = Date.now();

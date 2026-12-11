@@ -2173,7 +2173,7 @@ async function withStreamedFiles(
   routeParts: Array<[string, FormDataEntryValue]>,
   sentFiles: readonly SentFilePart[],
   wait: (pending: Promise<StreamRead>) => Promise<PromiseResultBox<StreamRead>>,
-  isCancelled: () => boolean,
+  isCanceled: () => boolean,
 ): Promise<Array<[string, FormDataEntryValue]>> {
   let fileIndex = 0;
   for (const [index, [, value]] of sentParts.entries()) {
@@ -2201,7 +2201,7 @@ async function withStreamedFiles(
       () => Reflect.apply(stream, value, []) as unknown,
       sent.size,
       wait,
-      isCancelled,
+      isCanceled,
     );
     // Typed as the part was sent - `application/octet-stream` for a file with none - as a
     // server's parser reads it.
@@ -2223,13 +2223,13 @@ async function withStreamedFiles(
  * how finely the stream split them, and a chunk changed afterwards changes nothing. Yields
  * to the event loop on an empty chunk, and every {@link STREAM_READS_PER_YIELD} reads, so a
  * stream that answers from microtasks alone cannot starve a timeout or a cancel:
- * `isCancelled` is asked after each yield. The reader's lock is let go on every exit.
+ * `isCanceled` is asked after each yield. The reader's lock is let go on every exit.
  */
 async function readStreamedChunks(
   openStream: () => unknown,
   expected: number,
   wait: (pending: Promise<StreamRead>) => Promise<PromiseResultBox<StreamRead>>,
-  isCancelled: () => boolean,
+  isCanceled: () => boolean,
 ): Promise<Uint8Array<ArrayBuffer>[]> {
   const reader = (openStream() as ReadableStream<unknown>).getReader();
   const blocks: Uint8Array<ArrayBuffer>[] = [];
@@ -2278,7 +2278,7 @@ async function readStreamedChunks(
       if (bytes.byteLength === 0 || readsSinceYield >= STREAM_READS_PER_YIELD) {
         readsSinceYield = 0;
         await sleep(0);
-        if (isCancelled()) {
+        if (isCanceled()) {
           throw new InternalMockAbortError();
         }
       }
@@ -2290,7 +2290,7 @@ async function readStreamedChunks(
     try {
       reader.releaseLock();
     } catch {
-      // A read still pending keeps the lock; the stream is cancelled already.
+      // A read still pending keeps the lock; the stream is canceled already.
     }
   }
   if (received !== expected) {

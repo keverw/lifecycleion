@@ -35,4 +35,4 @@ This is the retry phase's rule turned around. The retry phase strips what was ad
 
 ## Tests
 
-For each part, add tests pinning the new behaviour and keep the existing ones that pin today's behaviour until the decision is made: the cross-origin redirect stripping tests in `http-client.test.ts` and `request-normalization.test.ts`, and the `hosts` validation tests in `callback-registry.test.ts`.
+For each part, add tests pinning the new behavior and keep the existing ones that pin today's behavior until the decision is made: the cross-origin redirect stripping tests in `http-client.test.ts` and `request-normalization.test.ts`, and the `hosts` validation tests in `callback-registry.test.ts`.

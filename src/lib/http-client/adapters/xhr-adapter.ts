@@ -424,7 +424,7 @@ export class XHRAdapter implements HTTPAdapter {
        * Settled by the time it returns, whatever the XHR's `abort()` does (see
        * `abortQuietly`).
        */
-      const stopCancelledSend = (): void => {
+      const stopCanceledSend = (): void => {
         try {
           captureAnswer();
         } catch {
@@ -678,7 +678,7 @@ export class XHRAdapter implements HTTPAdapter {
             return;
           }
 
-          stopCancelledSend();
+          stopCanceledSend();
         };
 
         // Set before the listener is added, which a signal of the caller's own may call at
@@ -1694,7 +1694,7 @@ export class XHRAdapter implements HTTPAdapter {
         // inside it asked for none, or one asked for there took - stopped now, as `onAbort`
         // stops one (an `abort()` on an XHR already stopped does nothing), and ended as the
         // cancel it is. One the runtime completed within `send()` is done, and not aborted.
-        stopCancelledSend();
+        stopCanceledSend();
       }
     };
 

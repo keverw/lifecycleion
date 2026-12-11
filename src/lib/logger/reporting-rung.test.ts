@@ -326,13 +326,13 @@ describe('reporting rungs survive a broken console', () => {
         cancelable: true,
       });
 
-      const wasNotCancelled = globalThis.dispatchEvent(event);
+      const wasNotCanceled = globalThis.dispatchEvent(event);
 
       await Promise.resolve();
       restoreConsoleError();
 
       expect(calls.attempts).toBeGreaterThan(0);
-      expect(wasNotCancelled).toBe(false);
+      expect(wasNotCanceled).toBe(false);
       expect(event.defaultPrevented).toBe(true);
     });
   });

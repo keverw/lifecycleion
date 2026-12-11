@@ -100,7 +100,7 @@ const endings: Ending[] = [
       return pending;
     },
     check: (response) => {
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
     },
   },
   {
@@ -173,7 +173,7 @@ const endings: Ending[] = [
       });
     },
     check: (response) => {
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(response.status).toBe(0);
     },
   },
@@ -221,7 +221,7 @@ const endings: Ending[] = [
       });
     },
     check: (response) => {
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(response.wasRedirectDetected).toBe(true);
     },
   },

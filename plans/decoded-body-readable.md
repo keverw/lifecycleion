@@ -21,7 +21,7 @@ That is about 500 lines with eleven state flags. Review rounds 113 to 115 fixed 
 
 ## Why it may not be worth it
 
-Several behaviours have to stay custom whatever the base is, because a plain `Readable` does not have them:
+Several behaviors have to stay custom whatever the base is, because a plain `Readable` does not have them:
 
 - **Decoders built on the first byte.** An empty body is not decoded at all (a strict decoder reads empty input as truncated), and `deflate`'s zlib-or-raw choice needs the first two bytes. So `stream.pipeline(res, ...decoders)` cannot be set up front.
 - **Held errors.** A `Readable` emits `'error'` as soon as it happens. Here an error found before the `streamResponse` factory has its sink is held for the reader (`heldError`, `onFailure`), or it would be lost or unhandled.
@@ -41,7 +41,7 @@ Otherwise, leave it.
 
 ## Approach, if done
 
-1. **Pin behaviour first.** Before changing anything, add tests for each event-ordering guarantee in the class's doc comment, if not already covered: `end` / `close` / `error` / `aborted` held until a reader attaches, `close` waiting for decoding, `destroy` stopping inflation, a paused body applying backpressure to the raw response.
+1. **Pin behavior first.** Before changing anything, add tests for each event-ordering guarantee in the class's doc comment, if not already covered: `end` / `close` / `error` / `aborted` held until a reader attaches, `close` waiting for decoding, `destroy` stopping inflation, a paused body applying backpressure to the raw response.
 2. **Swap the base.** Make the last stage a `PassThrough` that the decoders pipe into once they are built on the first byte. Let it do the buffering, pausing and `'end'`.
 3. **Keep a thin wrapper** for what a `Readable` lacks: held errors and `onFailure`, `aborted`, `close` after decoding, `didDestroyUnfinishedResponse`.
 4. **Keep `ResponseBodySource` as it is**, so NodeAdapter does not change.

@@ -181,7 +181,7 @@ CurlyBrackets(template, locals, undefined, { maxRenderLength: 20_000_000 });
 CurlyBrackets(template, locals, undefined, { maxRenderLength: Infinity });
 ```
 
-`Infinity` is the only way to render without a bound. Anything else unusable - a negative, zero, `NaN`, a non-number - takes the default rather than being honoured, because this is the bound that makes a hostile template safe to render and a typo in a config must not be what switches it off.
+`Infinity` is the only way to render without a bound. Anything else unusable - a negative, zero, `NaN`, a non-number - takes the default rather than being honored, because this is the bound that makes a hostile template safe to render and a typo in a config must not be what switches it off.
 
 Truncation is a degradation rather than a failure: the output carries a `[max length exceeded]` marker and `onFormatError` does **not** fire, since that channel means something _refused_ to render. For a log line the marker is enough. For a template rendering something a person will read, it is not - the output is quietly shortened and ships that way - so ask for `onTruncate`:
 

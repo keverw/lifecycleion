@@ -61,7 +61,7 @@ Status: not started. These modules were not touched by PR #34; the review rounds
 ## 7. `generateID('ulid', 0)` ignores the seed
 
 - **Where:** `src/lib/id-helpers.ts`, around line 115: `return ulid(seedTime)`. `IDHelpers('ulid').generateID(0)` goes through the same call.
-- **Problem:** ulid 3.0.2 reads its seed as `!seedTime || isNaN(seedTime) ? Date.now() : seedTime`, so a seed of `0` is replaced by the current time. The JSDoc and docs promise any non-negative finite millisecond seed is embedded, and `uuid7` and `objectID` honour `0`.
+- **Problem:** ulid 3.0.2 reads its seed as `!seedTime || isNaN(seedTime) ? Date.now() : seedTime`, so a seed of `0` is replaced by the current time. The JSDoc and docs promise any non-negative finite millisecond seed is embedded, and `uuid7` and `objectID` honor `0`.
 - **Repro:** `decodeTime(generateID('ulid', 0))` gives the current time, not `0`.
 - **Fix:** pass a seed of `0` to ulid in a form it accepts, for example through `monotonicFactory` or by encoding the time with `encodeTime(0, 10)` plus random characters. Test that `decodeTime` returns `0`.
 
@@ -76,7 +76,7 @@ Status: not started. These modules were not touched by PR #34; the review rounds
 ## 9. `LRUCache.set()` docs disagree on an oversized write and on expiry order
 
 - **Where:** `docs/lru-cache.md` around lines 96, 106 and 165; code in `src/lib/lru-cache/index.ts` around lines 256-280.
-- **Problem:** the code sweeps expired entries before it checks the write's size, so a skipped oversized write still removes unrelated expired entries and emits their `expired` events. The docs say the skip happens "without changing cache state" and "leaves the cache unchanged", and line 165 says expired entries are removed "after inserting the new value". The tests (`index.test.ts` around lines 734 and 820) pin the sweep-first behaviour.
+- **Problem:** the code sweeps expired entries before it checks the write's size, so a skipped oversized write still removes unrelated expired entries and emits their `expired` events. The docs say the skip happens "without changing cache state" and "leaves the cache unchanged", and line 165 says expired entries are removed "after inserting the new value". The tests (`index.test.ts` around lines 734 and 820) pin the sweep-first behavior.
 - **Fix:** keep the code and reword the docs: the skip leaves the key's entry and the written value untouched, expired entries are swept at the start of every `set()`, skipped or not, and the sweep runs before inserting.
 
 ## 10. `formatJSON` returns the text `undefined`
@@ -99,7 +99,7 @@ Status: not started. These modules were not touched by PR #34; the review rounds
   - depth 50, 1000-character keys: 15,050 characters, 101 markers.
   - depth 200, 300-character keys: 28,724 characters, 197 markers.
   - depth 50, 3-character keys: 2,500 characters, 51 markers.
-  - depth 1, 1000-character key: 1,281 characters, 3 markers, which is the documented behaviour.
+  - depth 1, 1000-character key: 1,281 characters, 3 markers, which is the documented behavior.
 - **Fix:** once one container has written its truncation entry, the containers around it drop their tails without a marker of their own - a flag on the budget that says the tail is already marked - or their trailing key entries are charged and cut against the cap. Test that the output length stays within the cap plus a fixed allowance at depths 1, 50 and 200, that the result is still JSON for a plain object, and that the innermost cut still names its key. Reword the docs sentence if a bound other than "a marker or two" is the result.
 
 ## 13. `redactedKeys` normalization withholds every container at the exact entry budget
@@ -124,5 +124,5 @@ Status: not started. These modules were not touched by PR #34; the review rounds
   - `stringify-template-value.ts` around lines 101 and 583-596;
   - `redact-paths.ts` around lines 39, 456 and 1165.
   - The review also named `is-plain-container.ts` and `report-to-console.ts`; read them for the same wording.
-- **Problem:** these comments describe an earlier version of the code and what it got wrong. The project's rule is that comments describe current behaviour and the reason for it, and history goes in the changelog.
+- **Problem:** these comments describe an earlier version of the code and what it got wrong. The project's rule is that comments describe current behavior and the reason for it, and history goes in the changelog.
 - **Fix:** rewrite each to state the current rule and why it holds, keeping any example input that explains the rule. No code change and no test.

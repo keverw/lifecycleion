@@ -1263,11 +1263,11 @@ describe('Logger', () => {
         const originalConsoleError = console.error;
         console.error = (): void => {};
 
-        let wasNotCancelled = true;
+        let wasNotCanceled = true;
 
         try {
           expect(() => {
-            wasNotCancelled = globalThis.dispatchEvent(
+            wasNotCanceled = globalThis.dispatchEvent(
               new ErrorEvent('error', { error: payload, cancelable: true }),
             );
           }).not.toThrow();
@@ -1277,7 +1277,7 @@ describe('Logger', () => {
         }
 
         // Claimed, so the report is not written twice.
-        expect(wasNotCancelled).toBe(false);
+        expect(wasNotCanceled).toBe(false);
       }
     });
 
@@ -1316,16 +1316,16 @@ describe('Logger', () => {
 
       // Dispatched against the real global EventTarget: a stubbed dispatchEvent would
       // return whatever the stub chose and would pass even without `cancelable: true`.
-      const wasNotCancelled = globalThis.dispatchEvent(
+      const wasNotCanceled = globalThis.dispatchEvent(
         new ErrorEvent('error', {
-          error: new Error('Cancelled by the logger'),
+          error: new Error('Canceled by the logger'),
           cancelable: true,
         }),
       );
 
       logger.unregisterReportErrorListener();
 
-      expect(wasNotCancelled).toBe(false);
+      expect(wasNotCanceled).toBe(false);
     });
 
     test('leaves the event uncanceled when preventDefault is opted out', () => {
@@ -1333,7 +1333,7 @@ describe('Logger', () => {
         preventDefault: false,
       });
 
-      const wasNotCancelled = globalThis.dispatchEvent(
+      const wasNotCanceled = globalThis.dispatchEvent(
         new ErrorEvent('error', {
           error: new Error('Left for the console'),
           cancelable: true,
@@ -1342,7 +1342,7 @@ describe('Logger', () => {
 
       logger.unregisterReportErrorListener();
 
-      expect(wasNotCancelled).toBe(true);
+      expect(wasNotCanceled).toBe(true);
     });
 
     test('logs an error event that carries only a message', () => {

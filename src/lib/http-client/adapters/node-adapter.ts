@@ -2528,7 +2528,7 @@ export class NodeAdapter implements HTTPAdapter {
 
               if (writable === null || isCancelReturn) {
                 // Factory declined to stream — user-initiated cancel. Reject with an
-                // AbortError so the client's cancel path takes over (isCancelled: true),
+                // AbortError so the client's cancel path takes over (isCanceled: true),
                 // then fire the stream signal so any cleanup listeners wired in the
                 // factory run.
                 const cancelReason =
@@ -2545,7 +2545,7 @@ export class NodeAdapter implements HTTPAdapter {
                 // A teardown that throws is reported, and the decline still answers.
                 runTeardownGuarded(tearDownAfterResponse);
                 const abortErr = makeAbortError(
-                  'Request cancelled by streamResponse factory',
+                  'Request canceled by streamResponse factory',
                 );
                 // Hidden, as the tags beside it are: the caller's reason is not carried
                 // into `JSON.stringify`, `Object.keys` or a spread of the error. With it,

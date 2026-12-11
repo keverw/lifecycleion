@@ -12,7 +12,7 @@ The only way to bound a whole request today is a signal:
 await client.get('/report').signal(AbortSignal.timeout(10_000)).send();
 ```
 
-That works, but it ends the request as a cancel (`isCancelled: true`), not a timeout. It also gives no warning ahead: a `Retry-After: 8` with 2 seconds left is waited on until the signal fires mid-wait, and the request ends as cancelled with nothing to show for the wait.
+That works, but it ends the request as a cancel (`isCanceled: true`), not a timeout. It also gives no warning ahead: a `Retry-After: 8` with 2 seconds left is waited on until the signal fires mid-wait, and the request ends as canceled with nothing to show for the wait.
 
 ## Goal
 
@@ -25,7 +25,7 @@ const client = new HTTPClient({
 });
 ```
 
-## Behaviour to decide
+## Behavior to decide
 
 - **A retry that cannot fit ends early.** When the next retry's delay (the policy's, or a `Retry-After`) would end past the deadline, the client does not wait: it returns the answer it has, or fails with the attempt's error, as `retry_after_too_long` does now. `onAttemptEnd` reports `willRetry: false` with a new `retrySuppressedReason`, such as `'deadline_exceeded'`.
 - **An attempt still running at the deadline is aborted as a timeout.** Its own timer is the earlier of `timeout` and what is left of the total, so the error says timeout (`isTimeout: true`), not cancel.
@@ -51,4 +51,4 @@ Users will read `timeout` as the whole request. The docs should lead with a smal
 - An attempt running at the deadline times out, as a timeout.
 - `Retry-After` within the time left is still waited on.
 - Redirect hops and retries together stay within the deadline.
-- No `totalTimeout`: behaviour as now.
+- No `totalTimeout`: behavior as now.

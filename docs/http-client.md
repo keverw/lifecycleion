@@ -413,7 +413,7 @@ interface HTTPResponse<T = unknown> {
   contentType: 'json' | 'text' | 'binary';
   isJSON: boolean;
   isText: boolean;
-  isCancelled: boolean;
+  isCanceled: boolean;
   isTimeout: boolean;
   isNetworkError: boolean;
   isFailed: boolean; // true for client-level failures (timeouts, network errors, etc.)
@@ -433,7 +433,7 @@ interface HTTPResponse<T = unknown> {
 }
 ```
 
-`isFailed` is `true` only for client-level failures, not for HTTP error statuses. A 404 or 500 HTTP response has `isFailed: false` (the server responded and returned a status code). Most failures report `status: 0`, but four can carry a nonzero one: a stream error (see [Stream Errors and Replay](#stream-errors-and-replay)), a `stream_setup_error` (the factory was called for an answer whose headers had arrived), and an `adapter_error` for an answered response the client could not read (see [Error Codes](#error-codes)) keep the real status, and a transport failure an adapter reports with `isTransportError: true` keeps whatever status the adapter gave. Any of them can be `isFailed: true` with a `2xx` or `3xx` status, so check `isFailed` before trusting `status`. A timeout reports `status: 0` except when a body timed out mid-stream or while its stream factory was still setting up. In either case, it keeps its original status. A cancel and a timeout are exclusive: a request canceled after its timer fired is `isCancelled`, not `isTimeout`. An answer that arrives after its attempt's timer fired - from an adapter that does not stop on abort - is handled as any answer is: delivered if it can be read, an `adapter_error` keeping its status if not. A stream error the adapter reports for it - the body the timer cut - keeps its stream code with `isTimeout: true`, as the same failure rejected does. A body past `maxResponseBytes` is `response_too_large` without it. That holds while the answer arrives within a second of the timer firing. After that, the attempt has already ended as a timeout (see [AbortSignal Integration](#abortsignal-integration)).
+`isFailed` is `true` only for client-level failures, not for HTTP error statuses. A 404 or 500 HTTP response has `isFailed: false` (the server responded and returned a status code). Most failures report `status: 0`, but four can carry a nonzero one: a stream error (see [Stream Errors and Replay](#stream-errors-and-replay)), a `stream_setup_error` (the factory was called for an answer whose headers had arrived), and an `adapter_error` for an answered response the client could not read (see [Error Codes](#error-codes)) keep the real status, and a transport failure an adapter reports with `isTransportError: true` keeps whatever status the adapter gave. Any of them can be `isFailed: true` with a `2xx` or `3xx` status, so check `isFailed` before trusting `status`. A timeout reports `status: 0` except when a body timed out mid-stream or while its stream factory was still setting up. In either case, it keeps its original status. A cancel and a timeout are exclusive: a request canceled after its timer fired is `isCanceled`, not `isTimeout`. An answer that arrives after its attempt's timer fired - from an adapter that does not stop on abort - is handled as any answer is: delivered if it can be read, an `adapter_error` keeping its status if not. A stream error the adapter reports for it - the body the timer cut - keeps its stream code with `isTimeout: true`, as the same failure rejected does. A body past `maxResponseBytes` is `response_too_large` without it. That holds while the answer arrives within a second of the timer firing. After that, the attempt has already ended as a timeout (see [AbortSignal Integration](#abortsignal-integration)).
 
 #### Uploads That Outlive the Response
 
@@ -526,14 +526,14 @@ if (builder.error?.code === 'response_too_large') {
 
 `send()` always resolves for request outcomes handled by the client runtime. HTTP errors (4xx/5xx), timeouts, cancels, transport failures, redirect control-flow failures, and other client-managed failure states all produce a settled `HTTPResponse` with no exception. Check `response.isFailed` for client-level failures and `response.status` for HTTP errors.
 
-`send()` rejects (returns a rejected promise) only for programming errors around builder/client usage: calling it on a disabled client, calling it a second time on the same builder, calling it after a pre-send `builder.cancel()` that answered `'cancelled'`, calling it from code a setter runs while it checks or copies a value (a getter, a `toJSON` or a `Proxy` trap of the value passed to `.headers()`, `.params()`, `.json()` and the other body setters, `.signal()` or `.retryPolicy()`), or a value the caller supplied that throws while the request is set up, before any interceptor runs - a getter nested in `params`, a nested `params` value - a getter's, or an object changed after `.params()` - that `qs` cannot serialize, or a collection it would write nothing for, or a header value whose `toString` throws. For a disabled client or a value that throws during setup, the builder then ends `failed` - or `cancelled`, when a `cancel()` made during that setup was held (see Cancellation) - with no `error` and no error observers run. The others leave its state as it was.
+`send()` rejects (returns a rejected promise) only for programming errors around builder/client usage: calling it on a disabled client, calling it a second time on the same builder, calling it after a pre-send `builder.cancel()` that answered `'canceled'`, calling it from code a setter runs while it checks or copies a value (a getter, a `toJSON` or a `Proxy` trap of the value passed to `.headers()`, `.params()`, `.json()` and the other body setters, `.signal()` or `.retryPolicy()`), or a value the caller supplied that throws while the request is set up, before any interceptor runs - a getter nested in `params`, a nested `params` value - a getter's, or an object changed after `.params()` - that `qs` cannot serialize, or a collection it would write nothing for, or a header value whose `toString` throws. For a disabled client or a value that throws during setup, the builder then ends `failed` - or `canceled`, when a `cancel()` made during that setup was held (see Cancellation) - with no `error` and no error observers run. The others leave its state as it was.
 
 ```typescript
 const builder = client.get('/users/999');
 const response = await builder.send();
 
 if (response.isFailed) {
-  // Client-level failure (timeout, cancelled, network error, redirect handling failure, etc.)
+  // Client-level failure (timeout, canceled, network error, redirect handling failure, etc.)
   const err = builder.error; // HTTPClientError, set whenever isFailed is
   console.log(err?.code, err?.message);
 } else if (response.status === 404) {
@@ -561,7 +561,7 @@ interface HTTPClientError {
   requestID: string;
   isTimeout: boolean;
   isRetriesExhausted: boolean; // true when the last failure was retryable but every retry attempt was spent
-  cancelReason?: string; // set when cancelled with an explicit string reason - via builder.cancel('reason'), client.cancel(id, 'reason'), client.cancelAll/Own/WithLabel('reason'), controller.abort('reason'), or an interceptor/stream factory cancel
+  cancelReason?: string; // set when canceled with an explicit string reason - via builder.cancel('reason'), client.cancel(id, 'reason'), client.cancelAll/Own/WithLabel('reason'), controller.abort('reason'), or an interceptor/stream factory cancel
 }
 ```
 
@@ -571,7 +571,7 @@ interface HTTPClientError {
 | --- | --- |
 | `network_error` | Transport-level failure before a response was received, or a response that is malformed: a status line the runtime cannot read, or a status no server may send (`HTTP/1.1 099`) |
 | `timeout` | Request exceeded the configured timeout |
-| `cancelled` | Request was canceled via `builder.cancel()`, `client.cancel()`, AbortSignal, or an interceptor/stream factory cancel |
+| `canceled` | Request was canceled via `builder.cancel()`, `client.cancel()`, AbortSignal, or an interceptor/stream factory cancel |
 | `redirect_disabled` | A redirect was received while `followRedirects` is `false`: a `3xx` with a `Location`, or one the adapter detected with `status: 0` and none (a browser's, or a `fetch` that followed it itself) |
 | `redirect_loop` | The configured `maxRedirects` limit was reached |
 | `redirect_unsupported` | With `followRedirects: true`, the adapter reported a redirect with `status: 0` and no `Location` to follow - one the runtime's `fetch` followed itself, say. Never retried |
@@ -746,7 +746,7 @@ The same match and check are exported from [domain-utils](./domain-utils.md) as 
 
 ### Canceling From an Interceptor
 
-Return an `InterceptorCancel` object to abort the request with a `cancelled` error:
+Return an `InterceptorCancel` object to abort the request with a `canceled` error:
 
 ```typescript
 client.addRequestInterceptor((request, phase, context) => {
@@ -1355,15 +1355,15 @@ This shape appears in `{ type: 'redirect' }` phases on response observers, in `{
 const builder = client.get('/slow-endpoint');
 setTimeout(() => builder.cancel(), 2_000);
 const response = await builder.send();
-// response.isCancelled === true
+// response.isCanceled === true
 
 // With a reason surfaced on HTTPClientError.cancelReason:
 builder.cancel('timeout_budget_exceeded');
 ```
 
-`cancel()` returns a `RequestCancelResult` saying what it did (a `reason` given to it, or to the client's `cancel` methods, must be a string, or the call throws a `TypeError`): `'cancelled'` when this call canceled the request (before `send()`, or in flight), `'already_cancelled'` when something else had - an earlier `cancel()`, `client.cancel()`, an interceptor, the stream factory or the request's own signal - and `'already_settled'` when it had already completed or failed. Every result is truthy, so compare it (`request.cancel() === 'cancelled'`) rather than testing it. A `'cancelled'` holds: the request ends canceled (`isCancelled: true`, with the reason given) even when the call lands after the last attempt has its answer - from that attempt's `onAttemptEnd`, say - or just before a failure, and that answer or failure is dropped. The signal is aborted at once and the tracked request reads `cancelled` at once. Then `send()` resolves and the builder's own state turns `cancelled` once the request has settled. A `cancel()` made while `send()` is still setting the request up - from a header value's `toString` or a `params` getter - is held and applied before anything is dispatched. It answers `'already_cancelled'` if the request's own signal has already aborted, and `'already_settled'` once setup has failed. A `cancel()` before `send()` also answers `'already_cancelled'` when that signal has already aborted, and `send()` then resolves with the request canceled with the signal's reason, even if `signal()` later clears or replaces that signal.
+`cancel()` returns a `RequestCancelResult` saying what it did (a `reason` given to it, or to the client's `cancel` methods, must be a string, or the call throws a `TypeError`): `'canceled'` when this call canceled the request (before `send()`, or in flight), `'already_canceled'` when something else had - an earlier `cancel()`, `client.cancel()`, an interceptor, the stream factory or the request's own signal - and `'already_settled'` when it had already completed or failed. Every result is truthy, so compare it (`request.cancel() === 'canceled'`) rather than testing it. A `'canceled'` holds: the request ends canceled (`isCanceled: true`, with the reason given) even when the call lands after the last attempt has its answer - from that attempt's `onAttemptEnd`, say - or just before a failure, and that answer or failure is dropped. The signal is aborted at once and the tracked request reads `canceled` at once. Then `send()` resolves and the builder's own state turns `canceled` once the request has settled. A `cancel()` made while `send()` is still setting the request up - from a header value's `toString` or a `params` getter - is held and applied before anything is dispatched. It answers `'already_canceled'` if the request's own signal has already aborted, and `'already_settled'` once setup has failed. A `cancel()` before `send()` also answers `'already_canceled'` when that signal has already aborted, and `send()` then resolves with the request canceled with the signal's reason, even if `signal()` later clears or replaces that signal.
 
-A `cancel()` before `send()` that answers `'cancelled'` marks the builder so that `send()` rejects with a plain `Error` (not an `HTTPClientError`) at once rather than dispatching the request. In this case `builder.error` is `null`. No `HTTPClientError` is produced and `cancelReason` is not accessible programmatically (the reason string, if any, appears only in the thrown `Error` message).
+A `cancel()` before `send()` that answers `'canceled'` marks the builder so that `send()` rejects with a plain `Error` (not an `HTTPClientError`) at once rather than dispatching the request. In this case `builder.error` is `null`. No `HTTPClientError` is produced and `cancelReason` is not accessible programmatically (the reason string, if any, appears only in the thrown `Error` message).
 
 ### ID-Scoped Cancel
 
@@ -1380,7 +1380,7 @@ client.cancel(builder.requestID, 'shutdown');
 
 ```typescript
 if (client.cancel(someID) === 0) {
-  // no request with that id was in flight - already finished or cancelled, or a stale id
+  // no request with that id was in flight - already finished or canceled, or a stale id
 }
 ```
 
@@ -1392,7 +1392,7 @@ client.cancelOwn(); // Cancel only requests from this exact client instance (not
 client.cancelAllWithLabel('my-label'); // Cancel all requests with label across the whole client tree
 client.cancelOwnWithLabel('my-label'); // Cancel own requests with label (not sub-clients)
 
-// Each returns the number cancelled:
+// Each returns the number canceled:
 const stopped = client.cancelAllWithLabel('my-label');
 
 // All accept an optional reason string surfaced on HTTPClientError.cancelReason:
@@ -1417,7 +1417,7 @@ controller.abort();
 controller.abort('user_navigated_away');
 ```
 
-The external signal is composed with the client's cancel signal (`builder.cancel()`, `client.cancelAll()`, etc.). Either one aborts the request and sets `isCancelled: true`. If `controller.abort()` is called with an explicit string reason, it appears on `HTTPClientError.cancelReason`. The per-attempt timeout is independent: it fires its own abort but sets `isTimeout: true` instead.
+The external signal is composed with the client's cancel signal (`builder.cancel()`, `client.cancelAll()`, etc.). Either one aborts the request and sets `isCanceled: true`. If `controller.abort()` is called with an explicit string reason, it appears on `HTTPClientError.cancelReason`. The per-attempt timeout is independent: it fires its own abort but sets `isTimeout: true` instead.
 
 **What counts as the timeout.** After the timeout's abort and before the response's status has arrived, whatever the adapter's `send()` rejects with, or a transport-failure response it resolves, is the attempt's timeout, so a custom adapter need not reject with an `AbortError`:
 
@@ -1975,7 +1975,7 @@ const response = await client
   .streamResponse((info, { signal }) => {
     const dest = createWriteStream('/tmp/large-file.bin');
 
-    // Clean up the partial file if the request is cancelled or fails
+    // Clean up the partial file if the request is canceled or fails
     signal.addEventListener('abort', () => {
       dest.destroy();
 
@@ -2004,7 +2004,7 @@ interface StreamResponseInfo {
 }
 
 interface StreamResponseContext {
-  signal: AbortSignal; // Fires when the request is cancelled, times out or fails before the body is delivered whole - the sink failing, the response failing during setup or mid-body, the factory throwing or returning something it should not - and when the factory declines (`null` or `{ cancel: true }`); never once the body is delivered. With the `NodeAdapter` the client drives, on a timeout or a failure the request is settled first: a cancel its cleanup makes (the rest of a batch) finds nothing to cancel, and the timeout or failure (`stream_write_error`, `stream_response_error`, `stream_setup_error`) stays the outcome.
+  signal: AbortSignal; // Fires when the request is canceled, times out or fails before the body is delivered whole - the sink failing, the response failing during setup or mid-body, the factory throwing or returning something it should not - and when the factory declines (`null` or `{ cancel: true }`); never once the body is delivered. With the `NodeAdapter` the client drives, on a timeout or a failure the request is settled first: a cancel its cleanup makes (the rest of a batch) finds nothing to cancel, and the timeout or failure (`stream_write_error`, `stream_response_error`, `stream_setup_error`) stays the outcome.
 }
 
 interface StreamResponseCancel {
@@ -2051,7 +2051,7 @@ Expectations for a custom writable:
 - **Report a failed write.** Either call the callback passed to `write` / `end` with the error, or emit `'error'`, which is what a Node stream does. A write that fails destroys the stream and its `'error'` often arrives after the request has already settled, so the adapter keeps an `'error'` listener on your sink across that gap to stop the event from becoming an uncaught exception. The wait is bounded but not brief because a real `fs.WriteStream` closes its file descriptor asynchronously before it emits, so the error lands a poll phase later. The listener window is measured by elapsed time so a delayed poll phase does not expire that coverage before the error arrives. See [How long that listener stays](#how-long-that-listener-stays).
 - **Return `false` from `write` only to ask for a pause, then emit `'drain'`.** The adapter pauses the response for `false`, as `pipe()` does, and resumes it on `'drain'`. A promise holds the response until it fulfills (above). Any other return, including `undefined`, signals that the sink is ready for more. A sink whose `on('drain', ...)` throws is written to without pausing, since nothing could resume it.
 - **Emit `'close'` when you are finished.** That is how the adapter learns nothing further is coming and takes the listener off at once, instead of waiting out the timers below. A sink that closes with no error before `end` has been called (destroyed by its owner, a proxied client that went away) fails the download as `stream_write_error` - `end` waits on a write promise still running, so that includes a close after the response has ended while one is. Once `end` has been called, a `'close'` is a failure only when the sink reports `writableFinished: false`, as a Node stream destroyed with writes still queued does. Otherwise, `end`'s callback answers.
-- **Set `errored` if you can, but you need not.** A Node stream records the error it failed with there, and the adapter reads it as a second signal when `end`'s callback reports success on a stream that was destroyed underneath it. It is optional, and a sink without it loses nothing as long as it honours the point above. The read is guarded, so an `errored` accessor that throws costs that one signal rather than the request. It happens inside `end`'s callback, a tick after the call, where an escaping throw would be an uncaught exception rather than a failed download. Implement listener registration and destruction reliably: throwing methods can prevent the adapter from observing failures or completing cleanup.
+- **Set `errored` if you can, but you need not.** A Node stream records the error it failed with there, and the adapter reads it as a second signal when `end`'s callback reports success on a stream that was destroyed underneath it. It is optional, and a sink without it loses nothing as long as it honors the point above. The read is guarded, so an `errored` accessor that throws costs that one signal rather than the request. It happens inside `end`'s callback, a tick after the call, where an escaping throw would be an uncaught exception rather than a failed download. Implement listener registration and destruction reliably: throwing methods can prevent the adapter from observing failures or completing cleanup.
 
 ##### How Long That Listener Stays
 
@@ -2080,7 +2080,7 @@ That destroy is one of three: the adapter also destroys the writable when the re
 
 The practical consequence for a sink you wrote: an error emitted more than a few seconds after the last request touching it settled is yours to handle. On a Node stream with no `'error'` listener of your own, that is an uncaught exception under the ordinary contract for a stream you own, and the reason the two points above ask for an `'error'` or a `'close'` rather than silence.
 
-Return `null` or `{ cancel: true, reason? }` from the factory to cancel the request (produces `isCancelled: true`, error code `cancelled`). With `NodeAdapter`, the `reason` string is surfaced on `HTTPClientError.cancelReason`, and a factory that throws, or returns anything other than a writable, `null`, or a cancel object (such as `undefined` from a forgotten `return`), ends the request as `stream_setup_error` instead, since that is a local problem, such as failing to open a file, rather than a transient server issue. The factory is only called once the response's headers have arrived, so in every one of these cases - a cancel, a setup failure, or a timeout while an async factory is still setting up - the response's `Set-Cookie` is stored, and a `stream_setup_error` response carries the answer's real status.
+Return `null` or `{ cancel: true, reason? }` from the factory to cancel the request (produces `isCanceled: true`, error code `canceled`). With `NodeAdapter`, the `reason` string is surfaced on `HTTPClientError.cancelReason`, and a factory that throws, or returns anything other than a writable, `null`, or a cancel object (such as `undefined` from a forgotten `return`), ends the request as `stream_setup_error` instead, since that is a local problem, such as failing to open a file, rather than a transient server issue. The factory is only called once the response's headers have arrived, so in every one of these cases - a cancel, a setup failure, or a timeout while an async factory is still setting up - the response's `Set-Cookie` is stored, and a `stream_setup_error` response carries the answer's real status.
 
 **Once the factory has been called, the attempt is not retried**, whatever the adapter then answers or rejects with: part of the body may already be in the sink, and a retry would open a second one. Nor is a redirect it answers followed: with `followRedirects` on, the `3xx` is delivered as it is, its body checked as any answer's is, and with it off it ends as `redirect_disabled`, as any redirect does. So a retry calls the factory again only when the attempt before it never called it. A call from an attempt that is over, given up on or settled by its adapter, is answered `null`, so no sink is opened. That holds once the client has seen the adapter settle: a call the adapter makes from its own reaction to its rejection, which runs before the client's, still reaches the factory, and then counts as one, so that attempt is not retried either. `NodeAdapter` calls the factory at most once per attempt, only for the 2xx whose body it then streams into the sink.
 
@@ -2113,7 +2113,7 @@ Treating a stream error as a transport failure is the mistake worth guarding aga
 
 With `followRedirects: false` the same truncated `3xx` reports differently, and deliberately so. That path is not about following. The request ends at the redirect whether or not the body arrived, so it reports what it reports for _every_ disabled redirect: `redirect_disabled`, `status: 0`, `isStreamError: false`, and `wasRedirectDetected` / `detectedRedirectURL` pointing at the target. A per-attempt timeout that struck mid-body is not surfaced there either: `isTimeout` stays `false`, because the timeout is incidental to an outcome that was already decided by the config. Reading `isTimeout` to mean "a timeout occurred somewhere" rather than "a timeout is why this failed" will surprise you here.
 
-Two things deliberately do **not** set the flag. A caller's own `AbortSignal` firing classifies as `isCancelled` (or `isTimeout`), since that is your decision rather than a network fault. A failure with no headers at all, such as a connection refusal, DNS failure, or TLS rejection, is a plain transport failure, because no status was ever received for the flag to qualify.
+Two things deliberately do **not** set the flag. A caller's own `AbortSignal` firing classifies as `isCanceled` (or `isTimeout`), since that is your decision rather than a network fault. A failure with no headers at all, such as a connection refusal, DNS failure, or TLS rejection, is a plain transport failure, because no status was ever received for the flag to qualify.
 
 #### Adapter Support
 
@@ -2128,7 +2128,7 @@ Every adapter, `XHRAdapter` included, also reports `response_too_large` as a str
 
 `FetchAdapter` is not limited to server runtimes here. Headers have already arrived when the body read starts, so the status is readable in a browser exactly as it is under Node or Bun, and a truncated body rejects the same way.
 
-A per-attempt timeout that fires _during_ the body read counts as a post-header failure too, and is reported with the real status rather than as a plain timeout. The adapter cannot tell that abort apart from a caller cancellation because both arrive on the same signal, so it carries the response metadata out with the error and the client decides: a cancellation stays `isCancelled`, a timeout becomes a terminal stream failure (`stream_response_error`, even when a slow sink rather than the server is what held the body up).
+A per-attempt timeout that fires _during_ the body read counts as a post-header failure too, and is reported with the real status rather than as a plain timeout. The adapter cannot tell that abort apart from a caller cancellation because both arrive on the same signal, so it carries the response metadata out with the error and the client decides: a cancellation stays `isCanceled`, a timeout becomes a terminal stream failure (`stream_response_error`, even when a slow sink rather than the server is what held the body up).
 
 The timeout is a timer, so it fires only when the event loop runs timers. A `FetchAdapter` response whose body is already in memory, handed over in many small chunks with no wait between them (a polyfilled `fetch`'s stream, say), is read to the end before the timer can fire, so it can succeed after its timeout. `maxResponseBytes` bounds that read.
 
@@ -2285,7 +2285,7 @@ type RequestState =
   | 'sending' // Adapter call in flight
   | 'waiting_for_retry' // Delay between retry attempts
   | 'completed' // Terminal success (any HTTP status, even 4xx/5xx)
-  | 'cancelled' // Cancelled before or during send
+  | 'canceled' // Canceled before or during send
   | 'failed'; // Terminal transport failure
 ```
 

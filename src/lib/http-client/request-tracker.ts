@@ -105,7 +105,7 @@ export class RequestTracker {
     const clientID = filter?.clientID;
     const label = filter?.label;
 
-    // A copy, as `cancelWhere` walks one: reading a caller's signal (`isEntryCancelled`)
+    // A copy, as `cancelWhere` walks one: reading a caller's signal (`isEntryCanceled`)
     // runs its code, which can start a request, and the live map would list it too.
     for (const entry of [...this.requests.values()]) {
       if (!isNullish(clientID) && entry.clientID !== clientID) {
@@ -120,11 +120,11 @@ export class RequestTracker {
         requestID: entry.requestID,
         clientID: entry.clientID,
         label: entry.label,
-        // A request the caller's own signal aborted reads `cancelled` at once, as one
+        // A request the caller's own signal aborted reads `canceled` at once, as one
         // canceled here or from its builder does, rather than its last in-flight state.
         state:
-          !isEntrySettled(entry) && isEntryCancelled(entry)
-            ? 'cancelled'
+          !isEntrySettled(entry) && isEntryCanceled(entry)
+            ? 'canceled'
             : entry.state,
       });
     }
@@ -182,7 +182,7 @@ export function cancelEntry(
   entry: TrackedRequest,
   reason: string | undefined,
 ): boolean {
-  return cancelTrackedRequest(entry, reason) === 'cancelled';
+  return cancelTrackedRequest(entry, reason) === 'canceled';
 }
 
 /** As {@link cancelEntry}, saying why nothing was canceled when nothing was. */
@@ -193,8 +193,8 @@ export function cancelTrackedRequest(
   if (isEntrySettled(entry)) {
     return 'already_settled';
   }
-  if (isEntryCancelled(entry)) {
-    return 'already_cancelled';
+  if (isEntryCanceled(entry)) {
+    return 'already_canceled';
   }
   // Reading the caller's signal can run their code - an `aborted` getter that cancels this
   // request through the client, or settles it - so the request is read again after it:
@@ -202,12 +202,12 @@ export function cancelTrackedRequest(
   if (isEntrySettled(entry)) {
     return 'already_settled';
   }
-  if (entry.state === 'cancelled' || entry.abortController.signal.aborted) {
-    return 'already_cancelled';
+  if (entry.state === 'canceled' || entry.abortController.signal.aborted) {
+    return 'already_canceled';
   }
-  entry.state = 'cancelled';
+  entry.state = 'canceled';
   entry.abortController.abort(reason);
-  return 'cancelled';
+  return 'canceled';
 }
 
 /**
@@ -223,9 +223,9 @@ function isEntrySettled(entry: TrackedRequest): boolean {
  * builder) or by the caller's signal, whose `aborted` is read guarded - unreadable is not
  * aborted.
  */
-function isEntryCancelled(entry: TrackedRequest): boolean {
+function isEntryCanceled(entry: TrackedRequest): boolean {
   return (
-    entry.state === 'cancelled' ||
+    entry.state === 'canceled' ||
     entry.abortController.signal.aborted ||
     isSignalAbortedQuietly(entry.callerSignal)
   );
