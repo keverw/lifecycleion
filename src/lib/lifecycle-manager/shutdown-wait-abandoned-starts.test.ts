@@ -68,6 +68,14 @@ for (const isTimedOutBeforePass of [false, true]) {
       expect(result.success).toBe(true);
       expect(order).toEqual(['worker', 'database']);
       expect(manager.getRunningComponentNames()).toEqual([]);
+      // The automatic stop keeps the timeout as its state, but it ran under the pass.
+      expect(manager.getComponentStatus('worker')?.state).toBe(
+        'starting-timed-out',
+      );
+      expect([...result.stoppedComponents].sort()).toEqual([
+        'database',
+        'worker',
+      ]);
     } finally {
       start.resolve();
       await starting;

@@ -197,3 +197,47 @@ test('a stall a retry attempted nothing for, cleared after its dependency was sk
     await logger.close();
   }
 });
+
+test('retryStalled retries a concurrent stop that stalls during the pass before stopping its dependencies', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const stop = deferred();
+  const order: string[] = [];
+  let forceAttempts = 0;
+  worker.stop = () => stop.promise;
+  worker.onShutdownForce = () => {
+    forceAttempts++;
+    if (forceAttempts === 1) {
+      throw new Error('force failed');
+    }
+    order.push('worker');
+  };
+  db.stop = () => {
+    order.push('db');
+    return Promise.resolve();
+  };
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  try {
+    const concurrent = manager.stopComponent('worker');
+    const shutdown = manager.stopAllComponents({
+      timeoutMS: 2000,
+      retryStalled: true,
+      haltOnStall: false,
+    });
+    await sleep(10);
+    stop.reject(new Error('stop failed'));
+    expect((await concurrent).success).toBe(false);
+    const result = await shutdown;
+    expect(result.success).toBe(true);
+    expect(forceAttempts).toBe(2);
+    expect(order).toEqual(['worker', 'db']);
+    expect([...result.stoppedComponents].sort()).toEqual(['db', 'worker']);
+  } finally {
+    stop.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

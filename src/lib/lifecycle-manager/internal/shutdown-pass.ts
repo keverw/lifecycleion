@@ -264,6 +264,7 @@ export class ShutdownPassRunner {
         shutdownRequested: false,
         isRestartStopPhase: !isRequestToStayDown,
         cameUp: new Set(),
+        lateCleanupStops: new Set(),
         invalidOptionsRefusals: new Map(),
         failedStops: new Set(),
         unsettledFailedStops: new Set(),
@@ -506,7 +507,12 @@ export class ShutdownPassRunner {
         stoppedComponents.add(name);
         stoppingComponents.delete(name);
       }
-      for (const name of stallsAtPassStartNames) {
+      // A late-start cleanup's stop leaves the failed start's state, not `stopped`: one
+      // that ran under this pass and left the component down counts as stopped.
+      for (const name of [
+        ...stallsAtPassStartNames,
+        ...pass.lateCleanupStops,
+      ]) {
         const state = this.core.state.componentStates.get(name);
         if (
           excludedNames?.has(name) ||
@@ -921,16 +927,13 @@ export class ShutdownPassRunner {
       // loop goes on to stop them. Before the join only the override protects them -
       // without it the loop joins the starts first - and after it, the starts the join
       // left unfinished do too.
-      const startingAtPassStartNames = new Set(startingAtPassStart);
       const refreshProtectedDependencies = (): void => {
         const currentProtection = new Set<string>();
         // Without the override, only the starts the join left unfinished: before the
         // join there are none, and a stop boundary walks nothing.
         const protectingStarts = allowStopWithPendingStarts
           ? startingAtPassStart
-          : [...joinProtectedStarts].filter((name) =>
-              startingAtPassStartNames.has(name),
-            );
+          : joinProtectedStarts;
         for (const name of protectingStarts) {
           if (
             !canReleaseStartupDependencies(name) &&
@@ -1551,6 +1554,7 @@ export class ShutdownPassRunner {
               attemptedStopNames.delete(name);
               stoppingComponents.add(name);
               concurrentOwners.add(name);
+              concurrentlyProtectedSkips.add(name);
               continue;
             } else {
               // A configuration getter can report an unexpected stop after the loop's

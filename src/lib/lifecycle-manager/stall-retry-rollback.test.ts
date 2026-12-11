@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import { BaseComponent } from './base-component';
 import type { ArraySink, Logger } from '../logger';
+import { sleep } from '../sleep';
 import { LIFECYCLE_MANAGER_MESSAGE_FORCE_SHUTDOWN_TIMED_OUT } from './constants';
 import type { LifecycleManager } from './lifecycle-manager';
 import {
@@ -157,6 +158,35 @@ describe('LifecycleManager - stall retry and rollback', () => {
     expect(result.success).toBe(false);
     expect(db.stopCalls).toBe(2);
     expect(manager.getComponentStatus('db')?.state).toBe('stopped');
+  });
+
+  test('rollback leaves the dependency of a late start whose cleanup stalls during it running', async () => {
+    const { logger, manager } = setup();
+    const db = new CountsStops(logger, 'db');
+    // Rolled back ahead of `db`, slowly enough for `worker`'s cleanup to stall first.
+    const cache = new Plain(logger, 'cache');
+    cache.stop = () => sleep(30);
+    // Times out, then completes on the abort: its automatic cleanup stop stalls.
+    const worker = new Plain(logger, 'worker', ['db']);
+    worker.start = (signal?: AbortSignal) =>
+      new Promise<void>((resolve) => {
+        signal?.addEventListener('abort', () => resolve());
+      });
+    Object.defineProperty(worker, 'startupTimeoutMS', { value: 20 });
+    worker.stop = () => Promise.reject(new Error('stop failed'));
+    worker.onShutdownForce = () => {
+      throw new Error('force failed');
+    };
+    await manager.registerComponent(db);
+    await manager.registerComponent(cache);
+    await manager.registerComponent(worker);
+
+    const result = await manager.startAllComponents();
+
+    expect(result.success).toBe(false);
+    expect(manager.getComponentStatus('worker')?.state).toBe('stalled');
+    expect(db.stopCalls).toBe(0);
+    expect(manager.getComponentStatus('db')?.state).toBe('running');
   });
 
   test('a stalled retry without onShutdownForce keeps the original stall record', async () => {

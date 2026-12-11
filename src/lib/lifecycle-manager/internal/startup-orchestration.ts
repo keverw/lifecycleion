@@ -9,6 +9,7 @@ import {
 import { DependencyCycleError } from '../errors';
 import type {
   ComponentOperationResult,
+  ComponentStallInfo,
   StartupOptions,
   StartupResult,
 } from '../types';
@@ -83,6 +84,12 @@ class StartupRun {
     public readonly didAutoAttachSignals: boolean,
     // Whether a shutdown has begun since this startup took the latch.
     public readonly hasShutdownBegun: () => boolean,
+    // The stalls recorded when this startup began, by record: rollback does not hold
+    // back what this startup started for them, but does for a stall recorded since.
+    public readonly stallsBeforeStartup: ReadonlyMap<
+      string,
+      ComponentStallInfo
+    >,
   ) {
     this.deadline =
       effectiveTimeout > 0 ? Date.now() + effectiveTimeout : undefined;
@@ -410,6 +417,7 @@ export class StartupOrchestration {
       restartSnapshots,
       didAutoAttachSignalsForBulkStartup,
       hasShutdownBegun,
+      new Map(this.core.state.stalledComponents),
     );
     // The startup deadline bounds starts. Rollback has its own stop timeouts.
     if (effectiveTimeout > 0) {
@@ -1440,7 +1448,7 @@ export class StartupOrchestration {
     run: StartupRun,
     startedComponents: string[],
   ): Promise<void> {
-    const { rolledBackNames, hasShutdownBegun } = run;
+    const { rolledBackNames, hasShutdownBegun, stallsBeforeStartup } = run;
     // Stop components in reverse order - skipping any an earlier rollback of this same
     // startup already reached, which is marked before its stop, so a stop that throws is
     // not retried either.
@@ -1484,7 +1492,7 @@ export class StartupOrchestration {
           operation: 'stop',
           claimed: false,
           isStartupRollback: true,
-          rolledBackNames,
+          stallsBeforeStartup,
           hasShutdownBegun,
         },
       );

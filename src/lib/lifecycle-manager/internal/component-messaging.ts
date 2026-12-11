@@ -38,19 +38,23 @@ import {
  * Whether `component` may be entered now, looked up again under `componentName` on
  * every read: each caller's first read already follows caller code - its options
  * getters, and for a value read the `value-requested` listeners - which can unregister
- * or replace the component.
+ * or replace the component. The registration found first is the one that may be
+ * entered: the same instance unregistered and registered again in between is not it.
  */
 function readAvailability(
   context: ComponentAccessContext,
   componentName: string,
   component: BaseComponent,
+  generation: number | undefined,
   allowStopped: boolean,
   allowStalled: boolean,
 ) {
   // The overridable `isComponentRunning()` first, and everything after it: it is caller
   // code that can stop or replace the component (see `isComponentEnterableNow()`).
   const isRunningMember = context.isComponentRunning(componentName);
-  const isCurrent = context.getComponent(componentName) === component;
+  const isCurrent =
+    context.getComponent(componentName) === component &&
+    context.registrationGenerationOf(component) === generation;
   // Neither override permits entering a provider the shared rule blocks - startup or
   // teardown owning it (see `isHookEntryBlocked()`); they only admit a stopped or
   // stalled component that nothing owns.
@@ -105,6 +109,8 @@ export async function sendMessageInternal(
     };
   }
 
+  // The registration found, taken before any caller code runs.
+  const generation = context.registrationGenerationOf(component);
   // Every option is read here, once, the timeout with the rest: it is validated only
   // once the availability and handler refusals below are past, but a getter behind it
   // runs now, before anything is announced.
@@ -119,6 +125,7 @@ export async function sendMessageInternal(
       context,
       componentName,
       component,
+      generation,
       allowStopped,
       allowStalled,
     );
@@ -632,6 +639,10 @@ export function getValueInternal<T = unknown>(
   // Found first, so a missing component answers `not_found` without its options being
   // read - as every operation but `restartComponent()` refuses.
   const component = context.getComponent(componentName);
+  // The registration found, taken before any caller code runs.
+  const generation = component
+    ? context.registrationGenerationOf(component)
+    : undefined;
   // Read before the requested event, so an options getter that throws fails the call
   // before anything was announced rather than leaving `value-requested` unpaired.
   const valueOptions = component ? snapshotGetValueOptions(options) : undefined;
@@ -648,6 +659,7 @@ export function getValueInternal<T = unknown>(
       context,
       componentName,
       component,
+      generation,
       key,
       from,
       allowStopped,
@@ -686,6 +698,7 @@ function answerValueRequest<T>(
   context: ComponentAccessContext,
   componentName: string,
   component: ReturnType<ComponentAccessContext['getComponent']>,
+  generation: number | undefined,
   key: string,
   from: string | null,
   allowStopped: boolean,
@@ -730,6 +743,7 @@ function answerValueRequest<T>(
       context,
       componentName,
       component,
+      generation,
       allowStopped,
       allowStalled,
     );

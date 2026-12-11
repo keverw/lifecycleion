@@ -129,6 +129,13 @@ export interface ShutdownPass {
   readonly cameUp: Set<string>;
 
   /**
+   * Components whose late-start cleanup stopped them while this pass was active. That
+   * stop leaves the failed start's state (`starting-timed-out`, say) rather than
+   * `stopped`, so the pass reads this record to report them stopped.
+   */
+  readonly lateCleanupStops: Set<string>;
+
+  /**
    * Configuration refusals met stopping a component for this pass, keyed by the refused
    * component, first refusal kept: the pass's own stops, and the stop a start in flight
    * as it began runs on itself once `start()` settles. Either way the pass reports the

@@ -258,7 +258,7 @@ registered → starting → running → stopping → stopped
 
 **Note:** Required components that timeout enter `starting-timed-out` and trigger rollback. Optional components that fail enter `failed` state and startup continues.
 
-Once a required startup failure begins rollback, the bulk startup timer is cleared. Rollback uses the component shutdown timeouts, and startup returns the original failure after cleanup finishes. A concurrent shutdown also cancels the remaining bulk starts, even if shutdown finishes before startup resumes. Shutdown owns cleanup in this case, so startup does not launch a second rollback that could bypass `haltOnStall`. The aborted startup result lists components from that startup pass that are still running when it returns. Consult the shutdown result for stalls and incomplete stops.
+Once a required startup failure begins rollback, the bulk startup timer is cleared. Rollback uses the component shutdown timeouts, and startup returns the original failure after cleanup finishes. It leaves running whatever a component that stalled during this startup depends on, whether the stall came from its rollback stop or from the automatic stop of a start that timed out. A stall from before the startup does not hold back what the startup started. A concurrent shutdown also cancels the remaining bulk starts, even if shutdown finishes before startup resumes. Shutdown owns cleanup in this case, so startup does not launch a second rollback that could bypass `haltOnStall`. The aborted startup result lists components from that startup pass that are still running when it returns. Consult the shutdown result for stalls and incomplete stops.
 
 **Starting-Timed-Out State Definition:** A component enters "starting-timed-out" when:
 

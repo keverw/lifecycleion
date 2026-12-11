@@ -21,7 +21,11 @@ import {
   ComponentStopTimeoutError,
   ForceShutdownSupersededError,
 } from '../errors';
-import type { ComponentOperationResult, StopComponentOptions } from '../types';
+import type {
+  ComponentOperationResult,
+  ComponentStallInfo,
+  StopComponentOptions,
+} from '../types';
 import { abortHookSignal, createHookAbortController } from './hook-abort';
 import type { ManagerCore } from './manager-core';
 import { isStartUnfinished } from './manager-state';
@@ -49,8 +53,8 @@ export interface IndividualStopContext {
   /** The caller's override, from the operation's options snapshot. */
   readonly allowStopWithRunningDependents?: boolean;
   isStartupRollback?: boolean;
-  /** Components this startup's rollback has already reached; see dependents check. */
-  rolledBackNames?: ReadonlySet<string>;
+  /** The stalls recorded when this startup began; see dependents check. */
+  stallsBeforeStartup?: ReadonlyMap<string, ComponentStallInfo>;
   hasShutdownBegun?: () => boolean;
 }
 
@@ -684,12 +688,13 @@ export class ComponentStop {
         activity.set(component, 'pending');
       } else if (
         // A stalled dependent's stop may still be using this component, as a shutdown
-        // pass holds the dependencies of a stall it leaves alone. Rollback holds only
-        // for stalls of its own: a stall from before this startup does not hold back
-        // what this startup started.
+        // pass holds the dependencies of a stall it leaves alone. A stall from before
+        // this startup does not hold back what its rollback stops: one recorded since -
+        // its own rollback's, or a late start's cleanup - does.
         this.core.state.stalledComponents.has(dependent) &&
         (context.isStartupRollback !== true ||
-          context.rolledBackNames?.has(dependent) === true)
+          context.stallsBeforeStartup?.get(dependent) !==
+            this.core.state.stalledComponents.get(dependent))
       ) {
         activity.set(component, 'stalled');
       }

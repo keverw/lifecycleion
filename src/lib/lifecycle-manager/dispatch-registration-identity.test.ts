@@ -50,6 +50,70 @@ test('a broadcast does not deliver to a recipient registered again mid-broadcast
   }
 });
 
+// The sent or requested listener unregisters the target and registers the same
+// instance again before the dispatch's final check: the new registration was never
+// the one addressed.
+function registerAgainOnce(
+  manager: LifecycleManager,
+  recipient: Recipient,
+): () => void {
+  let isDone = false;
+  return () => {
+    if (isDone) {
+      return;
+    }
+    isDone = true;
+    void manager.unregisterComponent(recipient.getName());
+    void manager.registerComponent(recipient);
+  };
+}
+
+for (const via of ['broadcastMessage', 'sendMessageToComponent'] as const) {
+  test(`${via} does not deliver to a stopped recipient registered again by its sent listener`, async () => {
+    const { logger, manager } = setup();
+    const b = new Recipient(logger, 'b');
+    await manager.registerComponent(b);
+    manager.on('component:message-sent', registerAgainOnce(manager, b));
+    try {
+      const wasSent =
+        via === 'broadcastMessage'
+          ? (await manager.broadcastMessage('hi', { includeStopped: true }))[0]
+              ?.sent
+          : (
+              await manager.sendMessageToComponent('b', 'hi', {
+                includeStopped: true,
+              })
+            ).sent;
+      expect(wasSent).toBe(false);
+      expect(b.received).toBe(0);
+      expect(manager.getComponentNames()).toEqual(['b']);
+    } finally {
+      await logger.close();
+    }
+  });
+}
+
+test('getValue does not read from a stopped component registered again by its requested listener', async () => {
+  const { logger, manager } = setup();
+  const b = new Recipient(logger, 'b');
+  let reads = 0;
+  Object.assign(b, {
+    getValue: () => {
+      reads++;
+      return { found: true, value: 1 };
+    },
+  });
+  await manager.registerComponent(b);
+  manager.on('component:value-requested', registerAgainOnce(manager, b));
+  try {
+    const result = manager.getValue('b', 'key', { includeStopped: true });
+    expect(result.found).toBe(false);
+    expect(reads).toBe(0);
+  } finally {
+    await logger.close();
+  }
+});
+
 class ThrowsForB extends LifecycleManager {
   public isThrowing = false;
 
