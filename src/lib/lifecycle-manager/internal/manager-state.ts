@@ -145,7 +145,15 @@ export interface ShutdownPass {
   readonly failedStops: Set<string>;
 
   /**
-   * Wakes the pass from a wait when a stop under it fails or a stall is recorded, so it
+   * Components whose stall was recorded while this pass ran, by any stop. Under
+   * `haltOnStall` the pass halts on one still stalled once its start is not in progress.
+   * Only these are checked, so stalls recorded before the pass cost it nothing.
+   */
+  readonly newStalls: Set<string>;
+
+  /**
+   * Wakes the pass from a wait when a stop under it fails, a stall is recorded, or a
+   * start settles - which can make a stall recorded during it one that halts - so it
    * can apply `haltOnStall` at once rather than after that wait ends.
    */
   notifyFailure: () => void;

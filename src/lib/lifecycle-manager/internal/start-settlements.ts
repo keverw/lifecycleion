@@ -47,6 +47,9 @@ export class StartSettlements {
         this.deleteStartSettlement(claim);
       }
       resolveSettlement();
+      // A stall recorded while this start was still settling - a rollback's stop, say -
+      // halts a shutdown only now, so a pass waiting on other work rechecks.
+      this.core.state.activeShutdownPass?.notifyFailure();
     };
     const settlement: StartSettlement = {
       name,

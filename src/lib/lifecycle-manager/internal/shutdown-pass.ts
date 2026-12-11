@@ -266,6 +266,7 @@ export class ShutdownPassRunner {
         cameUp: new Set(),
         invalidOptionsRefusals: new Map(),
         failedStops: new Set(),
+        newStalls: new Set(),
         notifyFailure: () => {},
         options: passOptions,
         requestingStarts: new Set(),
@@ -996,8 +997,10 @@ export class ShutdownPassRunner {
           // Any stall recorded since the pass began is a new failure, whoever's stop
           // it was: the pass's own, a concurrent owner's - including one the loop has
           // not reached yet - or a start's own stop begun under an earlier pass.
-          for (const [name, stall] of this.core.state.stalledComponents) {
+          for (const name of pass.newStalls) {
+            const stall = this.core.state.stalledComponents.get(name);
             if (
+              stall !== undefined &&
               stall !== stallsAtPassStart.get(name) &&
               !isStartStillInProgress(name)
             ) {
@@ -1766,6 +1769,13 @@ export class ShutdownPassRunner {
       // fresh: one that has since stopped is not in progress, whatever still needs it.
       // One still running was deliberately left up and never stopped by this pass, so it
       // stays in progress (`cleanup_incomplete`) rather than becoming a failed stop.
+      // A component a `haltOnStall` break never reached may have a stop of another
+      // caller's still in flight: that cleanup is still in progress, not unattempted.
+      for (const name of haltSkippedNames) {
+        if (this.core.claims.isInFlight(name)) {
+          stoppingComponents.add(name);
+        }
+      }
       for (const name of Array.from(stoppingComponents)) {
         if (
           (finalStalledNames.has(name) && !isStartStillInProgress(name)) ||

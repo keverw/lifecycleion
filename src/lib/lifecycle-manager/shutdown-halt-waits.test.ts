@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { deferred, Plain, setup } from './test-helpers';
+import { coreOf, deferred, Plain, setup } from './test-helpers';
 
 // Under `haltOnStall`, a shutdown halts on a failed stop it did not run itself - a
 // concurrent stop that stalled anew, a start's own stop once it came up under the pass,
@@ -488,6 +488,128 @@ test("a forced start's own stop refused under the pass is reported as failed to 
     });
     repair(worker);
     await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});
+
+test('a rollback stop that stalls while its start is still settling halts a pass waiting on another start', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  const worker = new Plain(logger, 'worker');
+  const other = new Plain(logger, 'other');
+  const workerStop = deferred();
+  const otherStart = deferred();
+  worker.stop = () => workerStop.promise;
+  worker.onShutdownForce = () => {
+    throw new Error('force failed');
+  };
+  other.start = () => otherStart.promise;
+  Object.defineProperty(other, 'startupTimeoutMS', { value: 0 });
+  manager.attachSignals = (): never => {
+    throw new Error('attach exploded');
+  };
+  await manager.registerComponent(worker);
+  await manager.registerComponent(other);
+  const otherStarting = manager.startComponent('other');
+  // Its start comes up, the signal attach fails, and its rollback stop is pending.
+  const workerStarting = manager.startComponent('worker');
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const startedAt = Date.now();
+    const shutdown = manager.stopAllComponents({
+      timeoutMS: 1000,
+      haltOnStall: true,
+    });
+    setTimeout(() => workerStop.reject(new Error('stop failed')), 20);
+    const result = await shutdown;
+    expect(result.code).not.toBe('shutdown_timeout');
+    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(manager.getStalledComponentNames()).toEqual(['worker']);
+  } finally {
+    otherStart.resolve();
+    await otherStarting;
+    await workerStarting;
+    repair(worker);
+    await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});
+
+test('a concurrent stop a haltOnStall break never reaches is reported as cleanup still in progress', async () => {
+  const { logger, manager } = setup();
+  const pending = new Plain(logger, 'still-stopping');
+  const head = new Plain(logger, 'head');
+  const pendingStop = deferred();
+  pending.stop = () => pendingStop.promise;
+  // Stopped first, and stalls: the break comes before the loop reaches `still-stopping`.
+  stallsOnStop(head);
+  await manager.registerComponent(pending);
+  await manager.registerComponent(head);
+  await manager.startComponent('still-stopping');
+  await manager.startComponent('head');
+  const pendingStopping = manager.stopComponent('still-stopping');
+  try {
+    const result = await manager.stopAllComponents({
+      timeoutMS: 1000,
+      haltOnStall: true,
+    });
+    expect(manager.getComponentStatus('still-stopping')?.state).toBe(
+      'stopping',
+    );
+    expect(result.code).toBe('cleanup_incomplete');
+    expect(result.reason).not.toContain('Not attempted: still-stopping');
+  } finally {
+    pendingStop.resolve();
+    await pendingStopping;
+    repair(head);
+    await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});
+
+test('stalls recorded before the pass are not rescanned for every check it makes', async () => {
+  const { logger, manager } = setup();
+  const count = 60;
+  const stalled: Plain[] = [];
+  for (let index = 0; index < count; index++) {
+    const component = new Plain(logger, `stalled-${index}`);
+    stallsOnStop(component);
+    stalled.push(component);
+    await manager.registerComponent(component);
+    await manager.registerComponent(new Plain(logger, `healthy-${index}`));
+    await manager.startComponent(`stalled-${index}`);
+    await manager.startComponent(`healthy-${index}`);
+    await manager.stopComponent(`stalled-${index}`);
+  }
+  expect(manager.getStalledComponentNames()).toHaveLength(count);
+  for (const component of stalled) {
+    repair(component);
+  }
+  const stalls = coreOf(manager).state.stalledComponents;
+  let visits = 0;
+  const get = stalls.get.bind(stalls);
+  const entries = stalls.entries.bind(stalls);
+  stalls.get = (name) => {
+    visits++;
+    return get(name);
+  };
+  Object.defineProperty(stalls, Symbol.iterator, {
+    configurable: true,
+    value: function* () {
+      for (const entry of entries()) {
+        visits++;
+        yield entry;
+      }
+    },
+  });
+  try {
+    const result = await manager.stopAllComponents({
+      timeoutMS: 5000,
+      haltOnStall: true,
+    });
+    expect(result.success).toBe(true);
+    // Linear in the components: a rescan per check would be about count * count * 2.
+    expect(visits).toBeLessThan(count * 20);
+  } finally {
     await logger.close();
   }
 });
