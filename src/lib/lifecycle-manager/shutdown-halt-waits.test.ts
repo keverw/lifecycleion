@@ -1259,6 +1259,7 @@ test('a halting failure whose status read runs past the deadline is not logged a
     await new Promise((resolve) => setTimeout(resolve, 10));
   };
   let isReadSlow = false;
+  let didSlowRead = false;
   worker.start = () => workerStart.promise;
   Object.defineProperty(worker, 'startupTimeoutMS', { value: 0 });
   idle.start = () => new Promise<void>((resolve) => setTimeout(resolve, 30));
@@ -1279,6 +1280,7 @@ test('a halting failure whose status read runs past the deadline is not logged a
         /HaltingFailure/.test(new Error().stack ?? '')
       ) {
         isReadSlow = false;
+        didSlowRead = true;
         busyWait(80);
       }
       return isComponentRunning(name);
@@ -1299,6 +1301,7 @@ test('a halting failure whose status read runs past the deadline is not logged a
     });
     const result = await shutdown;
     await idleStarting;
+    expect(didSlowRead).toBe(true);
     expect(result.code).toBe('shutdown_timeout');
     expect(
       sink.logs.filter((entry) =>
@@ -1307,6 +1310,7 @@ test('a halting failure whose status read runs past the deadline is not logged a
     ).toEqual([]);
   } finally {
     isReadSlow = false;
+    workerStart.resolve();
     await workerStarting;
     Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', {
       value: 1000,
@@ -1314,6 +1318,86 @@ test('a halting failure whose status read runs past the deadline is not logged a
     });
     Reflect.deleteProperty(manager, 'isComponentRunning');
     await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+function countRunningStartVisits(manager: LifecycleManager): () => number {
+  const runningStarts = coreOf(manager).state.runningStarts;
+  const values = runningStarts.values.bind(runningStarts);
+  let visits = 0;
+  Object.defineProperty(runningStarts, Symbol.iterator, {
+    configurable: true,
+    value: function* () {
+      for (const settlement of values()) {
+        visits++;
+        yield settlement;
+      }
+    },
+  });
+  return () => visits;
+}
+
+test('stop boundaries do not rescan every pending start', async () => {
+  const { logger, manager } = setup();
+  const count = 60;
+  const gates: ReturnType<typeof deferred<void>>[] = [];
+  const starting: Promise<unknown>[] = [];
+  for (let index = 0; index < count; index++) {
+    const pending = new Plain(logger, `pending-${index}`);
+    const gate = deferred();
+    gates.push(gate);
+    pending.start = () => gate.promise;
+    Object.defineProperty(pending, 'startupTimeoutMS', { value: 0 });
+    await manager.registerComponent(pending);
+    await manager.registerComponent(new Plain(logger, `ready-${index}`));
+    await manager.startComponent(`ready-${index}`);
+    starting.push(manager.startComponent(`pending-${index}`));
+  }
+  const visits = countRunningStartVisits(manager);
+  try {
+    // The pending starts never settle: the pass stops every ready component, then
+    // waits on them until its deadline.
+    await manager.stopAllComponents({ timeoutMS: 200 });
+    // Linear in the starts: a scan per stop boundary would be about count * count * 4.
+    expect(visits()).toBeLessThan(count * 20);
+  } finally {
+    for (const gate of gates) {
+      gate.resolve();
+    }
+    await Promise.all(starting);
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a start that comes up under the pass does not scan every other start', async () => {
+  const { logger, manager } = setup();
+  const count = 60;
+  const gates: ReturnType<typeof deferred<void>>[] = [];
+  const starting: Promise<unknown>[] = [];
+  for (let index = 0; index < count; index++) {
+    const pending = new Plain(logger, `pending-${index}`);
+    const gate = deferred();
+    gates.push(gate);
+    pending.start = () => gate.promise;
+    Object.defineProperty(pending, 'startupTimeoutMS', { value: 0 });
+    await manager.registerComponent(pending);
+    starting.push(manager.startComponent(`pending-${index}`));
+  }
+  const visits = countRunningStartVisits(manager);
+  try {
+    const shutdown = manager.stopAllComponents({ timeoutMS: 5000 });
+    for (const gate of gates) {
+      gate.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect((await shutdown).success).toBe(true);
+    // Each start reads only its own name's: a scan of every start would be about
+    // count * count.
+    expect(visits()).toBeLessThan(count * 20);
+  } finally {
+    await Promise.all(starting);
     await logger.close();
   }
 });

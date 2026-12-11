@@ -624,10 +624,15 @@ export class ShutdownPassRunner {
       // current starts the join handles, and apart from one that requested this pass.
       // Read fresh at each use: each leaves once its call settles. The pass does not
       // stop its component, or anything that component depends on, while it runs.
+      // No start begins once the pass has, so the candidates are taken once here and
+      // each check only revalidates them: a stop boundary does not walk every start.
+      const otherStartCandidates = [...this.core.state.runningStarts].filter(
+        (settlement) => settlement !== currentStarts.get(settlement.name),
+      );
       const otherRunningStarts = (): StartSettlement[] =>
-        [...this.core.state.runningStarts].filter(
+        otherStartCandidates.filter(
           (settlement) =>
-            settlement !== currentStarts.get(settlement.name) &&
+            this.core.state.runningStarts.has(settlement) &&
             settlement.component !== undefined &&
             this.core.registry.getComponent(settlement.name) ===
               settlement.component &&

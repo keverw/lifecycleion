@@ -1778,8 +1778,9 @@ export class ComponentStart {
     if (pass.options.allowStopWithPendingStarts) {
       return false;
     }
+    // Read from the name's index: the one-start guard keeps an instance under one name.
     const otherRunningStarts = (): StartSettlement[] =>
-      [...this.core.state.runningStarts].filter(
+      [...(this.core.state.runningStartsByName.get(run.name) ?? [])].filter(
         (settlement) =>
           settlement !== run.settlement &&
           settlement.component === run.preparation.component &&
