@@ -1358,7 +1358,11 @@ test('stop boundaries do not rescan every pending start', async () => {
   try {
     // The pending starts never settle: the pass stops every ready component, then
     // waits on them until its deadline.
-    await manager.stopAllComponents({ timeoutMS: 200 });
+    const result = await manager.stopAllComponents({ timeoutMS: 200 });
+    // Every ready component was reached, so every boundary was measured.
+    for (let index = 0; index < count; index++) {
+      expect(result.stoppedComponents).toContain(`ready-${index}`);
+    }
     // Linear in the starts: a scan per stop boundary would be about count * count * 4.
     expect(visits()).toBeLessThan(count * 20);
   } finally {

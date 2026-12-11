@@ -921,11 +921,18 @@ export class ShutdownPassRunner {
       // loop goes on to stop them. Before the join only the override protects them -
       // without it the loop joins the starts first - and after it, the starts the join
       // left unfinished do too.
+      const startingAtPassStartNames = new Set(startingAtPassStart);
       const refreshProtectedDependencies = (): void => {
         const currentProtection = new Set<string>();
-        for (const name of startingAtPassStart) {
+        // Without the override, only the starts the join left unfinished: before the
+        // join there are none, and a stop boundary walks nothing.
+        const protectingStarts = allowStopWithPendingStarts
+          ? startingAtPassStart
+          : [...joinProtectedStarts].filter((name) =>
+              startingAtPassStartNames.has(name),
+            );
+        for (const name of protectingStarts) {
           if (
-            (allowStopWithPendingStarts || joinProtectedStarts.has(name)) &&
             !canReleaseStartupDependencies(name) &&
             (isStartStillInProgress(name) ||
               this.core.state.stalledComponents.has(name))
