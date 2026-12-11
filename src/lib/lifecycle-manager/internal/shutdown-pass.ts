@@ -1013,7 +1013,7 @@ export class ShutdownPassRunner {
         // Each check reads only the stalls recorded and the failed stops met during the
         // pass, and drops those since resolved: a clean pass does no work here per
         // component.
-        const findHaltingFailure = (): string | undefined => {
+        const scanForHaltingFailure = (): string | undefined => {
           // A pass past its deadline is over: it halts for nothing more. The clock is
           // read too, as continuations can run past the deadline before its timer does.
           if (!shouldHaltOnStall || isPastDeadline()) {
@@ -1050,6 +1050,14 @@ export class ShutdownPassRunner {
             pass.unsettledFailedStops.delete(name);
           }
           return undefined;
+        };
+        // The scan reads live state through caller code (`isComponentRunning()`), which
+        // can run past the deadline: a failure found then is not the pass's to halt for.
+        const findHaltingFailure = (): string | undefined => {
+          const failure = scanForHaltingFailure();
+          return failure !== undefined && isPastDeadline()
+            ? undefined
+            : failure;
         };
         // Waits of the pass on work it does not own - a start, a cleanup, a concurrent
         // stop - end early under `haltOnStall` once a failure would halt it: a start
@@ -1485,6 +1493,11 @@ export class ShutdownPassRunner {
               continue;
             }
 
+            // The protection walks and the reads above run caller code that can spend
+            // the rest of the budget: no stop starts past the deadline.
+            if (isPastDeadline()) {
+              return true;
+            }
             attemptedStopNames.add(name);
             const result: ComponentOperationResult = isRunning
               ? await this.core.componentStop.stopComponentInternal(name)
@@ -1547,9 +1560,8 @@ export class ShutdownPassRunner {
               // must never remove the dependencies of work that has not stopped. It holds
               // them as a concurrent owner does, so final accounting releases them the
               // same way once nothing in progress needs them.
-              if (isRunningByRecord(this.core, name)) {
-                concurrentOwners.add(name);
-              }
+              // The failure is logged first, before any read of live state that runs
+              // caller code - an `isComponentRunning()` override - can fail or overrun.
               this.core.logger
                 .entity(name)
                 .error('Component failed to stop: {{error.message}}', {
@@ -1566,6 +1578,9 @@ export class ShutdownPassRunner {
               // before its timer ran - is not the pass's to halt for: the timeout stands.
               if (isPastDeadline()) {
                 return true;
+              }
+              if (isRunningByRecord(this.core, name)) {
+                concurrentOwners.add(name);
               }
 
               if (shouldHaltOnStall) {
@@ -1738,11 +1753,6 @@ export class ShutdownPassRunner {
       );
       const settledStoppedComponents =
         collectStoppedComponents(finalStalledNames);
-      // The clock decides the answer, not only the timer: a pass whose last steps
-      // ran past the deadline before its timer fired answers `shutdown_timeout`.
-      isPastDeadline();
-
-      const durationMS = Date.now() - startTime;
       // Every candidate is settled against the registry once, here, whatever the loop
       // did or did not do with it: stopped, stalled (`stalledComponents`), still owned by
       // a concurrent stop (`stoppingComponents`), or still running. The last is the one
@@ -1885,6 +1895,11 @@ export class ShutdownPassRunner {
       const notAttemptedComponents = stillRunningComponents.filter((name) =>
         wasNotAttempted(name),
       );
+      // The clock decides the answer, not only the timer: a pass whose last steps -
+      // the accounting above included, which reads dependency lists - ran past the
+      // deadline before its timer fired answers `shutdown_timeout`.
+      isPastDeadline();
+      const durationMS = Date.now() - startTime;
       const isSuccess =
         !hasTimedOut &&
         stalledComponents.length === 0 &&

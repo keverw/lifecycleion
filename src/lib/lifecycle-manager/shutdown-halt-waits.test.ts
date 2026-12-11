@@ -871,6 +871,12 @@ test("a pass's own stop that fails after its deadline does not halt or log for i
     });
     expect(isStopEntered).toBe(true);
     expect(result.code).toBe('shutdown_timeout');
+    // A status read that fails once the pass has answered does not cost it the log.
+    Object.assign(manager, {
+      isComponentRunning: (): never => {
+        throw new Error('status exploded');
+      },
+    });
     workerStop.reject(new Error('stop failed'));
     while (manager.getStalledComponentNames().length === 0) {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -888,6 +894,7 @@ test("a pass's own stop that fails after its deadline does not halt or log for i
       ),
     ).toBe(true);
   } finally {
+    Reflect.deleteProperty(manager, 'isComponentRunning');
     repair(worker);
     await manager.stopAllComponents({ retryStalled: true });
     await logger.close();
@@ -1128,6 +1135,185 @@ test('a pass whose last step skips a stall past the deadline answers shutdown_ti
     });
     repair(worker);
     await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});
+
+test('final accounting that reads dependencies past the deadline answers shutdown_timeout with its duration', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const head = new Plain(logger, 'head');
+  const workerStop = deferred();
+  let isHeadStopped = false;
+  worker.stop = () => workerStop.promise;
+  Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 5000 });
+  Object.defineProperty(worker, 'getDependencies', {
+    configurable: true,
+    value: (): string[] => {
+      if (isHeadStopped) {
+        busyWait(60);
+      }
+      return ['db'];
+    },
+  });
+  head.stop = () => {
+    isHeadStopped = true;
+    return Promise.reject(new Error('stop failed'));
+  };
+  head.onShutdownForce = () => {
+    throw new Error('force failed');
+  };
+  // Stopped in this order: `worker` (another caller's stop, so `db` is skipped for
+  // it), then `head`, which stalls and halts the pass: the accounting then reads
+  // `worker`'s dependencies to settle `db`.
+  await manager.registerComponent(head);
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const workerStopping = manager.stopComponent('worker');
+  try {
+    const result = await manager.stopAllComponents({
+      timeoutMS: 40,
+      haltOnStall: true,
+    });
+    expect(isHeadStopped).toBe(true);
+    expect(result.code).toBe('shutdown_timeout');
+    expect(result.durationMS).toBeGreaterThanOrEqual(40);
+  } finally {
+    isHeadStopped = false;
+    workerStop.resolve();
+    await workerStopping;
+    repair(head);
+    await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});
+
+test('no stop starts once protection walks have spent the budget', async () => {
+  const { logger, manager } = setup();
+  const dbx = new Plain(logger, 'dbx');
+  const unrelated = new Plain(logger, 'unrelated');
+  const first = new Plain(logger, 'first');
+  const owner = new Plain(logger, 'owner', ['dbx']);
+  const ownerStop = deferred();
+  let isWalkSlow = false;
+  let isUnrelatedStopCalled = false;
+  owner.stop = () => ownerStop.promise;
+  Object.defineProperty(owner, 'shutdownGracefulTimeoutMS', { value: 5000 });
+  Object.defineProperty(owner, 'getDependencies', {
+    configurable: true,
+    value: (): string[] => {
+      if (isWalkSlow) {
+        busyWait(60);
+      }
+      return ['dbx'];
+    },
+  });
+  // Stopped in this order: `owner` (another caller's stop), `first`, whose stop makes
+  // the next protection walk slow, then `unrelated`, whose walk reads `owner`.
+  first.stop = () => {
+    isWalkSlow = true;
+    return Promise.resolve();
+  };
+  unrelated.stop = () => {
+    isUnrelatedStopCalled = true;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(dbx);
+  await manager.registerComponent(unrelated);
+  await manager.registerComponent(first);
+  await manager.registerComponent(owner);
+  await manager.startAllComponents();
+  const ownerStopping = manager.stopComponent('owner');
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 40 });
+    expect(isWalkSlow).toBe(true);
+    expect(result.code).toBe('shutdown_timeout');
+    expect(isUnrelatedStopCalled).toBe(false);
+  } finally {
+    isWalkSlow = false;
+    ownerStop.resolve();
+    await ownerStopping;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a halting failure whose status read runs past the deadline is not logged as a halt', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const database = new Plain(logger, 'database');
+  const idle = new Plain(logger, 'idle', ['database']);
+  const worker = new Plain(logger, 'worker');
+  const head = new Plain(logger, 'head');
+  const workerStart = deferred();
+  // Stopped first: the worker comes up and its own stop crashes while this stop runs,
+  // so the pass meets that failure before its next join.
+  head.stop = async () => {
+    workerStart.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  let isReadSlow = false;
+  worker.start = () => workerStart.promise;
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 0 });
+  idle.start = () => new Promise<void>((resolve) => setTimeout(resolve, 30));
+  await manager.registerComponent(database);
+  await manager.registerComponent(idle);
+  await manager.registerComponent(worker);
+  await manager.registerComponent(head);
+  await manager.startComponent('database');
+  await manager.startComponent('head');
+  const workerStarting = manager.startComponent('worker');
+  const idleStarting = manager.startComponent('idle');
+  const isComponentRunning = manager.isComponentRunning.bind(manager);
+  Object.assign(manager, {
+    isComponentRunning: (name: string): boolean => {
+      if (
+        isReadSlow &&
+        name === 'worker' &&
+        /HaltingFailure/.test(new Error().stack ?? '')
+      ) {
+        isReadSlow = false;
+        busyWait(80);
+      }
+      return isComponentRunning(name);
+    },
+  });
+  try {
+    // Its own stop under the pass crashes and leaves it running: a halting failure.
+    Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', {
+      get: (): never => {
+        isReadSlow = true;
+        throw new Error('getter exploded');
+      },
+      configurable: true,
+    });
+    const shutdown = manager.stopAllComponents({
+      timeoutMS: 40,
+      haltOnStall: true,
+    });
+    const result = await shutdown;
+    await idleStarting;
+    expect(result.code).toBe('shutdown_timeout');
+    expect(
+      sink.logs.filter((entry) =>
+        entry.message.includes('Halting shutdown after component stop failure'),
+      ),
+    ).toEqual([]);
+  } finally {
+    isReadSlow = false;
+    await workerStarting;
+    Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', {
+      value: 1000,
+      configurable: true,
+    });
+    Reflect.deleteProperty(manager, 'isComponentRunning');
+    await manager.stopAllComponents();
     await logger.close();
   }
 });
