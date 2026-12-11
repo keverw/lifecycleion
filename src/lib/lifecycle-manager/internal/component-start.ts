@@ -1871,6 +1871,7 @@ export class ComponentStart {
       }
       if (isFailedStop(stopResult)) {
         pass.failedStops.add(name);
+        pass.unsettledFailedStops.add(name);
         pass.notifyFailure();
       }
     }

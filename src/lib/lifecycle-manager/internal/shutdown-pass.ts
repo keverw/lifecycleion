@@ -266,6 +266,7 @@ export class ShutdownPassRunner {
         cameUp: new Set(),
         invalidOptionsRefusals: new Map(),
         failedStops: new Set(),
+        unsettledFailedStops: new Set(),
         newStalls: new Set(),
         notifyFailure: () => {},
         options: passOptions,
@@ -751,6 +752,9 @@ export class ShutdownPassRunner {
             this.core.claims.isInFlight(name))
         ) {
           concurrentOwners.add(name);
+          // Reconciled with the pass's stops: one that succeeds while the pass waits on
+          // it is reported stopped, as if this pass had retried it.
+          stopCandidateNames = [...(stopCandidateNames ?? []), name];
         }
       }
       const isHeldStallReleased = (owner: string): boolean =>
@@ -988,9 +992,9 @@ export class ShutdownPassRunner {
         // run - a start's own stop once it came up under the pass, or a late start's
         // cleanup - that failed and left its component running or stalled. Not one whose
         // start is still in progress: that is still startup work, not a stop that failed.
-        // Each check reads the stall map only when it holds a stall, and the failures
-        // only as they are: a clean pass does no work here per component.
-        const { failedStops } = pass;
+        // Each check reads only the stalls recorded and the failed stops met during the
+        // pass, and drops those since resolved: a clean pass does no work here per
+        // component.
         const findHaltingFailure = (): string | undefined => {
           // A pass past its deadline is over: it halts for nothing more.
           if (!shouldHaltOnStall || hasTimedOut) {
@@ -1013,14 +1017,18 @@ export class ShutdownPassRunner {
               return name;
             }
           }
-          for (const name of failedStops) {
+          for (const name of pass.unsettledFailedStops) {
+            if (isStartStillInProgress(name)) {
+              continue;
+            }
             if (
-              (isRunningByRecord(this.core, name) ||
-                this.core.state.stalledComponents.has(name)) &&
-              !isStartStillInProgress(name)
+              this.core.state.stalledComponents.has(name) ||
+              isRunningByRecord(this.core, name)
             ) {
               return name;
             }
+            // Stopped since, by a later stop: no failure left to halt for.
+            pass.unsettledFailedStops.delete(name);
           }
           return undefined;
         };
@@ -1040,10 +1048,6 @@ export class ShutdownPassRunner {
         const waitUnlessHalted = async (
           work: Promise<unknown>,
         ): Promise<boolean> => {
-          if (!shouldHaltOnStall) {
-            await work;
-            return false;
-          }
           let isDone = false;
           const done = work.then(
             () => {
@@ -1473,6 +1477,11 @@ export class ShutdownPassRunner {
             ) {
               invalidOptionsRefusals.set(name, result.error);
             }
+            // A stop that fails past the pass's deadline - after the pass answered, or
+            // before its timer ran - is not the pass's to halt for: the timeout stands.
+            if (!result.success && isPastDeadline()) {
+              return true;
+            }
 
             if (result.success) {
               stoppedComponents.add(name);
@@ -1779,12 +1788,15 @@ export class ShutdownPassRunner {
       // Work still running on a component as the pass ends is cleanup in progress,
       // however the pass left it - a stop of another caller's a `haltOnStall` break
       // never reached, a force retry from an earlier pass outside this one's plan, or
-      // a forced start of a stall - not a component the pass never tried.
+      // a forced start of a stall, or one whose raw `start()` is still running after it
+      // timed out - not a component the pass never tried.
       for (const [name, state] of this.core.state.componentStates) {
         if (
           state === 'stopping' ||
           state === 'force-stopping' ||
-          (state === 'starting' && this.core.state.stalledComponents.has(name))
+          (this.core.state.stalledComponents.has(name) &&
+            (state === 'starting' ||
+              this.core.state.runningStartsByName.has(name)))
         ) {
           stoppingComponents.add(name);
         }

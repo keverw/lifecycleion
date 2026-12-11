@@ -269,6 +269,7 @@ export class LateStartRecovery {
         }
         if (pass !== null && isFailedStop(stopResult)) {
           pass.failedStops.add(name);
+          pass.unsettledFailedStops.add(name);
           pass.notifyFailure();
         }
 
