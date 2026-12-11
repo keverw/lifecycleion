@@ -1094,3 +1094,40 @@ test('a stall whose original stop completes late during the pass is reported sto
     await logger.close();
   }
 });
+
+test('a pass whose last step skips a stall past the deadline answers shutdown_timeout without haltOnStall', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  stallsOnStop(worker);
+  await manager.registerComponent(worker);
+  await manager.startComponent('worker');
+  try {
+    await manager.stopComponent('worker');
+    expect(manager.getStalledComponentNames()).toEqual(['worker']);
+    // Its retry finds no force handler, and reading it runs past the deadline: the
+    // pass goes on to its end with no stop of its own to read the clock after.
+    Object.defineProperty(worker, 'onShutdownForce', {
+      configurable: true,
+      get: (): undefined => {
+        busyWait(60);
+        return undefined;
+      },
+    });
+    const result = await manager.stopAllComponents({
+      timeoutMS: 30,
+      retryStalled: true,
+      haltOnStall: false,
+      allowStopWithPendingStarts: true,
+    });
+    expect(result.code).toBe('shutdown_timeout');
+  } finally {
+    Object.defineProperty(worker, 'onShutdownForce', {
+      configurable: true,
+      writable: true,
+      value: () => {},
+    });
+    repair(worker);
+    await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});

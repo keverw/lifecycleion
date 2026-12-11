@@ -1099,7 +1099,7 @@ export class ShutdownPassRunner {
           // Let that settlement drain without joining a hook awaiting this pass.
           if ([...requestingStarts].some((start) => !start.didSettle)) {
             await sleep(0);
-            if (hasTimedOut) {
+            if (isPastDeadline()) {
               return;
             }
           }
@@ -1159,7 +1159,7 @@ export class ShutdownPassRunner {
                 await waitUnlessHalted(settlement.promise);
               }
             }
-            if (hasTimedOut) {
+            if (isPastDeadline()) {
               return;
             }
             // A stop that failed here halts the pass before it waits on more starts:
@@ -1216,7 +1216,7 @@ export class ShutdownPassRunner {
           for (const [cleanupName, cleanupEnded] of this.core.lateStartRecovery
             .activeCleanups) {
             // A pass past its deadline has answered: it walks no more caller code.
-            if (hasTimedOut) {
+            if (isPastDeadline()) {
               return;
             }
             const cleanupComponent =
@@ -1257,7 +1257,7 @@ export class ShutdownPassRunner {
             return;
           }
           for (const settlement of otherRunningStarts()) {
-            if (hasTimedOut) {
+            if (isPastDeadline()) {
               return;
             }
             if (
@@ -1592,7 +1592,7 @@ export class ShutdownPassRunner {
         // starts the pass began with.
         const waitForConcurrentStops = async (): Promise<boolean> => {
           let didWait = false;
-          while (!hasTimedOut) {
+          while (!isPastDeadline()) {
             const stopping = [...concurrentOwners].filter((owner) => {
               const state = this.core.state.componentStates.get(owner);
               const component = this.core.registry.getComponent(owner);
@@ -1653,7 +1653,7 @@ export class ShutdownPassRunner {
         // go back to them once, in the same order, rather than leave them running.
         if (
           !isHalted &&
-          !hasTimedOut &&
+          !isPastDeadline() &&
           ([...concurrentOwners, ...concurrentlyProtectedSkips].some(
             hasSettled,
           ) ||
@@ -1679,7 +1679,7 @@ export class ShutdownPassRunner {
         // count as well as the joins after it.
         let didTryMore = true;
         let joinedAtLastDecision = -1;
-        while (!isHalted && !hasTimedOut) {
+        while (!isHalted && !isPastDeadline()) {
           await joinStarts();
           await joinRunningStarts();
           // A return that reached a component another caller is stopping skipped that
@@ -1694,7 +1694,7 @@ export class ShutdownPassRunner {
             break;
           }
           if (
-            hasTimedOut ||
+            isPastDeadline() ||
             (!didTryMore && joinedStartWork === joinedAtLastDecision)
           ) {
             break;
@@ -1738,6 +1738,9 @@ export class ShutdownPassRunner {
       );
       const settledStoppedComponents =
         collectStoppedComponents(finalStalledNames);
+      // The clock decides the answer, not only the timer: a pass whose last steps
+      // ran past the deadline before its timer fired answers `shutdown_timeout`.
+      isPastDeadline();
 
       const durationMS = Date.now() - startTime;
       // Every candidate is settled against the registry once, here, whatever the loop
