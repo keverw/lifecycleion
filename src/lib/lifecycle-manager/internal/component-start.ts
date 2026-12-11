@@ -1853,17 +1853,26 @@ export class ComponentStart {
     const { name } = run;
 
     // A refusal is the pass's to report, as one its own stop met would be: the
-    // component is left up either way, whichever path reached its stop first.
-    if (
-      stopResult?.code === 'invalid_options' &&
-      shutdownPass !== null &&
-      !shutdownPass.invalidOptionsRefusals.has(name)
-    ) {
-      shutdownPass.invalidOptionsRefusals.set(name, stopResult.error);
+    // component is left up either way, whichever path reached its stop first. It is
+    // recorded on the pass that cued the stop and on the one active as it settles, if
+    // another has begun since, as that one may be waiting on other work.
+    const passes = new Set<ShutdownPass>();
+    for (const pass of [shutdownPass, this.core.state.activeShutdownPass]) {
+      if (pass !== null) {
+        passes.add(pass);
+      }
     }
-    if (shutdownPass !== null && isFailedStop(stopResult)) {
-      shutdownPass.failedStops.add(name);
-      shutdownPass.notifyFailure();
+    for (const pass of passes) {
+      if (
+        stopResult?.code === 'invalid_options' &&
+        !pass.invalidOptionsRefusals.has(name)
+      ) {
+        pass.invalidOptionsRefusals.set(name, stopResult.error);
+      }
+      if (isFailedStop(stopResult)) {
+        pass.failedStops.add(name);
+        pass.notifyFailure();
+      }
     }
     const shutdownReason = 'Shutdown triggered during component startup';
 

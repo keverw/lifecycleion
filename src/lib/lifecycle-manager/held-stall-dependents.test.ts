@@ -69,7 +69,7 @@ test('dependencies a held stall keeps up are not sent the shutdown warning', asy
   }
 });
 
-test('a stall a pass reaches without retrying it is held, not a failure that halts', async () => {
+test('a stall recorded by an in-flight stop before the pass reaches it halts the pass, keeping its dependencies up', async () => {
   const { logger, manager } = setup();
   const later = new Plain(logger, 'later');
   const db = new Plain(logger, 'db');
@@ -90,9 +90,9 @@ test('a stall a pass reaches without retrying it is held, not a failure that hal
     const result = await manager.stopAllComponents({ retryStalled: false });
     expect(result.success).toBe(false);
     expect(result.stalledComponents.map((stall) => stall.name)).toEqual(['x']);
-    expect(result.reason).toBe('Stalled: x; Not attempted: db');
+    expect(result.reason).toBe('Stalled: x; Not attempted: db, later');
     expect(manager.isComponentRunning('db')).toBe(true);
-    expect(manager.getComponentStatus('later')?.state).toBe('stopped');
+    expect(manager.isComponentRunning('later')).toBe(true);
     expect(manager.getComponentStatus('first')?.state).toBe('stopped');
   } finally {
     await individual;

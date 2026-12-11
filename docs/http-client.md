@@ -744,6 +744,8 @@ A host the URL parser accepts with a hyphen at a label's edge, `-edge.example.co
 
 The same match and check are exported from [domain-utils](./domain-utils.md) as `matchesHostFilter` and `validateHostFilterEntry`.
 
+<a id="cancelling-from-an-interceptor"></a>
+
 ### Canceling From an Interceptor
 
 Return an `InterceptorCancel` object to abort the request with a `canceled` error:

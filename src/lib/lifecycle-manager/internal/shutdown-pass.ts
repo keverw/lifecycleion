@@ -729,8 +729,7 @@ export class ShutdownPassRunner {
       // has settled - into a stall, say, with nothing left in progress - they were never
       // tried, not still stopping.
       const startProtectedSkips = new Set<string>();
-      // Stalls the pass finds recorded - as it begins or when the loop reaches them - and
-      // leaves as they are: not retried (`retryStalled: false`), or retried with nothing
+      // Stalls recorded before the pass began that it leaves as they are: not retried (`retryStalled: false`), or retried with nothing
       // to run. No new failure, so they do not halt it; under `haltOnStall` their
       // dependencies stay up while they remain stalled, since the stop that stalled may
       // still be using them.
@@ -994,16 +993,15 @@ export class ShutdownPassRunner {
           if (!shouldHaltOnStall) {
             return undefined;
           }
-          if (this.core.state.stalledComponents.size > 0) {
-            for (const owner of concurrentOwners) {
-              const stall = this.core.state.stalledComponents.get(owner);
-              if (
-                stall !== undefined &&
-                stall !== stallsAtPassStart.get(owner) &&
-                !isStartStillInProgress(owner)
-              ) {
-                return owner;
-              }
+          // Any stall recorded since the pass began is a new failure, whoever's stop
+          // it was: the pass's own, a concurrent owner's - including one the loop has
+          // not reached yet - or a start's own stop begun under an earlier pass.
+          for (const [name, stall] of this.core.state.stalledComponents) {
+            if (
+              stall !== stallsAtPassStart.get(name) &&
+              !isStartStillInProgress(name)
+            ) {
+              return name;
             }
           }
           for (const name of failedStops) {
@@ -1812,11 +1810,14 @@ export class ShutdownPassRunner {
       );
       // Never tried by this pass: past a `haltOnStall` break, or held up for a component
       // still running after a failed stop, or for a stall the pass left as it was.
+      // A stop under the pass that failed - a start's own, say - was attempted, even
+      // for a name the loop itself skipped.
       const wasNotAttempted = (name: string): boolean =>
-        haltSkippedNames.has(name) ||
-        ((concurrentlyProtectedSkips.has(name) ||
-          startProtectedSkips.has(name)) &&
-          !attemptedStopNames.has(name));
+        !pass.failedStops.has(name) &&
+        (haltSkippedNames.has(name) ||
+          ((concurrentlyProtectedSkips.has(name) ||
+            startProtectedSkips.has(name)) &&
+            !attemptedStopNames.has(name)));
       const failedToStopComponents = stillRunningComponents.filter(
         (name) => !wasNotAttempted(name),
       );
