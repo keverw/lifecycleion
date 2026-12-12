@@ -303,12 +303,20 @@ export class LateStartRecovery {
         }
 
         if (stopResult.code === 'has_running_dependents') {
-          this.core.logger
-            .entity(name)
-            .info(
-              'Late start left running until its active dependents are stopped',
-              { params: { reason: stopResult.reason } },
-            );
+          // Only while it still is: a report it made once the refusal answered - through
+          // a reporter `start()` captured, say - has recorded it stopped.
+          if (
+            this.core.registry.isComponentUp(name) &&
+            this.core.state.componentStartAttemptTokens.get(name) ===
+              cleanupToken
+          ) {
+            this.core.logger
+              .entity(name)
+              .info(
+                'Late start left running until its active dependents are stopped',
+                { params: { reason: stopResult.reason } },
+              );
+          }
         } else if (!stopResult.success) {
           this.core.logger
             .entity(name)

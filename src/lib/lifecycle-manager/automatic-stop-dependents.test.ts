@@ -338,3 +338,52 @@ test('a late start reports going down while its cleanup is still deciding whethe
     await logger.close();
   }
 });
+
+test('a late start that reports going down once its stop is refused is not logged as left running', async () => {
+  const sink = new ArraySink();
+  let report: (() => boolean) | undefined;
+  const write = sink.write.bind(sink);
+  sink.write = (entry) => {
+    write(entry);
+    // The refusal's own warning: logged before the cleanup resumes.
+    if (entry.message === 'Cannot stop component with active dependents') {
+      report?.();
+      report = undefined;
+    }
+  };
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const gate = deferred();
+  const internals = database as unknown as {
+    reportUnexpectedStop: () => boolean;
+    getUnexpectedStopReporter: () => (error?: Error) => boolean;
+  };
+  database.start = () => {
+    report = internals.getUnexpectedStopReporter();
+    return gate.promise;
+  };
+  Object.defineProperty(database, 'startupTimeoutMS', { value: 10 });
+  internals.reportUnexpectedStop();
+  try {
+    await manager.startComponent('database');
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(report).toBeUndefined();
+    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
+    expect(sink.logs.map((entry) => entry.message)).not.toContain(
+      'Late start left running until its active dependents are stopped',
+    );
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
