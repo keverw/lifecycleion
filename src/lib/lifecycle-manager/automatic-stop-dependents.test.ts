@@ -78,6 +78,9 @@ test('a start that completes after shutdown answered is left up beside a depende
     const startResult = await starting;
     await workerStart;
     expect(startResult.success).toBe(false);
+    expect(startResult.reason).toBe(
+      'Shutdown triggered during component startup; left running until its active dependents are stopped',
+    );
     // The dependent the listener started is running, so its dependency stays up.
     expect(manager.isComponentRunning('worker')).toBe(true);
     expect(manager.isComponentRunning('database')).toBe(true);

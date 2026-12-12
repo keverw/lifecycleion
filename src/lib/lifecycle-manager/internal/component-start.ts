@@ -1883,7 +1883,9 @@ export class ComponentStart {
       reason:
         stopResult === undefined || stopResult.success
           ? shutdownReason
-          : `${shutdownReason}; stopping it again failed: ${stopResult.reason ?? 'unknown reason'}`,
+          : stopResult.code === 'has_running_dependents'
+            ? `${shutdownReason}; left running until its active dependents are stopped`
+            : `${shutdownReason}; stopping it again failed: ${stopResult.reason ?? 'unknown reason'}`,
       code: 'shutdown_in_progress',
       error: stopResult?.error,
       status: this.statusOf(name),
