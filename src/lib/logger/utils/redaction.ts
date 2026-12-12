@@ -178,7 +178,7 @@ export function applyRedaction(
 
   // A second channel, for the other way a mask can fail: the leaf renders through
   // `stringifyTemplateValue` on its way to the mask, and a `toString` that throws there is
-  // a `'render'` failure, not a `'redaction'` one. Sharing `report` mislabelled its kind
+  // a `'render'` failure, not a `'redaction'` one. Sharing `report` mislabeled its kind
   // and, since each reporter fires once per operation, let an unrenderable value consume
   // the report a genuinely broken `redactFunction` still needed.
   const reportRender = createFormatReporter('render', onFormatError);

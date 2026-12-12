@@ -16,7 +16,7 @@ export interface ConsoleSinkOptions {
 }
 
 /**
- * Marks a `ConsoleSink`, on its prototype, so a logger recognises one made by another
+ * Marks a `ConsoleSink`, on its prototype, so a logger recognizes one made by another
  * bundled copy of the library, which `instanceof` against its own class does not.
  * Internal: not re-exported from the sinks index.
  */

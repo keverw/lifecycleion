@@ -125,7 +125,7 @@ export const ADAPTER_ERROR_CARRIER_KEY = Symbol.for(
 /**
  * Attached to the AbortError thrown when a StreamResponseFactory returns null
  * or `{ cancel: true, reason? }`. The value is the reason string if provided,
- * or `true` if the factory cancelled without a reason. Lets HTTPClient surface
+ * or `true` if the factory canceled without a reason. Lets HTTPClient surface
  * the reason on HTTPClientError.cancelReason.
  */
 export const STREAM_FACTORY_CANCEL_KEY =
@@ -143,7 +143,7 @@ export const RESPONSE_STREAM_ABORT_FLAG = '_lifecycleion_response_stream_abort';
  * to put it: the promise lives in the adapter's closure and the response object it
  * would ride on is never built. Without this key `HTTPClient` would omit the field,
  * and `await undefined` is `undefined`, which is the documented value for *an upload
- * that went out in full*: a cancelled bodied `POST` would report a clean upload.
+ * that went out in full*: a canceled bodied `POST` would report a clean upload.
  *
  * The value is the promise itself, never an error. `NodeAdapter`'s own promise
  * resolves with the upload's failure or with `undefined` and never rejects, so an

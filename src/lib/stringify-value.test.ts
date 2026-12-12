@@ -194,7 +194,7 @@ describe('stringifyValue - redaction', () => {
     }
   });
 
-  test('honours the redactFunction contract', () => {
+  test('honors the redactFunction contract', () => {
     const value = { e: 'johndoe@example.com' };
 
     expect(
@@ -301,7 +301,7 @@ describe('redactValue', () => {
     );
   });
 
-  test('honours the same redactFunction contract as stringifyValue', () => {
+  test('honors the same redactFunction contract as stringifyValue', () => {
     const value = { e: 'johndoe@example.com' };
 
     const shapes: StringifyRedactFunctionLike[] = [
@@ -729,7 +729,7 @@ describe('redactValue - deeply mixed containers', () => {
     const rendered = stringifyValue(masked);
 
     expect(rendered).not.toContain('topsecret');
-    // Every unnamed neighbour survives, at every level.
+    // Every unnamed neighbor survives, at every level.
     expect(rendered).toContain('"name":"a"');
     expect(rendered).toContain('"x"');
     expect(rendered).toContain('"y"');
@@ -785,8 +785,8 @@ describe('stringifyValue - one bad value never costs the rest', () => {
 
 describe('stringifyValue - opting out and bounding output', () => {
   test('does not call a toJSON, at any depth', () => {
-    // `JSON.stringify` honours `toJSON`; this renderer deliberately does not. It was
-    // honoured for a plain object and silently ignored for a class instance, which is an
+    // `JSON.stringify` honors `toJSON`; this renderer deliberately does not. It was
+    // honored for a plain object and silently ignored for a class instance, which is an
     // arbitrary split, and it is the one place caller code ran on the logging path - a
     // method free to throw, to be slow, or to return something different each call.
     // Everything is walked by this library instead, so what prints is what the value
@@ -802,7 +802,7 @@ describe('stringifyValue - opting out and bounding output', () => {
   });
 
   test('a toJSON object redacts like any other plain object', () => {
-    // The payoff for not honouring it: no special case, and a path reaches the field.
+    // The payoff for not honoring it: no special case, and a path reaches the field.
     expect(
       stringifyValue(
         {
@@ -1967,7 +1967,7 @@ describe('redactValue - a config that names no setting', () => {
   });
 
   test('one real setting beside an undefined one still counts', () => {
-    // Only "no settings at all" defers; a config that names something is honoured.
+    // Only "no settings at all" defers; a config that names something is honored.
     expect(derived({ percent: 100, maskChar: undefined }, SECRET)).toBe(
       '*'.repeat(SECRET.length),
     );
@@ -2723,7 +2723,7 @@ describe('maxRenderLength and onTruncate', () => {
     }
   });
 
-  it('honours Infinity and falls back on anything else unusable', () => {
+  it('honors Infinity and falls back on anything else unusable', () => {
     expect(
       stringifyValue(big, { maxRenderLength: Number.POSITIVE_INFINITY }).length,
     ).toBe(2_000_000);

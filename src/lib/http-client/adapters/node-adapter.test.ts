@@ -672,7 +672,7 @@ test.each([
   },
 );
 
-test('a buffered body cancelled from its final progress event is not joined', async () => {
+test('a buffered body canceled from its final progress event is not joined', async () => {
   const server = http.createServer((_req, res) => {
     // No Content-Length, so the 100% event comes from the end of the body.
     res.writeHead(200);
@@ -1002,7 +1002,7 @@ test("a cancel a factory's cleanup listener makes after a stream failure leaves 
         });
       const response = await builder.send();
 
-      expect(response.isCancelled).toBe(false);
+      expect(response.isCanceled).toBe(false);
       expect(builder.error?.code).toBe(code);
       if (cause !== undefined) {
         expect(builder.error?.cause?.message).toBe(cause);
@@ -1028,7 +1028,7 @@ test("a cancel a factory's cleanup listener makes after a stream failure leaves 
         });
       const response = await builder.send();
 
-      expect(response.isCancelled).toBe(false);
+      expect(response.isCanceled).toBe(false);
       expect(builder.error?.code).toBe('stream_response_error');
     }
 
@@ -1042,8 +1042,8 @@ test("a cancel a factory's cleanup listener makes after a stream failure leaves 
     });
     const declinedResponse = await declined.send();
 
-    expect(declinedResponse.isCancelled).toBe(true);
-    expect(cancelAnswer).toBe('cancelled');
+    expect(declinedResponse.isCanceled).toBe(true);
+    expect(cancelAnswer).toBe('canceled');
     // The decline came first, so its reason is the one kept.
     expect(declined.error?.cancelReason).toBe('declined');
 
@@ -1073,7 +1073,7 @@ test("a cancel a factory's cleanup listener makes after a stream failure leaves 
       });
     const response = await builder.send();
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -1096,7 +1096,7 @@ test('a factory that fails after a cancel answered the request is not told to th
     {
       signal: controller.signal,
       streamResponse: async () => {
-        // Cancelled while the sink is opening, and the factory then fails.
+        // Canceled while the sink is opening, and the factory then fails.
         controller.abort();
         await new Promise((resolve) => setTimeout(resolve, 10));
         throw new Error('cannot open sink');
@@ -1519,7 +1519,7 @@ describe('NodeAdapter observer request headers', () => {
     expect(observedHeaders?.['content-length']).toBe('123');
   });
 
-  test('cancelled response-stream aborts still pass effective request headers to error observers', async () => {
+  test('canceled response-stream aborts still pass effective request headers to error observers', async () => {
     let observedHeaders: Record<string, string | string[]> | undefined;
     const controller = new AbortController();
 
@@ -1554,7 +1554,7 @@ describe('NodeAdapter observer request headers', () => {
       .signal(controller.signal)
       .send();
 
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(res.isFailed).toBe(true);
     expect(observedHeaders?.['content-type']).toBe(
       'multipart/form-data; boundary=simulated',
@@ -1597,7 +1597,7 @@ describe('NodeAdapter observer request headers', () => {
       controller.abort(reason);
       const response = await pending;
 
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(observedHeaders).toBeDefined();
       expect(observedHeaders?.authorization).toBeUndefined();
     },
@@ -1634,7 +1634,7 @@ describe('NodeAdapter observer request headers', () => {
 
       const response = await builder.send();
 
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(observedHeaders?.host).toBe(`127.0.0.1:${port}`);
     } finally {
       await new Promise((resolve) => server.close(resolve));
@@ -1666,7 +1666,7 @@ describe('NodeAdapter observer request headers', () => {
         .streamResponse(() => null)
         .send();
 
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(observedHeaders?.host).toBe(`127.0.0.1:${port}`);
     } finally {
       await new Promise((resolve) => server.close(resolve));
@@ -1692,7 +1692,7 @@ describe('NodeAdapter observer request headers', () => {
     const builder = client.get('https://example.com/download');
     const res = await builder.send();
 
-    expect(res.isCancelled).toBe(false);
+    expect(res.isCanceled).toBe(false);
     expect(res.isFailed).toBe(true);
     expect(res.isStreamError).toBe(true);
     expect(builder.error?.code).toBe('stream_response_error');
@@ -1789,7 +1789,7 @@ describe('post-header stream aborts report why the retry stopped', () => {
     );
   });
 
-  test('stores Set-Cookie even when the caller cancelled', async () => {
+  test('stores Set-Cookie even when the caller canceled', async () => {
     const jar = new CookieJar();
     const controller = new AbortController();
 
@@ -1826,7 +1826,7 @@ describe('post-header stream aborts report why the retry stopped', () => {
 
     // Aborting the body read does not un-receive the headers, and browsers
     // keep these cookies too.
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(jar.getCookieHeaderString('https://example.com/next')).toBe(
       'session=abc123',
     );
@@ -1902,14 +1902,14 @@ describe('NodeAdapter streamResponse factory failures', () => {
       });
 
     try {
-      let cancelled: number | undefined;
+      let canceled: number | undefined;
       let stateInCleanup: string | undefined;
       const batch = client
         .get('/file')
         .label('batch')
         .streamResponse((_info, context) => {
           context.signal.addEventListener('abort', () => {
-            cancelled = client.cancelAllWithLabel('batch', 'batch aborted');
+            canceled = client.cancelAllWithLabel('batch', 'batch aborted');
             // Not settled to a reader until it has its response and error.
             stateInCleanup = batch.state;
           });
@@ -1919,10 +1919,10 @@ describe('NodeAdapter streamResponse factory failures', () => {
 
       expect(batchResponse.status).toBe(200);
       expect(batchResponse.isTimeout).toBe(true);
-      expect(batchResponse.isCancelled).toBe(false);
+      expect(batchResponse.isCanceled).toBe(false);
       expect(batch.error?.code).toBe('stream_response_error');
       expect(batch.state).toBe('failed');
-      expect(cancelled).toBe(0);
+      expect(canceled).toBe(0);
       expect(stateInCleanup).toBe('sending');
 
       const controller = new AbortController();
@@ -1938,7 +1938,7 @@ describe('NodeAdapter streamResponse factory failures', () => {
       const ownResponse = await own.send();
 
       expect(ownResponse.isTimeout).toBe(true);
-      expect(ownResponse.isCancelled).toBe(false);
+      expect(ownResponse.isCanceled).toBe(false);
       expect(own.error?.code).toBe('stream_response_error');
     } finally {
       server.closeAllConnections();
@@ -2020,7 +2020,7 @@ describe('NodeAdapter streamResponse factory failures', () => {
         reason: 'not wanted',
       })).catch((error: unknown) => error);
       expect((declined as Error).message).toBe(
-        'Request cancelled by streamResponse factory',
+        'Request canceled by streamResponse factory',
       );
 
       // A connection lost while the factory is still opening its sink.
@@ -2581,7 +2581,7 @@ describe('NodeAdapter streamResponse factory failures', () => {
 
     expect(res.status).toBe(200);
     expect(res.isStreamError).toBe(true);
-    expect(res.isCancelled).toBe(false);
+    expect(res.isCanceled).toBe(false);
     expect(res.isFailed).toBe(true);
     expect(builder.state).toBe('failed');
     expect(builder.error?.code).toBe('stream_write_error');
@@ -3107,7 +3107,7 @@ describe('NodeAdapter.send() — unit branches without server', () => {
       controller.abort();
 
       // Let the in-flight write finish after the abort to confirm the adapter
-      // still classifies the request as cancelled rather than a write failure.
+      // still classifies the request as canceled rather than a write failure.
       pendingCallback?.(null);
 
       let caught: Error | undefined;
@@ -4850,12 +4850,12 @@ describe('NodeAdapter.send() — unit branches without server', () => {
 
       // A read's timer can outlive the cancel, and a throw from it would fail whichever
       // test is running by then.
-      let wasCancelled = false;
+      let wasCanceled = false;
       const streamSpy = spyOn(Blob.prototype, 'stream').mockImplementation(
         () =>
           new ReadableStream<Uint8Array<ArrayBuffer>>({
             cancel() {
-              wasCancelled = true;
+              wasCanceled = true;
             },
             pull(controller) {
               if (source === 'a read that never answers') {
@@ -4869,7 +4869,7 @@ describe('NodeAdapter.send() — unit branches without server', () => {
 
               return new Promise<void>((resolve) => {
                 setTimeout(() => {
-                  if (!wasCancelled) {
+                  if (!wasCanceled) {
                     controller.enqueue(new Uint8Array(0));
                   }
 
@@ -4946,14 +4946,14 @@ describe('NodeAdapter.send() — unit branches without server', () => {
       'content-length': '2',
       connection: 'close',
     });
-    let wasCancelled = false;
+    let wasCanceled = false;
     const streamSpy = spyOn(Blob.prototype, 'stream').mockImplementation(
       () =>
         ({
           getReader: () => ({
             read: () => new Promise<never>(() => {}),
             cancel: () => {
-              wasCancelled = true;
+              wasCanceled = true;
               return Promise.resolve();
             },
             releaseLock: () => {},
@@ -5007,7 +5007,7 @@ describe('NodeAdapter.send() — unit branches without server', () => {
         ),
       ]);
 
-      expect(wasCancelled).toBe(true);
+      expect(wasCanceled).toBe(true);
       expect(outcome).toBeInstanceOf(Error);
       expect((outcome as Error).message).toBe(
         'Request body upload ended: the answer closed the connection',
@@ -7183,7 +7183,10 @@ describe('NodeAdapter.send() — unit branches without server', () => {
   test.each([
     ['a synchronous', failedSink],
     // Failed before its first `await`, so before the adapter could have it.
-    ['an async (failed at once)', async () => Promise.resolve(failedSink())],
+    [
+      'an async (failed at once)',
+      async () => await Promise.resolve(failedSink()),
+    ],
     [
       'an async (failed before a microtask await)',
       async () => {
@@ -8667,7 +8670,7 @@ describe('NodeAdapter via HTTPClient', () => {
 
     expect(res.isStreamed).toBe(true);
     expect(res.isStreamError).toBe(false);
-    expect(res.isCancelled).toBe(false);
+    expect(res.isCanceled).toBe(false);
     expect(res.body).toBeNull();
     // All 2048 bytes should have arrived in the writable
     expect(getBytes().length).toBe(2048);
@@ -8714,7 +8717,7 @@ describe('NodeAdapter via HTTPClient', () => {
     expect(events[events.length - 1].progress).toBe(1);
   });
 
-  test('streamResponse returning null cancels the request (isCancelled: true)', async () => {
+  test('streamResponse returning null cancels the request (isCanceled: true)', async () => {
     // null from factory = user-initiated cancel (e.g. not enough disk space,
     // or decided post-headers that this response should not be written).
     const attemptEnds: Array<{ status: number; willRetry: boolean }> = [];
@@ -8727,7 +8730,7 @@ describe('NodeAdapter via HTTPClient', () => {
       })
       .send();
 
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(res.isFailed).toBe(true);
     // The status of the answer it declined, whose headers had arrived.
     expect(attemptEnds).toEqual([{ status: 200, willRetry: false }]);
@@ -8737,7 +8740,7 @@ describe('NodeAdapter via HTTPClient', () => {
     const builder = client.get('/api/binary').streamResponse(() => null);
     const res = await builder.send();
 
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(builder.error?.cancelReason).toBeUndefined();
   });
 
@@ -8747,7 +8750,7 @@ describe('NodeAdapter via HTTPClient', () => {
       .streamResponse(() => ({ cancel: true as const }));
     const res = await builder.send();
 
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(res.isFailed).toBe(true);
     expect(builder.error?.cancelReason).toBeUndefined();
   });
@@ -8759,7 +8762,7 @@ describe('NodeAdapter via HTTPClient', () => {
     }));
     const res = await builder.send();
 
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(res.isFailed).toBe(true);
     expect(builder.error?.cancelReason).toBe('not enough disk space');
   });
@@ -8890,7 +8893,7 @@ describe('NodeAdapter via HTTPClient', () => {
 
     const res = await builder.send();
 
-    expect(res.isCancelled).toBe(false);
+    expect(res.isCanceled).toBe(false);
     expect(res.isStreamError).toBe(true);
     expect(res.isFailed).toBe(true);
     expect(builder.state).toBe('failed');
@@ -8936,7 +8939,7 @@ describe('NodeAdapter via HTTPClient', () => {
 
   // --- cancellation ---
 
-  test('cancelled request resolves with isCancelled: true', async () => {
+  test('canceled request resolves with isCanceled: true', async () => {
     const controller = new AbortController();
     const promise = client.get('/api/slow').signal(controller.signal).send();
 
@@ -8945,7 +8948,7 @@ describe('NodeAdapter via HTTPClient', () => {
     }, 30);
 
     const res = await promise;
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(res.isFailed).toBe(true);
   });
 
@@ -8954,7 +8957,7 @@ describe('NodeAdapter via HTTPClient', () => {
     const promise = builder.send();
     setTimeout(() => builder.cancel('user_navigated_away'), 30);
     const res = await promise;
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(builder.error?.cancelReason).toBe('user_navigated_away');
   });
 
@@ -9294,7 +9297,7 @@ describe('NodeAdapter via HTTPClient', () => {
     // The other half of the same contract. Every path that *resolves* carries
     // `requestBodySettled` on the response; a path that *throws* has no response to carry
     // it, and the promise lives in this adapter's closure - so it is tagged onto the error
-    // instead. Without it `HTTPClient` built its cancelled response without the field, and
+    // instead. Without it `HTTPClient` built its canceled response without the field, and
     // `await undefined` reported a clean upload for a body torn down mid-flight.
     const server = net.createServer((socket) => {
       socket.on('error', () => {
@@ -10245,7 +10248,7 @@ describe('NodeAdapter.send() — low-level contract', () => {
   test('streamResponse returning null rejects with AbortError', async () => {
     // null = factory-initiated cancel. The adapter fires the stream's abort
     // signal (so cleanup listeners run) then rejects as AbortError, which the
-    // client catches and turns into isCancelled: true.
+    // client catches and turns into isCanceled: true.
     let caught: Error | undefined;
 
     try {
@@ -11562,11 +11565,11 @@ describe('NodeAdapter — crl option (normalization)', () => {
   });
 
   test('a DAMAGED delimiter is refused, not just an exact one', async () => {
-    // The check cannot be a search for well-formed armour. A delimiter that
+    // The check cannot be a search for well-formed armor. A delimiter that
     // lost or gained a hyphen still marks a CRL that was cut short, but it
     // matches no exact-string search — so the entry would be dropped and the
     // bundle would enforce silently with one CRL missing. Every one of these
-    // produces blocks.length === 1 and would pass an exact-armour check.
+    // produces blocks.length === 1 and would pass an exact-armor check.
     const damaged = [
       '----BEGIN X509 CRL-----\nQkJCQg==', // one hyphen short
       '------BEGIN X509 CRL-----\nQkJCQg==', // one too many
@@ -11622,7 +11625,7 @@ describe('NodeAdapter — crl option (normalization)', () => {
   test('anything outside a complete block is refused', async () => {
     // The rule is exact: PEM blocks separated by whitespace, nothing else. A
     // heuristic that admits commentary while still catching a truncated CRL
-    // swaps one failure for the other however it is narrowed — an exact-armour
+    // swaps one failure for the other however it is narrowed — an exact-armor
     // search misses `----BEGIN`, any-triple-hyphen refuses a Markdown rule,
     // fused-hyphens refuse an issuer CN of `ACME---Production`. A parser cannot
     // tell prose from half a CRL, so neither is accepted.
@@ -13969,7 +13972,7 @@ for (const [label, contentEncoding] of [
   test(`${label} during an early-ack upload is not reported as an upload failure`, async () => {
     // The decoded body destroys its response when the body fails to decode, or when its
     // coding chain is refused, and with the response still arriving that takes the
-    // socket - and the upload still running on it - down too. Not recognised as this
+    // socket - and the upload still running on it - down too. Not recognized as this
     // adapter's own, the writer's failure would then reach the host's `'error'` channel
     // as a late upload failure, for a connection this adapter had torn down itself.
     const server = http.createServer((req, res) => {
@@ -13978,7 +13981,7 @@ for (const [label, contentEncoding] of [
         setTimeout(() => req.resume(), 5);
       });
       req.on('error', () => {});
-      // Labelled gzip, sent plain, and large enough that the raw response has not finished
+      // Labeled gzip, sent plain, and large enough that the raw response has not finished
       // arriving when the first chunk fails to decode.
       res.writeHead(503, {
         'content-encoding': contentEncoding,
@@ -16576,7 +16579,7 @@ test('a sink whose setup getter cancels the request is let go at once', async ()
   );
   const controller = new AbortController();
   // Hand-written: its `destroy()` emits no `'close'`, so nothing else ends the pipe.
-  class CancellingSink extends EventEmitter {
+  class CancelingSink extends EventEmitter {
     public get errored(): null {
       controller.abort();
       return null;
@@ -16590,7 +16593,7 @@ test('a sink whose setup getter cancels the request is let go at once', async ()
 
     public destroy(): void {}
   }
-  const sink = new CancellingSink();
+  const sink = new CancelingSink();
 
   try {
     const sending = new NodeAdapter().send(
@@ -17317,7 +17320,7 @@ describe("a client's byte body through NodeAdapter", () => {
 describe('NodeAdapter - headers observers see', () => {
   test.each([
     ['times out', 'timeout'],
-    ['is cancelled', 'cancel'],
+    ['is canceled', 'cancel'],
   ])(
     'a request that %s before any response shows its error observer the headers it sent',
     async (_label, ending) => {
@@ -17348,7 +17351,7 @@ describe('NodeAdapter - headers observers see', () => {
         const response = await builder.send();
 
         expect(
-          ending === 'timeout' ? response.isTimeout : response.isCancelled,
+          ending === 'timeout' ? response.isTimeout : response.isCanceled,
         ).toBe(true);
         expect(observed).toHaveLength(1);
         // NodeAdapter's own framing, which the client's record does not hold.
@@ -17361,7 +17364,7 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
-  test('a request cancelled from the 0% upload callback, before anything is sent, shows the client headers', async () => {
+  test('a request canceled from the 0% upload callback, before anything is sent, shows the client headers', async () => {
     let requests = 0;
     const server = http.createServer((req, res) => {
       requests++;
@@ -17389,7 +17392,7 @@ describe('NodeAdapter - headers observers see', () => {
       });
       const response = await builder.send();
 
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(observed).toHaveLength(1);
       expect(Object.hasOwn(observed[0], 'host')).toBe(false);
       expect(Object.hasOwn(observed[0], 'content-length')).toBe(false);
@@ -17404,7 +17407,7 @@ describe('NodeAdapter - headers observers see', () => {
     ['a text body', 'text'],
     ['no body', 'none'],
   ])(
-    "a POST with %s, cancelled from its first upload progress past 0%, shows the headers it went out with, or the client's where none of it went out",
+    "a POST with %s, canceled from its first upload progress past 0%, shows the headers it went out with, or the client's where none of it went out",
     async (_label, body) => {
       const server = http.createServer((req) => {
         req.resume();
@@ -17433,7 +17436,7 @@ describe('NodeAdapter - headers observers see', () => {
         });
         const response = await builder.send();
 
-        expect(response.isCancelled).toBe(true);
+        expect(response.isCanceled).toBe(true);
         expect(observed).toHaveLength(1);
         if (body === 'text') {
           // Past 0%, a chunk was written, and the headers with it.
@@ -17509,7 +17512,7 @@ describe('NodeAdapter - headers observers see', () => {
     ['no body', undefined],
     ['an empty body', ''],
   ])(
-    "a POST with %s, cancelled from its 100%% callback, is reported unsent with the client's headers, though its request cannot report its headers",
+    "a POST with %s, canceled from its 100%% callback, is reported unsent with the client's headers, though its request cannot report its headers",
     async (_label, body) => {
       const setHeaders: Record<string, string> = {};
       const spy = spyOn(http, 'request').mockImplementation(() => {
@@ -17563,7 +17566,7 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
-  test("a form cancelled while its Content-Type is set, before any of it is written, is reported unsent with the client's headers, though its request cannot report its headers", async () => {
+  test("a form canceled while its Content-Type is set, before any of it is written, is reported unsent with the client's headers, though its request cannot report its headers", async () => {
     const setHeaders: Record<string, string> = {};
     const controller = new AbortController();
     let writes = 0;
@@ -17629,7 +17632,7 @@ describe('NodeAdapter - headers observers see', () => {
     ['no body', undefined],
     ['an empty body', ''],
   ])(
-    'a POST with %s, cancelled from its 100%% callback with the abort event stopped before its listener, is not sent',
+    'a POST with %s, canceled from its 100%% callback with the abort event stopped before its listener, is not sent',
     async (_label, body) => {
       const paths: string[] = [];
       const server = http.createServer((req, res) => {
@@ -17651,7 +17654,7 @@ describe('NodeAdapter - headers observers see', () => {
         });
         const outcome = await new NodeAdapter()
           .send({
-            requestURL: `${origin}/cancelled`,
+            requestURL: `${origin}/canceled`,
             method: 'POST',
             headers: {},
             body,
@@ -17735,7 +17738,7 @@ describe('NodeAdapter - headers observers see', () => {
     ['a native signal', nativeSignal],
     ['a hand-made signal', handMadeSignal],
   ])(
-    'a POST cancelled mid-upload, on %s with the abort event stopped before its listener, writes no more of its body',
+    'a POST canceled mid-upload, on %s with the abort event stopped before its listener, writes no more of its body',
     async (_label, makeSignal) => {
       const total = 512 * 1024;
       let received = 0;
@@ -17798,7 +17801,7 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
-  // Each cancelled at a write's progress: the file part's head (the second write, after
+  // Each canceled at a write's progress: the file part's head (the second write, after
   // the boundary), the last before its file is opened, or its first chunk (the third),
   // after which the file's next read never answers.
   test.each([
@@ -17818,7 +17821,7 @@ describe('NodeAdapter - headers observers see', () => {
       3,
     ],
   ])(
-    'a form cancelled %s, on a hand-made signal with the abort event stopped, is not left waiting on its file',
+    'a form canceled %s, on a hand-made signal with the abort event stopped, is not left waiting on its file',
     async (_label, cancel, cancelAtWrite) => {
       const server = http.createServer((req, res) => {
         req.resume();
@@ -17883,7 +17886,7 @@ describe('NodeAdapter - headers observers see', () => {
     },
   );
 
-  test('a form cancelled by its source-wait listener, on a hand-made signal with the abort event stopped, does not read its file', async () => {
+  test('a form canceled by its source-wait listener, on a hand-made signal with the abort event stopped, does not read its file', async () => {
     const server = http.createServer((req, res) => {
       req.resume();
       req.on('end', () => {

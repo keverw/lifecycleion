@@ -31,7 +31,7 @@ import { hostileRejections } from '../internal/hostile-promise-test-utils';
  * skipped by the very failure these tests exist to catch. With the guard removed, the
  * listener test below throws out of `dispatchEvent`, so an inline
  * `unregisterReportErrorListener()` never ran and a `Logger` whose only sink throws on
- * every write stayed on `globalThis` for the rest of the process - cancelling the `'error'`
+ * every write stayed on `globalThis` for the rest of the process - canceling the `'error'`
  * events that `safe-handle-callback`'s own suite asserts on, and turning one real
  * regression into a cascade of failures pointing at unrelated files. A leaked
  * `'unhandledRejection'` listener is quieter and worse: it suppresses the runtime's
@@ -326,13 +326,13 @@ describe('reporting rungs survive a broken console', () => {
         cancelable: true,
       });
 
-      const wasNotCancelled = globalThis.dispatchEvent(event);
+      const wasNotCanceled = globalThis.dispatchEvent(event);
 
       await Promise.resolve();
       restoreConsoleError();
 
       expect(calls.attempts).toBeGreaterThan(0);
-      expect(wasNotCancelled).toBe(false);
+      expect(wasNotCanceled).toBe(false);
       expect(event.defaultPrevented).toBe(true);
     });
   });

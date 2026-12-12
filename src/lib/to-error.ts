@@ -16,7 +16,7 @@ import { isDOMExceptionInstance } from './internal/dom-exception';
  * or a borrowed prototype; one that does is returned as-is rather than wrapped. That is
  * the bargain those runtimes offer, and it costs nothing here: every read off the result
  * is guarded anyway, by `describeError` or by `errorToString`. Code that wants its own
- * error type to be recognised everywhere should extend `Error`, not imitate it - a
+ * error type to be recognized everywhere should extend `Error`, not imitate it - a
  * subclass, or `deserializeError`'s `new Error(...)`, passes every check; a serialized
  * error's plain object passes none, as it should.
  *

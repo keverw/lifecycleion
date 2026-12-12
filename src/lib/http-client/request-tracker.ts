@@ -11,7 +11,7 @@ export interface TrackedRequest {
   abortController: AbortController;
   /**
    * The caller's own signal for this request, when it gave one: a request it has aborted
-   * is cancelled already, though this controller has not fired.
+   * is canceled already, though this controller has not fired.
    */
   callerSignal?: AbortSignal;
 }
@@ -40,8 +40,8 @@ export class RequestTracker {
   }
 
   /**
-   * Cancels a single request by ID. Returns 1 if this call cancelled it, 0 if it was not
-   * found, was cancelled already, or had already settled.
+   * Cancels a single request by ID. Returns 1 if this call canceled it, 0 if it was not
+   * found, was canceled already, or had already settled.
    */
   public cancel(requestID: string, reason?: string): number {
     const entry = this.requests.get(requestID);
@@ -51,7 +51,7 @@ export class RequestTracker {
 
   /**
    * Cancels ALL in-flight requests across the shared tracker (all clients).
-   * Returns the number of requests cancelled.
+   * Returns the number of requests canceled.
    */
   public cancelAll(reason?: string): number {
     return this.cancelWhere(() => true, reason);
@@ -59,7 +59,7 @@ export class RequestTracker {
 
   /**
    * Cancels all requests owned by a specific client.
-   * Returns the number of requests cancelled.
+   * Returns the number of requests canceled.
    */
   public cancelOwn(clientID: string, reason?: string): number {
     return this.cancelWhere((entry) => entry.clientID === clientID, reason);
@@ -67,7 +67,7 @@ export class RequestTracker {
 
   /**
    * Cancels all requests that have the given label (across all clients in the shared tracker).
-   * Returns the number of requests cancelled.
+   * Returns the number of requests canceled.
    */
   public cancelAllWithLabel(label: string, reason?: string): number {
     return this.cancelWhere((entry) => entry.label === label, reason);
@@ -75,7 +75,7 @@ export class RequestTracker {
 
   /**
    * Cancels requests owned by a specific client that also have the given label.
-   * Returns the number of requests cancelled.
+   * Returns the number of requests canceled.
    */
   public cancelOwnWithLabel(
     clientID: string,
@@ -105,7 +105,7 @@ export class RequestTracker {
     const clientID = filter?.clientID;
     const label = filter?.label;
 
-    // A copy, as `cancelWhere` walks one: reading a caller's signal (`isEntryCancelled`)
+    // A copy, as `cancelWhere` walks one: reading a caller's signal (`isEntryCanceled`)
     // runs its code, which can start a request, and the live map would list it too.
     for (const entry of [...this.requests.values()]) {
       if (!isNullish(clientID) && entry.clientID !== clientID) {
@@ -120,11 +120,11 @@ export class RequestTracker {
         requestID: entry.requestID,
         clientID: entry.clientID,
         label: entry.label,
-        // A request the caller's own signal aborted reads `cancelled` at once, as one
-        // cancelled here or from its builder does, rather than its last in-flight state.
+        // A request the caller's own signal aborted reads `canceled` at once, as one
+        // canceled here or from its builder does, rather than its last in-flight state.
         state:
-          !isEntrySettled(entry) && isEntryCancelled(entry)
-            ? 'cancelled'
+          !isEntrySettled(entry) && isEntryCanceled(entry)
+            ? 'canceled'
             : entry.state,
       });
     }
@@ -134,7 +134,7 @@ export class RequestTracker {
 
   /**
    * Cancels each tracked request `isMatch` accepts. Returns the number this call
-   * cancelled, not counting one that was cancelled already.
+   * canceled, not counting one that was canceled already.
    */
   private cancelWhere(
     isMatch: (entry: TrackedRequest) => boolean,
@@ -163,7 +163,7 @@ export interface RequestInfo {
 
 /**
  * Refuses a cancel reason that is not a string, naming `method`: the request would be
- * cancelled with the reason dropped - `cancelReason` reads only a string - and nothing said.
+ * canceled with the reason dropped - `cancelReason` reads only a string - and nothing said.
  */
 export function assertCancelReason(reason: unknown, method: string): void {
   if (reason !== undefined && typeof reason !== 'string') {
@@ -174,18 +174,18 @@ export function assertCancelReason(reason: unknown, method: string): void {
 }
 
 /**
- * Cancel one tracked request, answering whether this call is what cancelled it. One
- * already settled or cancelled is left as it is and not counted, so the cancel methods
- * count requests they cancelled, not requests they saw.
+ * Cancel one tracked request, answering whether this call is what canceled it. One
+ * already settled or canceled is left as it is and not counted, so the cancel methods
+ * count requests they canceled, not requests they saw.
  */
 export function cancelEntry(
   entry: TrackedRequest,
   reason: string | undefined,
 ): boolean {
-  return cancelTrackedRequest(entry, reason) === 'cancelled';
+  return cancelTrackedRequest(entry, reason) === 'canceled';
 }
 
-/** As {@link cancelEntry}, saying why nothing was cancelled when nothing was. */
+/** As {@link cancelEntry}, saying why nothing was canceled when nothing was. */
 export function cancelTrackedRequest(
   entry: TrackedRequest,
   reason: string | undefined,
@@ -193,21 +193,21 @@ export function cancelTrackedRequest(
   if (isEntrySettled(entry)) {
     return 'already_settled';
   }
-  if (isEntryCancelled(entry)) {
-    return 'already_cancelled';
+  if (isEntryCanceled(entry)) {
+    return 'already_canceled';
   }
   // Reading the caller's signal can run their code - an `aborted` getter that cancels this
   // request through the client, or settles it - so the request is read again after it:
-  // the cancel that landed there is the one that cancelled it, and this one counts none.
+  // the cancel that landed there is the one that canceled it, and this one counts none.
   if (isEntrySettled(entry)) {
     return 'already_settled';
   }
-  if (entry.state === 'cancelled' || entry.abortController.signal.aborted) {
-    return 'already_cancelled';
+  if (entry.state === 'canceled' || entry.abortController.signal.aborted) {
+    return 'already_canceled';
   }
-  entry.state = 'cancelled';
+  entry.state = 'canceled';
   entry.abortController.abort(reason);
-  return 'cancelled';
+  return 'canceled';
 }
 
 /**
@@ -219,13 +219,13 @@ function isEntrySettled(entry: TrackedRequest): boolean {
 }
 
 /**
- * Whether a tracked request was cancelled: by its own controller (a cancel here or from its
+ * Whether a tracked request was canceled: by its own controller (a cancel here or from its
  * builder) or by the caller's signal, whose `aborted` is read guarded - unreadable is not
  * aborted.
  */
-function isEntryCancelled(entry: TrackedRequest): boolean {
+function isEntryCanceled(entry: TrackedRequest): boolean {
   return (
-    entry.state === 'cancelled' ||
+    entry.state === 'canceled' ||
     entry.abortController.signal.aborted ||
     isSignalAbortedQuietly(entry.callerSignal)
   );

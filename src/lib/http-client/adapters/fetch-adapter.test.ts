@@ -158,14 +158,14 @@ describe('FetchAdapter', () => {
     // with `status: 0`, where Node's refuses the response. Either way it is a transport
     // error, its headers - and so its cookies - unread.
     for (const status of [99, 0, 1000, 99.5]) {
-      let isBodyCancelled = false;
+      let isBodyCanceled = false;
       const uploads: number[] = [];
 
       (globalThis as any).fetch = () => {
         const response = new Response(
           new ReadableStream({
             cancel() {
-              isBodyCancelled = true;
+              isBodyCanceled = true;
             },
           }),
           { status: 200, headers: { 'set-cookie': 'a=b' } },
@@ -195,7 +195,7 @@ describe('FetchAdapter', () => {
       expect(answer.errorCause?.message).toBe(
         `Server answered with an invalid status code (got ${status})`,
       );
-      expect(isBodyCancelled).toBe(true);
+      expect(isBodyCanceled).toBe(true);
     }
 
     // A cancel that lands as the response does stays a cancel.
@@ -867,7 +867,7 @@ describe('FetchAdapter', () => {
       );
     (globalThis as any).fetch = () => {
       const rejection = Promise.reject(nodeRefusal());
-      // Cancelled after fetch refuses the signal, before the adapter's catch runs.
+      // Canceled after fetch refuses the signal, before the adapter's catch runs.
       signal.aborted = true;
       return rejection;
     };
@@ -1775,7 +1775,7 @@ describe('FetchAdapter', () => {
 
   test('a cancel from the final upload event lets go of the body', async () => {
     const controller = new AbortController();
-    let isCancelled = false;
+    let isCanceled = false;
 
     (globalThis as any).fetch = () =>
       Promise.resolve({
@@ -1785,7 +1785,7 @@ describe('FetchAdapter', () => {
         // A polyfill's body that does not watch the signal.
         body: {
           cancel: () => {
-            isCancelled = true;
+            isCanceled = true;
             return Promise.resolve();
           },
         },
@@ -1809,7 +1809,7 @@ describe('FetchAdapter', () => {
       );
 
     expect(outcome).toBe('rejected AbortError');
-    expect(isCancelled).toBe(true);
+    expect(isCanceled).toBe(true);
   });
 
   test('delegates browser-restricted headers to fetch in browser environments', async () => {
@@ -2930,7 +2930,7 @@ describe('FetchAdapter TLS certificate failures', () => {
 describe('FetchAdapter - a request aborted before it is sent', () => {
   test.each([
     'already aborted',
-    'cancelled from the 0% upload callback',
+    'canceled from the 0% upload callback',
   ] as const)(
     "one %s is not dispatched, reports no upload end and rejects with the signal's reason",
     async (when) => {
@@ -3012,7 +3012,7 @@ describe('FetchAdapter aborts while reading the body', () => {
         headers: new Headers(headers),
         arrayBuffer: () =>
           new Promise((_resolve, reject) => {
-            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejecting with the abort reason is the behaviour under test
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejecting with the abort reason is the behavior under test
             const fail = () => reject(init?.signal?.reason);
 
             if (init?.signal?.aborted) {
@@ -3147,7 +3147,7 @@ describe('FetchAdapter aborts while reading the body', () => {
           new Promise((_resolve, reject) => {
             // Per the Fetch Standard the rejection is the abort reason itself,
             // so this is a bare string rather than an AbortError.
-            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejecting with a non-Error is the behaviour under test
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejecting with a non-Error is the behavior under test
             const fail = () => reject(init?.signal?.reason);
 
             if (init?.signal?.aborted) {
@@ -3173,8 +3173,8 @@ describe('FetchAdapter aborts while reading the body', () => {
 
     const response = await pending;
 
-    // Cancelled, with the caller's own reason preserved...
-    expect(response.isCancelled).toBe(true);
+    // Canceled, with the caller's own reason preserved...
+    expect(response.isCanceled).toBe(true);
     expect(builder.error?.cancelReason).toBe('stop');
 
     // ...and the headers still arrived, so the cookie belongs in the jar.
@@ -3224,7 +3224,7 @@ describe('FetchAdapter aborts while reading the body', () => {
 
     const response = await pending;
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(jar.getCookieHeaderString('http://api.test/next')).toBe(
       'session=abc123',
     );
@@ -3291,7 +3291,7 @@ describe('FetchAdapter aborts while reading the body', () => {
 
     const pending = client.get('/slow-body').signal(controller.signal).send();
 
-    // Let the body read start before cancelling, so this exercises the
+    // Let the body read start before canceling, so this exercises the
     // post-header abort path rather than a pre-flight one.
     await new Promise((resolve) => setTimeout(resolve, 10));
     controller.abort();
@@ -3299,7 +3299,7 @@ describe('FetchAdapter aborts while reading the body', () => {
     const response = await pending;
 
     // Tagging the error must not turn a deliberate cancel into a stream error.
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(response.isStreamError).toBe(false);
   }, 15_000);
 });
@@ -3529,7 +3529,7 @@ describe('FetchAdapter - joining body chunks', () => {
 describe('FetchAdapter - body chunk types and sizes', () => {
   /** A `fetch` answering with a web stream of `chunks`, read under `maxResponseBytes`. */
   async function sendStreamed(chunks: unknown[], maxResponseBytes: number) {
-    let isCancelled = false;
+    let isCanceled = false;
     (globalThis as any).fetch = () =>
       Promise.resolve(
         new Response(
@@ -3541,7 +3541,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
               controller.close();
             },
             cancel() {
-              isCancelled = true;
+              isCanceled = true;
             },
           }),
           { status: 200 },
@@ -3555,7 +3555,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
       maxResponseBytes,
     });
 
-    return { response, isCancelled };
+    return { response, isCanceled };
   }
 
   test('empty chunks answered from microtasks alone yield to timers', async () => {
@@ -3772,7 +3772,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
 
   test.each([
     ['chunks that ignore it', false],
-    ['a read that stalls until cancelled', true],
+    ['a read that stalls until canceled', true],
   ] as const)(
     'an abort ends a read of %s and lets the stream go',
     async (_name, doesStall) => {
@@ -4194,7 +4194,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
       new Promise<never>(() => {}),
     ]) {
       // A chunk after it, so the stream is still open to be let go of.
-      const { response, isCancelled } = await sendStreamed(
+      const { response, isCanceled } = await sendStreamed(
         [new Uint8Array([9]), chunk, new Uint8Array([9])],
         100,
       );
@@ -4204,7 +4204,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
       expect(response.isStreamError).toBe(true);
       expect(response.streamErrorCode).toBe(unlimited.streamErrorCode);
       expect(response.errorCause).toBeInstanceOf(TypeError);
-      expect(isCancelled).toBe(true);
+      expect(isCanceled).toBe(true);
     }
   });
 
@@ -4216,7 +4216,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
     resizable.resize(2);
 
     for (const chunk of [detached, shrunkAway]) {
-      const { response, isCancelled } = await sendStreamed(
+      const { response, isCanceled } = await sendStreamed(
         [new Uint8Array([9]), chunk, new Uint8Array([9])],
         100,
       );
@@ -4226,7 +4226,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
       expect(response.isStreamError).toBe(true);
       expect(response.streamErrorCode).toBe('stream_response_error');
       expect(response.errorCause).toBeInstanceOf(TypeError);
-      expect(isCancelled).toBe(true);
+      expect(isCanceled).toBe(true);
     }
 
     // An empty chunk that is in bounds is still no bytes, not an error.
@@ -4288,7 +4288,7 @@ describe('FetchAdapter - body chunk types and sizes', () => {
         ),
       );
 
-    return new FetchAdapter().send({
+    return await new FetchAdapter().send({
       requestURL: 'https://local.test/data',
       method: 'GET',
       headers: {},
@@ -5094,7 +5094,7 @@ describe('FetchAdapter - a body that only fails to decode', () => {
     },
   );
 
-  test("is the runtime's decoding failure: a 3xx labelled gzip and sent plain is followed, a 503 retried", async () => {
+  test("is the runtime's decoding failure: a 3xx labeled gzip and sent plain is followed, a 503 retried", async () => {
     const http = await import('node:http');
     let busy = 0;
     const server = http.createServer((request, response) => {
@@ -5325,7 +5325,7 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
   ])(
     'is reported as the redirect, not the page it led to: %s',
     async (_label, fields) => {
-      let isBodyCancelled = false;
+      let isBodyCanceled = false;
       (globalThis as any).fetch = () =>
         Promise.resolve(
           Object.assign(
@@ -5345,7 +5345,7 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
             body: {
               value: {
                 cancel: () => {
-                  isBodyCancelled = true;
+                  isBodyCanceled = true;
                   return Promise.resolve();
                 },
               },
@@ -5373,7 +5373,7 @@ describe('FetchAdapter: a fetch that followed a redirect itself', () => {
       expect(response.detectedRedirectURL).toBe(
         'url' in fields ? 'https://evil.test/landing' : undefined,
       );
-      expect(isBodyCancelled).toBe(true);
+      expect(isBodyCanceled).toBe(true);
       // No body handed over: the download ends at 0 bytes, as an opaque redirect's does.
       expect(downloads).toEqual([{ loaded: 0, total: 0, progress: 1 }]);
     },
@@ -5813,7 +5813,7 @@ describe('FetchAdapter: a cancel over an answer keeps the redirect', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('of a fetch that followed it itself, as the cancelled response', async () => {
+  test('of a fetch that followed it itself, as the canceled response', async () => {
     (globalThis as any).fetch = () => {
       const response = new Response('landing page', { status: 200 });
       Object.defineProperties(response, {
@@ -5839,10 +5839,10 @@ describe('FetchAdapter: a cancel over an answer keeps the redirect', () => {
     });
     const response = await builder.send();
 
-    expect(builder.error?.code).toBe('cancelled');
+    expect(builder.error?.code).toBe('canceled');
     expect(response.wasRedirectDetected).toBe(true);
     expect(response.detectedRedirectURL).toBe('https://api.test/landing');
-    // A cancelled request reports no completed download.
+    // A canceled request reports no completed download.
     expect(downloads).toEqual([]);
   });
 
@@ -5884,7 +5884,7 @@ describe('FetchAdapter: a cancel over an answer keeps the redirect', () => {
     };
     const response = await builder.send();
 
-    expect(builder.error?.code).toBe('cancelled');
+    expect(builder.error?.code).toBe('canceled');
     expect(statuses).toEqual([302]);
     expect(response.wasRedirectDetected).toBe(true);
     expect(response.wasRedirectFollowed).toBe(false);

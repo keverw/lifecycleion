@@ -2767,7 +2767,7 @@ export class CookieJar {
    * Covers both sections of the Public Suffix List: the ICANN one (`com`, `co.uk`) and
    * the private one (`github.io`, `herokuapp.com`, `s3.amazonaws.com`). The private
    * section is the half that stops one tenant of a shared platform from setting a cookie
-   * every other tenant on it would send - browsers honour it for exactly that reason.
+   * every other tenant on it would send - browsers honor it for exactly that reason.
    * A jar constructed with `publicSuffixes` overrides answers under those.
    *
    * IP literals are never public suffixes - they are compared whole and have no suffix

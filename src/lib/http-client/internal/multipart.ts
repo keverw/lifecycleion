@@ -139,7 +139,7 @@ export async function serializeMultipartFormData(
   /**
    * Called before a file part's source is opened and before each read of it, and fails
    * the write with what it throws: a writer that checks its request's cancellation here
-   * opens no file, and waits on no read, for a request already cancelled.
+   * opens no file, and waits on no read, for a request already canceled.
    */
   beforeSourceRead?: () => void,
 ): Promise<void> {
@@ -302,7 +302,7 @@ export async function serializeMultipartFormData(
           // the response, or by the peer closing - has no pending `write` to reject, so
           // nothing else would wake this writer: it would stay parked on a source that may
           // never answer, holding the file open and leaving the upload unsettled.
-          // Cancelling the reader ends the read as done, and the `req.destroyed` checks
+          // Canceling the reader ends the read as done, and the `req.destroyed` checks
           // below take it from there.
           const cancelOnClose = (): void => {
             callQuietly(readUnknownMember(reader, 'cancel'), reader);
@@ -413,9 +413,9 @@ export async function serializeMultipartFormData(
         // Unconditionally, not only when the stream was destroyed. `await write(chunk)`
         // above can reject without anything being destroyed - the write callback delivers
         // an error, or an `'error'` event fires - and that rejection leaves this block
-        // with the reader still locked and the blob's underlying stream never cancelled,
+        // with the reader still locked and the blob's underlying stream never canceled,
         // which for a disk-backed `File` is a handle held for the life of the process.
-        // Cancelling a reader whose stream has already closed is a no-op, so the ordinary
+        // Canceling a reader whose stream has already closed is a no-op, so the ordinary
         // `isDone` exit costs nothing by coming through here too. Not waited on, here or
         // above: a custom `stream()` whose `cancel` never settles would otherwise hold back
         // the write failure or refusal on its way out, and leave the upload unsettled.

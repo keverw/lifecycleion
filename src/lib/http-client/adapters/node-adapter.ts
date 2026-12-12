@@ -1316,7 +1316,7 @@ export class NodeAdapter implements HTTPAdapter {
         let didReportWriteErrorAfterResponse = false;
         /**
          * Set when this adapter destroyed the request itself after the response arrived -
-         * a stream factory that cancelled, threw or failed, a stream error - so the upload
+         * a stream factory that canceled, threw or failed, a stream error - so the upload
          * failure that teardown causes is not reported to the host as a transport failure.
          */
         let didTearDownAfterResponse = false;
@@ -1494,7 +1494,7 @@ export class NodeAdapter implements HTTPAdapter {
               // report that throws cannot leave the caller waiting; before the destroy,
               // so a writer that notices the teardown and reports its own `EPIPE` finds
               // the one-shot already taken and does not put a second line on the channel
-              // for the same upload. The one-shot is honoured in the other direction too:
+              // for the same upload. The one-shot is honored in the other direction too:
               // a write failure reported from the request's `'error'` handler settles the
               // outcome but leaves `isWritingBody` set on purpose (see
               // `settleBodyOutcome`), and leaves the request up while its response is
@@ -1925,7 +1925,7 @@ export class NodeAdapter implements HTTPAdapter {
           openBodyOutcome();
         }
 
-        // Signal already aborted before the request is made (a pre-cancelled builder, say):
+        // Signal already aborted before the request is made (a pre-canceled builder, say):
         // refused before `httpModule.request`, so no connection is opened for it, and after
         // the outcome above, so a bodied one carries it. By the rule every reader of the
         // caller's signal shares: exactly `true`, and a getter that throws refused on a
@@ -2392,7 +2392,7 @@ export class NodeAdapter implements HTTPAdapter {
                 };
 
                 pendingStreamSetup = setup;
-                // Already cancelled: the factory is not asked to open a sink nothing will
+                // Already canceled: the factory is not asked to open a sink nothing will
                 // write to, and the status and headers that arrived are kept, so the
                 // client stores the cookies.
                 if (answerAbortIfRead()) {
@@ -2416,7 +2416,7 @@ export class NodeAdapter implements HTTPAdapter {
                 // request's listener is one of them; from the event's own turn the error
                 // would go first, to no listener at all - an uncaught exception.
                 await Promise.resolve(undefined);
-                // Cancelled, timed out, or the response failed meanwhile: the factory is
+                // Canceled, timed out, or the response failed meanwhile: the factory is
                 // not asked for a sink nothing will write to.
                 if (answerAbortIfRead()) {
                   return;
@@ -2510,7 +2510,7 @@ export class NodeAdapter implements HTTPAdapter {
                 stopWatchingDecodeFailure?.();
               }
 
-              // The request may have been cancelled, timed out or lost its socket while
+              // The request may have been canceled, timed out or lost its socket while
               // an async factory was still setting up its sink. In that case the outer
               // promise has already settled through the abort listener or the setup's
               // `failOnSocketError`; close the newly created writable and stop here. This
@@ -2528,7 +2528,7 @@ export class NodeAdapter implements HTTPAdapter {
 
               if (writable === null || isCancelReturn) {
                 // Factory declined to stream — user-initiated cancel. Reject with an
-                // AbortError so the client's cancel path takes over (isCancelled: true),
+                // AbortError so the client's cancel path takes over (isCanceled: true),
                 // then fire the stream signal so any cleanup listeners wired in the
                 // factory run.
                 const cancelReason =
@@ -2545,7 +2545,7 @@ export class NodeAdapter implements HTTPAdapter {
                 // A teardown that throws is reported, and the decline still answers.
                 runTeardownGuarded(tearDownAfterResponse);
                 const abortErr = makeAbortError(
-                  'Request cancelled by streamResponse factory',
+                  'Request canceled by streamResponse factory',
                 );
                 // Hidden, as the tags beside it are: the caller's reason is not carried
                 // into `JSON.stringify`, `Object.keys` or a spread of the error. With it,
@@ -2748,7 +2748,7 @@ export class NodeAdapter implements HTTPAdapter {
             const answerBodiless = (): void => {
               guardedDownloadProgress?.(completeProgressEvent(0));
 
-              // Cancelled from that event: the request is already answered.
+              // Canceled from that event: the request is already answered.
               if (activeBufferedResponse === undefined) {
                 return;
               }
@@ -2785,7 +2785,7 @@ export class NodeAdapter implements HTTPAdapter {
             ): void => {
               guardedDownloadProgress?.(completeProgressEvent(0));
 
-              // Cancelled from that event: the request is already answered.
+              // Canceled from that event: the request is already answered.
               if (activeBufferedResponse === undefined) {
                 return;
               }
@@ -3055,7 +3055,7 @@ export class NodeAdapter implements HTTPAdapter {
                 guardedDownloadProgress?.(completeProgressEvent(loadedBytes));
               }
 
-              // Cancelled from that event: the request is already answered, and the body
+              // Canceled from that event: the request is already answered, and the body
               // is not copied for no one.
               if (activeBufferedResponse === undefined) {
                 gathered.clear();
@@ -3167,7 +3167,7 @@ export class NodeAdapter implements HTTPAdapter {
 
         // Network / transport errors (DNS failure, connection refused, cert errors)
         req.on('error', (error) => {
-          // Abort signal fired before network error — prioritises the abort path. Read
+          // Abort signal fired before network error — prioritizes the abort path. Read
           // guarded: this runs as an emitter listener, where a throw is an uncaught
           // exception and the request never settles. See `readIsAborted`.
           if (readIsAborted()) {
@@ -3260,7 +3260,7 @@ export class NodeAdapter implements HTTPAdapter {
             // a cleanup listener that cancels the request cannot stand in for this abort.
             const setupToAbort = pendingStreamSetup;
             if (activeResponseStream) {
-              // Nothing more is decoded for a request that was cancelled or timed out.
+              // Nothing more is decoded for a request that was canceled or timed out.
               releaseResponseBody?.();
               const { status, headers, writable, abortStream } =
                 activeResponseStream;
@@ -3342,7 +3342,7 @@ export class NodeAdapter implements HTTPAdapter {
               return;
             }
 
-            // Cancelled before any of it went out (see `wereHeadersSent`): the client is
+            // Canceled before any of it went out (see `wereHeadersSent`): the client is
             // told, once, though a body writer that fails under the cancel answers it here
             // again.
             if (!wereHeadersSent() && !wasAbortReportedUnsent) {
@@ -3425,7 +3425,7 @@ export class NodeAdapter implements HTTPAdapter {
           // caller tearing its own request down - or a per-attempt timeout doing it -
           // parks the writer's rejection here too, and against an endpoint that answers
           // early (a `413`, a redirect, an early `2xx`) `didReceiveResponse` is already
-          // true, so without this every cancelled upload would put a spurious transport
+          // true, so without this every canceled upload would put a spurious transport
           // failure on the host's global `'error'` channel for a teardown that was asked
           // for. The outcome is settled above either way; `failRequest` is
           // first-call-wins, so the abort listener's own answer stands where it got there
@@ -3608,7 +3608,7 @@ export class NodeAdapter implements HTTPAdapter {
             req.setHeader('Content-Length', '0');
           }
           reportUploadProgress(completeProgressEvent(0));
-          // Cancelled from that callback, with its `abort` event stopped before this
+          // Canceled from that callback, with its `abort` event stopped before this
           // request's listener (see `answerAbortRead`): not sent.
           if (readIsAborted()) {
             answerAbortRead();
@@ -3799,7 +3799,7 @@ async function streamResponseBody(
     // promise is still running (see `isEndWaitingOnWrites`).
     let didCallEnd = false;
     // Whether `onWritableDrain` is attached. A sink whose `on('drain', ...)` threw has no
-    // way to say it is ready again, so its backpressure is not honoured: the response is
+    // way to say it is ready again, so its backpressure is not honored: the response is
     // not paused for a `'drain'` nothing would deliver.
     let hasDrainChannel = false;
 
@@ -4080,7 +4080,7 @@ async function streamResponseBody(
           // `write`'s callback is a failure channel in its own right, as `WritableLike`
           // says: a write fails "either through the callback given to `write`/`end` or as
           // an `'error'` event". Dropping the error here would leave a hole in the set of
-          // signals this function honours - `end`'s callback and `errored` - and settle a
+          // signals this function honors - `end`'s callback and `errored` - and settle a
           // truncated download as a success for a writable that reports only this way. A
           // real Node stream also emits `'error'`, and `settle` is idempotent, so the two
           // cannot both take effect. That event, arriving on the next tick once `settle`
@@ -4130,7 +4130,7 @@ async function streamResponseBody(
       // `hasDrainChannel`.
       // And not once the `'drain'` that answers it has come, from inside the `write`.
       if (canContinue === false && hasDrainChannel && !isSettled && isPaused) {
-        // Writable signalled backpressure — pause the readable until the
+        // Writable signaled backpressure — pause the readable until the
         // drain event fires (handled above) to keep memory bounded.
         res.pause();
       } else {
@@ -4191,7 +4191,7 @@ async function streamResponseBody(
         return;
       }
 
-      // The callback's error argument is not optional to honour. A write that
+      // The callback's error argument is not optional to honor. A write that
       // failed destroys the stream, so `end` reports here rather than succeeding -
       // and the writable's own `error` event may not have been delivered yet, so
       // ignoring this settles a broken download as a success. `errored` is
@@ -4250,7 +4250,7 @@ async function streamResponseBody(
       });
     };
 
-    // The request is over - cancelled or timed out - and has already been answered. Settled
+    // The request is over - canceled or timed out - and has already been answered. Settled
     // here rather than left to the sink: a hand-written one whose `end` has not called back
     // and whose `destroy()` emits no `'close'` would otherwise leave this pipe open, its
     // listeners on the sink and the response task pending, for as long as the sink lived.
@@ -4486,7 +4486,7 @@ function absorbPendingWritableError(writable: WritableLike): void {
   // this one still finds the listener. `unref` so a pending removal cannot hold the
   // process open.
   //
-  // Cancelled by a renewal, which is what `generation` counts. The queued removal
+  // Canceled by a renewal, which is what `generation` counts. The queued removal
   // only knows that *at the time it was scheduled* nothing further was expected; a
   // request settling in the meantime calls `extend` and is handed a fresh window, and
   // tearing the absorber down anyway would leave that request covered by nothing - the
@@ -4665,7 +4665,7 @@ function absorbPendingWritableError(writable: WritableLike): void {
 
 /**
  * Destroy a writable the `streamResponse` factory handed back after its request was
- * already over - cancelled, timed out, or its socket lost while an async factory was
+ * already over - canceled, timed out, or its socket lost while an async factory was
  * still awaiting - covered first by the listener {@link streamResponseBody} would have
  * left behind.
  *
@@ -4771,7 +4771,7 @@ function snapshotAdapterRequest(
 // Helpers
 // ---------------------------------------------------------------------------
 
-// The armour around one PEM CRL. It is fixed by RFC 7468, so these are
+// The armor around one PEM CRL. It is fixed by RFC 7468, so these are
 // constants rather than options — there is exactly one correct value for each.
 const PEM_CRL_HEADER = '-----BEGIN X509 CRL-----';
 const PEM_CRL_FOOTER = '-----END X509 CRL-----';
@@ -5138,7 +5138,7 @@ const lastParsedCRLs = new WeakMap<
 /**
  * Parse the normalized set the way the TLS context will, so a value the framing check
  * cannot see is broken - a clipped CRL whose `BEGIN` pairs with the next block's `END`,
- * corrupted base64 inside intact armour - is refused here rather than failing every HTTPS
+ * corrupted base64 inside intact armor - is refused here rather than failing every HTTPS
  * request when the context is built, retried as a network error.
  */
 function assertCRLParses(crl: string | Buffer | Array<string | Buffer>): void {
@@ -5687,7 +5687,7 @@ function detachWritableListener(
 
   entry.listeners.delete(listener);
 
-  // The last request has gone, so the reporting window `dispatch` honours starts now.
+  // The last request has gone, so the reporting window `dispatch` honors starts now.
   if (entry.listeners.size === 0) {
     entry.reportUnclaimedUntil =
       performance.now() + PENDING_WRITABLE_ERROR_WINDOW_MS;

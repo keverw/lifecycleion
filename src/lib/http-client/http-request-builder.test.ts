@@ -26,7 +26,7 @@ function makeSendFn(
     contentType: 'binary',
     isJSON: false,
     isText: false,
-    isCancelled: false,
+    isCanceled: false,
     isTimeout: false,
     isNetworkError: false,
     isFailed: false,
@@ -45,7 +45,7 @@ function makeSendFn(
 
   response.isFailed =
     responseOverride?.isFailed ??
-    (response.isCancelled ||
+    (response.isCanceled ||
       response.isTimeout ||
       response.isNetworkError ||
       response.isStreamError);
@@ -545,7 +545,7 @@ describe('HTTPRequestBuilder', () => {
         contentType: 'text',
         isJSON: false,
         isText: true,
-        isCancelled: false,
+        isCanceled: false,
         isTimeout: false,
         isNetworkError: false,
         isFailed: false,
@@ -562,7 +562,7 @@ describe('HTTPRequestBuilder', () => {
       };
 
       res.isFailed =
-        res.isCancelled ||
+        res.isCanceled ||
         res.isTimeout ||
         res.isNetworkError ||
         res.isStreamError;
@@ -704,12 +704,12 @@ describe('HTTPRequestBuilder', () => {
       const { builder } = makeBuilder(undefined, (ctx) => {
         ctx.callbacks.setCancelFn(() => {
           wasCancelCalled = true;
-          return 'cancelled';
+          return 'canceled';
         });
       });
 
       const sent = builder.send();
-      expect(builder.cancel()).toBe('cancelled');
+      expect(builder.cancel()).toBe('canceled');
       await sent;
       expect(wasCancelCalled).toBe(true);
     });
@@ -720,7 +720,7 @@ describe('HTTPRequestBuilder', () => {
       const { builder } = makeBuilder(undefined, (ctx) => {
         ctx.callbacks.setCancelFn((reason) => {
           capturedReason = reason;
-          return 'cancelled';
+          return 'canceled';
         });
       });
 
@@ -736,7 +736,7 @@ describe('HTTPRequestBuilder', () => {
       const { builder } = makeBuilder(undefined, (ctx) => {
         ctx.callbacks.setCancelFn((reason) => {
           capturedReason = reason;
-          return 'cancelled';
+          return 'canceled';
         });
       });
 
@@ -746,10 +746,10 @@ describe('HTTPRequestBuilder', () => {
       expect(capturedReason).toBeUndefined();
     });
 
-    test('before send: sets state to cancelled and returns cancelled', () => {
+    test('before send: sets state to canceled and returns canceled', () => {
       const { builder } = makeBuilder();
-      expect(builder.cancel()).toBe('cancelled');
-      expect(builder.state).toBe('cancelled');
+      expect(builder.cancel()).toBe('canceled');
+      expect(builder.state).toBe('canceled');
     });
 
     test('before send: blocks send() after cancel()', () => {
@@ -779,7 +779,7 @@ describe('HTTPRequestBuilder', () => {
         ctx.callbacks.setState('completed');
         ctx.callbacks.setCancelFn(() => {
           wasCancelCalled = true;
-          return 'cancelled';
+          return 'canceled';
         });
       });
 
@@ -788,19 +788,19 @@ describe('HTTPRequestBuilder', () => {
       expect(wasCancelCalled).toBe(false);
     });
 
-    test('returns already_cancelled when state is cancelled', async () => {
+    test('returns already_canceled when state is canceled', async () => {
       let wasCancelCalled = false;
 
       const { builder } = makeBuilder(undefined, (ctx) => {
-        ctx.callbacks.setState('cancelled');
+        ctx.callbacks.setState('canceled');
         ctx.callbacks.setCancelFn(() => {
           wasCancelCalled = true;
-          return 'cancelled';
+          return 'canceled';
         });
       });
 
       await builder.send();
-      expect(builder.cancel()).toBe('already_cancelled');
+      expect(builder.cancel()).toBe('already_canceled');
       expect(wasCancelCalled).toBe(false);
     });
 
@@ -811,7 +811,7 @@ describe('HTTPRequestBuilder', () => {
         ctx.callbacks.setState('failed');
         ctx.callbacks.setCancelFn(() => {
           wasCancelCalled = true;
-          return 'cancelled';
+          return 'canceled';
         });
       });
 
@@ -2428,12 +2428,12 @@ test('cancel() before send() leaves a signal that has already aborted to cancel 
   const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
   const builder = client.get('/x').signal(AbortSignal.abort('first'));
 
-  expect(builder.cancel('second')).toBe('already_cancelled');
+  expect(builder.cancel('second')).toBe('already_canceled');
   const response = await builder.send();
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(builder.error?.cancelReason).toBe('first');
-  expect(builder.state).toBe('cancelled');
+  expect(builder.state).toBe('canceled');
   expect(calls).toBe(0);
 });
 
@@ -2441,7 +2441,7 @@ test.each([
   ['cleared', null],
   ['replaced', new AbortController().signal],
 ] as const)(
-  'a signal that had already aborted when cancel() answered already_cancelled still cancels the request once %s',
+  'a signal that had already aborted when cancel() answered already_canceled still cancels the request once %s',
   async (_label, laterSignal) => {
     const adapter = new MockAdapter();
     let calls = 0;
@@ -2452,16 +2452,16 @@ test.each([
     const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
     const builder = client.post('/x').signal(AbortSignal.abort('first'));
 
-    expect(builder.cancel('second')).toBe('already_cancelled');
+    expect(builder.cancel('second')).toBe('already_canceled');
     const response = await builder.signal(laterSignal).send();
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(builder.error?.cancelReason).toBe('first');
     expect(calls).toBe(0);
   },
 );
 
-test('a cancel() made during setup after one that found the signal aborted answers already_cancelled and keeps the signal reason', async () => {
+test('a cancel() made during setup after one that found the signal aborted answers already_canceled and keeps the signal reason', async () => {
   const adapter = new MockAdapter();
   let calls = 0;
   adapter.routes.get('/x', () => {
@@ -2470,7 +2470,7 @@ test('a cancel() made during setup after one that found the signal aborted answe
   });
   const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
   const builder = client.get('/x').signal(AbortSignal.abort('first'));
-  expect(builder.cancel('second')).toBe('already_cancelled');
+  expect(builder.cancel('second')).toBe('already_canceled');
 
   let setupAnswer: string | undefined;
   builder.signal(null).headers({
@@ -2483,8 +2483,8 @@ test('a cancel() made during setup after one that found the signal aborted answe
   });
   const response = await builder.send();
 
-  expect(setupAnswer).toBe('already_cancelled');
-  expect(response.isCancelled).toBe(true);
+  expect(setupAnswer).toBe('already_canceled');
+  expect(response.isCanceled).toBe(true);
   expect(builder.error?.cancelReason).toBe('first');
   expect(calls).toBe(0);
 });
@@ -2513,10 +2513,10 @@ test('cancel() before send() keeps the signal whose aborted state it read', asyn
     },
   });
 
-  expect(builder.cancel('second')).toBe('already_cancelled');
+  expect(builder.cancel('second')).toBe('already_canceled');
   const response = await builder.send();
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(builder.error?.cancelReason).toBe('first');
   expect(builder.attemptCount).toBe(0);
   expect(calls).toBe(0);

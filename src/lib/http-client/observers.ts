@@ -257,7 +257,7 @@ export function runParentThenOwnErrorObservers(
  * The observers of both chains are handed one copy of `request`, its header record copied
  * too, so an observer's edit to it in place - redacting `requestURL` or a header - is seen
  * by the observers after it and by nothing the client goes on to read: the method the
- * next redirect hop is judged by, the request a cancelled retry wait is reported with.
+ * next redirect hop is judged by, the request a canceled retry wait is reported with.
  * The body and `rawBody` are the attempt's own (see `AttemptRequest`): bytes or a form
  * copied as the copy is taken, a JSON `rawBody` parsed back once an observer reads it (see
  * `defineParsedOnRead`). The copy is taken when the first observer runs, so a phase no

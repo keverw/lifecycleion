@@ -114,7 +114,7 @@ function errorMessages(values: unknown[]): string[] {
 }
 
 describe('NodeAdapter: a sink returned after its request was torn down', () => {
-  // The factory's `await` is the window: the request is cancelled, times out or loses
+  // The factory's `await` is the window: the request is canceled, times out or loses
   // its socket, and the factory then hands back a `fs.WriteStream` whose open is still
   // in flight. The adapter destroys it, but `destroy()` does not suppress an error the
   // stream is already on its way to emitting - and with no `'error'` listener on it,
@@ -162,7 +162,7 @@ describe('NodeAdapter: a sink returned after its request was torn down', () => {
     await sleep(20);
   }
 
-  test('cancelled by the caller during the factory', async () => {
+  test('canceled by the caller during the factory', async () => {
     muteConsoleError();
     const escaped = watchUncaught();
     const reports = claimReports();
@@ -172,7 +172,7 @@ describe('NodeAdapter: a sink returned after its request was torn down', () => {
       baseURL: url,
     });
 
-    // Cancelled from inside the factory, so the cancel always lands while it is still
+    // Canceled from inside the factory, so the cancel always lands while it is still
     // setting up, however slowly the response arrives.
     const builder = client.get('/').streamResponse(() => {
       builder.cancel('bye');
@@ -181,7 +181,7 @@ describe('NodeAdapter: a sink returned after its request was torn down', () => {
     const response = await builder.send();
     await settleLateSink();
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(escaped).toEqual([]);
     // Nowhere else to go: the request had already settled when the sink failed.
     expect(reports.length).toBe(1);
@@ -320,7 +320,7 @@ describe('the streamResponse factory signal', () => {
       const response = await builder.send();
       await sleep(50);
 
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(escaped).toEqual([]);
       expect(order).toEqual(['before', 'after']);
       expect(errorMessages(reports)).toContain(
@@ -386,7 +386,7 @@ describe('the attempt signal handed to an adapter', () => {
         await sleep(20);
 
         expect(
-          trigger === 'cancel' ? response.isCancelled : response.isTimeout,
+          trigger === 'cancel' ? response.isCanceled : response.isTimeout,
         ).toBe(true);
         expect(escaped).toEqual([]);
         expect(

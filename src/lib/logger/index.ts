@@ -116,7 +116,7 @@ function isElementTarget(event: Event): boolean {
  *
  * {@link describeResourceTarget} already refuses one, but only on the element path, so a
  * `CustomEvent` aimed at `window` or `document` fell through to being logged as "Unknown
- * error reported by an error event" *and* cancelled, flipping the `dispatchEvent()` answer
+ * error reported by an error event" *and* canceled, flipping the `dispatchEvent()` answer
  * its dispatcher reads.
  */
 function isForeignCustomEvent(event: Event): boolean {
@@ -178,7 +178,7 @@ function describeResourceTarget(event: Event): string | undefined {
   // `this.dispatchEvent(new Event('error'))` — is an element target, a bare `Event`, and
   // names a resource, so it satisfies every other test here while never having failed a
   // load this listener saw. Describing it would log a load failure that did not happen,
-  // and cancelling it would change the answer its dispatcher branches on.
+  // and canceling it would change the answer its dispatcher branches on.
   //
   // Read through the guard, and compared against `true` rather than coerced: the event is
   // whatever was dispatched, so `isTrusted` may be an accessor that throws or a plain
@@ -188,7 +188,7 @@ function describeResourceTarget(event: Event): string | undefined {
   }
 
   // A real resource failure is a bare `Event`. Anything richer belongs to whoever
-  // dispatched it; claiming and cancelling it would change their semantics. Kept
+  // dispatched it; claiming and canceling it would change their semantics. Kept
   // alongside the trust check rather than replaced by it: the trust check rules out
   // everything the *page* dispatched, and this rules out a trusted event that carries its
   // own payload — an `ErrorEvent` the user agent aimed at an element describes itself
@@ -202,7 +202,7 @@ function describeResourceTarget(event: Event): string | undefined {
     }
   } catch {
     // A hostile or exotic global: treat the event as not classifiable rather than
-    // guessing, since guessing wrong means cancelling somebody else's event.
+    // guessing, since guessing wrong means canceling somebody else's event.
     return undefined;
   }
 
@@ -223,7 +223,7 @@ function describeResourceTarget(event: Event): string | undefined {
 
   // `data` alongside the three obvious ones: `<object data="...">` names its resource
   // there and nowhere else, so a broken `<object>` failed to classify and its load
-  // failure was neither logged nor cancelled, unlike an equivalent `<img>` or `<script>`.
+  // failure was neither logged nor canceled, unlike an equivalent `<img>` or `<script>`.
   for (const key of ['src', 'href', 'currentSrc', 'data']) {
     const url = read(key);
 
@@ -749,7 +749,7 @@ export class Logger extends EventEmitter {
       // `handleEventHandlerFailure` is overridden below to keep those off the global
       // channel entirely, so they never re-enter here.
       //
-      // The cost is that such a nested report is neither logged nor cancelled, so
+      // The cost is that such a nested report is neither logged nor canceled, so
       // `safe-handle-callback`'s console fall-through reports it once, without this
       // logger's formatting, instead of feeding it back through the failing sink.
       if (this._isHandlingReportedError) {
@@ -757,7 +757,7 @@ export class Logger extends EventEmitter {
       }
 
       // A closed logger cannot record anything: `handleLog` returns early, so logging
-      // here writes nothing. Cancelling the event as well would leave the error with
+      // here writes nothing. Canceling the event as well would leave the error with
       // nowhere to go at all, since the cancel is what suppresses the console fall-through.
       // `close()` unregisters this listener, so reaching here means a close raced with a
       // report already in flight.
@@ -773,7 +773,7 @@ export class Logger extends EventEmitter {
       // belongs to whoever dispatched it — a component's own
       // `new CustomEvent('error', { cancelable: true })`, say, whose result that
       // component is about to branch on. Leave it entirely alone: not logged, and above
-      // all not cancelled.
+      // all not canceled.
       //
       // Keyed on the target being an element rather than on it not being `globalThis`,
       // because on Node the reports meant for this listener arrive through the polyfill's
@@ -781,10 +781,10 @@ export class Logger extends EventEmitter {
       //
       // Deliberately *not* excluded: a bare, untrusted `new Event('error')` dispatched on
       // the global object with no payload. It is logged as an unknown error and, by
-      // default, cancelled. The channel is open to anything that wants to report rather
+      // default, canceled. The channel is open to anything that wants to report rather
       // than swallow a failure - that is the library's reporting pattern - and the global
       // object is where reports go. A page that wants a global `'error'` event of its own
-      // to stay uncancelled dispatches a `CustomEvent`, which is left alone above. See
+      // to stay uncanceled dispatches a `CustomEvent`, which is left alone above. See
       // the "Scope" note in the logger docs.
       if (
         resource === undefined &&
@@ -871,7 +871,7 @@ export class Logger extends EventEmitter {
       } catch (error_) {
         // Logging is user code all the way down: a sink, a redaction rule, or rendering
         // an error whose `stack` accessor throws can all fail here. Letting that escape
-        // would leave the event uncancelled and, on Bun and Node, terminate the process
+        // would leave the event uncanceled and, on Bun and Node, terminate the process
         // from a listener whose whole job is reporting a failure. The console is the only
         // rung left, as it is for a failing sink.
         //
@@ -889,7 +889,7 @@ export class Logger extends EventEmitter {
         // `result.catch(...)`, which lands after this body and so escapes the guard - but
         // it also holds the guard for the remainder of the current task, and every
         // *unrelated* report raised in that same task is then neither logged nor
-        // cancelled. `for (const failure of failures) reportError(failure)` loses all but
+        // canceled. `for (const failure of failures) reportError(failure)` loses all but
         // the first, which is a far more ordinary shape than the loop it would close.
         //
         // So the bound this gives is synchronous re-entry only: a sink that reports on
@@ -978,13 +978,13 @@ export class Logger extends EventEmitter {
       // that could not be taken off is still attached: after `close()` that is harmless,
       // since `_closed` is set first and the listener returns early on it, so the state is
       // cleared below exactly as before - but a direct `unregisterReportErrorListener()`
-      // on a live logger left the closure attached and still logging and cancelling
+      // on a live logger left the closure attached and still logging and canceling
       // events while `isReportErrorListenerRegistered()` answered `false`, so the next
       // `register...()` attached a *second* one and every reported error was logged twice.
       // Keeping the registration is the honest answer to a removal that did not happen,
       // and it is what stops the duplicate. So is the return code: `'success'` here said
       // the listener was off while the closure went on receiving every global `'error'`
-      // and, by default, cancelling it - and it contradicted
+      // and, by default, canceling it - and it contradicted
       // `isReportErrorListenerRegistered()`, which still answered `true`, so a caller had
       // no way to tell the two apart. `'not_available'` is what the matching `add` answers
       // for the same refusal.
@@ -1409,7 +1409,7 @@ export class Logger extends EventEmitter {
       // Per kind, because collapsing them loses a failure. `applyRedaction` raises both -
       // a `redactFunction` that throws is `'redaction'`, a leaf whose `toString` throws on
       // the way to the mask is `'render'` - and it splits its reporters for exactly that
-      // reason. Funnelled into a single `'redaction'` reporter here, a params bag that
+      // reason. Funneled into a single `'redaction'` reporter here, a params bag that
       // failed both ways emitted once, with the kind of whichever failure arrived first
       // first written over it, and the other failure was never mentioned to anyone.
       const backstopReporters = new Map<
@@ -1706,7 +1706,7 @@ export class Logger extends EventEmitter {
    * One place, so a service or entity logger cannot drift from the logger that made it.
    */
   private renderErrorObject(prefix: string, error: unknown): string {
-    // A closed logger writes nothing - `handleLog` only honours the entry's `exitCode` -
+    // A closed logger writes nothing - `handleLog` only honors the entry's `exitCode` -
     // so the render would be thrown away. Skipped rather than run, since it is not free:
     // it walks caller-owned values and can fail into a 'Render failed' console report for
     // a line no sink will ever see. One place for both `errorObject`s, as `LoggerService`
@@ -1742,7 +1742,7 @@ export class Logger extends EventEmitter {
       // A later malformed return must still name the destination we actually closed.
       const logSinks = this.sinks;
       const diagnosticSinks = this.diagnosticSinks;
-      // Each sink closes once, labelled by its first position in the configured lists
+      // Each sink closes once, labeled by its first position in the configured lists
       // (log sinks first), not by the merged close order.
       const sinksToClose: DiagnosticSink[] = [];
       const labels: string[] = [];
@@ -2437,7 +2437,7 @@ export class Logger extends EventEmitter {
 
 // Re-export types and sinks
 export * from './types';
-// Exported so a sink can recognise a value whose redaction failed without hard-coding
+// Exported so a sink can recognize a value whose redaction failed without hard-coding
 // the literal; see the redaction section of the logger docs.
 export { REDACTION_FAILED_MARKER } from './utils/redaction';
 export * from './sinks';
@@ -2472,7 +2472,7 @@ function isExitCodeRequest(value: unknown): value is number {
 }
 
 /**
- * Whether `sink` is a muted `ConsoleSink`, which delivers nothing. Recognised by
+ * Whether `sink` is a muted `ConsoleSink`, which delivers nothing. Recognized by
  * {@link CONSOLE_SINK_BRAND} rather than `instanceof`, so a `ConsoleSink` from another
  * bundled copy of the library counts too; any other sink is a destination, whatever an
  * `isMuted()` of its own answers. Guarded: a sink is caller-supplied, and calling its

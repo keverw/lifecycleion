@@ -4,14 +4,8 @@ import { ArraySink } from '../logger/sinks/array';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
 import { sleep } from '../sleep';
+import { deferred } from './test-helpers';
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
 function setup() {
   const logger = new Logger({
     sinks: [new ArraySink()],
@@ -97,37 +91,39 @@ describe('LifecycleManager hardening regressions', () => {
   });
 
   test.each(
-    [false, true].flatMap((hasAbort) =>
-      (['cleanup', 'restart', 'bulk-restart', 'replace'] as const).map(
-        (recovery) => ({ hasAbort, recovery }),
-      ),
+    [false, true].flatMap((doesOwnCleanup) =>
+      (['cleanup', 'restart', 'replace'] as const).map((recovery) => ({
+        doesOwnCleanup,
+        recovery,
+      })),
     ),
   )(
     'bulk deadline permits recovery and handles late completion (%p)',
-    async ({ hasAbort, recovery }) => {
+    async ({ doesOwnCleanup, recovery }) => {
       const { logger, manager } = setup();
       const gate = deferred();
       let starts = 0,
         stops = 0,
         aborts = 0;
       class Component extends BaseComponent {
-        public start() {
+        public start(signal: AbortSignal) {
           starts++;
+          signal.addEventListener('abort', () => {
+            aborts++;
+          });
           return starts === 1 ? gate.promise : undefined;
         }
         public stop() {
           stops++;
         }
       }
+      // A bulk deadline's late start is cleaned up by the manager unless the component
+      // owns that cleanup.
       const component = new Component(logger, {
         name: 'hung',
         startupTimeoutMS: 0,
+        ownsLateStartCleanup: doesOwnCleanup,
       });
-      if (hasAbort) {
-        component.onStartupAborted = () => {
-          aborts++;
-        };
-      }
       await manager.registerComponent(component);
       // The first start never settles before the gate opens in the finally block, so
       // only the 20 ms bulk deadline can settle the call. The sentinel stands in for
@@ -151,7 +147,7 @@ describe('LifecycleManager hardening regressions', () => {
         });
         await sleep(10);
         expect(starts).toBe(1);
-        expect(aborts).toBe(hasAbort ? 1 : 0);
+        expect(aborts).toBe(1);
         if (recovery === 'replace') {
           expect((await manager.unregisterComponent('hung')).success).toBe(
             true,
@@ -160,9 +156,13 @@ describe('LifecycleManager hardening regressions', () => {
             new Component(logger, { name: 'hung' }),
           );
         }
-        if (recovery === 'bulk-restart') {
-          expect((await manager.startAllComponents()).success).toBe(true);
-        } else if (recovery !== 'cleanup') {
+        if (recovery === 'restart') {
+          // One `start()` at a time: the same instance is not started again while its
+          // abandoned start is still running.
+          expect((await manager.startComponent('hung')).code).toBe(
+            'component_already_starting',
+          );
+        } else if (recovery === 'replace') {
           expect((await manager.startComponent('hung')).success).toBe(true);
         }
         expect(stops).toBe(0);
@@ -170,12 +170,12 @@ describe('LifecycleManager hardening regressions', () => {
         gate.resolve();
         await sleep(20);
       }
-      if (recovery === 'cleanup') {
-        expect(stops).toBe(1);
+      if (recovery !== 'replace') {
+        expect(stops).toBe(doesOwnCleanup ? 0 : 1);
         expect(manager.isComponentRunning('hung')).toBe(false);
         expect((await manager.startComponent('hung')).success).toBe(true);
       } else {
-        // The old completion must not stop the retry or replacement instance.
+        // The old completion must not stop the replacement instance.
         expect(starts).toBe(2);
         expect(stops).toBe(0);
         expect(manager.isComponentRunning('hung')).toBe(true);
@@ -357,16 +357,16 @@ describe('LifecycleManager hardening regressions', () => {
   });
 });
 
-test('late cleanup still runs when an abort hook immediately resolves start', async () => {
+test('late cleanup still runs when an abort listener immediately resolves start', async () => {
   const { logger, manager } = setup();
   const gate = deferred();
   let stops = 0;
   class Component extends BaseComponent {
-    public start() {
+    public start(signal: AbortSignal) {
+      signal.addEventListener('abort', () => {
+        gate.resolve();
+      });
       return gate.promise;
-    }
-    public onStartupAborted() {
-      gate.resolve();
     }
     public stop() {
       stops++;

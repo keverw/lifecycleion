@@ -21,7 +21,7 @@ describe('resolveTimeoutMS', () => {
     expect(() => resolveTimeoutMS(-1, 30_000)).toThrow(RangeError);
   });
 
-  test('honours zero and any finite wait', () => {
+  test('honors zero and any finite wait', () => {
     expect(resolveTimeoutMS(0, 30_000)).toBe(0);
     expect(resolveTimeoutMS(150, 30_000)).toBe(150);
   });

@@ -68,7 +68,7 @@ test('run and resume refuse a non-boolean shouldWaitForCompletion as forceTry do
   expect(calls).toBe(0);
   expect(runner.runnerState).toBe('not-started');
 
-  // The first attempt fails and schedules a retry; cancelling it leaves `stopped`.
+  // The first attempt fails and schedules a retry; canceling it leaves `stopped`.
   expect(await runner.run()).toEqual({ status: 'running' });
   expect(await runner.cancel()).toBe('canceled');
   expect(runner.runnerState).toBe('stopped');

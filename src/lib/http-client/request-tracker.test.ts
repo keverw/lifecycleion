@@ -50,7 +50,7 @@ describe('RequestTracker', () => {
 
     expect(tracker.cancelAll('outer')).toBe(0);
     expect(insideCount).toBe(1);
-    expect(entry.state).toBe('cancelled');
+    expect(entry.state).toBe('canceled');
     expect(entry.abortController.signal.reason).toBe('inner');
   });
 
@@ -77,12 +77,12 @@ describe('RequestTracker', () => {
   });
 
   describe('cancel', () => {
-    test('sets state to cancelled and aborts the signal', () => {
+    test('sets state to canceled and aborts the signal', () => {
       const tracker = new RequestTracker();
       const entry = makeEntry();
       tracker.add(entry);
       expect(tracker.cancel('req-1')).toBe(1);
-      expect(entry.state).toBe('cancelled');
+      expect(entry.state).toBe('canceled');
       expect(entry.abortController.signal.aborted).toBe(true);
     });
 
@@ -116,8 +116,8 @@ describe('RequestTracker', () => {
       tracker.add(a);
       tracker.add(b);
       expect(tracker.cancelAll()).toBe(2);
-      expect(a.state).toBe('cancelled');
-      expect(b.state).toBe('cancelled');
+      expect(a.state).toBe('canceled');
+      expect(b.state).toBe('canceled');
       expect(a.abortController.signal.aborted).toBe(true);
       expect(b.abortController.signal.aborted).toBe(true);
     });
@@ -148,7 +148,7 @@ describe('RequestTracker', () => {
       tracker.add(other);
 
       expect(tracker.cancelOwn('client-a')).toBe(1);
-      expect(mine.state).toBe('cancelled');
+      expect(mine.state).toBe('canceled');
       expect(other.state).toBe('pending');
     });
 
@@ -184,7 +184,7 @@ describe('RequestTracker', () => {
       tracker.add(other);
 
       expect(tracker.cancelAllWithLabel('search')).toBe(1);
-      expect(labeled.state).toBe('cancelled');
+      expect(labeled.state).toBe('canceled');
       expect(other.state).toBe('pending');
     });
 
@@ -230,7 +230,7 @@ describe('RequestTracker', () => {
       tracker.add(wrongClient);
       tracker.add(wrongLabel);
       expect(tracker.cancelOwnWithLabel('c1', 'search')).toBe(1);
-      expect(match.state).toBe('cancelled');
+      expect(match.state).toBe('canceled');
       expect(wrongClient.state).toBe('pending');
       expect(wrongLabel.state).toBe('pending');
     });

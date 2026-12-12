@@ -157,7 +157,7 @@ export function createResponseBodySource(
  *   tears the response down so its socket is not held.
  * - Until a reader attaches, `end`, `close`, `error` and `aborted` are held and delivered in
  *   order once it has: a streamed response's factory may still be opening its sink.
- * - `destroy` stops everything: otherwise a request cancelled or timed out after a small
+ * - `destroy` stops everything: otherwise a request canceled or timed out after a small
  *   compressed body had arrived whole would go on inflating it - a few kilobytes into
  *   gigabytes - with nobody reading.
  */
@@ -310,7 +310,7 @@ class DecodedResponseBody extends EventEmitter implements ResponseBodySource {
 
   public pause(): this {
     // Remembered too, for a pause asked before the first byte, when no decoder exists
-    // yet: applied once they are attached, as a raw `IncomingMessage` would honour it.
+    // yet: applied once they are attached, as a raw `IncomingMessage` would honor it.
     this.isPaused = true;
     this.decoders.at(-1)?.pause();
 

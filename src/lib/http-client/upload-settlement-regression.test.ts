@@ -772,7 +772,7 @@ async function withHostReports<T>(
 
 /**
  * Sends `builder`'s request: its response, or `'hung'` if it has not settled within `ms`.
- * A request given up on is cancelled, and settled, before this returns, so it cannot time
+ * A request given up on is canceled, and settled, before this returns, so it cannot time
  * out later and report into the next test's host reports.
  */
 async function orHung(

@@ -150,7 +150,7 @@ function dispatchErrorEvent(error: Error): DispatchOutcome {
     // Reported as `'unhandled'`, not `'unavailable'`: the event was constructed and
     // handed to `dispatchEvent`, so listeners may well have run. A throwing listener is
     // not what gets here — per spec a listener's exception does not propagate back into
-    // `dispatchEvent`, and browsers, Bun 1.3.14 and Node 25 all honour that — but an
+    // `dispatchEvent`, and browsers, Bun 1.3.14 and Node 25 all honor that — but an
     // environment actively fighting us can still reject the event outright. Falling to
     // the console tail reports the error exactly once; falling to
     // `globalThis.reportError()` instead would report it a second time to whatever
@@ -202,7 +202,7 @@ function dispatchErrorEvent(error: Error): DispatchOutcome {
  * @param error The report to publish. Already an `Error`; normalize with `toError` first
  *              if what you hold might not be.
  * @param renderForConsole Consulted only if the report reaches the console rung
- *                         uncancelled, so a caller can control that rendering.
+ *                         uncanceled, so a caller can control that rendering.
  */
 export function reportToHost(
   error: Error,

@@ -105,7 +105,7 @@ test("a streamResponse factory's return is classified by one read of its cancel"
     const response = await builder.send();
 
     expect(cancelReads).toBe(1);
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

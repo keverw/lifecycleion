@@ -505,7 +505,7 @@ A wildcard that resolves to nothing - the parent is missing, or is not a contain
 
 #### A Path Names a Location, Not a Value
 
-This section is the one description of path behaviour for all three surfaces that redact - the logger's `redactedKeys`, [`errorToString`](./error-to-string.md#additional-info--sensitive-fields)'s `sensitiveFieldNames`, and [`stringifyValue`](./stringify-value.md#redacting-while-rendering)'s `redactedKeys`. They share the parser and the walk, so what follows holds for each of them.
+This section is the one description of path behavior for all three surfaces that redact - the logger's `redactedKeys`, [`errorToString`](./error-to-string.md#additional-info--sensitive-fields)'s `sensitiveFieldNames`, and [`stringifyValue`](./stringify-value.md#redacting-while-rendering)'s `redactedKeys`. They share the parser and the walk, so what follows holds for each of them.
 
 If one object is reachable by two paths, masking one leaves the other in the clear, because only one of them was named:
 
@@ -682,7 +682,7 @@ redactFunction: (key) => {
 | every key names a setting, and there is one | masking with exactly those |
 | anything else                               | the default masking        |
 
-The second row covers `{}`, `{ note: 'withheld' }`, a mixed `{ percent: 10, note: 'x' }`, an array, and a class instance. All of them land exactly where `null` does - masked as though no `redactFunction` had been given at all. `{}` because every field is optional, so a config you assemble conditionally can legitimately come out empty. The rest fall back because honouring the half of an object we recognize is a guess, and the guess is what leaked before: an unrecognized shape read as a config discarded the caller's value and emitted a proportional mask of the _original_ in its place.
+The second row covers `{}`, `{ note: 'withheld' }`, a mixed `{ percent: 10, note: 'x' }`, an array, and a class instance. All of them land exactly where `null` does - masked as though no `redactFunction` had been given at all. `{}` because every field is optional, so a config you assemble conditionally can legitimately come out empty. The rest fall back because honoring the half of an object we recognize is a guess, and the guess is what leaked before: an unrecognized shape read as a config discarded the caller's value and emitted a proportional mask of the _original_ in its place.
 
 Landing where `null` does means landing there in full, the rule below on non-string values included - so an unusable request cannot quietly hand a `URL` back with its query intact.
 
@@ -694,7 +694,7 @@ redactFunction: (key): RedactFunctionResult =>
 //                                  ^^^^ now an error
 ```
 
-This is why the runtime falls back to the default rather than honouring the half it recognizes: a green build is not evidence your config parsed.
+This is why the runtime falls back to the default rather than honoring the half it recognizes: a green build is not evidence your config parsed.
 
 The `redactedKeys` list decides _what_ is redacted. This decides _how_, and only for the keys you single out.
 
@@ -1750,7 +1750,7 @@ logger.registerReportErrorListener('Uncaught exception', {
 
 **Scope:** this listens on the platform `'error'` channel, so in a browser it also receives genuine uncaught script errors, not just Lifecycleion's own callback reports. Those can arrive with no `error` object. The event's `message` is logged instead. With the default `preventDefault: true`, the console line for that traffic is suppressed as well.
 
-The channel is open on purpose. Any `'error'` event dispatched on the global object is taken as a report and logged, including a plain `new Event('error')` with no payload - it is logged as `Unknown error reported by an error event` and, with the default `preventDefault: true`, cancelled. That is the reporting pattern this library uses everywhere: anything can announce a failure on the global channel rather than swallow it, and a registered logger records it. The two things the listener leaves alone are signals that belong to someone else - a `CustomEvent` named `'error'`, and an untrusted `error` event on an element - because those are dispatched to be branched on, not reported. An application that wants a global `'error'` event of its own to stay uncancelled should dispatch a `CustomEvent`.
+The channel is open on purpose. Any `'error'` event dispatched on the global object is taken as a report and logged, including a plain `new Event('error')` with no payload - it is logged as `Unknown error reported by an error event` and, with the default `preventDefault: true`, canceled. That is the reporting pattern this library uses everywhere: anything can announce a failure on the global channel rather than swallow it, and a registered logger records it. The two things the listener leaves alone are signals that belong to someone else - a `CustomEvent` named `'error'`, and an untrusted `error` event on an element - because those are dispatched to be branched on, not reported. An application that wants a global `'error'` event of its own to stay uncanceled should dispatch a `CustomEvent`.
 
 Resource-load failures (a broken `<img>` or `<script>` tag) are **not** included by default. Those `error` events fire on the element and do not bubble, so a global listener registered without capture never sees them. They behave exactly as they would with no logger involved: the element's own handlers run and the browser reports the failed request in the console.
 
@@ -1764,7 +1764,7 @@ logger.registerReportErrorListener('Uncaught exception', {
 
 The listener then registers with capture, so it sees element `error` events on the way down. A resource failure is a plain `Event` with no `error` and usually no `message`, so it is described from the failing element instead, for example, `Failed to load IMG: /logo.png`, and tagged `'resource'`.
 
-Capture is a wide net: a listener registered this way sees **every** `error` event dispatched anywhere in the document, not just failed loads. Classification is therefore deliberately narrow, and an event is only treated as a resource failure when it is **trusted** (dispatched by the browser itself, never by application code), is a plain `Event` (not an `ErrorEvent` or a `CustomEvent`), and has a target element naming a resource in `src`, `href`, `currentSrc`, or `data` (the last for `<object>`, which names its resource nowhere else). Anything else is left alone. A component that dispatches its own `error` event and branches on the result keeps its answer, rather than finding the event cancelled by a logger. Because `dispatchEvent()` always produces an untrusted event, a wrapper element re-announcing a failure with `this.dispatchEvent(new Event('error'))` stays the application's own signal.
+Capture is a wide net: a listener registered this way sees **every** `error` event dispatched anywhere in the document, not just failed loads. Classification is therefore deliberately narrow, and an event is only treated as a resource failure when it is **trusted** (dispatched by the browser itself, never by application code), is a plain `Event` (not an `ErrorEvent` or a `CustomEvent`), and has a target element naming a resource in `src`, `href`, `currentSrc`, or `data` (the last for `<object>`, which names its resource nowhere else). Anything else is left alone. A component that dispatches its own `error` event and branches on the result keeps its answer, rather than finding the event canceled by a logger. Because `dispatchEvent()` always produces an untrusted event, a wrapper element re-announcing a failure with `this.dispatchEvent(new Event('error'))` stays the application's own signal.
 
 Expect volume: every broken asset becomes a log entry, and on a page with flaky third-party resources that adds up. **Filter them in your sinks**. The tag is there so a custom sink can route them somewhere quieter or drop them entirely:
 
@@ -1786,7 +1786,7 @@ Lifecycleion's own reports and uncaught script errors are untagged, so filtering
 
 This does not affect an ordinary React, Vue, Angular, or Svelte application: those render into the light DOM, where every failed load is on the normal path. It applies only where a shadow root is genuinely in play, such as with third-party web components or when mounting your own app into one, and then only to resources inside that root. The rest of the page still reports normally.
 
-**Closing:** `close()` unregisters the listener. A closed logger's log methods write nothing (an `exitCode` on the entry is still forwarded to `exit()` as described in [Exit Behavior](#exit-behavior)), so a listener left registered would claim reports it cannot record and, by cancelling them, stop them from reaching the console either. A logger cannot be reopened, so registering after `close()` returns `'closed'` and attaches nothing rather than leaving an inert listener on `globalThis`.
+**Closing:** `close()` unregisters the listener. A closed logger's log methods write nothing (an `exitCode` on the entry is still forwarded to `exit()` as described in [Exit Behavior](#exit-behavior)), so a listener left registered would claim reports it cannot record and, by canceling them, stop them from reaching the console either. A logger cannot be reopened, so registering after `close()` returns `'closed'` and attaches nothing rather than leaving an inert listener on `globalThis`.
 
 **Feedback loops:** logging emits a `'logger'` event, so failures of this logger's own handlers use its separate asynchronous diagnostic channel rather than the global `'error'` channel. Handlers on other Lifecycleion emitters are unaffected and still reach your sinks. As a backstop, the global listener also ignores a report that arrives while it is still logging the previous one.
 
