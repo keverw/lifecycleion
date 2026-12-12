@@ -625,6 +625,16 @@ export class ShutdownPassRunner {
       const startsToJoin = startingAtPassStart.map((name) =>
         currentStarts.get(name),
       );
+      // Starts whose component was already being stopped as the pass began - the
+      // automatic stop of one that came up under an earlier pass, say. Taken before the
+      // warning phase: such a stop can stall before the loop reaches it, and the pass
+      // retries it all the same.
+      const carriedOverStops = new Set(
+        startingAtPassStart.filter((name) => {
+          const state = this.core.state.componentStates.get(name);
+          return state === 'stopping' || state === 'force-stopping';
+        }),
+      );
       // Every other `start()` call still running on a registered instance - one a newer
       // attempt replaced, or one the manager gave up on before a retry - beside the
       // current starts the join handles, and apart from one that requested this pass.
@@ -1396,13 +1406,13 @@ export class ShutdownPassRunner {
             }
             // A stall this pass is retrying, with a forced start of it in flight: joined
             // here, and retried below once that start has settled without bringing it up.
-            // Or a stall of a stop already in flight when the loop first reached it - the
-            // automatic stop of a start that fulfilled under an earlier pass, say - which
-            // the pass goes back to once that stop has stalled.
+            // Or a stall of a stop already in flight when the loop first reached it, or as
+            // the pass began - the automatic stop of a start that fulfilled under an
+            // earlier pass, say - which the pass goes back to once that stop has stalled.
             const isRetryingStall =
               shouldRetryStalled &&
               (stalledComponentNames.has(name) ||
-                (concurrentOwners.has(name) &&
+                ((concurrentOwners.has(name) || carriedOverStops.has(name)) &&
                   this.core.state.stalledComponents.has(name)));
             // A stop of a start's component already in flight is owned as another
             // caller's stop is: it holds its dependencies until it settles, and the pass

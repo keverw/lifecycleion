@@ -215,10 +215,11 @@ test('waitForAbandonedStarts waits for start() itself when the component owns it
 
 test('a late start whose automatic stop stalls and then finishes during the pass is reported stopped', async () => {
   const { logger, manager } = setup();
-  // Unrelated, stopped after the worker, slowly enough for its stalled stop to finish
-  // first.
+  // Unrelated, stopped after the worker, and held until the worker's stalled stop has
+  // finished.
   const slow = new Plain(logger, 'slow');
-  slow.stop = () => new Promise((resolve) => setTimeout(resolve, 150));
+  const workerStopped = deferred();
+  slow.stop = () => workerStopped.promise;
   const worker = new Plain(logger, 'worker');
   const start = deferred();
   const stop = deferred();
@@ -234,7 +235,12 @@ test('a late start whose automatic stop stalls and then finishes during the pass
   try {
     expect((await starting).code).toBe('component_startup_timeout');
     manager.on('component:stalled', () => {
-      setTimeout(() => stop.resolve(), 20);
+      stop.resolve();
+    });
+    manager.on('component:stopped', ({ name }: { name: string }) => {
+      if (name === 'worker') {
+        workerStopped.resolve();
+      }
     });
     const shutdown = manager.stopAllComponents({
       timeoutMS: 2000,
@@ -251,6 +257,7 @@ test('a late start whose automatic stop stalls and then finishes during the pass
   } finally {
     start.resolve();
     stop.resolve();
+    workerStopped.resolve();
     await manager.stopAllComponents();
     await logger.close();
   }
