@@ -283,8 +283,10 @@ export type UnregisterFailureCode =
  * Additional details for why unregister stop failed
  */
 export type UnregisterStopFailureReason =
-  // Already stalled from an earlier stop: no stop was attempted. A stop the unregister
-  // runs that stalls is reported by how it failed.
+  // Already stalled from an earlier stop: no stop was attempted. Or the unregister's
+  // stop succeeded (`wasStopped: true`), but caller code started the component again
+  // and that run stalled before the unregister finished. A stop the unregister runs
+  // that stalls is reported by how it failed.
   | 'stalled'
   | 'timeout'
   | 'error'

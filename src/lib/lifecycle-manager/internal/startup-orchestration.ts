@@ -881,6 +881,21 @@ export class StartupOrchestration {
     didStartMeetBulkDeadline: boolean,
   ): BatchExit | undefined {
     if (run.hasShutdownBegun()) {
+      // This member's own unexpected stop is still this startup's to report - an
+      // optional one as a failed optional start - though shutdown owns the teardown.
+      if (result.code === 'component_unexpected_stop') {
+        this.core.state.unexpectedStopsDuringStartup.delete(name);
+        this.core.unexpectedStops.noteUnexpectedStopDuringStartup(
+          name,
+          component,
+          result.error ||
+            new Error(
+              result.reason || `Component "${name}" stopped unexpectedly`,
+            ),
+          run.failedOptionalComponents,
+          false,
+        );
+      }
       // Every member the branches below would count as this startup's: one that
       // started or was already running, and one still up after an unexpected stop - a
       // listener started it again - or after a failed signal attach whose rollback stop
@@ -1437,9 +1452,51 @@ export class StartupOrchestration {
     if (run.hasShutdownBegun()) {
       return;
     }
+    // Unexpected stops not yet reconciled are reported first: an optional one as a
+    // failed optional start, and a stopped member is not rolled back. The failure that
+    // called for the rollback stays the startup's answer. Should that reconciliation
+    // crash, the rollback still runs, over every name it was given.
+    let stoppedNames = new Set<string>();
+    try {
+      stoppedNames = this.reconcileEndingStartup(run);
+    } catch (error) {
+      reportCallbackError(
+        'lifecycle-manager startup rollback reconciliation',
+        error,
+      );
+    }
+    // Reconciliation runs caller code, which can begin a shutdown that owns teardown.
+    if (run.hasShutdownBegun()) {
+      return;
+    }
     run.abandonReason = 'failed and rolled back';
     run.bulkStartup.isRollingBack = true;
-    await this.rollbackStartup(run, names);
+    await this.rollbackStartup(
+      run,
+      names.filter((name) => !stoppedNames.has(name)),
+    );
+  }
+
+  /**
+   * Reconcile the unexpected stops still pending as the startup ends - by rollback or a
+   * shutdown - without starting a rollback of its own: an optional one is recorded as a
+   * failed optional start, and a member no longer up leaves `startedComponents`.
+   * Returns the names that left.
+   */
+  private reconcileEndingStartup(run: StartupRun): Set<string> {
+    const reconciled =
+      this.core.unexpectedStops.consumeUnexpectedStopsDuringStartup(
+        run.startedComponents,
+        run.failedOptionalComponents,
+        false,
+      );
+    const remaining = new Set(reconciled.startedComponents);
+    const stoppedNames = new Set(
+      run.startedComponents.filter((name) => !remaining.has(name)),
+    );
+    run.startedComponents.splice(0, run.startedComponents.length);
+    run.startedComponents.push(...reconciled.startedComponents);
+    return stoppedNames;
   }
 
   /**
@@ -1572,16 +1629,9 @@ export class StartupOrchestration {
   ): StartupResult {
     run.abandonReason = 'was interrupted by shutdown';
     run.detachReason = 'interrupted bulk startup';
-    // Unexpected stops not yet reconciled are still this startup's to report: an
-    // optional one is a failed optional start, and a stopped member leaves the list.
-    // Shutdown owns teardown now, so a required one rolls nothing back here.
-    const reconciled =
-      this.core.unexpectedStops.consumeUnexpectedStopsDuringStartup(
-        run.startedComponents,
-        run.failedOptionalComponents,
-      );
-    run.startedComponents.splice(0, run.startedComponents.length);
-    run.startedComponents.push(...reconciled.startedComponents);
+    // Unexpected stops not yet reconciled are still this startup's to report. Shutdown
+    // owns teardown now, so a required one rolls nothing back here.
+    this.reconcileEndingStartup(run);
     return this.failedStartup(run, {
       reason,
       code: 'shutdown_in_progress',

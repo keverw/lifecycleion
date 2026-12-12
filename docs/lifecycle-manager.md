@@ -903,7 +903,7 @@ interface UnregisterComponentResult {
 
 **Stop failure reasons:**
 
-- `'stalled'` - Component was already stalled from an earlier stop, so no stop was attempted. A stop this unregister runs that ends in a stall is reported by how it failed (`'timeout'`, `'error'` or `'operation_crashed'`), with the component left `stalled`
+- `'stalled'` - Component was already stalled from an earlier stop, so no stop was attempted. Also returned with `wasStopped: true` when the unregister's stop succeeded but caller code, such as a `component:stopped` listener, started the component again and that run stalled before the unregister finished. The component stays registered. A stop this unregister runs that ends in a stall is reported by how it failed (`'timeout'`, `'error'` or `'operation_crashed'`), with the component left `stalled`
 - `'timeout'` - Component stop timed out
 - `'error'` - Component stop threw an error
 - `'operation_crashed'` - The stop itself crashed. The component may be left stalled or still running

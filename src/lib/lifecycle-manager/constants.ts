@@ -37,6 +37,8 @@ export const LIFECYCLE_MANAGER_MESSAGE_FORCE_SHUTDOWN_SUPERSEDED =
 
 export const LIFECYCLE_MANAGER_LOG_OPTIONAL_COMPONENT_UNEXPECTED_STOP_DURING_STARTUP =
   'Optional component stopped unexpectedly during startup, continuing: {{error.message}}';
+export const LIFECYCLE_MANAGER_LOG_OPTIONAL_COMPONENT_UNEXPECTED_STOP_DURING_ENDING_STARTUP =
+  'Optional component stopped unexpectedly during startup: {{error.message}}';
 export const LIFECYCLE_MANAGER_LOG_REQUIRED_COMPONENT_UNEXPECTED_STOP_DURING_STARTUP =
   'Required component stopped unexpectedly during startup: {{error.message}}';
 export const LIFECYCLE_MANAGER_MESSAGE_REGISTER_SHUTDOWN_IN_PROGRESS =

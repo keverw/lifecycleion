@@ -4,6 +4,7 @@ import { isErrorValue, toError } from '../../to-error';
 import type { BaseComponent } from '../base-component';
 import {
   LIFECYCLE_MANAGER_LOG_OPTIONAL_COMPONENT_UNEXPECTED_STOP_DURING_STARTUP,
+  LIFECYCLE_MANAGER_LOG_OPTIONAL_COMPONENT_UNEXPECTED_STOP_DURING_ENDING_STARTUP,
   LIFECYCLE_MANAGER_LOG_REQUIRED_COMPONENT_UNEXPECTED_STOP_DURING_STARTUP,
 } from '../constants';
 import type { ManagerCore } from './manager-core';
@@ -57,12 +58,15 @@ export class UnexpectedStops {
    * one - or one no longer registered - fails the startup, which each caller unwinds
    * its own way. Shared by the start loop, which meets the stop as the start's own
    * result, and reconciliation, which meets it after the start had been counted.
+   * `isStartupContinuing` is false once the startup is ending - a shutdown or a
+   * rollback - so the log does not say it goes on.
    */
   public noteUnexpectedStopDuringStartup(
     name: string,
     component: BaseComponent | undefined,
     error: Error,
     failedOptionalComponents: Array<{ name: string; error: Error }>,
+    isStartupContinuing = true,
   ): boolean {
     if (
       component !== undefined &&
@@ -75,7 +79,9 @@ export class UnexpectedStops {
       this.core.logger
         .entity(name)
         .warn(
-          LIFECYCLE_MANAGER_LOG_OPTIONAL_COMPONENT_UNEXPECTED_STOP_DURING_STARTUP,
+          isStartupContinuing
+            ? LIFECYCLE_MANAGER_LOG_OPTIONAL_COMPONENT_UNEXPECTED_STOP_DURING_STARTUP
+            : LIFECYCLE_MANAGER_LOG_OPTIONAL_COMPONENT_UNEXPECTED_STOP_DURING_ENDING_STARTUP,
           {
             params: { error },
           },
@@ -105,6 +111,7 @@ export class UnexpectedStops {
   public consumeUnexpectedStopsDuringStartup(
     startedComponents: string[],
     failedOptionalComponents: Array<{ name: string; error: Error }>,
+    isStartupContinuing = true,
   ): {
     startedComponents: string[];
     requiredFailure?: { name: string; error: Error };
@@ -153,6 +160,7 @@ export class UnexpectedStops {
           this.core.registry.getComponent(name),
           error,
           failedOptionalComponents,
+          isStartupContinuing,
         );
         // Up again by now - a listener on its stop started it again before this report
         // was consumed - it is still this startup's to report and to roll back. Asked
