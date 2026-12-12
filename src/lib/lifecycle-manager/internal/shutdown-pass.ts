@@ -1738,13 +1738,21 @@ export class ShutdownPassRunner {
             break;
           }
           joinedAtLastDecision = joinedStartWork;
-          const releasedSkips = stopOrder.filter(
+          // In shutdown order, so each goes before what it depends on. Besides the
+          // skips, a start in flight as the pass began whose automatic stop has since
+          // stalled is retried too - the loop may have passed it while that stop was
+          // still running, or never had it on its list if it was still starting.
+          const releasedSkips = shutdownOrder.filter(
             (name) =>
-              (startProtectedSkips.has(name) ||
-                concurrentlyProtectedSkips.has(name)) &&
               !attemptedStopNames.has(name) &&
-              (this.core.state.runningComponents.has(name) ||
+              (((startProtectedSkips.has(name) ||
+                concurrentlyProtectedSkips.has(name)) &&
+                (this.core.state.runningComponents.has(name) ||
+                  (shouldRetryStalled &&
+                    this.core.state.stalledComponents.has(name)))) ||
                 (shouldRetryStalled &&
+                  currentStarts.has(name) &&
+                  !stalledComponentNames.has(name) &&
                   this.core.state.stalledComponents.has(name))),
           );
           if (releasedSkips.length === 0) {

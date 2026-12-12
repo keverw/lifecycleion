@@ -250,8 +250,7 @@ for (const timing of ['before-visit', 'after-visit', 'before-entry'] as const) {
     const { logger, manager } = setup();
     const db = new Plain(logger, 'db');
     const worker = new Plain(logger, 'worker', ['db']);
-    // Unrelated, and started once the first pass is over: stopped before the worker, or
-    // after it for `after-visit`.
+    // Unrelated, started once the first pass is over, and stopped before the worker.
     const other = new Plain(logger, 'other');
     const start = deferred();
     const stop = deferred();
@@ -278,20 +277,25 @@ for (const timing of ['before-visit', 'after-visit', 'before-entry'] as const) {
     const stalled = new Promise<void>((resolve) => {
       manager.on('component:stalled', () => resolve());
     });
-    // The worker's automatic stop stalls while the pass is stopping `other`.
-    other.stop = async () => {
-      await stopEntered.promise;
-      stop.reject(new Error('stop failed'));
-      await stalled;
-    };
-    await manager.registerComponent(db);
     if (timing === 'after-visit') {
-      await manager.registerComponent(other);
-      await manager.registerComponent(worker);
+      // The worker's automatic stop stalls a turn after `other` has stopped: the loop
+      // has passed the worker, still stopping, and is waiting at its join.
+      manager.on('component:stopped', ({ name }: { name: string }) => {
+        if (name === 'other') {
+          setTimeout(() => stop.reject(new Error('stop failed')), 0);
+        }
+      });
     } else {
-      await manager.registerComponent(worker);
-      await manager.registerComponent(other);
+      // The worker's automatic stop stalls while the pass is stopping `other`.
+      other.stop = async () => {
+        await stopEntered.promise;
+        stop.reject(new Error('stop failed'));
+        await stalled;
+      };
     }
+    await manager.registerComponent(db);
+    await manager.registerComponent(worker);
+    await manager.registerComponent(other);
     await manager.startComponent('db');
     const starting = manager.startComponent('worker');
     const secondOptions = {
@@ -343,3 +347,47 @@ for (const timing of ['before-visit', 'after-visit', 'before-entry'] as const) {
     }
   });
 }
+
+test('retryStalled retries the automatic stop of a start still pending as the pass began', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const start = deferred();
+  let forceAttempts = 0;
+  const order: string[] = [];
+  db.stop = () => {
+    order.push('db');
+    return Promise.resolve();
+  };
+  worker.start = () => start.promise;
+  worker.stop = () => Promise.reject(new Error('stop failed'));
+  worker.onShutdownForce = () => {
+    forceAttempts++;
+    if (forceAttempts === 1) {
+      throw new Error('force failed');
+    }
+    order.push('worker');
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 0 });
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('worker');
+  try {
+    const shutdown = manager.stopAllComponents({
+      timeoutMS: 2000,
+      retryStalled: true,
+      haltOnStall: false,
+    });
+    start.resolve();
+    const result = await shutdown;
+    expect(result.success).toBe(true);
+    expect(forceAttempts).toBe(2);
+    expect(order).toEqual(['worker', 'db']);
+  } finally {
+    start.resolve();
+    await starting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
