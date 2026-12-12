@@ -625,16 +625,6 @@ export class ShutdownPassRunner {
       const startsToJoin = startingAtPassStart.map((name) =>
         currentStarts.get(name),
       );
-      // Starts whose component was already being stopped as the pass began - the
-      // automatic stop of one that came up under an earlier pass, say. Taken before the
-      // warning phase: such a stop can stall before the loop reaches it, and the pass
-      // retries it all the same.
-      const carriedOverStops = new Set(
-        startingAtPassStart.filter((name) => {
-          const state = this.core.state.componentStates.get(name);
-          return state === 'stopping' || state === 'force-stopping';
-        }),
-      );
       // Every other `start()` call still running on a registered instance - one a newer
       // attempt replaced, or one the manager gave up on before a retry - beside the
       // current starts the join handles, and apart from one that requested this pass.
@@ -1406,25 +1396,15 @@ export class ShutdownPassRunner {
             }
             // A stall this pass is retrying, with a forced start of it in flight: joined
             // here, and retried below once that start has settled without bringing it up.
-            // Or a stall of a stop already in flight when the loop first reached it, or as
-            // the pass began - the automatic stop of a start that fulfilled under an
-            // earlier pass, say - which the pass goes back to once that stop has stalled.
+            // Or a stall recorded since the pass began by a stop this pass did not run:
+            // another caller's, or the automatic stop of a start in flight as the pass
+            // began - whether it entered before the pass, or after it, before the loop
+            // reached it or once it had. The pass goes back to it as to any stall.
             const isRetryingStall =
               shouldRetryStalled &&
               (stalledComponentNames.has(name) ||
-                ((concurrentOwners.has(name) || carriedOverStops.has(name)) &&
+                ((concurrentOwners.has(name) || currentStarts.has(name)) &&
                   this.core.state.stalledComponents.has(name)));
-            // A stop of a start's component already in flight is owned as another
-            // caller's stop is: it holds its dependencies until it settles, and the pass
-            // retries it should it stall.
-            const skipStartOwnedStop = (): void => {
-              const state = this.core.state.componentStates.get(name);
-              if (state === 'stopping' || state === 'force-stopping') {
-                stoppingComponents.add(name);
-                concurrentOwners.add(name);
-                concurrentlyProtectedSkips.add(name);
-              }
-            };
             // Automatic cleanup already owns teardown; unrelated stops can proceed
             // before we join it at a dependency boundary or at the end of the pass.
             if (
@@ -1432,7 +1412,6 @@ export class ShutdownPassRunner {
               !this.core.registry.isComponentUp(name) &&
               !isRetryingStall
             ) {
-              skipStartOwnedStop();
               continue;
             }
             // A stop owned by another caller, or one the pass joined, may have failed
@@ -1469,7 +1448,6 @@ export class ShutdownPassRunner {
               !this.core.registry.isComponentUp(name) &&
               !(isRetryingStall && !isStartStillInProgress(name))
             ) {
-              skipStartOwnedStop();
               continue;
             }
             await joinRunningStarts(name);

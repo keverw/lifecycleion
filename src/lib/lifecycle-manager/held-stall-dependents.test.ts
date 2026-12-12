@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { LifecycleManagerOptions } from './types';
+import type { LifecycleManagerOptions, ShutdownResult } from './types';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 
@@ -242,73 +242,104 @@ test('retryStalled retries a concurrent stop that stalls during the pass before 
   }
 });
 
-test('retryStalled retries an automatic stop carried over from an expired pass that stalls before the loop reaches it', async () => {
-  const { logger, manager } = setup();
-  const db = new Plain(logger, 'db');
-  const worker = new Plain(logger, 'worker', ['db']);
-  // Unrelated, and stopped before the worker.
-  const other = new Plain(logger, 'other');
-  const start = deferred();
-  const stop = deferred();
-  const stopEntered = deferred();
-  const otherStop = deferred();
-  let forceAttempts = 0;
-  worker.start = () => start.promise;
-  worker.stop = () => {
-    stopEntered.resolve();
-    return stop.promise;
-  };
-  worker.onShutdownForce = () => {
-    forceAttempts++;
-    if (forceAttempts === 1) {
-      throw new Error('force failed');
+// When the carried-over automatic stop stalls, relative to the second pass: before the
+// loop reaches the worker, after the loop has passed it, or once the pass began before
+// that stop had even entered.
+for (const timing of ['before-visit', 'after-visit', 'before-entry'] as const) {
+  test(`retryStalled retries an automatic stop carried over from an expired pass (${timing})`, async () => {
+    const { logger, manager } = setup();
+    const db = new Plain(logger, 'db');
+    const worker = new Plain(logger, 'worker', ['db']);
+    // Unrelated, and started once the first pass is over: stopped before the worker, or
+    // after it for `after-visit`.
+    const other = new Plain(logger, 'other');
+    const start = deferred();
+    const stop = deferred();
+    const stopEntered = deferred();
+    let forceAttempts = 0;
+    const order: string[] = [];
+    db.stop = () => {
+      order.push('db');
+      return Promise.resolve();
+    };
+    worker.start = () => start.promise;
+    worker.stop = () => {
+      stopEntered.resolve();
+      return stop.promise;
+    };
+    worker.onShutdownForce = () => {
+      forceAttempts++;
+      if (forceAttempts === 1) {
+        throw new Error('force failed');
+      }
+      order.push('worker');
+    };
+    Object.defineProperty(worker, 'startupTimeoutMS', { value: 0 });
+    const stalled = new Promise<void>((resolve) => {
+      manager.on('component:stalled', () => resolve());
+    });
+    // The worker's automatic stop stalls while the pass is stopping `other`.
+    other.stop = async () => {
+      await stopEntered.promise;
+      stop.reject(new Error('stop failed'));
+      await stalled;
+    };
+    await manager.registerComponent(db);
+    if (timing === 'after-visit') {
+      await manager.registerComponent(other);
+      await manager.registerComponent(worker);
+    } else {
+      await manager.registerComponent(worker);
+      await manager.registerComponent(other);
     }
-  };
-  Object.defineProperty(worker, 'startupTimeoutMS', { value: 0 });
-  const stalled = new Promise<void>((resolve) => {
-    manager.on('component:stalled', () => resolve());
-  });
-  // The worker's carried-over stop stalls while the pass is stopping `other`.
-  other.stop = async () => {
-    stop.reject(new Error('stop failed'));
-    await stalled;
-    await otherStop.promise;
-  };
-  await manager.registerComponent(db);
-  await manager.registerComponent(worker);
-  await manager.registerComponent(other);
-  await manager.startComponent('db');
-  const starting = manager.startComponent('worker');
-  try {
-    // The start fulfills under the first pass, which times out while the stop the
-    // manager runs on it is still in its graceful phase. `other` is not up yet.
-    const first = manager.stopAllComponents({ timeoutMS: 50 });
-    start.resolve();
-    await stopEntered.promise;
-    expect((await first).code).toBe('shutdown_timeout');
-    expect(manager.getComponentStatus('worker')?.state).toBe('stopping');
-
-    await manager.startComponent('other');
-    const second = manager.stopAllComponents({
+    await manager.startComponent('db');
+    const starting = manager.startComponent('worker');
+    const secondOptions = {
       timeoutMS: 2000,
       retryStalled: true,
       haltOnStall: false,
-    });
-    otherStop.resolve();
-    const result = await second;
-    expect(result.success).toBe(true);
-    expect(forceAttempts).toBe(2);
-    expect([...result.stoppedComponents].sort()).toEqual([
-      'db',
-      'other',
-      'worker',
-    ]);
-  } finally {
-    start.resolve();
-    stop.resolve();
-    otherStop.resolve();
-    await starting;
-    await manager.stopAllComponents();
-    await logger.close();
-  }
-});
+    };
+    try {
+      let second: Promise<ShutdownResult>;
+      const first = manager.stopAllComponents({ timeoutMS: 50 });
+      if (timing === 'before-entry') {
+        // The first pass expires with the start still pending. The second begins as
+        // the start comes up, before the stop the manager owes it has entered.
+        expect((await first).code).toBe('shutdown_timeout');
+        await manager.startComponent('other');
+        const begun = deferred<{ result: Promise<ShutdownResult> }>();
+        manager.on('component:started', ({ name }: { name: string }) => {
+          if (name === 'worker') {
+            begun.resolve({ result: manager.stopAllComponents(secondOptions) });
+          }
+        });
+        start.resolve();
+        second = (await begun.promise).result;
+      } else {
+        // The start fulfills under the first pass, which expires while the stop the
+        // manager runs on it is still in its graceful phase.
+        start.resolve();
+        await stopEntered.promise;
+        expect((await first).code).toBe('shutdown_timeout');
+        expect(manager.getComponentStatus('worker')?.state).toBe('stopping');
+        await manager.startComponent('other');
+        second = manager.stopAllComponents(secondOptions);
+      }
+      const result = await second;
+      expect(result.success).toBe(true);
+      expect(forceAttempts).toBe(2);
+      expect(order).toEqual(['worker', 'db']);
+      expect([...result.stoppedComponents].sort()).toEqual([
+        'db',
+        'other',
+        'worker',
+      ]);
+    } finally {
+      start.resolve();
+      stop.resolve();
+      await starting;
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
