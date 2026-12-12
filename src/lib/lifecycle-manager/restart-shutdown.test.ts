@@ -567,9 +567,9 @@ describe('LifecycleManager - shutdown during restartAllComponents()', () => {
 
     const firstResult = await first;
 
-    // Nothing asked the first restart to stay down: the request belongs to the pass the
-    // follow-up restart started, which is a pass the first restart does not own.
-    expect(firstResult.startupSkippedByShutdownRequest).toBeUndefined();
+    // The request landed on the follow-up restart's pass, but it asked the application
+    // to stay down: the first restart, still handing over to its startup, skips it too.
+    expect(firstResult.startupSkippedByShutdownRequest).toBe(true);
     expect(followUps.length).toBe(1);
 
     const followUpResult = await followUps[0];

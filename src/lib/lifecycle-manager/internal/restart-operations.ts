@@ -262,7 +262,8 @@ export class RestartOperations {
         return this.restartRefusedDuringShutdown(stopPhase.result);
       }
 
-      const stayDownPassCountAtStopPhase = this.core.state.stayDownPassCount;
+      const stayDownRequestCountAtStopPhase =
+        this.core.state.stayDownRequestCount;
       const shutdownResult = await stopPhase.promise;
 
       phases.shutdownResult = shutdownResult;
@@ -274,17 +275,14 @@ export class RestartOperations {
       // restart resuming - a stop deferred out of `shutdown-completed` with
       // `queueMicrotask`, as the docs suggest for listeners, runs there. It starts a new
       // pass by then rather than being recorded on this one, but it asks the same thing.
-      // Only a pass asking to stay down counts: another restart started in that gap is
-      // not a request to stop this one.
-      //
-      // Two mechanisms, deliberately. The count is global, so it cannot say which pass a
-      // refused request landed on: counted there too, a stop refused by a follow-up
-      // restart's own stop phase would cancel this restart as well. The per-pass flag is
-      // what attributes those; the count only covers passes accepted in the gap, when no
-      // pass is running for a request to land on.
+      // Only a request to stay down counts: another restart started in that gap is not
+      // a request to stop this one. Whichever pass it landed on - one it began, this
+      // restart's own, or another restart's that refused it - it asked the application
+      // to stay down, so this restart does not bring it back up either.
       const wasCanceledByShutdownRequest =
         stopPhase.pass.shutdownRequested ||
-        this.core.state.stayDownPassCount !== stayDownPassCountAtStopPhase;
+        this.core.state.stayDownRequestCount !==
+          stayDownRequestCountAtStopPhase;
 
       // Phase 2: Start all components - unless something asked us to stay down while
       // phase 1 ran. Checked ahead of a stalled/failed stop phase: the request is the
@@ -386,7 +384,7 @@ export class RestartOperations {
         issuer: this.core,
         startupOptions,
         restartSnapshots,
-        stayDownPassCount: stayDownPassCountAtStopPhase,
+        stayDownRequestCount: stayDownRequestCountAtStopPhase,
         canceled: false,
         taken: false,
       };
@@ -813,7 +811,9 @@ export class RestartOperations {
   public refuseCanceledRestartStartup(
     dispatch: RestartStartupDispatch,
   ): StartupResult | undefined {
-    if (this.core.state.stayDownPassCount === dispatch.stayDownPassCount) {
+    if (
+      this.core.state.stayDownRequestCount === dispatch.stayDownRequestCount
+    ) {
       return undefined;
     }
     dispatch.canceled = true;

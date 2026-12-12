@@ -387,3 +387,34 @@ test('a late start that reports going down once its stop is refused is not logge
     await logger.close();
   }
 });
+
+test('a bulk startup a shutdown interrupts lists a member its automatic stop left running', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  await manager.registerComponent(database);
+  const gate = deferred();
+  database.start = () => gate.promise;
+  const startup = manager.startAllComponents();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  // The automatic stop refuses an invalid timeout, so the component stays up.
+  Object.defineProperty(database, 'shutdownGracefulTimeoutMS', {
+    configurable: true,
+    get: () => -5,
+  });
+  const shutdown = manager.stopAllComponents({ timeoutMS: 200 });
+  try {
+    gate.resolve();
+    const result = await startup;
+    await shutdown;
+    expect(manager.isComponentRunning('database')).toBe(true);
+    expect(result.startedComponents).toContain('database');
+  } finally {
+    gate.resolve();
+    Object.defineProperty(database, 'shutdownGracefulTimeoutMS', {
+      configurable: true,
+      value: 1000,
+    });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

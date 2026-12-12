@@ -700,7 +700,7 @@ describe('LifecycleManager - shutdown hardening', () => {
 
     // The pass had already announced itself, so it owes the event side the same result.
     await done;
-    expect(manager.getLastShutdownResult()).toBe(crashed);
+    expect(manager.getLastShutdownResult()).toEqual(crashed);
 
     const retry = await manager.stopAllComponents();
     expect(retry.success).toBe(true);
@@ -744,7 +744,7 @@ describe('LifecycleManager - shutdown hardening', () => {
       success: false,
       code: 'operation_crashed',
     });
-    expect(manager.getLastShutdownResult()).toBe(crashed);
+    expect(manager.getLastShutdownResult()).toEqual(crashed);
     expect(hasReport(reports, 'shutdown after manual')).toBe(true);
     expect(manager.getSystemState()).not.toBe('shutting-down');
   });
@@ -877,7 +877,7 @@ describe('LifecycleManager - shutdown hardening', () => {
     }
 
     expect(result.error?.message).toBe('stop loop exploded');
-    expect(manager.getLastShutdownResult()).toBe(result);
+    expect(manager.getLastShutdownResult()).toEqual(result);
     expect(result?.success).toBe(false);
     expect(result?.code).toBe('operation_crashed');
     expect(result?.stoppedComponents.length).toBe(1);

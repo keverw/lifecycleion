@@ -277,7 +277,6 @@ export class ShutdownPassRunner {
       };
 
       if (isRequestToStayDown) {
-        this.core.state.stayDownPassCount++;
         this.core.state.stayDownRequestCount++;
       }
 
@@ -2076,8 +2075,9 @@ export class ShutdownPassRunner {
       };
 
       return this.core.dispatcher.withTransition(() => {
-        // Store for getLastShutdownResult() - useful for debugging and metrics
-        this.core.state.lastShutdownResult = result;
+        // Store for getLastShutdownResult() - useful for debugging and metrics. Its own
+        // copy: the result a restart decides on is not the one that hands out.
+        this.core.state.lastShutdownResult = copyShutdownResult(result);
 
         // Before the completed event, as the last component's stop detached them before
         // this pass took the detach over: a listener there - one that calls
@@ -2094,7 +2094,7 @@ export class ShutdownPassRunner {
         }
 
         this.core.lifecycleEvents.lifecycleManagerShutdownCompleted({
-          ...copyShutdownResultForEvent(result),
+          ...copyShutdownResult(result),
           method,
           duringStartup: isDuringStartup,
         });
@@ -2163,7 +2163,7 @@ export class ShutdownPassRunner {
       };
 
       return this.core.dispatcher.withTransition(() => {
-        this.core.state.lastShutdownResult = result;
+        this.core.state.lastShutdownResult = copyShutdownResult(result);
 
         if (!didAnnounceShutdown) {
           didAnnounceShutdown = true;
@@ -2173,7 +2173,7 @@ export class ShutdownPassRunner {
           );
         }
         this.core.lifecycleEvents.lifecycleManagerShutdownCompleted({
-          ...copyShutdownResultForEvent(result),
+          ...copyShutdownResult(result),
           method,
           duringStartup: isDuringStartup,
         });
@@ -2272,11 +2272,12 @@ export class ShutdownPassRunner {
 }
 
 /**
- * The event's own copy of a shutdown result: its lists and each stall record, so a
- * `shutdown-completed` listener that edits what it was handed cannot change the result
- * the caller gets or `getLastShutdownResult()` keeps. Errors are shared.
+ * A copy of a shutdown result: its lists and each stall record, so a
+ * `shutdown-completed` listener or a `getLastShutdownResult()` reader that edits what it
+ * was handed cannot change the result the caller - a restart, say - gets, or the one
+ * the manager keeps. Errors are shared.
  */
-function copyShutdownResultForEvent(result: ShutdownResult): ShutdownResult {
+export function copyShutdownResult(result: ShutdownResult): ShutdownResult {
   return {
     ...result,
     stoppedComponents: [...result.stoppedComponents],

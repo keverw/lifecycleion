@@ -71,8 +71,8 @@ export interface RestartStartupDispatch extends RestartDispatchBase {
   readonly kind: 'startup';
   readonly startupOptions: StartupOptionsSnapshot;
   readonly restartSnapshots: Map<string, RestartStartSnapshot>;
-  /** `stayDownPassCount` when the stop phase began: see `refuseCanceledRestartStartup()`. */
-  readonly stayDownPassCount: number;
+  /** `stayDownRequestCount` when the stop phase began: see `refuseCanceledRestartStartup()`. */
+  readonly stayDownRequestCount: number;
   /** Set when the startup refused because a shutdown asked to stay down meanwhile. */
   canceled: boolean;
 }

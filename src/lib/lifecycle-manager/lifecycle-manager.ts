@@ -8,6 +8,7 @@ import {
 } from './internal/manager-config';
 import { ManagerCore } from './internal/manager-core';
 import { readComponentStatus } from './internal/read-status';
+import { copyShutdownResult } from './internal/shutdown-pass';
 import type { ComponentAccessContext } from './internal/component-access-context';
 import {
   checkComponentHealthOperation,
@@ -561,7 +562,9 @@ export class LifecycleManager
    * @returns The last shutdown result or null
    */
   public getLastShutdownResult(): ShutdownResult | null {
-    return this.state.lastShutdownResult;
+    // A copy, so an edit to it changes neither the kept result nor a later read.
+    const result = this.state.lastShutdownResult;
+    return result === null ? null : copyShutdownResult(result);
   }
 
   // ============================================================================

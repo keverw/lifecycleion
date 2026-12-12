@@ -403,12 +403,9 @@ export class LifecycleManagerState {
   // latch - `isShuttingDown` reads it - so a request refused as "already in progress"
   // can always be recorded against the pass that refused it. See {@link ShutdownPass}.
   public activeShutdownPass: ShutdownPass | null = null;
-  // How many shutdown passes that asked the process to stay down have been accepted. A
-  // restart compares it across its stop phase: see `restartAllComponentsOperation()`.
-  public stayDownPassCount = 0;
   // How many requests to stay down have arrived, whether accepted as a pass or refused
-  // and recorded on a running one. An individual restart owns no pass for a refusal to
-  // land on, so it compares this across its stop: see `restartComponentOperation()`.
+  // and recorded on a running one. A restart compares it across its stop: see
+  // `restartAllComponentsOperation()` and `restartComponentOperation()`.
   public stayDownRequestCount = 0;
   // Each registered component's name, read once when it is committed to the registry.
   // See the manager's `nameOf()`.
