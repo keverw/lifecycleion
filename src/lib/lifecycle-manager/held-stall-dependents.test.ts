@@ -496,3 +496,101 @@ test('a start whose automatic stop fails its retry too releases its dependencies
     await logger.close();
   }
 });
+
+test('without retryStalled or haltOnStall, a start whose automatic stop stalls does not hold its dependencies', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const start = deferred();
+  let forceAttempts = 0;
+  worker.start = () => start.promise;
+  worker.stop = () => Promise.reject(new Error('stop failed'));
+  worker.onShutdownForce = () => {
+    forceAttempts++;
+    throw new Error('force failed');
+  };
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 0 });
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('worker');
+  try {
+    const shutdown = manager.stopAllComponents({
+      timeoutMS: 2000,
+      retryStalled: false,
+      haltOnStall: false,
+    });
+    start.resolve();
+    const result = await shutdown;
+    expect(forceAttempts).toBe(1);
+    expect(result.stalledComponents?.map((stall) => stall.name)).toEqual([
+      'worker',
+    ]);
+    expect(result.stoppedComponents).toEqual(['db']);
+  } finally {
+    start.resolve();
+    await starting;
+    worker.onShutdownForce = () => {};
+    await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});
+
+test('retryStalled retries a stall skipped for its pending forced start once that start fails', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  // Unrelated, and stopped by another caller: the pass waits for that stop after its loop.
+  const other = new Plain(logger, 'other');
+  const otherStop = deferred();
+  other.stop = () => otherStop.promise;
+  const start = deferred();
+  let forceAttempts = 0;
+  const order: string[] = [];
+  db.stop = () => {
+    order.push('db');
+    return Promise.resolve();
+  };
+  worker.stop = () => Promise.reject(new Error('stop failed'));
+  worker.onShutdownForce = () => {
+    forceAttempts++;
+    if (forceAttempts === 1) {
+      throw new Error('force failed');
+    }
+    order.push('worker');
+  };
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.registerComponent(other);
+  await manager.startAllComponents();
+  // The stall, already recorded as the pass begins.
+  expect((await manager.stopComponent('worker')).success).toBe(false);
+  worker.start = () => start.promise;
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  expect(
+    (await manager.startComponent('worker', { forceStalled: true })).code,
+  ).toBe('component_startup_timeout');
+  const concurrent = manager.stopComponent('other');
+  try {
+    const shutdown = manager.stopAllComponents({
+      timeoutMS: 2000,
+      retryStalled: true,
+      haltOnStall: false,
+    });
+    // The loop has skipped the worker, its forced start still pending, and waits for
+    // `other`. The start now fails, leaving the stall as it was.
+    await sleep(20);
+    start.reject(new Error('start failed'));
+    await sleep(0);
+    otherStop.resolve();
+    const result = await shutdown;
+    expect(result.success).toBe(true);
+    expect(forceAttempts).toBe(2);
+    expect(order).toEqual(['worker', 'db']);
+  } finally {
+    otherStop.resolve();
+    await concurrent;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

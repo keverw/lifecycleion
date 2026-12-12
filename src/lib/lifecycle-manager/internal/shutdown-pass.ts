@@ -927,19 +927,14 @@ export class ShutdownPassRunner {
       // loop goes on to stop them. Before the join only the override protects them -
       // without it the loop joins the starts first - and after it, the starts the join
       // left unfinished do too.
-      // A stall recorded since the pass began: one with no record then, or one whose
-      // record has since been replaced - a stalled component's forced start that came
-      // up late, say, whose automatic stop stalled anew.
-      const isNewStall = (name: string): boolean => {
-        const stall = this.core.state.stalledComponents.get(name);
-        return stall !== undefined && stall !== stallsAtPassStart.get(name);
-      };
-      // A start's stall holds its dependencies until the pass has retried it. Once the
-      // retry has failed too, without `haltOnStall`, they are released as a concurrent
-      // stop's are: the pass goes on to stop them.
+      // A start's stall holds its dependencies under `haltOnStall`, and otherwise only
+      // until the pass has retried it - not at all without `retryStalled`. Once the
+      // retry has failed too, they are released as a concurrent stop's are: the pass
+      // goes on to stop them.
       const isStallHoldingDependencies = (name: string): boolean =>
         this.core.state.stalledComponents.has(name) &&
-        (shouldHaltOnStall || !attemptedStopNames.has(name));
+        (shouldHaltOnStall ||
+          (shouldRetryStalled && !attemptedStopNames.has(name)));
       const refreshProtectedDependencies = (): void => {
         const currentProtection = new Set<string>();
         // Without the override, only the starts the join left unfinished: before the
@@ -1751,10 +1746,11 @@ export class ShutdownPassRunner {
           }
           joinedAtLastDecision = joinedStartWork;
           // In shutdown order, so each goes before what it depends on. Besides the
-          // skips, a start in flight as the pass began whose automatic stop has since
-          // stalled - a new stall record, even under a name already stalled as the pass
-          // began - is retried too - the loop may have passed it while that stop was
-          // still running, or never had it on its list if it was still starting.
+          // skips, a start in flight as the pass began that is stalled once its startup
+          // work has settled, and that the pass has not tried, is retried too: one whose
+          // automatic stop stalled after the loop passed it, or before the loop ever had
+          // it on its list, and a stall the loop skipped while its forced start was
+          // pending, which has since failed.
           const releasedSkips = shutdownOrder.filter(
             (name) =>
               !attemptedStopNames.has(name) &&
@@ -1765,7 +1761,8 @@ export class ShutdownPassRunner {
                     this.core.state.stalledComponents.has(name)))) ||
                 (shouldRetryStalled &&
                   currentStarts.has(name) &&
-                  isNewStall(name))),
+                  this.core.state.stalledComponents.has(name) &&
+                  !isStartStillInProgress(name))),
           );
           if (releasedSkips.length === 0) {
             // Startup work can begin while a concurrent stop is waited for - a late

@@ -305,7 +305,7 @@ for (const hasStartupTimedOut of [false, true]) {
   }
 }
 
-test('pending-start override preserves dependencies when automatic cleanup stalls between stops', async () => {
+test('pending-start override stops the dependencies of automatic cleanup that stalls between stops, without either stall option', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
   const cache = new Plain(logger, 'cache');
@@ -336,7 +336,9 @@ test('pending-start override preserves dependencies when automatic cleanup stall
     expect(result.stalledComponents.map(({ name }) => name)).toContain(
       'worker',
     );
-    expect(manager.getComponentStatus('database')?.state).toBe('running');
+    // A stall holds its dependencies only under `haltOnStall`, or until a
+    // `retryStalled` retry: with neither, the pass goes on past it.
+    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
   } finally {
     start.resolve();
     await starting;
