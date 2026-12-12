@@ -1572,6 +1572,16 @@ export class StartupOrchestration {
   ): StartupResult {
     run.abandonReason = 'was interrupted by shutdown';
     run.detachReason = 'interrupted bulk startup';
+    // Unexpected stops not yet reconciled are still this startup's to report: an
+    // optional one is a failed optional start, and a stopped member leaves the list.
+    // Shutdown owns teardown now, so a required one rolls nothing back here.
+    const reconciled =
+      this.core.unexpectedStops.consumeUnexpectedStopsDuringStartup(
+        run.startedComponents,
+        run.failedOptionalComponents,
+      );
+    run.startedComponents.splice(0, run.startedComponents.length);
+    run.startedComponents.push(...reconciled.startedComponents);
     return this.failedStartup(run, {
       reason,
       code: 'shutdown_in_progress',

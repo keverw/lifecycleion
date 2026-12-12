@@ -465,6 +465,26 @@ export class UnregistrationOperations {
       return inFlightAfterStop;
     }
 
+    // Or started it again and left the new run stalled: its stop failed, so what it
+    // brought up may still be live. Removing it would drop the only record of that.
+    if (didRunStop && this.core.state.stalledComponents.has(name)) {
+      this.core.logger
+        .entity(name)
+        .warn(
+          'Component was started again and stalled while it was being stopped',
+        );
+
+      return {
+        success: false,
+        componentName: name,
+        reason: LIFECYCLE_MANAGER_MESSAGE_COMPONENT_STALLED,
+        code: 'stop_failed',
+        stopFailureReason: 'stalled',
+        wasStopped: progress.wasStopped,
+        wasRegistered: true,
+      };
+    }
+
     // Or started it again after the stop, and it is already up: a start that settles
     // within the same turn is past `starting` by now.
     if (isRunningAgain) {

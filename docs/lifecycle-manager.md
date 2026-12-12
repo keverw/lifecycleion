@@ -2275,7 +2275,7 @@ Get names of components in `starting-timed-out` state.
 
 **`getLastShutdownResult(): ShutdownResult | null`**
 
-Get the result of the last shutdown pass the manager ran, however it began: `stopAllComponents()`, a shutdown signal, a `logger.exit()` under [`enableLoggerExitHook()`](#enableloggerexithook), or the stop phase of `restartAllComponents()`. A request refused because a pass is already running does not replace it. Returns `null` if no shutdown has occurred yet, or once a later bulk startup (`startAllComponents()`, or the startup phase of `restartAllComponents()`) has begun: it is cleared when that startup claims the startup latch and passes its signal-attach and shutdown checks, whether or not the startup then succeeds. A startup refused before that point leaves it in place.
+Get the result of the last shutdown pass the manager ran, however it began: `stopAllComponents()`, a shutdown signal, a `logger.exit()` under [`enableLoggerExitHook()`](#enableloggerexithook), or the stop phase of `restartAllComponents()`. A request refused because a pass is already running does not replace it. Returns `null` if no shutdown has occurred yet, or once a later bulk startup (`startAllComponents()`, or the startup phase of `restartAllComponents()`) has begun: it is cleared when that startup claims the startup latch and passes its signal-attach and shutdown checks, whether or not the startup then succeeds. A startup refused before that point leaves it in place. Each call returns a fresh copy of the result, its lists and its stall records, so editing one changes nothing the manager keeps or decides. The `Error` objects in them are shared, not copied.
 
 ```typescript
 const lastShutdown = lifecycle.getLastShutdownResult();

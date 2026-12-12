@@ -558,11 +558,14 @@ export class LifecycleManager
    * Returns null if no shutdown has occurred yet, or once a later bulk startup
    * (including a restart's startup phase) has taken the startup latch and passed its
    * signal-attach and shutdown checks - cleared then, whatever that startup's outcome.
+   * Each call returns a fresh copy of the result, its lists and its stall records; the
+   * `Error` objects in them are shared.
    *
    * @returns The last shutdown result or null
    */
   public getLastShutdownResult(): ShutdownResult | null {
-    // A copy, so an edit to it changes neither the kept result nor a later read.
+    // A copy - the result, its lists and stall records - so an edit to those changes
+    // neither the kept result nor a later read. Errors are shared, not copied.
     const result = this.state.lastShutdownResult;
     return result === null ? null : copyShutdownResult(result);
   }
