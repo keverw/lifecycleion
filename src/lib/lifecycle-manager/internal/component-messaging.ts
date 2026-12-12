@@ -480,21 +480,22 @@ export async function broadcastMessageInternal(
 
   // Explicit targets are all reported, eligible or not; otherwise only eligible ones,
   // and any whose check failed, so the failure is answered.
-  if (!hasExplicitTargets) {
-    targetComponents = targetComponents.filter((c) => {
-      const code = guardedSkipCodeFor(c, context.nameOf(c));
-      return code === undefined || code === 'crashed';
-    });
-  }
-
-  // Each target's name and registration as selected: a handler can unregister a later
-  // target and register the same instance again - under its name or another - and
-  // that registration was never selected.
-  const targets = targetComponents.map((component) => ({
+  // Each candidate's name and registration as selected, read before any eligibility
+  // check: a handler, or an `isComponentRunning()` override checking a later
+  // candidate, can unregister a target and register the same instance again - under
+  // its name or another - and that registration was never selected.
+  let targets = targetComponents.map((component) => ({
     component,
     name: context.nameOf(component),
     generation: context.registrationGenerationOf(component),
   }));
+
+  if (!hasExplicitTargets) {
+    targets = targets.filter(({ component, name }) => {
+      const code = guardedSkipCodeFor(component, name);
+      return code === undefined || code === 'crashed';
+    });
+  }
 
   context.lifecycleEvents.componentBroadcastStarted(from, payload);
 

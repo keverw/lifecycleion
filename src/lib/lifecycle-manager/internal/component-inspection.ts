@@ -530,26 +530,47 @@ export async function runSignalBroadcast(
 ): Promise<SignalBroadcastResult> {
   const results: ComponentSignalResult[] = [];
 
-  const canDispatch = (component: BaseComponent): boolean => {
-    const name = context.nameOf(component);
+  // Each candidate's name and registration as selected, read before any eligibility
+  // check: a handler, or an `isComponentRunning()` override, can unregister a target
+  // and register the same instance again - under its name or another - and that
+  // registration was never selected.
+  interface SignalTarget {
+    component: BaseComponent;
+    name: string;
+    generation: number | undefined;
+  }
+  const candidates: SignalTarget[] = context.components.map((component) => ({
+    component,
+    name: context.nameOf(component),
+    generation: context.registrationGenerationOf(component),
+  }));
+
+  const canDispatch = ({
+    component,
+    name,
+    generation,
+  }: SignalTarget): boolean => {
     // The rule first: its overridable `isComponentRunning()` can replace the component
     // (see `isComponentEnterableNow()`).
     const isEnterable = isComponentEnterableNow(context, name);
 
-    return context.getComponent(name) === component && isEnterable;
+    return (
+      context.getComponent(name) === component &&
+      context.registrationGenerationOf(component) === generation &&
+      isEnterable
+    );
   };
   // `canDispatch()` runs caller code (an `isComponentRunning()` override). A throw
   // there fails that component alone: reported, answered `operation_crashed`, and the
   // broadcast goes on to the rest.
   const crashedTargets = new Map<BaseComponent, Error>();
-  const canDispatchGuarded = (
-    component: BaseComponent,
-  ): boolean | 'crashed' => {
+  const canDispatchGuarded = (target: SignalTarget): boolean | 'crashed' => {
+    const { component } = target;
     if (crashedTargets.has(component)) {
       return 'crashed';
     }
     try {
-      return canDispatch(component);
+      return canDispatch(target);
     } catch (error) {
       const err = toError(error);
       reportCallbackError(
@@ -560,17 +581,17 @@ export async function runSignalBroadcast(
       return 'crashed';
     }
   };
-  const targets = context.components.filter(
-    (component) => canDispatchGuarded(component) !== false,
+  const targets = candidates.filter(
+    (target) => canDispatchGuarded(target) !== false,
   );
 
   if (context.isStarting) {
     context.logger.info(descriptor.startupLog);
   }
 
-  for (const component of targets) {
-    const name = context.nameOf(component);
-    const eligibility = canDispatchGuarded(component);
+  for (const target of targets) {
+    const { component, name } = target;
+    const eligibility = canDispatchGuarded(target);
     if (eligibility === 'crashed') {
       results.push({
         name,
@@ -585,7 +606,7 @@ export async function runSignalBroadcast(
       continue;
     }
     const recheck = () =>
-      canDispatch(component) ? undefined : ('unavailable' as const);
+      canDispatch(target) ? undefined : ('unavailable' as const);
     // A target selected for dispatch that caller code then makes unavailable - its
     // handler or timeout getter, or a `*-started` listener - answers one `unavailable`
     // entry, announced `started` then `failed` like every other failed dispatch.

@@ -312,17 +312,11 @@ export class ComponentStart {
     // A `component:started` listener may have started a dependent on it meanwhile:
     // stopping it would pull a dependency out from under that work, so it is left up,
     // as any individual stop refuses then.
-    const dependentRefusal =
-      this.core.componentStop.checkIndividualStopDependents(name, {
-        operation: 'stop',
-        claimed: false,
-      });
-    if (dependentRefusal !== undefined) {
-      return `left running: ${dependentRefusal.reason ?? 'a component depends on it'}`;
-    }
-
     const stopResult =
-      await this.core.componentStop.stopComponentInternal(name);
+      await this.core.componentStop.stopComponentAutomatically(name);
+    if (stopResult.code === 'has_running_dependents') {
+      return `left running: ${stopResult.reason ?? 'a component depends on it'}`;
+    }
 
     return stopResult.success
       ? 'component stopped again'
@@ -731,7 +725,7 @@ export class ComponentStart {
         // stop owns it, and stopping it again only failed as not running or already
         // stopping.
         const stopResult = this.core.registry.isComponentUp(name)
-          ? await this.core.componentStop.stopComponentInternal(name)
+          ? await this.core.componentStop.stopComponentAutomatically(name)
           : undefined;
 
         return this.shutdownDuringStartResult(run, shutdownPass, stopResult);
@@ -1833,7 +1827,7 @@ export class ComponentStart {
         this.core.registry.getComponent(name) === component &&
         this.core.registry.isComponentUp(name)
       ) {
-        await this.core.componentStop.stopComponentInternal(name);
+        await this.core.componentStop.stopComponentAutomatically(name);
       }
     })();
     observeRejection(deferredStop, (error: unknown) => {
@@ -1870,7 +1864,12 @@ export class ComponentStart {
       ) {
         pass.invalidOptionsRefusals.set(name, stopResult.error);
       }
-      if (isFailedStop(stopResult)) {
+      // Left up for its active dependents is no failed stop: the pass stops it itself
+      // once they are done.
+      if (
+        isFailedStop(stopResult) &&
+        stopResult?.code !== 'has_running_dependents'
+      ) {
         pass.failedStops.add(name);
         pass.unsettledFailedStops.add(name);
         pass.notifyFailure();

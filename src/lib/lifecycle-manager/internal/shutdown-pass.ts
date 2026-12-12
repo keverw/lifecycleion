@@ -477,12 +477,15 @@ export class ShutdownPassRunner {
     const stoppingComponents = new Set<string>();
     // Shared by both paths so they cannot drift: a candidate that is no longer stalled
     // has no stall info and drops out.
+    // Copies, named by their registry key: the manager's own records stay out of the
+    // caller's reach.
     const collectStalledComponents = (
       candidates: Set<string> | null,
     ): ComponentStallInfo[] =>
-      Array.from(candidates ?? [])
-        .map((name) => this.core.state.stalledComponents.get(name))
-        .filter((stallInfo): stallInfo is ComponentStallInfo => !!stallInfo);
+      Array.from(candidates ?? []).flatMap((name) => {
+        const stallInfo = this.core.state.stalledComponents.get(name);
+        return stallInfo ? [{ ...stallInfo, name }] : [];
+      });
     // Also shared by both paths: the stop loop only records what it stopped itself, so
     // a candidate the manager already has as `stopped` - one that stopped itself through
     // `reportUnexpectedStop()` during the warning phase, say - is reconciled in here.
@@ -1375,6 +1378,16 @@ export class ShutdownPassRunner {
           }
           return false;
         };
+        // A component another stop is taking down - not one of this pass's - is waited
+        // for after the loop, and its dependencies held until then.
+        const noteStopInProgress = (name: string): void => {
+          const state = this.core.state.componentStates.get(name);
+          if (state === 'stopping' || state === 'force-stopping') {
+            stoppingComponents.add(name);
+            concurrentOwners.add(name);
+            concurrentlyProtectedSkips.add(name);
+          }
+        };
         // Returns true when the pass must stop here: its deadline passed, or a failure
         // halted it under `haltOnStall`. A deadline is logged once, when it fires: the
         // loop can reach it after the pass has answered, and is silent then.
@@ -1414,11 +1427,14 @@ export class ShutdownPassRunner {
                   this.core.state.stalledComponents.has(name)));
             // Automatic cleanup already owns teardown; unrelated stops can proceed
             // before we join it at a dependency boundary or at the end of the pass.
+            // A stop under way - that cleanup's, or another caller's - is waited for as
+            // any concurrent stop is, its dependencies held until it settles.
             if (
               currentStarts.has(name) &&
               !this.core.registry.isComponentUp(name) &&
               !isRetryingStall
             ) {
+              noteStopInProgress(name);
               continue;
             }
             // A stop owned by another caller, or one the pass joined, may have failed
@@ -1455,6 +1471,7 @@ export class ShutdownPassRunner {
               !this.core.registry.isComponentUp(name) &&
               !(isRetryingStall && !isStartStillInProgress(name))
             ) {
+              noteStopInProgress(name);
               continue;
             }
             await joinRunningStarts(name);
@@ -1750,15 +1767,21 @@ export class ShutdownPassRunner {
           // work has settled, and that the pass has not tried, is retried too: one whose
           // automatic stop stalled after the loop passed it, or before the loop ever had
           // it on its list, and a stall the loop skipped while its forced start was
-          // pending, which has since failed.
+          // pending, which has since failed. So is one still running once its startup
+          // work has settled: its automatic stop was refused for a dependent still
+          // active then, and the pass stops it now that its dependents have had their
+          // turn.
           const releasedSkips = shutdownOrder.filter(
             (name) =>
               !attemptedStopNames.has(name) &&
-              (((startProtectedSkips.has(name) ||
-                concurrentlyProtectedSkips.has(name)) &&
-                (this.core.state.runningComponents.has(name) ||
-                  (shouldRetryStalled &&
-                    this.core.state.stalledComponents.has(name)))) ||
+              ((currentStarts.has(name) &&
+                isRunningByRecord(this.core, name) &&
+                !isStartStillInProgress(name)) ||
+                ((startProtectedSkips.has(name) ||
+                  concurrentlyProtectedSkips.has(name)) &&
+                  (this.core.state.runningComponents.has(name) ||
+                    (shouldRetryStalled &&
+                      this.core.state.stalledComponents.has(name)))) ||
                 (shouldRetryStalled &&
                   currentStarts.has(name) &&
                   this.core.state.stalledComponents.has(name) &&

@@ -95,7 +95,9 @@ export class ComponentRegistry {
       stoppedAt: null,
     };
     const lastError = this.core.state.componentErrors.get(name) || null;
-    const stallInfo = this.core.state.stalledComponents.get(name) || null;
+    // A copy: the manager's own record stays out of the caller's reach.
+    const stallRecord = this.core.state.stalledComponents.get(name);
+    const stallInfo = stallRecord ? { ...stallRecord } : null;
 
     return {
       name,

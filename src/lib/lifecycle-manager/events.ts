@@ -609,9 +609,10 @@ export class LifecycleManagerEvents {
     stallInfo: ComponentStallInfo,
     info?: { reason?: string; code?: string },
   ): void {
+    // A copy: the manager's own record stays out of listeners' reach.
     this.emit('component:stalled', {
       name,
-      stallInfo,
+      stallInfo: { ...stallInfo },
       reason: info?.reason,
       code: info?.code,
     });
@@ -625,7 +626,7 @@ export class LifecycleManagerEvents {
   ): void {
     this.emit('component:stalled-resolved', {
       name,
-      stallInfo,
+      stallInfo: { ...stallInfo },
       stalledDurationMS,
       ...(reason === undefined ? {} : { reason }),
     });

@@ -318,3 +318,75 @@ test('a health check whose final availability check throws is answered operation
     await logger.close();
   }
 });
+
+test('a reload broadcast does not dispatch to a target registered again by an earlier handler', async () => {
+  const { logger, manager } = setup();
+  const a = new Plain(logger, 'a');
+  const b = new Plain(logger, 'b');
+  let bReloads = 0;
+  Object.assign(a, {
+    onReload: async (): Promise<void> => {
+      await manager.unregisterComponent('b');
+      await manager.registerComponent(b);
+      await manager.startComponent('b');
+    },
+  });
+  Object.assign(b, {
+    onReload: (): void => {
+      bReloads++;
+    },
+  });
+  await manager.registerComponent(a);
+  await manager.registerComponent(b);
+  await manager.startComponent('a');
+  await manager.startComponent('b');
+  try {
+    const result = await manager.triggerReload();
+    expect(bReloads).toBe(0);
+    expect(
+      result.results.find((entry) => entry.name === 'b')?.called ?? false,
+    ).toBe(false);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+// Checking a later candidate's eligibility unregisters an earlier, already eligible
+// candidate and registers the same instance again.
+class ReRegistersAOnCheckingB extends LifecycleManager {
+  public recipient: Recipient | undefined;
+
+  public override isComponentRunning(name: string): boolean {
+    const recipient = this.recipient;
+    if (name === 'b' && recipient !== undefined) {
+      this.recipient = undefined;
+      void this.unregisterComponent('a');
+      void this.registerComponent(recipient);
+    }
+    return super.isComponentRunning(name);
+  }
+}
+
+test('an implicit broadcast does not deliver to a candidate registered again by a later eligibility check', async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new ReRegistersAOnCheckingB({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const a = new Recipient(logger, 'a');
+  const b = new Recipient(logger, 'b');
+  await manager.registerComponent(a);
+  await manager.registerComponent(b);
+  manager.recipient = a;
+  try {
+    await manager.broadcastMessage('hi', { includeStopped: true });
+    expect(a.received).toBe(0);
+    expect(b.received).toBe(1);
+  } finally {
+    await logger.close();
+  }
+});

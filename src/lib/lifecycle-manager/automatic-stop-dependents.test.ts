@@ -1,0 +1,127 @@
+import { expect, test } from 'bun:test';
+import { deferred, Plain, setup } from './test-helpers';
+
+// The stop the manager runs on its own after a start does not take a dependency out
+// from under a component that depends on it and is still active.
+
+test('a restart that completes during shutdown is stopped only after its dependent has finished stopping', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const events: string[] = [];
+  const restartGate = deferred();
+  const workerStopGate = deferred();
+  database.start = () => restartGate.promise;
+  database.stop = (): Promise<void> => {
+    events.push('database stopped');
+    return Promise.resolve();
+  };
+  worker.stop = async (): Promise<void> => {
+    events.push('worker stopping');
+    await workerStopGate.promise;
+    events.push('worker stopped');
+  };
+  // `database` goes down on its own and is started again; shutdown begins while that
+  // start is still running, and drains `worker` first.
+  (
+    database as unknown as { reportUnexpectedStop: () => void }
+  ).reportUnexpectedStop();
+  const restarting = manager.startComponent('database');
+  const stopping = manager.stopAllComponents({ timeoutMS: 2000 });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(events).toEqual(['worker stopping']);
+    restartGate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(events).toEqual(['worker stopping']);
+    workerStopGate.resolve();
+    const result = await stopping;
+    await restarting;
+    expect(events).toEqual([
+      'worker stopping',
+      'worker stopped',
+      'database stopped',
+    ]);
+    expect(result.success).toBe(true);
+    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
+  } finally {
+    restartGate.resolve();
+    workerStopGate.resolve();
+    await logger.close();
+  }
+});
+
+test('a start that completes after shutdown answered is left up beside a dependent its started listener started', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  const gate = deferred();
+  database.start = () => gate.promise;
+  let workerStart: Promise<unknown> | undefined;
+  manager.on('component:started', ({ name }: { name: string }) => {
+    if (name === 'database') {
+      workerStart ??= manager.startComponent('worker');
+    }
+  });
+  const starting = manager.startComponent('database');
+  try {
+    const result = await manager.stopAllComponents({
+      allowStopWithPendingStarts: true,
+    });
+    expect(result.code).toBe('cleanup_incomplete');
+    gate.resolve();
+    const startResult = await starting;
+    await workerStart;
+    expect(startResult.success).toBe(false);
+    // The dependent the listener started is running, so its dependency stays up.
+    expect(manager.isComponentRunning('worker')).toBe(true);
+    expect(manager.isComponentRunning('database')).toBe(true);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a timed-out restart that completes late is left up while a dependent is still running', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const gate = deferred();
+  let databaseStops = 0;
+  database.start = () => gate.promise;
+  database.stop = (): Promise<void> => {
+    databaseStops++;
+    return Promise.resolve();
+  };
+  Object.defineProperty(database, 'startupTimeoutMS', { value: 10 });
+  (
+    database as unknown as { reportUnexpectedStop: () => void }
+  ).reportUnexpectedStop();
+  try {
+    expect((await manager.startComponent('database')).code).toBe(
+      'component_startup_timeout',
+    );
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(databaseStops).toBe(0);
+    expect(manager.isComponentRunning('worker')).toBe(true);
+    expect(manager.isComponentRunning('database')).toBe(true);
+
+    // A shutdown then stops both, the dependent first.
+    const result = await manager.stopAllComponents();
+    expect(result.success).toBe(true);
+    expect(databaseStops).toBe(1);
+  } finally {
+    gate.resolve();
+    await logger.close();
+  }
+});

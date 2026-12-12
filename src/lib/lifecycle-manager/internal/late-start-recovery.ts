@@ -256,7 +256,7 @@ export class LateStartRecovery {
           return;
         }
         const stopResult =
-          await this.core.componentStop.stopComponentInternal(name);
+          await this.core.componentStop.stopComponentAutomatically(name);
 
         // A refusal is the active pass's to report, as one its own stop met would be.
         const pass = this.core.state.activeShutdownPass;
@@ -267,7 +267,13 @@ export class LateStartRecovery {
         ) {
           pass.invalidOptionsRefusals.set(name, stopResult.error);
         }
-        if (pass !== null && isFailedStop(stopResult)) {
+        // Left up for its active dependents is no failed stop: the pass stops it itself
+        // once they are done.
+        if (
+          pass !== null &&
+          isFailedStop(stopResult) &&
+          stopResult.code !== 'has_running_dependents'
+        ) {
           pass.failedStops.add(name);
           pass.unsettledFailedStops.add(name);
           pass.notifyFailure();

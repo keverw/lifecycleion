@@ -53,6 +53,11 @@ export interface IndividualStopContext {
   /** The caller's override, from the operation's options snapshot. */
   readonly allowStopWithRunningDependents?: boolean;
   isStartupRollback?: boolean;
+  /**
+   * A stop the manager runs on its own to clean up after a start: the dependents check
+   * applies up to the claim, the bulk-operation refusals do not.
+   */
+  isAutomaticStop?: boolean;
   /** The stalls recorded when this startup began; see dependents check. */
   stallsBeforeStartup?: ReadonlyMap<string, ComponentStallInfo>;
   hasShutdownBegun?: () => boolean;
@@ -455,6 +460,31 @@ export class ComponentStop {
     return this.withComponentStopNet(name, (claim) =>
       this.stopComponentAttempt(name, options, claim, stopContext),
     );
+  }
+
+  /**
+   * A stop the manager runs on its own after a start - the component came up under a
+   * shutdown, after its timeout, or past a failed signal attachment. Refused, as an
+   * individual stop is, while anything depending on the component is active: running,
+   * stopping, starting or stalled. That work may still be using it, and a shutdown pass
+   * stops the component itself once its dependents are done. Checked again right before
+   * the claim, after the component's own getters have run.
+   */
+  public stopComponentAutomatically(
+    name: string,
+  ): Promise<ComponentOperationResult> {
+    const stopContext: IndividualStopContext = {
+      operation: 'stop',
+      claimed: false,
+      isAutomaticStop: true,
+    };
+    const dependentRefusal = this.checkIndividualStopDependents(
+      name,
+      stopContext,
+    );
+    return dependentRefusal !== undefined
+      ? Promise.resolve(dependentRefusal)
+      : this.stopComponentInternal(name, undefined, stopContext);
   }
 
   /**
@@ -1086,9 +1116,10 @@ export class ComponentStop {
         reason: LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
       };
     }
-    const bulkRefusal = stopContext.isStartupRollback
-      ? undefined
-      : this.checkIndividualBulkPreconditions(name, stopContext.operation);
+    const bulkRefusal =
+      stopContext.isStartupRollback || stopContext.isAutomaticStop
+        ? undefined
+        : this.checkIndividualBulkPreconditions(name, stopContext.operation);
     if (bulkRefusal) {
       return bulkRefusal;
     }

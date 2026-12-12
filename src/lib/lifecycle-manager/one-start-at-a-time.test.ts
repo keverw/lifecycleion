@@ -1112,6 +1112,17 @@ test('a start that fulfills just past the bulk startup deadline cannot be starte
   }
 });
 
+// A dependency read the shutdown pass makes, rather than the dependents check of the
+// stop a settled start runs on its own: that stop reads its active dependents' getters
+// as any individual stop does.
+function countsAsPassRead(): number {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 100;
+  const stack = new Error().stack ?? '';
+  Error.stackTraceLimit = limit;
+  return stack.includes('checkIndividualStopDependents') ? 0 : 1;
+}
+
 test('a shutdown that timed out while joining a start reads no dependencies once that start settles', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
@@ -1129,7 +1140,7 @@ test('a shutdown that timed out while joining a start reads no dependencies once
     for (const component of [database, worker]) {
       const original = component.getDependencies.bind(component);
       component.getDependencies = () => {
-        reads++;
+        reads += countsAsPassRead();
         return original();
       };
     }
@@ -1206,7 +1217,7 @@ test('a shutdown that timed out while joining a start does not walk a late clean
     let reads = 0;
     const original = late.getDependencies.bind(late);
     late.getDependencies = () => {
-      reads++;
+      reads += countsAsPassRead();
       return original();
     };
     lateGate.resolve();

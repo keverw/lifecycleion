@@ -505,7 +505,12 @@ export class LifecycleManager
    * Get information about components that are stalled (failed to stop)
    */
   public getStalledComponents(): ComponentStallInfo[] {
-    return Array.from(this.state.stalledComponents.values());
+    // Copies, named by their registry key: the manager's own records stay out of the
+    // caller's reach.
+    return Array.from(this.state.stalledComponents, ([name, stallInfo]) => ({
+      ...stallInfo,
+      name,
+    }));
   }
 
   /**

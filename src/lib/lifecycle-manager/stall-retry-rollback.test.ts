@@ -722,8 +722,8 @@ describe('LifecycleManager - stall retry and rollback', () => {
       error: crashed.error,
     });
     expect(retried.reason).toContain('Stop failed unexpectedly');
-    expect(retried.status?.stallInfo).toBe(stall);
-    expect(manager.getStalledComponents()[0]).toBe(stall);
+    expect(retried.status?.stallInfo).toEqual(stall);
+    expect(manager.getStalledComponents()[0]).toEqual(stall);
     expect(stalledEvents).toEqual([]);
   });
 
