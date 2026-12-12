@@ -1090,7 +1090,10 @@ export class ComponentStop {
         startedAt: shutdownStartedAt,
       },
       claim,
-      forcePreparation,
+      // A handler `stop()` installed is found at escalation, prepared there.
+      typeof forcePreparation.onShutdownForce === 'function'
+        ? forcePreparation
+        : undefined,
       stopContext,
     );
   }

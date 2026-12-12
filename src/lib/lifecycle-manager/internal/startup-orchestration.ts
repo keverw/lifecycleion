@@ -883,17 +883,19 @@ export class StartupOrchestration {
     if (run.hasShutdownBegun()) {
       // This member's own unexpected stop is still this startup's to report - an
       // optional one as a failed optional start - though shutdown owns the teardown.
-      if (result.code === 'component_unexpected_stop') {
+      // Also when its `start()` rejected after the report: the answer is then that
+      // rejection, and its error is the one reported.
+      if (
+        result.code === 'component_unexpected_stop' ||
+        (!result.success &&
+          this.core.state.unexpectedStopsDuringStartup.has(name))
+      ) {
         this.core.state.unexpectedStopsDuringStartup.delete(name);
         this.core.unexpectedStops.noteUnexpectedStopDuringStartup(
           name,
           component,
-          result.error ||
-            new Error(
-              result.reason || `Component "${name}" stopped unexpectedly`,
-            ),
+          failureError(result),
           run.failedOptionalComponents,
-          false,
         );
       }
       // Every member the branches below would count as this startup's: one that
@@ -1452,29 +1454,29 @@ export class StartupOrchestration {
     if (run.hasShutdownBegun()) {
       return;
     }
-    // Unexpected stops not yet reconciled are reported first: an optional one as a
-    // failed optional start, and a stopped member is not rolled back. The failure that
-    // called for the rollback stays the startup's answer. Should that reconciliation
-    // crash, the rollback still runs, over every name it was given.
-    let stoppedNames = new Set<string>();
+    run.abandonReason = 'failed and rolled back';
+    run.bulkStartup.isRollingBack = true;
+    await this.rollbackStartup(run, names);
+  }
+
+  /**
+   * {@link reconcileEndingStartup} for a rollback, adding the names that left to
+   * `stoppedNames`. Should it crash, the rollback still runs, over every name it has.
+   */
+  private reconcileDuringRollback(
+    run: StartupRun,
+    stoppedNames: Set<string>,
+  ): void {
     try {
-      stoppedNames = this.reconcileEndingStartup(run);
+      for (const name of this.reconcileEndingStartup(run)) {
+        stoppedNames.add(name);
+      }
     } catch (error) {
       reportCallbackError(
         'lifecycle-manager startup rollback reconciliation',
         error,
       );
     }
-    // Reconciliation runs caller code, which can begin a shutdown that owns teardown.
-    if (run.hasShutdownBegun()) {
-      return;
-    }
-    run.abandonReason = 'failed and rolled back';
-    run.bulkStartup.isRollingBack = true;
-    await this.rollbackStartup(
-      run,
-      names.filter((name) => !stoppedNames.has(name)),
-    );
   }
 
   /**
@@ -1488,7 +1490,6 @@ export class StartupOrchestration {
       this.core.unexpectedStops.consumeUnexpectedStopsDuringStartup(
         run.startedComponents,
         run.failedOptionalComponents,
-        false,
       );
     const remaining = new Set(reconciled.startedComponents);
     const stoppedNames = new Set(
@@ -1509,12 +1510,22 @@ export class StartupOrchestration {
     startedComponents: string[],
   ): Promise<void> {
     const { rolledBackNames, hasShutdownBegun, stallsBeforeStartup } = run;
+    // Unexpected stops not yet reconciled are reported first, and again before each
+    // stop, since one can be reported while the previous stop is awaited: an optional
+    // one as a failed optional start, and a member already down is not rolled back.
+    // The failure that called for the rollback stays the startup's answer.
+    const stoppedNames = new Set<string>();
+    this.reconcileDuringRollback(run, stoppedNames);
+    // Reconciliation runs caller code, which can begin a shutdown that owns teardown.
+    if (hasShutdownBegun()) {
+      return;
+    }
     // Stop components in reverse order - skipping any an earlier rollback of this same
     // startup already reached, which is marked before its stop, so a stop that throws is
     // not retried either.
     const componentsToRollback = [...startedComponents]
       .reverse()
-      .filter((name) => !rolledBackNames.has(name));
+      .filter((name) => !rolledBackNames.has(name) && !stoppedNames.has(name));
 
     if (componentsToRollback.length === 0) {
       return;
@@ -1531,6 +1542,13 @@ export class StartupOrchestration {
       // teardown: announcing or marking a rollback this loop will not run would mislead.
       if (hasShutdownBegun()) {
         return;
+      }
+      this.reconcileDuringRollback(run, stoppedNames);
+      if (hasShutdownBegun()) {
+        return;
+      }
+      if (stoppedNames.has(name)) {
+        continue;
       }
       rolledBackNames.add(name);
       this.core.logger.entity(name).info('Rolling back component');
@@ -1583,6 +1601,8 @@ export class StartupOrchestration {
       }
     }
 
+    // Reported while the last stop was awaited.
+    this.reconcileDuringRollback(run, stoppedNames);
     this.core.logger.info('Rollback completed');
   }
 

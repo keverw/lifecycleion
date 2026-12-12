@@ -161,7 +161,7 @@ test.each([false, true])(
         optional.reportStopped();
       } else if (
         message.startsWith(
-          'Optional component stopped unexpectedly during startup, continuing:',
+          'Optional component stopped unexpectedly during startup:',
         )
       ) {
         optionalReports++;

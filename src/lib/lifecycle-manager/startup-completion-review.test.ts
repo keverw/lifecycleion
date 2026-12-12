@@ -267,7 +267,7 @@ test('auto-starts deferred by final optional-stop reconciliation join successful
     write(entry) {
       if (
         entry.template.startsWith(
-          'Optional component stopped unexpectedly during startup, continuing:',
+          'Optional component stopped unexpectedly during startup:',
         )
       ) {
         registration = manager.registerComponent(late, { autoStart: true });

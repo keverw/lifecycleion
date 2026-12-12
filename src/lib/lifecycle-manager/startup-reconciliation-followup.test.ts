@@ -74,7 +74,7 @@ test.each([
         }
         if (
           entry.template.startsWith(
-            'Optional component stopped unexpectedly during startup, continuing:',
+            'Optional component stopped unexpectedly during startup:',
           )
         ) {
           registration = manager.registerComponent(late, { autoStart: true });

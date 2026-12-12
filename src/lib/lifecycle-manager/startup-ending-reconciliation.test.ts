@@ -1,0 +1,134 @@
+import { expect, test } from 'bun:test';
+import { BaseComponent } from './base-component';
+import { deferred, Plain, setup } from './test-helpers';
+
+type Reporter = { reportUnexpectedStop: (error?: Error) => void };
+
+test('an optional component that stops while the rollback awaits another stop is reported, and not rolled back', async () => {
+  const { logger, manager } = setup();
+  const cache = new Plain(logger, 'cache');
+  Object.defineProperty(cache, 'optional', { value: true });
+  const db = new Plain(logger, 'db');
+  const api = new Plain(logger, 'api');
+  const dbStopEntered = deferred();
+  const dbStopGate = deferred();
+  db.stop = () => {
+    dbStopEntered.resolve();
+    return dbStopGate.promise;
+  };
+  api.start = () => Promise.reject(new Error('api failed'));
+  await manager.registerComponent(cache);
+  await manager.registerComponent(db);
+  await manager.registerComponent(api);
+  const rolledBack: string[] = [];
+  manager.on('component:startup-rollback', (data: { name: string }) => {
+    rolledBack.push(data.name);
+  });
+  try {
+    const startup = manager.startAllComponents();
+    await dbStopEntered.promise;
+    (cache as unknown as Reporter).reportUnexpectedStop();
+    dbStopGate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('required_component_failed');
+    expect(result.failedOptionalComponents.map((entry) => entry.name)).toEqual([
+      'cache',
+    ]);
+    expect(rolledBack).toEqual(['db']);
+  } finally {
+    dbStopGate.resolve();
+    await logger.close();
+  }
+});
+
+test('a bulk startup a shutdown interrupts reports the start rejection of an optional member that reported an unexpected stop', async () => {
+  const { logger, manager } = setup();
+  const cache = new Plain(logger, 'cache');
+  Object.defineProperty(cache, 'optional', { value: true });
+  const gate = deferred();
+  cache.start = () => gate.promise;
+  await manager.registerComponent(cache);
+  const startup = manager.startAllComponents();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    (cache as unknown as Reporter).reportUnexpectedStop();
+    const shutdown = manager.stopAllComponents();
+    gate.reject(new Error('handshake failed'));
+    const result = await startup;
+    await shutdown;
+    expect(result.code).toBe('shutdown_in_progress');
+    expect(
+      result.failedOptionalComponents.map((entry) => [
+        entry.name,
+        entry.error.message,
+      ]),
+    ).toEqual([['cache', 'handshake failed']]);
+  } finally {
+    gate.resolve();
+    await logger.close();
+  }
+});
+
+test('a force handler that stop() installs before failing runs at escalation', async () => {
+  const { logger, manager } = setup();
+  let forceCalls = 0;
+  class Late extends BaseComponent {
+    public async start(): Promise<void> {}
+    public stop(): Promise<void> {
+      (this as { onShutdownForce?: () => void }).onShutdownForce = () => {
+        forceCalls++;
+      };
+      return Promise.reject(new Error('stop failed'));
+    }
+  }
+  const late = new Late(logger, { name: 'late' });
+  await manager.registerComponent(late);
+  try {
+    await manager.startComponent('late');
+    const result = await manager.stopComponent('late');
+    expect(forceCalls).toBe(1);
+    expect(result.success).toBe(true);
+    expect(manager.getStalledComponents()).toEqual([]);
+  } finally {
+    await logger.close();
+  }
+});
+
+test("a shutdown begun when a start owning its late cleanup times out does not warn that start's dependencies", async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 50 });
+  const db = new Plain(logger, 'db');
+  let dbWarnings = 0;
+  (db as unknown as { onShutdownWarning: () => void }).onShutdownWarning =
+    () => {
+      dbWarnings++;
+    };
+  const gate = deferred();
+  class Hung extends BaseComponent {
+    public start(): Promise<void> {
+      return gate.promise;
+    }
+    public async stop(): Promise<void> {}
+  }
+  const api = new Hung(logger, {
+    name: 'api',
+    dependencies: ['db'],
+    startupTimeoutMS: 20,
+    ownsLateStartCleanup: true,
+  });
+  await manager.registerComponent(db);
+  await manager.registerComponent(api);
+  let shutdown: Promise<unknown> | undefined;
+  manager.on('component:start-timeout', () => {
+    shutdown = manager.stopAllComponents();
+  });
+  try {
+    await manager.startComponent('db');
+    await manager.startComponent('api');
+    expect(shutdown).toBeDefined();
+    await shutdown;
+    expect(dbWarnings).toBe(0);
+  } finally {
+    gate.resolve();
+    await logger.close();
+  }
+});

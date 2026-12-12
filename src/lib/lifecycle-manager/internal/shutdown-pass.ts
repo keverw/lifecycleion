@@ -318,8 +318,9 @@ export class ShutdownPassRunner {
   }
 
   /**
-   * A start that already timed out - abandoned to late cleanup, or settled by its abort
-   * hook - while its raw `start()` is still unresolved. A shutdown pass does not spend
+   * A start that already timed out - abandoned to late cleanup, given up on with the
+   * component owning its cleanup, or settled by its abort hook - while its raw `start()`
+   * is still unresolved. A shutdown pass does not spend
    * its budget waiting for one, and reports it as `cleanup_incomplete`.
    */
   public isUnresolvedTimedOutStart(
@@ -328,7 +329,9 @@ export class ShutdownPassRunner {
     return (
       settlement !== undefined &&
       settlement.rawStartPending &&
-      (settlement.isAwaitingLateStart === true || settlement.didSettle)
+      (settlement.isAwaitingLateStart === true ||
+        settlement.didSettle ||
+        isGivenUp(settlement))
     );
   }
 
