@@ -233,6 +233,31 @@ export class LateStartRecovery {
         // start now needs its own cleanup; the old stall's retirement is announced
         // rather than silently losing its terminal notification. Not a forced start's
         // new run, so the old stop keeps its token.
+        // Running under this cleanup's token, it must be able to report going down from
+        // the moment it is marked running: its cleanup can leave it up for an active
+        // dependent. The attempt's own handler stays installed past a timeout or an
+        // observation failure (see `startFailureResult()`), with any reporter `start()`
+        // captured. One running under an adopted token, or a replaced start's, gets a
+        // handler for that token first.
+        const lateComponent = this.core.registry.getComponent(name);
+        if (
+          lateComponent !== undefined &&
+          (failureKind === 'superseded' || cleanupToken !== startAttemptToken)
+        ) {
+          try {
+            lateComponent._setUnexpectedStopHandler(
+              this.core.unexpectedStops.createUnexpectedStopHandler(
+                name,
+                cleanupToken,
+              ),
+            );
+          } catch (error) {
+            reportCallbackError(
+              'lifecycle-manager late startup _setUnexpectedStopHandler',
+              error,
+            );
+          }
+        }
         this.core.dispatcher.withTransition(() => {
           this.core.componentStart.markStartRunning(
             name,
@@ -278,31 +303,6 @@ export class LateStartRecovery {
         }
 
         if (stopResult.code === 'has_running_dependents') {
-          // Left up for an active dependent, and running under this cleanup's token:
-          // it must still be able to report that it went down. A timed-out start kept
-          // its handler (see `startFailureResult()`), so a reporter `start()` captured
-          // works as well. Any other start lost it, or holds one for an earlier token.
-          const component = this.core.registry.getComponent(name);
-          if (
-            component !== undefined &&
-            (failureKind !== 'timeout' || cleanupToken !== startAttemptToken) &&
-            this.core.state.componentStartAttemptTokens.get(name) ===
-              cleanupToken
-          ) {
-            try {
-              component._setUnexpectedStopHandler(
-                this.core.unexpectedStops.createUnexpectedStopHandler(
-                  name,
-                  cleanupToken,
-                ),
-              );
-            } catch (error) {
-              reportCallbackError(
-                'lifecycle-manager late startup _setUnexpectedStopHandler',
-                error,
-              );
-            }
-          }
           this.core.logger
             .entity(name)
             .info(

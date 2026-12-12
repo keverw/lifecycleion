@@ -251,3 +251,90 @@ test('a start left up for a dependent whose stop then stalls is reported as not 
     await logger.close();
   }
 });
+
+// Adoption succeeds; the raw-start observer after it fails, so the start answers an
+// observation failure and its late fulfillment goes to late cleanup.
+function failSecondConstructorRead(promise: Promise<void>): Promise<void> {
+  let reads = 0;
+  void Object.defineProperty(promise, 'constructor', {
+    get(): PromiseConstructor {
+      if (++reads === 2) {
+        throw new Error('observation failed');
+      }
+      return Promise;
+    },
+  });
+  return promise;
+}
+
+test('a restart whose observation failed, left up late for its dependent, can still report that it went down', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const gate = deferred();
+  let captured: ((error?: Error) => boolean) | undefined;
+  const internals = database as unknown as {
+    reportUnexpectedStop: () => boolean;
+    getUnexpectedStopReporter: () => (error?: Error) => boolean;
+  };
+  database.start = () => {
+    captured = internals.getUnexpectedStopReporter();
+    return failSecondConstructorRead(gate.promise);
+  };
+  internals.reportUnexpectedStop();
+  try {
+    const result = await manager.startComponent('database');
+    expect(result.success).toBe(false);
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(manager.isComponentRunning('database')).toBe(true);
+    expect(captured?.()).toBe(true);
+    expect(manager.isComponentRunning('database')).toBe(false);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a late start reports going down while its cleanup is still deciding whether to stop it', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const gate = deferred();
+  const internals = database as unknown as {
+    reportUnexpectedStop: () => boolean;
+  };
+  database.start = () => failSecondConstructorRead(gate.promise);
+  internals.reportUnexpectedStop();
+  let wasReportedDuringCleanup: boolean | undefined;
+  try {
+    await manager.startComponent('database');
+    // The cleanup's dependents check reads `worker`'s dependencies, after the
+    // manager has marked `database` running again.
+    const original = worker.getDependencies.bind(worker);
+    worker.getDependencies = () => {
+      if (
+        wasReportedDuringCleanup === undefined &&
+        manager.isComponentRunning('database')
+      ) {
+        wasReportedDuringCleanup = internals.reportUnexpectedStop();
+      }
+      return original();
+    };
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(wasReportedDuringCleanup).toBe(true);
+    expect(manager.isComponentRunning('database')).toBe(false);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

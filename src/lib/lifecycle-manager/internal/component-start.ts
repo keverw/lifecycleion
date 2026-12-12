@@ -2031,10 +2031,11 @@ export class ComponentStart {
     // start net, which restored the state from before the start - `registered`, not
     // `starting-timed-out` - lost the timeout result and its event, and left a late
     // `start()` that nothing would stop.
-    // Not on a startup timeout: the handler refuses reports while the component is
-    // `starting-timed-out`, and a late start that its cleanup leaves running for an
-    // active dependent reports through it again - a reporter `start()` captured too.
-    if (!isStartupTimeout) {
+    // Not for a start handed to late cleanup - a timeout or an observation failure:
+    // the handler refuses reports while the component is not running, and a late start
+    // its cleanup leaves running for an active dependent reports through it again - a
+    // reporter `start()` captured too.
+    if (!isStartupTimeout && run.abort.cause !== 'observation-failed') {
       this.core.unexpectedStops.clearUnexpectedStopHandler(
         run.preparation.component,
         'start',
