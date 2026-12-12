@@ -268,6 +268,7 @@ export class ShutdownPassRunner {
         invalidOptionsRefusals: new Map(),
         failedStops: new Set(),
         unsettledFailedStops: new Set(),
+        keptForDependents: new Set(),
         newStalls: new Set(),
         notifyFailure: () => {},
         options: passOptions,
@@ -1949,6 +1950,7 @@ export class ShutdownPassRunner {
       const wasNotAttempted = (name: string): boolean =>
         !pass.failedStops.has(name) &&
         (haltSkippedNames.has(name) ||
+          (pass.keptForDependents.has(name) && !attemptedStopNames.has(name)) ||
           ((concurrentlyProtectedSkips.has(name) ||
             startProtectedSkips.has(name)) &&
             !attemptedStopNames.has(name)));

@@ -1866,10 +1866,9 @@ export class ComponentStart {
       }
       // Left up for its active dependents is no failed stop: the pass stops it itself
       // once they are done.
-      if (
-        isFailedStop(stopResult) &&
-        stopResult?.code !== 'has_running_dependents'
-      ) {
+      if (stopResult?.code === 'has_running_dependents') {
+        pass.keptForDependents.add(name);
+      } else if (isFailedStop(stopResult)) {
         pass.failedStops.add(name);
         pass.unsettledFailedStops.add(name);
         pass.notifyFailure();
@@ -2032,10 +2031,15 @@ export class ComponentStart {
     // start net, which restored the state from before the start - `registered`, not
     // `starting-timed-out` - lost the timeout result and its event, and left a late
     // `start()` that nothing would stop.
-    this.core.unexpectedStops.clearUnexpectedStopHandler(
-      run.preparation.component,
-      'start',
-    );
+    // Not on a startup timeout: the handler refuses reports while the component is
+    // `starting-timed-out`, and a late start that its cleanup leaves running for an
+    // active dependent reports through it again - a reporter `start()` captured too.
+    if (!isStartupTimeout) {
+      this.core.unexpectedStops.clearUnexpectedStopHandler(
+        run.preparation.component,
+        'start',
+      );
+    }
 
     const err = toError(error);
     // Guarded for the same reason as the `component_unexpected_stop` branch below:

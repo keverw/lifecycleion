@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { Logger } from '../logger';
+import { ArraySink } from '../logger/sinks/array';
+import { LifecycleManager } from './lifecycle-manager';
 import { deferred, Plain, setup } from './test-helpers';
 
 // The stop the manager runs on its own after a start does not take a dependency out
@@ -125,6 +128,126 @@ test('a timed-out restart that completes late is left up while a dependent is st
     expect(databaseStops).toBe(1);
   } finally {
     gate.resolve();
+    await logger.close();
+  }
+});
+
+test('a timed-out restart left up for its dependent can still report that it went down', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const gate = deferred();
+  let captured: ((error?: Error) => boolean) | undefined;
+  const internals = database as unknown as {
+    reportUnexpectedStop: () => boolean;
+    getUnexpectedStopReporter: () => (error?: Error) => boolean;
+  };
+  database.start = () => {
+    captured = internals.getUnexpectedStopReporter();
+    return gate.promise;
+  };
+  Object.defineProperty(database, 'startupTimeoutMS', { value: 10 });
+  internals.reportUnexpectedStop();
+  try {
+    expect((await manager.startComponent('database')).code).toBe(
+      'component_startup_timeout',
+    );
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(manager.isComponentRunning('database')).toBe(true);
+    // Logged as kept up for its dependent, not as a failed stop.
+    const messages = sink.logs.map((entry) => entry.message);
+    expect(messages).toContain(
+      'Late start left running until its active dependents are stopped',
+    );
+    expect(messages).not.toContain(
+      'Automatic stop after startup timeout failed',
+    );
+
+    expect(captured?.()).toBe(true);
+    expect(manager.isComponentRunning('database')).toBe(false);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a timed-out restart left up for its dependent reports through reportUnexpectedStop()', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const gate = deferred();
+  const internals = database as unknown as {
+    reportUnexpectedStop: () => boolean;
+  };
+  database.start = () => gate.promise;
+  Object.defineProperty(database, 'startupTimeoutMS', { value: 10 });
+  internals.reportUnexpectedStop();
+  try {
+    await manager.startComponent('database');
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(internals.reportUnexpectedStop()).toBe(true);
+    expect(manager.isComponentRunning('database')).toBe(false);
+  } finally {
+    gate.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a start left up for a dependent whose stop then stalls is reported as not attempted', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const restartGate = deferred();
+  const workerStopGate = deferred();
+  let databaseStops = 0;
+  database.start = () => restartGate.promise;
+  database.stop = (): Promise<void> => {
+    databaseStops++;
+    return Promise.resolve();
+  };
+  worker.stop = async (): Promise<void> => {
+    await workerStopGate.promise;
+    throw new Error('stuck');
+  };
+  Object.assign(worker, {
+    onShutdownForce: (): Promise<void> => Promise.reject(new Error('stuck')),
+  });
+  (
+    database as unknown as { reportUnexpectedStop: () => void }
+  ).reportUnexpectedStop();
+  const restarting = manager.startComponent('database');
+  const stopping = manager.stopAllComponents({ timeoutMS: 2000 });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    restartGate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    workerStopGate.resolve();
+    const result = await stopping;
+    await restarting;
+    expect(databaseStops).toBe(0);
+    expect(result.reason).toContain('Not attempted: database');
+    expect(result.reason).not.toContain('Failed to stop: database');
+  } finally {
+    restartGate.resolve();
+    workerStopGate.resolve();
     await logger.close();
   }
 });

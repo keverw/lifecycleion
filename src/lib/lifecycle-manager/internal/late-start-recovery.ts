@@ -269,17 +269,47 @@ export class LateStartRecovery {
         }
         // Left up for its active dependents is no failed stop: the pass stops it itself
         // once they are done.
-        if (
-          pass !== null &&
-          isFailedStop(stopResult) &&
-          stopResult.code !== 'has_running_dependents'
-        ) {
+        if (pass !== null && stopResult.code === 'has_running_dependents') {
+          pass.keptForDependents.add(name);
+        } else if (pass !== null && isFailedStop(stopResult)) {
           pass.failedStops.add(name);
           pass.unsettledFailedStops.add(name);
           pass.notifyFailure();
         }
 
-        if (!stopResult.success) {
+        if (stopResult.code === 'has_running_dependents') {
+          // Left up for an active dependent, and running under this cleanup's token:
+          // it must still be able to report that it went down. A timed-out start kept
+          // its handler (see `startFailureResult()`), so a reporter `start()` captured
+          // works as well. Any other start lost it, or holds one for an earlier token.
+          const component = this.core.registry.getComponent(name);
+          if (
+            component !== undefined &&
+            (failureKind !== 'timeout' || cleanupToken !== startAttemptToken) &&
+            this.core.state.componentStartAttemptTokens.get(name) ===
+              cleanupToken
+          ) {
+            try {
+              component._setUnexpectedStopHandler(
+                this.core.unexpectedStops.createUnexpectedStopHandler(
+                  name,
+                  cleanupToken,
+                ),
+              );
+            } catch (error) {
+              reportCallbackError(
+                'lifecycle-manager late startup _setUnexpectedStopHandler',
+                error,
+              );
+            }
+          }
+          this.core.logger
+            .entity(name)
+            .info(
+              'Late start left running until its active dependents are stopped',
+              { params: { reason: stopResult.reason } },
+            );
+        } else if (!stopResult.success) {
           this.core.logger
             .entity(name)
             .warn(

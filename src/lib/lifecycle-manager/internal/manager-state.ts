@@ -160,6 +160,13 @@ export interface ShutdownPass {
   readonly unsettledFailedStops: Set<string>;
 
   /**
+   * Components a start's automatic stop under this pass left running for an active
+   * dependent. No failed stop: the pass stops them itself once those dependents are
+   * done, and reports one it never got to as not attempted.
+   */
+  readonly keptForDependents: Set<string>;
+
+  /**
    * Components whose stall was recorded while this pass ran, by any stop. Under
    * `haltOnStall` the pass halts on one still stalled once its start is not in progress.
    * Only these are checked, so stalls recorded before the pass cost it nothing.
