@@ -709,7 +709,7 @@ test.each([
   ['a native promise', false],
   ['a native promise with its own then', true],
 ] as const)(
-  'a start whose %s had already rejected with an AbortError when a shutdown cue landed is answered as a failed start',
+  'a start that returned %s already rejected with an AbortError when a shutdown cue landed is answered as a failed start',
   async (_kind, hasOwnThen) => {
     const { logger, manager } = setup();
     const component = new Plain(logger, 'c');
