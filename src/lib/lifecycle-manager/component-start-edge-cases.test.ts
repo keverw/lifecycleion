@@ -646,3 +646,62 @@ test('a branded option refusal thrown after the claim is a crash, reported once'
   expect(hasReport(reports, 'component start')).toBe(true);
   expect(manager.isComponentRunning('a')).toBe(false);
 });
+
+test("a forced start that reported an unexpected stop keeps that outcome when the old stall's stop finishes first", async () => {
+  const { logger, manager } = setup();
+  const component = new Plain(logger, 'c');
+  Object.defineProperty(component, 'shutdownGracefulTimeoutMS', { value: 20 });
+  Object.defineProperty(component, 'shutdownForceTimeoutMS', { value: 20 });
+  await manager.registerComponent(component);
+  await manager.startComponent('c');
+  const stopGate = deferred();
+  component.stop = () => stopGate.promise;
+  component.onShutdownForce = () => stopGate.promise as unknown as void;
+  const startGate = deferred();
+  const startEntered = deferred();
+  try {
+    expect((await manager.stopComponent('c')).code).toBe(
+      'component_shutdown_timeout',
+    );
+    component.start = () => {
+      startEntered.resolve();
+      return startGate.promise;
+    };
+    const forced = manager.startComponent('c', { forceStalled: true });
+    await startEntered.promise;
+    (
+      component as unknown as { reportUnexpectedStop: (error?: Error) => void }
+    ).reportUnexpectedStop(new Error('reported'));
+    stopGate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    startGate.reject(new Error('secondary'));
+    const result = await forced;
+    expect(result.code).toBe('component_unexpected_stop');
+    expect(result.error?.message).toBe('reported');
+    expect(manager.getComponentStatus('c')?.lastError?.message).toBe(
+      'reported',
+    );
+  } finally {
+    stopGate.resolve();
+    startGate.resolve();
+    await logger.close();
+  }
+});
+
+test('a start whose promise had already rejected with an AbortError when a shutdown cue landed is answered as a failed start', async () => {
+  const { logger, manager } = setup();
+  const component = new Plain(logger, 'c');
+  component.start = () =>
+    Promise.reject(new DOMException('gave up', 'AbortError'));
+  await manager.registerComponent(component);
+  try {
+    const start = manager.startComponent('c');
+    const shutdown = manager.stopAllComponents({ abortPendingStarts: true });
+    const result = await start;
+    await shutdown;
+    expect(result.code).toBe('error');
+    expect(result.error?.message).toBe('gave up');
+  } finally {
+    await logger.close();
+  }
+});

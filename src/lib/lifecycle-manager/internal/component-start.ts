@@ -117,8 +117,9 @@ interface StartAbortState {
   shutdownReason: StartupInterruptedByShutdownError | undefined;
   // Whether `start()` had already settled when that cue landed - its promise settled,
   // its reactions not yet run - so the component never saw the abort (see
-  // `probeSettledBeforeCue()`). `undefined` when it could not be told.
-  settledBeforeCue: Promise<boolean> | undefined;
+  // `probeSettledBeforeCue()`). `'unknown'` when its state could not be read, and
+  // `undefined` when `start()` returned nothing to read.
+  settledBeforeCue: Promise<boolean | 'unknown'> | undefined;
 }
 
 /** How a start that failed before the component was running is answered. */
@@ -166,6 +167,9 @@ class StartRun {
   public didStartHookFail = false;
   // Set once `start()` has resolved: the component holds whatever it brought up.
   public didStartResolve = false;
+  // Set, for a start that failed, when it had already settled as a shutdown's cue
+  // landed: its failure, an `AbortError` included, is not one that cue caused.
+  public didFailBeforeCue = false;
 
   constructor(
     public readonly name: string,
@@ -688,7 +692,7 @@ export class ComponentStart {
         run.abort.cause === 'shutdown' &&
         shutdownReason !== undefined &&
         run.preparation.doesOwnLateStartCleanup &&
-        (await run.abort.settledBeforeCue) !== true &&
+        !isTakenAsSettledBeforeCue(await run.abort.settledBeforeCue) &&
         !this.hasStoppedUnexpectedlyDuringStart(run.name)
       ) {
         run.didStartHookFail = true;
@@ -762,6 +766,9 @@ export class ComponentStart {
       run.detachTrigger = 'completed component startup';
       return startedResult;
     } catch (error) {
+      if (run.abort.cause === 'shutdown') {
+        run.didFailBeforeCue = (await run.abort.settledBeforeCue) === true;
+      }
       return this.startFailureResult(run, error);
     } finally {
       // Ensure we always clean up the timeout handle, even if component.start()
@@ -2052,13 +2059,14 @@ export class ComponentStart {
     // A shutdown pass asked this start to give up (`abortPendingStarts`) and it did:
     // answered as a start a shutdown interrupted, as one that resolved anyway is. Only
     // a failure linked to that abort - its reason, an `AbortError`, or an error carrying
-    // either on `cause` - counts: an unrelated failure is answered as it would be without
-    // the option. Its members are the caller's, so this is read here, with `reason`,
+    // either on `cause` - counts, and only when `start()` had not already settled as the
+    // cue landed: any other failure is answered as it would be without the option. Its members are the caller's, so this is read here, with `reason`,
     // ahead of the supersession check below.
     const wasInterruptedByShutdown =
       !isStartupTimeout &&
       run.didStartHookFail &&
       run.abort.cause === 'shutdown' &&
+      !run.didFailBeforeCue &&
       isLinkedToAbort(error, run.abort.shutdownReason);
 
     // Asked again, not only at the top of the `catch`: the hook above is overridable,
@@ -2324,9 +2332,19 @@ export class ComponentStart {
  * settled as `start()` returned it. `undefined` while `start()` has not returned, or when
  * attaching to what it returned failed: not known to have settled.
  */
+/**
+ * How a start that came up anyway reads the probe: a state it could not read is taken
+ * as settled, so the manager stops what that start brought up.
+ */
+function isTakenAsSettledBeforeCue(
+  answer: boolean | 'unknown' | undefined,
+): boolean {
+  return answer === true || answer === 'unknown';
+}
+
 function probeSettledBeforeCue(
   rawStart: unknown,
-): Promise<boolean> | undefined {
+): Promise<boolean | 'unknown'> | undefined {
   if (rawStart === START_NOT_RETURNED) {
     return undefined;
   }
@@ -2337,17 +2355,17 @@ function probeSettledBeforeCue(
   // plain native promise, or a subclass that inherits it - does the promise's own state
   // say when the start settles. Any other `then`, one that throws when read, or a
   // promise from another realm, whose built-in `then` is not this one, may settle apart
-  // from that state, so its state does not tell: taken as settled, as below. A proxy
+  // from that state, so its state does not tell: `'unknown'`, as below. A proxy
   // that reports the built-in `then` is not a promise the built-in `then` can read, and
-  // is taken as settled there.
+  // is `'unknown'` there.
   let then: unknown;
   try {
     then = (rawStart as { then?: unknown }).then;
   } catch {
-    return Promise.resolve(true);
+    return Promise.resolve('unknown');
   }
   if (then !== Promise.prototype.then) {
-    return Promise.resolve(true);
+    return Promise.resolve('unknown');
   }
   let hasSettled = false;
   const markSettled = (): void => {
@@ -2356,12 +2374,12 @@ function probeSettledBeforeCue(
   try {
     attachIntrinsicReactions(rawStart, markSettled, markSettled);
   } catch {
-    // Not a promise this can read - a thenable of the component's own, say. Taken as
-    // settled, so the manager stops what it brought up: an unknown answer must not
-    // leave a start that never saw the cue to a cleanup nobody runs.
-    return Promise.resolve(true);
+    // Not a promise this can read - a thenable of the component's own, say. A start that
+    // came up takes this as settled, so the manager stops what it brought up: an unknown
+    // answer must not leave a start that never saw the cue to a cleanup nobody runs.
+    return Promise.resolve('unknown');
   }
-  return new Promise<boolean>((resolve) => {
+  return new Promise<boolean | 'unknown'>((resolve) => {
     queueMicrotaskSafely(() => resolve(hasSettled));
   });
 }

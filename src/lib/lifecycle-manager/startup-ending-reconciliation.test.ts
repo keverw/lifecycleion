@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
+import { Logger } from '../logger';
 import { BaseComponent } from './base-component';
+import { LifecycleManager } from './lifecycle-manager';
 import { coreOf, deferred, Plain, setup } from './test-helpers';
 
 type Reporter = { reportUnexpectedStop: (error?: Error) => void };
@@ -357,3 +359,75 @@ test('a bulk startup a shutdown interrupts keeps the error of an optional member
     await logger.close();
   }
 });
+
+test("an optional component that stops from the rollback's completion log is reported", async () => {
+  let onCompleted = (): void => {};
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'Rollback completed') {
+            onCompleted();
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const cache = new Plain(logger, 'cache');
+  Object.defineProperty(cache, 'optional', { value: true });
+  const api = new Plain(logger, 'api');
+  const apiEntered = deferred();
+  const apiGate = deferred();
+  api.start = () => {
+    apiEntered.resolve();
+    return apiGate.promise;
+  };
+  // Started on its own while the startup waits on `api`: it keeps `cache` running
+  // through the rollback.
+  const web = new BaseComponentWithDeps(logger, 'web', ['cache']);
+  await manager.registerComponent(cache);
+  await manager.registerComponent(api);
+  await manager.registerComponent(web);
+  onCompleted = () => {
+    onCompleted = () => {};
+    (cache as unknown as Reporter).reportUnexpectedStop(
+      new Error('cache disconnected'),
+    );
+  };
+  try {
+    const startup = manager.startAllComponents();
+    await apiEntered.promise;
+    expect(
+      (
+        await manager.startComponent('web', {
+          allowDuringBulkStartup: true,
+        })
+      ).success,
+    ).toBe(true);
+    apiGate.reject(new Error('api failed'));
+    const result = await startup;
+    expect(result.code).toBe('required_component_failed');
+    expect(
+      result.failedOptionalComponents.map((entry) => [
+        entry.name,
+        entry.error.message,
+      ]),
+    ).toEqual([['cache', 'cache disconnected']]);
+  } finally {
+    apiGate.resolve();
+    await logger.close();
+  }
+});
+
+class BaseComponentWithDeps extends BaseComponent {
+  constructor(logger: Logger, name: string, dependencies: string[]) {
+    super(logger, { name, dependencies });
+  }
+  public async start(): Promise<void> {}
+  public async stop(): Promise<void> {}
+}

@@ -1647,9 +1647,9 @@ export class StartupOrchestration {
       }
     }
 
-    // Reported while the last stop was awaited.
-    this.reconcileDuringRollback(run, rollback);
+    // Reported while the last stop was awaited, or by a sink of the log just above.
     this.core.logger.info('Rollback completed');
+    this.reconcileDuringRollback(run, rollback);
   }
 
   /**
