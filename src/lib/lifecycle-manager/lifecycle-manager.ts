@@ -1016,9 +1016,11 @@ export class LifecycleManager
         manager.core.startSettlements.isRawStartPending(name),
       // A late start's cleanup marks its component running only to stop it: messaging,
       // value reads, health checks, signals and shutdown warnings must not enter it as
-      // if it were up.
+      // if it were up. Nor may they in the turns between that start settling and its
+      // cleanup taking the component, while the instance's start block is still held.
       isLateStartCleanupPending: (name) =>
-        manager.state.pendingBulkStartupCleanup.has(name),
+        manager.state.pendingBulkStartupCleanup.has(name) ||
+        manager.core.startSettlements.isLateStartAwaitingRecovery(name),
       sendMessageSettled: (name, payload, from, options) =>
         manager.core.messaging.sendMessageSettled(name, payload, from, options),
       checkComponentHealth: (name) => manager.checkComponentHealth(name),

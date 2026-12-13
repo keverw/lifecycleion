@@ -348,6 +348,10 @@ export class LifecycleManagerState {
   // asks it for every dispatch target, and a scan of every running start there made a
   // broadcast quadratic.
   public readonly runningStartsByName = new Map<string, Set<StartSettlement>>();
+  // How many times each instance has had `stop()` or `onShutdownForce()` called, so an
+  // unregister can tell whether the stop it ran reached the component at all, rather
+  // than infer it from the stop's failure code.
+  public readonly stopHookEntries = new WeakMap<BaseComponent, number>();
   // Bumped each time a component is marked running, so a shutdown pass can tell
   // whether anything came up since it last looked without scanning the running set.
   public runningComponentsMarked = 0;

@@ -185,6 +185,8 @@ export class UnregistrationOperations {
         },
         { allowStopWithRunningDependents: attempt.options.forceStop },
       );
+      const stopHookEntriesBefore =
+        this.core.state.stopHookEntries.get(attempt.component) ?? 0;
       let stopResult: ComponentOperationResult;
       try {
         stopResult = await this.core.manager.stopComponent(name, stopOptions);
@@ -192,7 +194,12 @@ export class UnregistrationOperations {
         revokeRegistrationBoundStop(stopOptions);
       }
 
-      const failedStop = this.answerStop(attempt, stopResult);
+      const failedStop = this.answerStop(
+        attempt,
+        stopResult,
+        (this.core.state.stopHookEntries.get(attempt.component) ?? 0) !==
+          stopHookEntriesBefore,
+      );
 
       if (failedStop !== undefined) {
         return failedStop;
@@ -326,11 +333,13 @@ export class UnregistrationOperations {
   /**
    * Answer the stop this unregister ran: the refusal when the name was replaced across
    * it or the component is not safely stopped, or `undefined` once it is, with
-   * `progress.wasStopped` set when this stop is what stopped it.
+   * `progress.wasStopped` set when this stop is what stopped it. `didEnterStopHook` is
+   * whether `stop()` or `onShutdownForce()` was called while the stop ran.
    */
   private answerStop(
     attempt: UnregisterAttempt,
     result: ComponentOperationResult,
+    didEnterStopHook: boolean,
   ): UnregisterComponentResult | undefined {
     const { name, progress } = attempt;
     const stopResult = snapshotOperationResult(result);
@@ -402,14 +411,11 @@ export class UnregistrationOperations {
       };
     }
 
-    // Stopped by this stop, unless it refused before running `stop()`: then something
-    // else stopped the component first - a log sink that reported an unexpected stop on
-    // the line before - and the stop found it not running. Safe to remove, but not a
-    // stop this unregister made.
-    progress.wasStopped =
-      stopResult.success ||
-      (stopResult.code !== 'component_not_running' &&
-        unregisterCodeForRefusedStop(stopResult.code) === undefined);
+    // Stopped by this stop, unless it never called `stop()` or `onShutdownForce()`: then
+    // something else stopped the component - a log sink that reported an unexpected stop
+    // on the line before, or the component itself while a crash ended the stop before its
+    // hooks. Safe to remove, but not a stop this unregister made.
+    progress.wasStopped = stopResult.success || didEnterStopHook;
 
     return undefined;
   }

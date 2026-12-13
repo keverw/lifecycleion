@@ -1180,6 +1180,7 @@ export class ComponentStop {
     try {
       // Race against graceful timeout
       // Adopted, for the reason `startComponentAttempt()` adopts `start()`'s.
+      this.markStopHookEntered(component);
       const stopPromise = adoptPromise(
         Reflect.apply(stopHook as (signal: AbortSignal) => unknown, component, [
           stopAbort.signal,
@@ -1411,6 +1412,12 @@ export class ComponentStop {
     }
   }
 
+  /** Count a call of `stop()` or `onShutdownForce()` against `component`. */
+  private markStopHookEntered(component: BaseComponent): void {
+    const entries = this.core.state.stopHookEntries;
+    entries.set(component, (entries.get(component) ?? 0) + 1);
+  }
+
   /**
    * Capture the force handler and its budget together before any stop phase runs.
    * Immediate and stalled-retry force attempts prepare themselves at their own entry.
@@ -1496,6 +1503,7 @@ export class ComponentStop {
       // The value read and checked above, not a second read. A synchronous throw races
       // a graceful completion it caused exactly as the same rejection returned would.
       let forceReturn: unknown;
+      this.markStopHookEntered(component);
       try {
         forceReturn = Reflect.apply(
           onShutdownForce as (signal: AbortSignal) => unknown,

@@ -12,6 +12,32 @@ class Reporting extends Plain {
 }
 
 describe('LifecycleManager - unregister result accuracy', () => {
+  test('a component that stopped on its own while a crash ended the unregister stop before its hooks is not reported as stopped by it', async () => {
+    const { logger, manager } = setup();
+    const component = new Reporting(logger, 'a');
+    let stopCalls = 0;
+    component.stop = (): Promise<void> => {
+      stopCalls++;
+      return Promise.resolve();
+    };
+    await manager.registerComponent(component);
+    await manager.startComponent('a');
+    Object.defineProperty(component, 'onShutdownForce', {
+      get(): never {
+        component.reportStop();
+        throw new Error('onShutdownForce read');
+      },
+    });
+    try {
+      const result = await manager.unregisterComponent('a');
+      expect(stopCalls).toBe(0);
+      expect(result.success).toBe(true);
+      expect(result.wasStopped).toBe(false);
+    } finally {
+      await logger.close();
+    }
+  });
+
   test('a component stopped before the unregister stop ran is not reported as stopped by it', async () => {
     let onLog = (_message: string): void => {};
     const logger = new Logger({

@@ -312,6 +312,30 @@ export class StartSettlements {
   }
 
   /** Lift the block one start call held on its instance, once. */
+  /**
+   * Whether the registered instance of `name` has a late start that settled with its
+   * start block still held: recovery has not yet decided whether to stop what it brought
+   * up, so nothing may enter the component meanwhile.
+   */
+  public isLateStartAwaitingRecovery(name: string): boolean {
+    const component = this.core.registry.getComponent(name);
+    if (component === undefined) {
+      return false;
+    }
+    for (const settlement of this.core.state.startSettlementsByName.get(name) ??
+      []) {
+      if (
+        settlement.component === component &&
+        settlement.isAwaitingLateStart === true &&
+        !settlement.rawStartPending &&
+        settlement.hasReleasedInstanceBlock !== true
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public releaseInstanceBlock(settlement: StartSettlement): void {
     const { component } = settlement;
     if (

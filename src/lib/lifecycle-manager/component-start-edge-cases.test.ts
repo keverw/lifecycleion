@@ -456,6 +456,50 @@ describe('start failure re-entry', () => {
 });
 
 describe('late-start cleanup availability', () => {
+  test('a late start is not entered by getValue between settling and its cleanup stopping it', async () => {
+    const { logger, manager } = setup();
+    const required = new Plain(logger, 'required');
+    const late = new Plain(logger, 'late');
+    Object.defineProperty(late, 'optional', { value: true });
+    Object.defineProperty(late, 'startupTimeoutMS', { value: 5 });
+    let resolveLateStart!: () => void;
+    late.start = (): Promise<void> =>
+      new Promise<void>((resolve) => {
+        resolveLateStart = resolve;
+      });
+    let hasCleanupStopped = false;
+    late.stop = (): Promise<void> => {
+      hasCleanupStopped = true;
+      return Promise.resolve();
+    };
+    let callsBeforeCleanup = 0;
+    Object.assign(late, {
+      getValue: (): unknown => {
+        if (!hasCleanupStopped) {
+          callsBeforeCleanup++;
+        }
+        return { found: true, value: 'live' };
+      },
+    });
+    await manager.registerComponent(required);
+    await manager.registerComponent(late);
+    try {
+      await manager.startAllComponents();
+      expect(manager.getComponentStatus('late')?.state).toBe('failed');
+      resolveLateStart();
+      for (let index = 0; index < 20 && !hasCleanupStopped; index++) {
+        manager.getValue('late', 'key', { includeStopped: true });
+        await Promise.resolve();
+      }
+      expect(hasCleanupStopped).toBe(true);
+      expect(callsBeforeCleanup).toBe(0);
+    } finally {
+      await sleep(1);
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+
   test('a component under late-start cleanup is not entered by getValue, health checks or signals', async () => {
     const { logger, manager } = setup();
     const a = new Plain(logger, 'a');
