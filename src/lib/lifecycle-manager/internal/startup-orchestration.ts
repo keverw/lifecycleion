@@ -1476,21 +1476,32 @@ export class StartupOrchestration {
 
   /**
    * {@link reconcileEndingStartup} for a rollback, adding the names that left to
-   * `stoppedNames`. Should it crash, the rollback still runs, over every name it has.
+   * `rollback.stoppedNames`. Should it crash, the rollback still runs, over every name
+   * it has. `rollback.startedIndex` holds the names of `run.startedComponents`, built
+   * once per rollback and rebuilt only after a reconciliation rewrites that list.
    */
   private reconcileDuringRollback(
     run: StartupRun,
-    stoppedNames: Set<string>,
+    rollback: { stoppedNames: Set<string>; startedIndex: Set<string> },
   ): void {
     // Reconciliation only consumes reports for names in the list. With none pending
-    // for one - the usual case, or a report from a member this startup never reached -
-    // skip copying and reindexing the list before every stop. Pending reports are few,
-    // so the scan is cheap.
+    // for one - the usual case, or reports from members this startup never reached -
+    // skip copying and reindexing the list before every stop. Walks the smaller side.
+    const pending = this.core.state.unexpectedStopsDuringStartup;
     let isAnyPending = false;
-    for (const name of this.core.state.unexpectedStopsDuringStartup.keys()) {
-      if (run.startedComponents.includes(name)) {
-        isAnyPending = true;
-        break;
+    if (pending.size <= rollback.startedIndex.size) {
+      for (const name of pending.keys()) {
+        if (rollback.startedIndex.has(name)) {
+          isAnyPending = true;
+          break;
+        }
+      }
+    } else {
+      for (const name of rollback.startedIndex) {
+        if (pending.has(name)) {
+          isAnyPending = true;
+          break;
+        }
       }
     }
     if (!isAnyPending) {
@@ -1498,13 +1509,15 @@ export class StartupOrchestration {
     }
     try {
       for (const name of this.reconcileEndingStartup(run)) {
-        stoppedNames.add(name);
+        rollback.stoppedNames.add(name);
       }
     } catch (error) {
       reportCallbackError(
         'lifecycle-manager startup rollback reconciliation',
         error,
       );
+    } finally {
+      rollback.startedIndex = new Set(run.startedComponents);
     }
   }
 
@@ -1543,8 +1556,12 @@ export class StartupOrchestration {
     // stop, since one can be reported while the previous stop is awaited: an optional
     // one as a failed optional start, and a member already down is not rolled back.
     // The failure that called for the rollback stays the startup's answer.
-    const stoppedNames = new Set<string>();
-    this.reconcileDuringRollback(run, stoppedNames);
+    const rollback = {
+      stoppedNames: new Set<string>(),
+      startedIndex: new Set(run.startedComponents),
+    };
+    const { stoppedNames } = rollback;
+    this.reconcileDuringRollback(run, rollback);
     // Reconciliation runs caller code, which can begin a shutdown that owns teardown.
     if (hasShutdownBegun()) {
       return;
@@ -1572,7 +1589,7 @@ export class StartupOrchestration {
       if (hasShutdownBegun()) {
         return;
       }
-      this.reconcileDuringRollback(run, stoppedNames);
+      this.reconcileDuringRollback(run, rollback);
       if (hasShutdownBegun()) {
         return;
       }
@@ -1631,7 +1648,7 @@ export class StartupOrchestration {
     }
 
     // Reported while the last stop was awaited.
-    this.reconcileDuringRollback(run, stoppedNames);
+    this.reconcileDuringRollback(run, rollback);
     this.core.logger.info('Rollback completed');
   }
 
