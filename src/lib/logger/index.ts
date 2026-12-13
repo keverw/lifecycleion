@@ -78,9 +78,6 @@ interface PendingExit {
 }
 
 /**
- * Main Logger class with sink-based architecture and EventEmitter support
- */
-/**
  * Whether the event was dispatched on a DOM element rather than on the global object.
  *
  * A DOM element is identified by a string `tagName`, which the global object and the
@@ -256,6 +253,9 @@ function sanitizeScopeName(name: unknown): string | undefined {
   return cleaned || undefined;
 }
 
+/**
+ * Main Logger class with sink-based architecture and EventEmitter support
+ */
 export class Logger extends EventEmitter {
   public readonly isLoggerClass = true;
 

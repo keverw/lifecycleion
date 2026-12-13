@@ -264,11 +264,6 @@ export class ComponentStop {
   }
 
   /**
-   * Whether `result` answers a stalled retry that attempted nothing: no force handler to
-   * run, so the stall it found stands as recorded rather than failing anew. The shutdown
-   * pass does not halt on one.
-   */
-  /**
    * Whether a stalled retry of `name` would have a force handler to run, read as the
    * retry reads it: a stall without one is left as it is (`didRetryAttemptNothing()`),
    * so a shutdown pass can hold its dependencies from the start. A getter that throws
@@ -286,6 +281,11 @@ export class ComponentStop {
     }
   }
 
+  /**
+   * Whether `result` answers a stalled retry that attempted nothing: no force handler to
+   * run, so the stall it found stands as recorded rather than failing anew. The shutdown
+   * pass does not halt on one.
+   */
   public didRetryAttemptNothing(result: ComponentOperationResult): boolean {
     return this.unattemptedRetryResults.has(result);
   }

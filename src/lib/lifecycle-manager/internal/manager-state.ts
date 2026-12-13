@@ -69,13 +69,13 @@ export interface StartSettlement {
    * has handed `start()` its signal.
    */
   interruptStart?: (reason: StartupInterruptedByShutdownError) => boolean;
+  /** Set once this start call has lifted its block on the instance. */
+  hasReleasedInstanceBlock?: boolean;
   /**
    * What first aborted this attempt's start signal, if anything: its deadline, a
    * shutdown's cue, or a `start()` promise the manager could not observe. Set by the
    * attempt with `interruptStart`; the attempt's own record, kept current.
    */
-  /** Set once this start call has lifted its block on the instance. */
-  hasReleasedInstanceBlock?: boolean;
   startAbort?: {
     readonly cause: 'timeout' | 'shutdown' | 'observation-failed' | undefined;
   };
