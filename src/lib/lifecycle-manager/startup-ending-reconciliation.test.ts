@@ -452,3 +452,76 @@ class BaseComponentWithDeps extends BaseComponent {
   public async start(): Promise<void> {}
   public async stop(): Promise<void> {}
 }
+
+test.each([0, 1, 2, 3, 4, 6, 8])(
+  'an optional component that stops %i microtasks after it started, while a partial-state startup is still active, is reported',
+  async (microtasks) => {
+    const { logger, manager } = setup();
+    const optional = new Plain(logger, 'optional');
+    Object.defineProperty(optional, 'optional', { value: true });
+    const optionalGate = deferred();
+    const optionalEntered = deferred();
+    optional.start = () => {
+      optionalEntered.resolve();
+      return optionalGate.promise;
+    };
+    // Started on its own while the startup waits on `optional`: the startup finds it
+    // starting and ends as `partial_state`.
+    const independent = new Plain(logger, 'independent');
+    const independentGate = deferred();
+    independent.start = () => independentGate.promise;
+    await manager.registerComponent(optional);
+    await manager.registerComponent(independent);
+    let wasStartingAtReport = false;
+    const reported = deferred();
+    manager.on('component:started', (event) => {
+      if ((event as { name: string }).name !== 'optional') {
+        return;
+      }
+      const report = (): void => {
+        wasStartingAtReport = manager.getStatus().isStarting;
+        (optional as unknown as Reporter).reportUnexpectedStop(
+          new Error('optional disconnected'),
+        );
+        reported.resolve();
+      };
+      if (microtasks === 0) {
+        report();
+        return;
+      }
+      // `.then(report)` is the last of the `microtasks` hops.
+      let chain = Promise.resolve();
+      for (let index = 1; index < microtasks; index++) {
+        chain = chain.then(() => {});
+      }
+      void chain.then(report);
+    });
+    try {
+      const startup = manager.startAllComponents();
+      await optionalEntered.promise;
+      const independentStart = manager.startComponent('independent', {
+        allowDuringBulkStartup: true,
+      });
+      optionalGate.resolve();
+      const result = await startup;
+      await reported.promise;
+      expect(result.code).toBe('partial_state');
+      // Reported once the startup had answered, it is not this startup's to report.
+      expect(
+        result.failedOptionalComponents.map((entry) => [
+          entry.name,
+          entry.error.message,
+        ]),
+      ).toEqual(
+        wasStartingAtReport ? [['optional', 'optional disconnected']] : [],
+      );
+      independentGate.resolve();
+      await independentStart;
+    } finally {
+      optionalGate.resolve();
+      independentGate.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  },
+);

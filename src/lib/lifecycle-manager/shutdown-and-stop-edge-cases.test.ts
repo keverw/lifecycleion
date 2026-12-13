@@ -2137,3 +2137,34 @@ test.each([0, 10])(
     }
   },
 );
+
+test('a stall with no force handler to retry keeps its dependencies from the shutdown warning under haltOnStall', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 50 });
+  const database = new Plain(logger, 'database');
+  let databaseWarnings = 0;
+  Object.assign(database, {
+    onShutdownWarning: (): void => {
+      databaseWarnings++;
+    },
+  });
+  const worker = new Plain(logger, 'worker', ['database']);
+  Object.defineProperty(worker, 'onShutdownForce', { value: undefined });
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  worker.stop = () => Promise.reject(new Error('stop failed'));
+  try {
+    expect((await manager.stopComponent('worker')).success).toBe(false);
+    expect(manager.getComponentStatus('worker')?.state).toBe('stalled');
+    const result = await manager.stopAllComponents({ haltOnStall: true });
+    expect(result.stalledComponents.map((entry) => entry.name)).toEqual([
+      'worker',
+    ]);
+    expect(manager.isComponentRunning('database')).toBe(true);
+    expect(databaseWarnings).toBe(0);
+  } finally {
+    worker.stop = () => Promise.resolve();
+    await manager.stopAllComponents({ haltOnStall: false });
+    await logger.close();
+  }
+});

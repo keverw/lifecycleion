@@ -268,6 +268,24 @@ export class ComponentStop {
    * run, so the stall it found stands as recorded rather than failing anew. The shutdown
    * pass does not halt on one.
    */
+  /**
+   * Whether a stalled retry of `name` would have a force handler to run, read as the
+   * retry reads it: a stall without one is left as it is (`didRetryAttemptNothing()`),
+   * so a shutdown pass can hold its dependencies from the start. A getter that throws
+   * makes the retry crash, a failure of its own: answered `true`.
+   */
+  public hasStalledRetryHandler(name: string): boolean {
+    const component = this.core.registry.getComponent(name);
+    if (component === undefined) {
+      return true;
+    }
+    try {
+      return typeof Reflect.get(component, 'onShutdownForce') === 'function';
+    } catch {
+      return true;
+    }
+  }
+
   public didRetryAttemptNothing(result: ComponentOperationResult): boolean {
     return this.unattemptedRetryResults.has(result);
   }

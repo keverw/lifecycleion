@@ -1129,6 +1129,9 @@ export class StartupOrchestration {
   ): ResultExit {
     run.abandonReason = abandonReason;
     run.detachReason = 'partial bulk startup';
+    // Unexpected stops not yet reconciled are still this startup's to report. Nothing is
+    // rolled back for a `partial_state`, so a required one only leaves the started list.
+    this.reconcileEndingStartup(run);
     return {
       kind: 'result',
       value: this.failedStartup(run, {
@@ -1172,6 +1175,18 @@ export class StartupOrchestration {
 
       if (result.error) {
         this.core.state.componentErrors.set(name, result.error);
+      }
+    } else if (!this.core.state.stalledComponents.has(name)) {
+      // A late start's cleanup that took the component before this failure was recorded
+      // - a `start()` that settled as its deadline aborted it - captured the timeout it
+      // found. Its stop leaves what this failure would have left instead.
+      const cleanupOutcome = this.core.state.lateStartCleanupOutcomes.get(name);
+      if (cleanupOutcome?.state === 'starting-timed-out') {
+        this.core.state.lateStartCleanupOutcomes.set(name, {
+          ...cleanupOutcome,
+          state: 'failed',
+          error: result.error ?? cleanupOutcome.error,
+        });
       }
     }
 

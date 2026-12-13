@@ -456,6 +456,53 @@ describe('start failure re-entry', () => {
 });
 
 describe('late-start cleanup availability', () => {
+  test.each([
+    ['at once', -1],
+    ['a turn later', 0],
+    ['a millisecond later', 1],
+  ])(
+    'an optional component whose start() settles %s after its bulk deadline aborts it is left failed',
+    async (_when, delayMS) => {
+      const { logger, manager } = setup();
+      const required = new Plain(logger, 'required');
+      const late = new Plain(logger, 'late');
+      Object.defineProperty(late, 'optional', { value: true });
+      Object.defineProperty(late, 'startupTimeoutMS', { value: 5 });
+      let stopCalls = 0;
+      late.stop = (): Promise<void> => {
+        stopCalls++;
+        return Promise.resolve();
+      };
+      late.start = (signal: AbortSignal): Promise<void> =>
+        new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => {
+            if (delayMS < 0) {
+              resolve();
+            } else {
+              setTimeout(resolve, delayMS);
+            }
+          });
+        });
+      await manager.registerComponent(required);
+      await manager.registerComponent(late);
+      try {
+        const result = await manager.startAllComponents();
+        expect(
+          result.failedOptionalComponents.map((entry) => entry.name),
+        ).toEqual(['late']);
+        for (let index = 0; index < 20 && stopCalls === 0; index++) {
+          await sleep(2);
+        }
+        await sleep(1);
+        expect(stopCalls).toBe(1);
+        expect(manager.getComponentStatus('late')?.state).toBe('failed');
+      } finally {
+        await manager.stopAllComponents();
+        await logger.close();
+      }
+    },
+  );
+
   test('a late start is not entered by getValue between settling and its cleanup stopping it', async () => {
     const { logger, manager } = setup();
     const required = new Plain(logger, 'required');

@@ -774,9 +774,14 @@ export class ShutdownPassRunner {
       // dependencies stay up while they remain stalled, since the stop that stalled may
       // still be using them.
       const heldStalls = new Set<string>();
-      if (shouldHaltOnStall && !shouldRetryStalled) {
+      if (shouldHaltOnStall) {
         for (const name of stalledComponentNames) {
-          heldStalls.add(name);
+          if (
+            !shouldRetryStalled ||
+            !this.core.componentStop.hasStalledRetryHandler(name)
+          ) {
+            heldStalls.add(name);
+          }
         }
       }
       // A stall whose force stop is still running - a retry that outlived an earlier
