@@ -1,5 +1,6 @@
 // Edge cases of startComponent() and start(): option reads, late-start cleanup, failed starts and their bookkeeping.
 import { describe, test, expect } from 'bun:test';
+import vm from 'node:vm';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { LifecycleManager } from './lifecycle-manager';
@@ -709,6 +710,7 @@ test.each([
   ['a native promise', 'none'],
   ['a native promise with its own then', 'own'],
   ['a native promise inheriting a custom then', 'inherited'],
+  ['a native promise inheriting a then getter that throws', 'throwing'],
 ] as const)(
   'a start that returned %s already rejected with an AbortError when a shutdown cue landed is answered as a failed start',
   async (_kind, customThen) => {
@@ -732,6 +734,14 @@ test.each([
           },
         });
         Object.setPrototypeOf(rejected, prototype);
+      } else if (customThen === 'throwing') {
+        const prototype = Object.create(Promise.prototype) as object;
+        Object.defineProperty(prototype, 'then', {
+          get(): never {
+            throw new Error('then read');
+          },
+        });
+        Object.setPrototypeOf(rejected, prototype);
       }
       return rejected;
     };
@@ -744,6 +754,60 @@ test.each([
       expect(result.code).toBe('error');
       expect(result.error?.message).toBe('gave up');
     } finally {
+      await logger.close();
+    }
+  },
+);
+
+test.each(['a Promise subclass', "another realm's promise"] as const)(
+  'a shutdown cue reads a rejected start that returned %s without following it a second time',
+  async (kind) => {
+    const { logger, manager } = setup();
+    const component = new Plain(logger, 'c');
+    let thenCalls = 0;
+    const gate = deferred();
+    class Counted<T> extends Promise<T> {
+      public override then<A = T, B = never>(
+        onFulfilled?: ((value: T) => A | PromiseLike<A>) | null,
+        onRejected?: ((reason: unknown) => B | PromiseLike<B>) | null,
+      ): Promise<A | B> {
+        thenCalls++;
+        return super.then(onFulfilled, onRejected);
+      }
+    }
+    component.start = () => {
+      if (kind === 'a Promise subclass') {
+        return new Counted<void>((_resolve, reject) => {
+          void gate.promise.then(() => reject(new Error('start failed')));
+        });
+      }
+      const foreign = vm.runInNewContext(
+        '(gate) => new Promise((_resolve, reject) => { gate.then(() => reject(new Error("start failed"))); })',
+      ) as (gate: Promise<void>) => Promise<void>;
+      return foreign(gate.promise);
+    };
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    await manager.registerComponent(component);
+    try {
+      const start = manager.startComponent('c');
+      const shutdown = manager.stopAllComponents({ abortPendingStarts: true });
+      gate.resolve();
+      await start;
+      await shutdown;
+      for (let index = 0; index < 5; index++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      expect(unhandled).toEqual([]);
+      if (kind === 'a Promise subclass') {
+        expect(thenCalls).toBe(1);
+      }
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      gate.resolve();
       await logger.close();
     }
   },

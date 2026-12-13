@@ -1,7 +1,7 @@
 import { ulid } from 'ulid';
 import { isNullish } from '../../internal/is-nullish';
 import { isObjectLike } from '../../internal/is-object-like';
-import { adoptPromise, hasOwnThen } from '../../internal/adopt-promise';
+import { adoptPromise } from '../../internal/adopt-promise';
 import {
   attachIntrinsicReactions,
   noop,
@@ -159,6 +159,9 @@ class StartRun {
   };
   // What `start()` returned, once it has: probed when a shutdown's cue lands.
   public rawStart: unknown = START_NOT_RETURNED;
+  // Whether the adoption observes `rawStart` through the native `then`, so its own
+  // state says when the start settles (`AdoptionCallbacks.onNativeObservation`).
+  public isRawStartObservedNatively = false;
   // What the `finally` names a detach of the signals this start attached after:
   // only a failure is a failed startup. Set by the paths that end otherwise.
   public detachTrigger = 'failed component startup';
@@ -1245,7 +1248,7 @@ export class ComponentStart {
       }
       // Probed before the abort: an abort listener that settles `start()` is a start
       // that saw the cue.
-      abort.settledBeforeCue = probeSettledBeforeCue(run.rawStart);
+      abort.settledBeforeCue = probeSettledBeforeCue(run);
       abort.cause = 'shutdown';
       abort.shutdownReason = reason;
       abortHookSignal(startAbort, reason, name, 'start');
@@ -1298,6 +1301,9 @@ export class ComponentStart {
       startPromise = adoptPromise(rawStart, {
         onObservationFailure: (error) => {
           adoptionFailure = { error };
+        },
+        onNativeObservation: (): void => {
+          run.isRawStartObservedNatively = true;
         },
         onSettled: (didFulfill): void =>
           this.core.startSettlements.markRawStartSettled(
@@ -2335,35 +2341,36 @@ function isTakenAsSettledBeforeCue(
 }
 
 /**
- * Whether `rawStart` - what `start()` returned - had already settled when a shutdown's
- * cue landed, read before that cue aborts the signal. A reaction attached to a promise
- * that has settled is queued at once, ahead of the microtask queued after it; one that
- * has not runs only once it settles, after that microtask. A value that is not an object
- * settled as `start()` returned it. `'unknown'` when its state cannot be read as the
- * manager follows it, and `undefined` while `start()` has not returned.
+ * Whether what `start()` returned had already settled when a shutdown's cue landed, read
+ * before that cue aborts the signal. A reaction attached to a promise that has settled is
+ * queued at once, ahead of the microtask queued after it; one that has not runs only once
+ * it settles, after that microtask. A value that is not an object settled as `start()`
+ * returned it. `'unknown'` when its state cannot be read as the manager follows it, and
+ * `undefined` while `start()` has not returned.
  */
 function probeSettledBeforeCue(
-  rawStart: unknown,
+  run: StartRun,
 ): Promise<boolean | 'unknown'> | undefined {
+  const { rawStart } = run;
   if (rawStart === START_NOT_RETURNED) {
     return undefined;
   }
   if (!isObjectLike(rawStart)) {
     return Promise.resolve(true);
   }
-  // Read as `adoptPromise()` follows it. A value with its own `then`, and a native
-  // promise `Promise.resolve()` hands back as it is, are followed through the built-in
-  // `then`, so their own state says when the start settles. Any other value is followed
-  // through its `then`: its own state says so only when that `then` is the built-in
-  // one - a subclass that inherits it, say. Any other `then`, one that throws when read,
-  // or a `Promise.resolve()` that throws, may settle apart from that state: `'unknown'`.
-  // So is a value the built-in `then` refuses below - a thenable, or a proxy.
-  if (!hasOwnThen(rawStart)) {
+  // Read as `adoptPromise()` follows it, from what the adoption recorded rather than a
+  // second classification: a value it observes through the built-in `then` settles with
+  // its own state. Any other value is followed through its `then`, and its own state
+  // says so only when that `then` is the built-in one - a subclass that inherits it, say.
+  // Any other `then`, or one that throws when read, may settle apart from that state:
+  // `'unknown'`. So is a value the built-in `then` refuses below - a proxy, say. Nothing
+  // here resolves `rawStart` into a promise of its own, which would start a second
+  // assimilation of it.
+  if (!run.isRawStartObservedNatively) {
     let isReadable: boolean;
     try {
       isReadable =
-        (rawStart as { then?: unknown }).then === Promise.prototype.then ||
-        Promise.resolve(rawStart) === rawStart;
+        (rawStart as { then?: unknown }).then === Promise.prototype.then;
     } catch {
       return Promise.resolve('unknown');
     }

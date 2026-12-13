@@ -396,6 +396,7 @@ test.each([0, 1, 2, 3, 4, 6, 8, 12])(
     await manager.registerComponent(api);
     await manager.registerComponent(web);
     let wasStartingAtReport = false;
+    const reported = deferred();
     onCompleted = () => {
       onCompleted = () => {};
       const report = (): void => {
@@ -403,16 +404,18 @@ test.each([0, 1, 2, 3, 4, 6, 8, 12])(
         (cache as unknown as Reporter).reportUnexpectedStop(
           new Error('cache disconnected'),
         );
+        reported.resolve();
       };
-      let chain = Promise.resolve();
-      for (let index = 0; index < microtasks; index++) {
-        chain = chain.then(() => {});
-      }
       if (microtasks === 0) {
         report();
-      } else {
-        void chain.then(report);
+        return;
       }
+      // `.then(report)` is the last of the `microtasks` hops.
+      let chain = Promise.resolve();
+      for (let index = 1; index < microtasks; index++) {
+        chain = chain.then(() => {});
+      }
+      void chain.then(report);
     };
     try {
       const startup = manager.startAllComponents();
@@ -426,6 +429,7 @@ test.each([0, 1, 2, 3, 4, 6, 8, 12])(
       ).toBe(true);
       apiGate.reject(new Error('api failed'));
       const result = await startup;
+      await reported.promise;
       expect(result.code).toBe('required_component_failed');
       // Reported once the startup had answered, it is not this startup's to report.
       expect(

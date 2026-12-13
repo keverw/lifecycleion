@@ -261,6 +261,13 @@ export interface AdoptionCallbacks {
    * settles the result, so before any reaction to the result runs.
    */
   onSettled?: (didFulfill: boolean) => void;
+  /**
+   * The value is observed through the native `then`, so its own state says when the
+   * result settles. Called synchronously, before `adoptPromise()` returns, and only for
+   * a value read that way: one with an own `then`, or a native promise
+   * `Promise.resolve()` hands back as it is.
+   */
+  onNativeObservation?: () => void;
 }
 
 /**
@@ -302,6 +309,7 @@ function adoptOwnPromise<T>(
       try {
         attachBoxingReactions<Awaited<T>>(value, resolve, reject, callbacks);
         didAdopt = true;
+        notifyNativeObservation(callbacks);
       } catch (error) {
         // A foreign-realm promise fails `inheritsFromPromise`. The slot check refuses a
         // non-promise before reading `constructor`, so any failure it cannot throw - from
@@ -375,6 +383,7 @@ function adopt<T>(
   return new Promise<PromiseResultBox<Awaited<T>>>((resolve, reject) => {
     try {
       attachBoxingReactions<Awaited<T>>(resolved, resolve, reject, callbacks);
+      notifyNativeObservation(callbacks);
     } catch (error) {
       notifyObservationFailure(callbacks, error);
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
@@ -553,6 +562,23 @@ function notifyObservationFailure(
   } catch (callbackError) {
     reportToConsole(
       `An adoption failure callback threw: ${describeError(callbackError)}`,
+    );
+  }
+}
+
+/** Tell the caller the value is read through the native `then`; a throw changes nothing. */
+function notifyNativeObservation(
+  callbacks: AdoptionCallbacks | undefined,
+): void {
+  const onNativeObservation = callbacks?.onNativeObservation;
+  if (onNativeObservation === undefined) {
+    return;
+  }
+  try {
+    onNativeObservation();
+  } catch (callbackError) {
+    reportToConsole(
+      `An adoption observation callback threw: ${describeError(callbackError)}`,
     );
   }
 }
