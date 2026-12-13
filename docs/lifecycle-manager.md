@@ -400,8 +400,8 @@ All a component needs to do: pass the signal to its async work (`fetch`, `listen
 
 `start(signal)` receives a fresh `AbortSignal` for each start attempt. Every signal the manager hands a hook - this one, and the [stop and force signals](#stop-abort-signals) - follows one rule: it aborts when the manager no longer needs that still-pending call's work - see [Abort Signals at a Glance](#abort-signals-at-a-glance) - and never because the call itself settled. For `start()`, that is exactly when the manager stops waiting on a call that is still pending, or is told to stop wanting it:
 
-- the component's own `startupTimeoutMS` passes,
-- a `startAllComponents()` / `restartAllComponents()` deadline bounds the start and passes first (a bulk deadline bounds an in-flight start through the same timer),
+- the component's own `startupTimeoutMS` passes, counted from when `start()` returns,
+- a `startAllComponents()` / `restartAllComponents()` deadline bounds the start and passes first (a bulk deadline bounds an in-flight start through the same timer). That deadline is a fixed point in time, so work `start()` does synchronously before it returns uses up the budget too,
 - a shutdown pass using `abortPendingStarts` begins while the start is pending (see [Multi-Phase Shutdown](#multi-phase-shutdown)). That abort is only a cue, with a `StartupInterruptedByShutdownError` as `signal.reason`: nothing is marked timed out. Only a failure linked to it is answered `shutdown_in_progress`. An unrelated one is still `error`,
 - the promise `start()` returned cannot be observed (see [Late-Start Cleanup](#late-start-cleanup)): the start fails at once, so its signal aborts with a `ComponentStartObservationError` carrying that failure as `cause`, and a shutdown pass with `abortPendingStarts` does not abort it again.
 

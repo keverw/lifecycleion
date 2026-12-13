@@ -185,8 +185,9 @@ class StartRun {
     public readonly wasForcedFromStall: boolean,
     public readonly didAutoAttachSignals: boolean,
     public readonly shutdownTokenAtStart: string,
-    public readonly timeoutMS: number,
-    public readonly useBulkDeadline: boolean,
+    // Both settled again once `start()` returns (`spendBulkDeadline()`).
+    public timeoutMS: number,
+    public useBulkDeadline: boolean,
     // The bulk startup's budget left at the claim, when it runs under one.
     public readonly bulkBudgetMS: number | undefined,
     public readonly startAttemptToken: string,
@@ -655,6 +656,7 @@ export class ComponentStart {
     try {
       const startAbort = this.beginStart(run);
       const startPromise = this.invokeStartHook(run, startAbort);
+      this.spendBulkDeadline(run);
 
       const delayMS = optionalValidatedTimerDelayMS(run.timeoutMS);
       if (delayMS !== undefined) {
@@ -1472,6 +1474,23 @@ export class ComponentStart {
   }
 
   /**
+   * A bulk startup's deadline is a point in time, so `start()`'s synchronous part spends
+   * it: once that returns, the run's deadline is what the bulk budget has left, when that
+   * is now the nearer of the two. A component's own `startupTimeoutMS` counts from here.
+   */
+  private spendBulkDeadline(run: StartRun): void {
+    const { bulkStartup } = run;
+    if (bulkStartup === undefined) {
+      return;
+    }
+    const remainingMS = Math.max(1, bulkStartup.deadline - Date.now());
+    if (run.useBulkDeadline || remainingMS <= run.timeoutMS) {
+      run.timeoutMS = remainingMS;
+      run.useBulkDeadline = true;
+    }
+  }
+
+  /**
    * The run's deadline, as a promise that only rejects: its timer records the timeout,
    * hands a start nothing else will own to late cleanup, and aborts `start()`'s signal.
    */
@@ -1486,7 +1505,12 @@ export class ComponentStart {
     return new Promise<never>((_, reject) => {
       run.timeoutHandle = setTimeout(() => {
         // Settle before notifications: user callbacks cannot swallow the deadline.
-        const timeoutError = this.recordStartupTimeout(run, run.timeoutMS);
+        const timeoutError = this.recordStartupTimeout(
+          run,
+          run.useBulkDeadline
+            ? (run.bulkBudgetMS ?? run.timeoutMS)
+            : run.timeoutMS,
+        );
         reject(timeoutError);
         // Recorded before any caller code below runs: a shutdown a sink starts
         // with `abortPendingStarts` must find this start already timed out, not

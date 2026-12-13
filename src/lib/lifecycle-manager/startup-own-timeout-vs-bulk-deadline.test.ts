@@ -104,3 +104,43 @@ test('a timeout the bulk deadline causes still returns partial startup_timeout r
 
   await manager.stopAllComponents();
 });
+
+test.each([0, 5_000])(
+  "a start()'s synchronous part spends the bulk deadline it runs under (own timeout %i)",
+  async (ownTimeoutMS) => {
+    const { logger, manager } = setup();
+    const component = new Plain(logger, 'slow');
+    Object.defineProperty(component, 'startupTimeoutMS', {
+      value: ownTimeoutMS,
+    });
+    const realNow = Date.now;
+    let offsetMS = 0;
+    Date.now = () => realNow() + offsetMS;
+    component.start = (signal: AbortSignal): Promise<void> => {
+      // 900 ms of the 1,000 ms budget pass before `start()` returns.
+      offsetMS += 900;
+      return new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    };
+    await manager.registerComponent(component);
+    captureTimers();
+    let startup: Promise<unknown> | undefined;
+    try {
+      startup = manager.startAllComponents({ timeoutMS: 1_000 });
+      for (let index = 0; index < 20 && captured.length < 2; index++) {
+        await Promise.resolve();
+      }
+      // The bulk deadline's timer first, then the start's own.
+      expect(captured.length).toBeGreaterThanOrEqual(2);
+      expect(captured[1].ms).toBeLessThanOrEqual(100);
+    } finally {
+      Date.now = realNow;
+      // Fire the start's deadline, so its `start()` settles.
+      captured[1]?.callback();
+      restoreTimers();
+      await startup;
+      await manager.stopAllComponents();
+    }
+  },
+);
