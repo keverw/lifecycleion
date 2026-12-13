@@ -360,12 +360,9 @@ test('a bulk startup a shutdown interrupts keeps the error of an optional member
   }
 });
 
-test.each([
-  ['from', false],
-  ['just after', true],
-] as const)(
-  "an optional component that stops %s the rollback's completion log is reported",
-  async (_when, isDeferred) => {
+test.each([0, 1, 2, 3, 4, 6, 8, 12])(
+  "an optional component that stops %i microtasks after the rollback's completion log, while the startup is still active, is reported",
+  async (microtasks) => {
     let onCompleted = (): void => {};
     const logger = new Logger({
       sinks: [
@@ -398,17 +395,23 @@ test.each([
     await manager.registerComponent(cache);
     await manager.registerComponent(api);
     await manager.registerComponent(web);
+    let wasStartingAtReport = false;
     onCompleted = () => {
       onCompleted = () => {};
       const report = (): void => {
+        wasStartingAtReport = manager.getStatus().isStarting;
         (cache as unknown as Reporter).reportUnexpectedStop(
           new Error('cache disconnected'),
         );
       };
-      if (isDeferred) {
-        queueMicrotask(report);
-      } else {
+      let chain = Promise.resolve();
+      for (let index = 0; index < microtasks; index++) {
+        chain = chain.then(() => {});
+      }
+      if (microtasks === 0) {
         report();
+      } else {
+        void chain.then(report);
       }
     };
     try {
@@ -424,12 +427,13 @@ test.each([
       apiGate.reject(new Error('api failed'));
       const result = await startup;
       expect(result.code).toBe('required_component_failed');
+      // Reported once the startup had answered, it is not this startup's to report.
       expect(
         result.failedOptionalComponents.map((entry) => [
           entry.name,
           entry.error.message,
         ]),
-      ).toEqual([['cache', 'cache disconnected']]);
+      ).toEqual(wasStartingAtReport ? [['cache', 'cache disconnected']] : []);
     } finally {
       apiGate.resolve();
       await logger.close();

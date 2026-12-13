@@ -2325,14 +2325,6 @@ export class ComponentStart {
 }
 
 /**
- * Whether `rawStart` - what `start()` returned - had already settled when a shutdown's
- * cue landed, read before that cue aborts the signal. A reaction attached to a promise
- * that has settled is queued at once, ahead of the microtask queued after it; one that
- * has not runs only once it settles, after that microtask. A value that is not an object
- * settled as `start()` returned it. `undefined` while `start()` has not returned, or when
- * attaching to what it returned failed: not known to have settled.
- */
-/**
  * How a start that came up anyway reads the probe: a state it could not read is taken
  * as settled, so the manager stops what that start brought up.
  */
@@ -2342,6 +2334,14 @@ function isTakenAsSettledBeforeCue(
   return answer === true || answer === 'unknown';
 }
 
+/**
+ * Whether `rawStart` - what `start()` returned - had already settled when a shutdown's
+ * cue landed, read before that cue aborts the signal. A reaction attached to a promise
+ * that has settled is queued at once, ahead of the microtask queued after it; one that
+ * has not runs only once it settles, after that microtask. A value that is not an object
+ * settled as `start()` returned it. `'unknown'` when its state cannot be read as the
+ * manager follows it, and `undefined` while `start()` has not returned.
+ */
 function probeSettledBeforeCue(
   rawStart: unknown,
 ): Promise<boolean | 'unknown'> | undefined {
@@ -2351,23 +2351,23 @@ function probeSettledBeforeCue(
   if (!isObjectLike(rawStart)) {
     return Promise.resolve(true);
   }
-  // A value with its own `then` is adopted through the built-in `then` when it is a
-  // native promise of any realm (see `adoptPromise()`), so its state is read the same
-  // way below, and anything that refuses that read is `'unknown'`. Any other value is
-  // followed through its `then`. Only when that is the built-in one - a plain native
-  // promise, or a subclass that inherits it - does the promise's own state say when the
-  // start settles. Any other `then`, one that throws when read, or a promise from
-  // another realm, whose built-in `then` is not this one, may settle apart from that
-  // state, so its state does not tell: `'unknown'`. A proxy that reports the built-in
-  // `then` is not a promise the built-in `then` can read, and is `'unknown'` below.
+  // Read as `adoptPromise()` follows it. A value with its own `then`, and a native
+  // promise `Promise.resolve()` hands back as it is, are followed through the built-in
+  // `then`, so their own state says when the start settles. Any other value is followed
+  // through its `then`: its own state says so only when that `then` is the built-in
+  // one - a subclass that inherits it, say. Any other `then`, one that throws when read,
+  // or a `Promise.resolve()` that throws, may settle apart from that state: `'unknown'`.
+  // So is a value the built-in `then` refuses below - a thenable, or a proxy.
   if (!hasOwnThen(rawStart)) {
-    let then: unknown;
+    let isReadable: boolean;
     try {
-      then = (rawStart as { then?: unknown }).then;
+      isReadable =
+        (rawStart as { then?: unknown }).then === Promise.prototype.then ||
+        Promise.resolve(rawStart) === rawStart;
     } catch {
       return Promise.resolve('unknown');
     }
-    if (then !== Promise.prototype.then) {
+    if (!isReadable) {
       return Promise.resolve('unknown');
     }
   }
@@ -2378,9 +2378,9 @@ function probeSettledBeforeCue(
   try {
     attachIntrinsicReactions(rawStart, markSettled, markSettled);
   } catch {
-    // Not a promise this can read - a thenable of the component's own, say. A start that
-    // came up takes this as settled, so the manager stops what it brought up: an unknown
-    // answer must not leave a start that never saw the cue to a cleanup nobody runs.
+    // Not a promise this can read. A start that came up takes this as settled, so the
+    // manager stops what it brought up: an unknown answer must not leave a start that
+    // never saw the cue to a cleanup nobody runs.
     return Promise.resolve('unknown');
   }
   return new Promise<boolean | 'unknown'>((resolve) => {

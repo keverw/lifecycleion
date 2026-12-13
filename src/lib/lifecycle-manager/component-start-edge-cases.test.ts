@@ -706,21 +706,32 @@ test.each([
 );
 
 test.each([
-  ['a native promise', false],
-  ['a native promise with its own then', true],
+  ['a native promise', 'none'],
+  ['a native promise with its own then', 'own'],
+  ['a native promise inheriting a custom then', 'inherited'],
 ] as const)(
   'a start that returned %s already rejected with an AbortError when a shutdown cue landed is answered as a failed start',
-  async (_kind, hasOwnThen) => {
+  async (_kind, customThen) => {
     const { logger, manager } = setup();
     const component = new Plain(logger, 'c');
     component.start = () => {
       const rejected = Promise.reject(
         new DOMException('gave up', 'AbortError'),
       );
-      if (hasOwnThen) {
+      if (customThen === 'own') {
         void Object.defineProperty(rejected, 'then', {
           value: Promise.prototype.then.bind(rejected),
         });
+      } else if (customThen === 'inherited') {
+        // Still `Promise` as its constructor, so `Promise.resolve()` hands it back.
+        const prototype = Object.create(Promise.prototype) as object;
+        Object.defineProperty(prototype, 'then', {
+          value(this: Promise<unknown>, ...args: unknown[]): unknown {
+            // eslint-disable-next-line @typescript-eslint/unbound-method
+            return Reflect.apply(Promise.prototype.then, this, args);
+          },
+        });
+        Object.setPrototypeOf(rejected, prototype);
       }
       return rejected;
     };

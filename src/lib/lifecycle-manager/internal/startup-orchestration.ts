@@ -509,15 +509,19 @@ export class StartupOrchestration {
             if (settled.kind === 'result') {
               return settled.value;
             }
-            await this.awaitRollback(run, settled.pending);
+            await settled.pending;
+            this.reconcileAfterRollback(run);
             return settled.finish();
           }
 
           const reconciliation = this.reconcileOrFail(run);
           if (reconciliation !== undefined) {
-            return reconciliation.kind === 'rollback'
-              ? await this.finishReconciliationRollback(run, reconciliation)
-              : reconciliation.value;
+            if (reconciliation.kind === 'rollback') {
+              await reconciliation.pending;
+              this.reconcileAfterRollback(run);
+              return this.unexpectedStopFailure(run, reconciliation.error);
+            }
+            return reconciliation.value;
           }
 
           // Promise continuations and completion observers can exhaust the budget
@@ -530,9 +534,12 @@ export class StartupOrchestration {
 
         const reconciliation = this.reconcileAfterBatches(run);
         if (reconciliation !== undefined) {
-          return reconciliation.kind === 'rollback'
-            ? await this.finishReconciliationRollback(run, reconciliation)
-            : reconciliation.value;
+          if (reconciliation.kind === 'rollback') {
+            await reconciliation.pending;
+            this.reconcileAfterRollback(run);
+            return this.unexpectedStopFailure(run, reconciliation.error);
+          }
+          return reconciliation.value;
         }
 
         // Only the first drain includes the original order. Later drains own
@@ -556,10 +563,8 @@ export class StartupOrchestration {
       const crash = this.reportStartupCrash(run, error);
 
       try {
-        await this.awaitRollback(
-          run,
-          this.rollBackOnce(run, run.startedComponents),
-        );
+        await this.rollBackOnce(run, run.startedComponents);
+        this.reconcileAfterRollback(run);
         if (run.hasShutdownBegun()) {
           return this.abortedByShutdown(run, undefined, crash.error);
         }
@@ -1298,15 +1303,6 @@ export class StartupOrchestration {
     return undefined;
   }
 
-  /** Await a reconciliation's rollback, then answer for the stop that required it. */
-  private async finishReconciliationRollback(
-    run: StartupRun,
-    outcome: Extract<ReconciliationOutcome, { kind: 'rollback' }>,
-  ): Promise<StartupResult> {
-    await this.awaitRollback(run, outcome.pending);
-    return this.unexpectedStopFailure(run, outcome.error);
-  }
-
   /**
    * The answer once the batch loop has drained: a shutdown or the deadline that ended
    * it, or success - after the terminal notifications of a startup that completed.
@@ -1478,15 +1474,12 @@ export class StartupOrchestration {
   }
 
   /**
-   * Await a rollback, then reconcile the unexpected stops reported since its last
-   * reconciliation - after it awaited, before the answer is built - unless a shutdown
-   * that owns the teardown began, whose answer reconciles them.
+   * Reconcile the unexpected stops reported since a rollback's last reconciliation -
+   * while it was awaited - unless a shutdown that owns the teardown began, whose answer
+   * reconciles them. Called in the same continuation that builds the startup's answer
+   * and releases its latch, so no report can land in between.
    */
-  private async awaitRollback(
-    run: StartupRun,
-    pending: Promise<void>,
-  ): Promise<void> {
-    await pending;
+  private reconcileAfterRollback(run: StartupRun): void {
     if (!run.hasShutdownBegun()) {
       this.reconcileDuringRollback(run, {
         stoppedNames: new Set(),
