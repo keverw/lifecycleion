@@ -17,6 +17,8 @@ interface BoundStop {
   readonly name: string;
   readonly component: BaseComponent;
   readonly registrationGeneration: number | undefined;
+  /** Called each time the bound stop calls `stop()` or `onShutdownForce()`. */
+  readonly onStopHookEntered?: () => void;
 }
 
 const bindings = new WeakMap<object, BoundStop>();

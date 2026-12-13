@@ -176,17 +176,21 @@ export class UnregistrationOperations {
         return refusedBeforeStopping;
       }
 
+      // Set only by this unregister's own stop: a concurrent stop of the same
+      // component calling its hooks says nothing about this one.
+      let didEnterStopHook = false;
       const stopOptions = registrationBoundStopOptions(
         {
           issuer: this.core,
           name,
           component: attempt.component,
           registrationGeneration: attempt.registrationGeneration,
+          onStopHookEntered: () => {
+            didEnterStopHook = true;
+          },
         },
         { allowStopWithRunningDependents: attempt.options.forceStop },
       );
-      const stopHookEntriesBefore =
-        this.core.state.stopHookEntries.get(attempt.component) ?? 0;
       let stopResult: ComponentOperationResult;
       try {
         stopResult = await this.core.manager.stopComponent(name, stopOptions);
@@ -194,12 +198,7 @@ export class UnregistrationOperations {
         revokeRegistrationBoundStop(stopOptions);
       }
 
-      const failedStop = this.answerStop(
-        attempt,
-        stopResult,
-        (this.core.state.stopHookEntries.get(attempt.component) ?? 0) !==
-          stopHookEntriesBefore,
-      );
+      const failedStop = this.answerStop(attempt, stopResult, didEnterStopHook);
 
       if (failedStop !== undefined) {
         return failedStop;
@@ -334,7 +333,7 @@ export class UnregistrationOperations {
    * Answer the stop this unregister ran: the refusal when the name was replaced across
    * it or the component is not safely stopped, or `undefined` once it is, with
    * `progress.wasStopped` set when this stop is what stopped it. `didEnterStopHook` is
-   * whether `stop()` or `onShutdownForce()` was called while the stop ran.
+   * whether that stop itself called `stop()` or `onShutdownForce()`.
    */
   private answerStop(
     attempt: UnregisterAttempt,

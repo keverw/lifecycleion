@@ -61,6 +61,8 @@ export interface IndividualStopContext {
   /** The stalls recorded when this startup began; see dependents check. */
   stallsBeforeStartup?: ReadonlyMap<string, ComponentStallInfo>;
   hasShutdownBegun?: () => boolean;
+  /** Called each time this stop calls `stop()` or `onShutdownForce()`. */
+  readonly onStopHookEntered?: () => void;
 }
 
 /** What a dependent is doing that keeps an individual stop from removing its dependency. */
@@ -246,6 +248,8 @@ export class ComponentStop {
   // Every stop attempt still under the net, by component, each as a promise that
   // settles once its claim is released: what `settledStops()` hands a shutdown pass.
   private readonly stopsInFlight = new Map<string, Set<Promise<void>>>();
+  // The `onStopHookEntered` of each stop that has one, by its claim, while it runs.
+  private readonly stopHookObservers = new Map<symbol, () => void>();
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -301,7 +305,11 @@ export class ComponentStop {
         code: 'component_not_found',
       });
     }
-    return this.individualStopOperation(name, options);
+    return this.individualStopOperation(
+      name,
+      options,
+      bound?.onStopHookEntered,
+    );
   }
 
   /** Whether the instance registered under `name` has a start still running. */
@@ -457,9 +465,28 @@ export class ComponentStop {
     options?: StopOptionsSnapshot,
     stopContext?: IndividualStopContext,
   ): Promise<ComponentOperationResult> {
-    return this.withComponentStopNet(name, (claim) =>
-      this.stopComponentAttempt(name, options, claim, stopContext),
-    );
+    const onStopHookEntered = stopContext?.onStopHookEntered;
+    return this.withComponentStopNet(name, async (claim) => {
+      if (onStopHookEntered === undefined) {
+        return await this.stopComponentAttempt(
+          name,
+          options,
+          claim,
+          stopContext,
+        );
+      }
+      this.stopHookObservers.set(claim, onStopHookEntered);
+      try {
+        return await this.stopComponentAttempt(
+          name,
+          options,
+          claim,
+          stopContext,
+        );
+      } finally {
+        this.stopHookObservers.delete(claim);
+      }
+    });
   }
 
   /**
@@ -634,6 +661,7 @@ export class ComponentStop {
   private async individualStopOperation(
     name: string,
     options: StopComponentOptions | undefined,
+    onStopHookEntered?: () => void,
   ): Promise<ComponentOperationResult> {
     const bulkRefusal = this.checkIndividualBulkPreconditions(name, 'stop');
     if (bulkRefusal) {
@@ -667,6 +695,7 @@ export class ComponentStop {
       };
     }
     const stopContext: IndividualStopContext = {
+      onStopHookEntered,
       operation: 'stop',
       claimed: false,
       allowStopWithRunningDependents:
@@ -1180,7 +1209,7 @@ export class ComponentStop {
     try {
       // Race against graceful timeout
       // Adopted, for the reason `startComponentAttempt()` adopts `start()`'s.
-      this.markStopHookEntered(component);
+      this.markStopHookEntered(claim);
       const stopPromise = adoptPromise(
         Reflect.apply(stopHook as (signal: AbortSignal) => unknown, component, [
           stopAbort.signal,
@@ -1412,10 +1441,9 @@ export class ComponentStop {
     }
   }
 
-  /** Count a call of `stop()` or `onShutdownForce()` against `component`. */
-  private markStopHookEntered(component: BaseComponent): void {
-    const entries = this.core.state.stopHookEntries;
-    entries.set(component, (entries.get(component) ?? 0) + 1);
+  /** Tell the stop that holds `claim` it called `stop()` or `onShutdownForce()`. */
+  private markStopHookEntered(claim: symbol): void {
+    this.stopHookObservers.get(claim)?.();
   }
 
   /**
@@ -1503,7 +1531,7 @@ export class ComponentStop {
       // The value read and checked above, not a second read. A synchronous throw races
       // a graceful completion it caused exactly as the same rejection returned would.
       let forceReturn: unknown;
-      this.markStopHookEntered(component);
+      this.markStopHookEntered(run.claim);
       try {
         forceReturn = Reflect.apply(
           onShutdownForce as (signal: AbortSignal) => unknown,

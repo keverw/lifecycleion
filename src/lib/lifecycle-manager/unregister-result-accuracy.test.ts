@@ -12,6 +12,35 @@ class Reporting extends Plain {
 }
 
 describe('LifecycleManager - unregister result accuracy', () => {
+  test('a concurrent stop that called stop() does not make a refused unregister stop report wasStopped', async () => {
+    const { logger, manager } = setup();
+    const component = new Plain(logger, 'a');
+    let stopCalls = 0;
+    component.stop = (): Promise<void> => {
+      stopCalls++;
+      return Promise.resolve();
+    };
+    // Refused by unregister's stop, which takes the component's own timeout; the
+    // concurrent stop passes its own.
+    Object.defineProperty(component, 'shutdownGracefulTimeoutMS', {
+      value: -1,
+    });
+    await manager.registerComponent(component);
+    await manager.startComponent('a');
+    try {
+      const [unregistered, stopped] = await Promise.all([
+        manager.unregisterComponent('a'),
+        manager.stopComponent('a', { timeout: 100 }),
+      ]);
+      expect(stopped.success).toBe(true);
+      expect(stopCalls).toBe(1);
+      expect(unregistered.success).toBe(true);
+      expect(unregistered.wasStopped).toBe(false);
+    } finally {
+      await logger.close();
+    }
+  });
+
   test('a component that stopped on its own while a crash ended the unregister stop before its hooks is not reported as stopped by it', async () => {
     const { logger, manager } = setup();
     const component = new Reporting(logger, 'a');

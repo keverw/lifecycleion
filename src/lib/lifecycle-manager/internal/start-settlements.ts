@@ -311,7 +311,6 @@ export class StartSettlements {
     return (this.core.state.startBlockedInstances.get(component) ?? 0) > 0;
   }
 
-  /** Lift the block one start call held on its instance, once. */
   /**
    * Whether the registered instance of `name` has a late start that settled with its
    * start block still held: recovery has not yet decided whether to stop what it brought
@@ -336,6 +335,7 @@ export class StartSettlements {
     return false;
   }
 
+  /** Lift the block one start call held on its instance, once. */
   public releaseInstanceBlock(settlement: StartSettlement): void {
     const { component } = settlement;
     if (
