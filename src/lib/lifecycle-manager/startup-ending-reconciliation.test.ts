@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { BaseComponent } from './base-component';
-import { deferred, Plain, setup } from './test-helpers';
+import { coreOf, deferred, Plain, setup } from './test-helpers';
 
 type Reporter = { reportUnexpectedStop: (error?: Error) => void };
 
@@ -132,3 +132,122 @@ test("a shutdown begun when a start owning its late cleanup times out does not w
     await logger.close();
   }
 });
+
+test('a bulk startup a shutdown interrupts keeps the error an optional member reported, over a later start rejection', async () => {
+  const { logger, manager } = setup();
+  const cache = new Plain(logger, 'cache');
+  Object.defineProperty(cache, 'optional', { value: true });
+  const gate = deferred();
+  cache.start = () => gate.promise;
+  await manager.registerComponent(cache);
+  const startup = manager.startAllComponents();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    (cache as unknown as Reporter).reportUnexpectedStop(
+      new Error('cache disconnected'),
+    );
+    const shutdown = manager.stopAllComponents();
+    gate.reject(new Error('handshake failed'));
+    const result = await startup;
+    await shutdown;
+    expect(
+      result.failedOptionalComponents.map((entry) => [
+        entry.name,
+        entry.error.message,
+      ]),
+    ).toEqual([['cache', 'cache disconnected']]);
+  } finally {
+    gate.resolve();
+    await logger.close();
+  }
+});
+
+test('a bulk startup a shutdown interrupts keeps the error an optional member reported once started, over the shutdown answer', async () => {
+  const { logger, manager } = setup();
+  const cache = new Plain(logger, 'cache');
+  Object.defineProperty(cache, 'optional', { value: true });
+  const gate = deferred();
+  cache.start = () => gate.promise;
+  await manager.registerComponent(cache);
+  manager.on('component:started', () => {
+    (cache as unknown as Reporter).reportUnexpectedStop(
+      new Error('cache disconnected'),
+    );
+  });
+  const startup = manager.startAllComponents();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const shutdown = manager.stopAllComponents();
+    gate.resolve();
+    const result = await startup;
+    await shutdown;
+    expect(result.code).toBe('shutdown_in_progress');
+    expect(
+      result.failedOptionalComponents.map((entry) => [
+        entry.name,
+        entry.error.message,
+      ]),
+    ).toEqual([['cache', 'cache disconnected']]);
+  } finally {
+    gate.resolve();
+    await logger.close();
+  }
+});
+
+test.each([
+  ['no unexpected stops are pending', 'none'],
+  [
+    'a required member reported an unexpected stop before its start rejected',
+    'required',
+  ],
+  [
+    'an optional member reported an unexpected stop before its start rejected',
+    'optional',
+  ],
+] as const)(
+  'a rollback skips reconciliation when %s',
+  async (_label, reporter) => {
+    const { logger, manager } = setup();
+    for (const name of ['a', 'b', 'c', 'd']) {
+      await manager.registerComponent(new Plain(logger, name));
+    }
+    if (reporter === 'optional') {
+      const cache = new Plain(logger, 'cache');
+      Object.defineProperty(cache, 'optional', { value: true });
+      cache.start = () => {
+        (cache as unknown as Reporter).reportUnexpectedStop();
+        return Promise.reject(new Error('cache failed'));
+      };
+      await manager.registerComponent(cache);
+    }
+    const failing = new Plain(logger, 'failing');
+    failing.start = () => {
+      if (reporter === 'required') {
+        (failing as unknown as Reporter).reportUnexpectedStop();
+      }
+      return Promise.reject(new Error('failing failed'));
+    };
+    await manager.registerComponent(failing);
+    const unexpectedStops = coreOf(manager).unexpectedStops;
+    const consume =
+      unexpectedStops.consumeUnexpectedStopsDuringStartup.bind(unexpectedStops);
+    let calls = 0;
+    let isRollingBack = false;
+    manager.on('component:startup-rollback', () => {
+      isRollingBack = true;
+    });
+    unexpectedStops.consumeUnexpectedStopsDuringStartup = (...args) => {
+      if (isRollingBack) {
+        calls++;
+      }
+      return consume(...args);
+    };
+    try {
+      const result = await manager.startAllComponents();
+      expect(result.code).toBe('required_component_failed');
+      expect(calls).toBe(0);
+    } finally {
+      await logger.close();
+    }
+  },
+);

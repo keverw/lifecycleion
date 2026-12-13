@@ -89,7 +89,7 @@ test.each([
     });
     late.onStart = async () => {
       if (outcome === 'required failure') {
-        throw new Error('reconciliation follow-up failed');
+        throw new Error('late start failed');
       }
       expect(
         await manager.registerComponent(nested, { autoStart: true }),

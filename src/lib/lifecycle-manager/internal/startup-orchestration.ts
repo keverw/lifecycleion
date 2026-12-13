@@ -883,18 +883,29 @@ export class StartupOrchestration {
     if (run.hasShutdownBegun()) {
       // This member's own unexpected stop is still this startup's to report - an
       // optional one as a failed optional start - though shutdown owns the teardown.
-      // Also when its `start()` rejected after the report: the answer is then that
-      // rejection, and its error is the one reported.
+      // Also when the answer came after the report, other than as already running,
+      // which the reconciliation below handles. The error the report gave wins. Without
+      // one, the answer's error is used when it is the stop itself or a `start()`
+      // rejection, not one that only describes the shutdown.
+      const pendingError =
+        this.core.state.unexpectedStopsDuringStartup.get(name);
       if (
         result.code === 'component_unexpected_stop' ||
         (!result.success &&
-          this.core.state.unexpectedStopsDuringStartup.has(name))
+          result.code !== 'component_already_running' &&
+          pendingError !== undefined)
       ) {
         this.core.state.unexpectedStopsDuringStartup.delete(name);
         this.core.unexpectedStops.noteUnexpectedStopDuringStartup(
           name,
           component,
-          failureError(result),
+          pendingError ??
+            (result.code === 'component_unexpected_stop' ||
+            result.code === 'error'
+              ? failureError(result)
+              : new Error(
+                  `Component "${name}" stopped unexpectedly during startup`,
+                )),
           run.failedOptionalComponents,
         );
       }
@@ -1027,6 +1038,10 @@ export class StartupOrchestration {
         finish: () => this.signalAttachFailure(run, name, result),
       };
     } else {
+      // This failure accounts for any unexpected stop it reported first. It never
+      // joined `startedComponents`, so reconciliation would not consume the report,
+      // and a pending one makes every rollback stop reconcile again.
+      this.core.state.unexpectedStopsDuringStartup.delete(name);
       // Check if component is optional
       if (this.core.componentMetadata.isComponentOptional(component)) {
         this.recordOptionalStartFailure(run, name, result);
@@ -1467,6 +1482,10 @@ export class StartupOrchestration {
     run: StartupRun,
     stoppedNames: Set<string>,
   ): void {
+    // Nothing pending: skip copying and reindexing the list before every stop.
+    if (this.core.state.unexpectedStopsDuringStartup.size === 0) {
+      return;
+    }
     try {
       for (const name of this.reconcileEndingStartup(run)) {
         stoppedNames.add(name);

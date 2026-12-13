@@ -17,7 +17,7 @@ function setup() {
   };
 }
 
-describe('LifecycleManager hardening regressions', () => {
+describe('Bulk deadlines, broadcasts, and signals', () => {
   test.each(['triggerReload', 'triggerInfo', 'triggerDebug'] as const)(
     '%s skips stop in flight after bulk timeout',
     async (trigger) => {
