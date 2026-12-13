@@ -26,7 +26,7 @@ function inheritsFromPromise(value: unknown): boolean {
  * is not own; a plain thenable's usually is. A proxy's trap that throws answers `true`,
  * so the value is read through the native `then` rather than trusted.
  */
-function hasOwnThen(value: object): boolean {
+export function hasOwnThen(value: object): boolean {
   try {
     return Object.hasOwn(value, 'then');
   } catch {

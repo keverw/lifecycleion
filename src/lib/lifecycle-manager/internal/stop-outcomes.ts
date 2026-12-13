@@ -266,12 +266,16 @@ export class StopOutcomes {
       this.core.state.stalledComponents.delete(name);
       // The stop is over, so no earlier attempt of it is left to finish it.
       this.core.state.stalledStopEarlierTokens.delete(name);
-      // A forced start still running that reported an unexpected stop: the stop
-      // finishing here is the old stall's, and the error and the flag are that start's,
-      // which it still answers with once `start()` settles. Kept.
+      // A forced start that reported an unexpected stop and has not answered yet - its
+      // claim is still held, though `start()` may have settled: the stop finishing here
+      // is the old stall's, and the error and the flag are that start's, which it
+      // answers with. Kept.
+      const claim = this.core.state.componentClaims.get(name);
       const isUnexpectedStopOfPendingStart =
         this.core.state.componentUnexpectedStopHadError.has(name) &&
-        this.core.startSettlements.isRawStartPending(name);
+        claim !== undefined &&
+        claim.stop === undefined &&
+        this.core.state.claimsTaken.has(claim.claim);
       // Clear the stall/timeout error so lastError reflects a clean stop.
       if (!isUnexpectedStopOfPendingStart) {
         this.core.state.componentErrors.set(

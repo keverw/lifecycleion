@@ -1,7 +1,7 @@
 import { ulid } from 'ulid';
 import { isNullish } from '../../internal/is-nullish';
 import { isObjectLike } from '../../internal/is-object-like';
-import { adoptPromise } from '../../internal/adopt-promise';
+import { adoptPromise, hasOwnThen } from '../../internal/adopt-promise';
 import {
   attachIntrinsicReactions,
   noop,
@@ -2351,21 +2351,25 @@ function probeSettledBeforeCue(
   if (!isObjectLike(rawStart)) {
     return Promise.resolve(true);
   }
-  // A value is followed through its `then`. Only when that is the built-in one - a
-  // plain native promise, or a subclass that inherits it - does the promise's own state
-  // say when the start settles. Any other `then`, one that throws when read, or a
-  // promise from another realm, whose built-in `then` is not this one, may settle apart
-  // from that state, so its state does not tell: `'unknown'`, as below. A proxy
-  // that reports the built-in `then` is not a promise the built-in `then` can read, and
-  // is `'unknown'` there.
-  let then: unknown;
-  try {
-    then = (rawStart as { then?: unknown }).then;
-  } catch {
-    return Promise.resolve('unknown');
-  }
-  if (then !== Promise.prototype.then) {
-    return Promise.resolve('unknown');
+  // A value with its own `then` is adopted through the built-in `then` when it is a
+  // native promise of any realm (see `adoptPromise()`), so its state is read the same
+  // way below, and anything that refuses that read is `'unknown'`. Any other value is
+  // followed through its `then`. Only when that is the built-in one - a plain native
+  // promise, or a subclass that inherits it - does the promise's own state say when the
+  // start settles. Any other `then`, one that throws when read, or a promise from
+  // another realm, whose built-in `then` is not this one, may settle apart from that
+  // state, so its state does not tell: `'unknown'`. A proxy that reports the built-in
+  // `then` is not a promise the built-in `then` can read, and is `'unknown'` below.
+  if (!hasOwnThen(rawStart)) {
+    let then: unknown;
+    try {
+      then = (rawStart as { then?: unknown }).then;
+    } catch {
+      return Promise.resolve('unknown');
+    }
+    if (then !== Promise.prototype.then) {
+      return Promise.resolve('unknown');
+    }
   }
   let hasSettled = false;
   const markSettled = (): void => {

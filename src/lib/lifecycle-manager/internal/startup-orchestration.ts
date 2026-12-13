@@ -509,7 +509,7 @@ export class StartupOrchestration {
             if (settled.kind === 'result') {
               return settled.value;
             }
-            await settled.pending;
+            await this.awaitRollback(run, settled.pending);
             return settled.finish();
           }
 
@@ -556,7 +556,10 @@ export class StartupOrchestration {
       const crash = this.reportStartupCrash(run, error);
 
       try {
-        await this.rollBackOnce(run, run.startedComponents);
+        await this.awaitRollback(
+          run,
+          this.rollBackOnce(run, run.startedComponents),
+        );
         if (run.hasShutdownBegun()) {
           return this.abortedByShutdown(run, undefined, crash.error);
         }
@@ -1300,7 +1303,7 @@ export class StartupOrchestration {
     run: StartupRun,
     outcome: Extract<ReconciliationOutcome, { kind: 'rollback' }>,
   ): Promise<StartupResult> {
-    await outcome.pending;
+    await this.awaitRollback(run, outcome.pending);
     return this.unexpectedStopFailure(run, outcome.error);
   }
 
@@ -1472,6 +1475,24 @@ export class StartupOrchestration {
     run.abandonReason = 'failed and rolled back';
     run.bulkStartup.isRollingBack = true;
     await this.rollbackStartup(run, names);
+  }
+
+  /**
+   * Await a rollback, then reconcile the unexpected stops reported since its last
+   * reconciliation - after it awaited, before the answer is built - unless a shutdown
+   * that owns the teardown began, whose answer reconciles them.
+   */
+  private async awaitRollback(
+    run: StartupRun,
+    pending: Promise<void>,
+  ): Promise<void> {
+    await pending;
+    if (!run.hasShutdownBegun()) {
+      this.reconcileDuringRollback(run, {
+        stoppedNames: new Set(),
+        startedIndex: new Set(run.startedComponents),
+      });
+    }
   }
 
   /**
