@@ -1482,8 +1482,18 @@ export class StartupOrchestration {
     run: StartupRun,
     stoppedNames: Set<string>,
   ): void {
-    // Nothing pending: skip copying and reindexing the list before every stop.
-    if (this.core.state.unexpectedStopsDuringStartup.size === 0) {
+    // Reconciliation only consumes reports for names in the list. With none pending
+    // for one - the usual case, or a report from a member this startup never reached -
+    // skip copying and reindexing the list before every stop. Pending reports are few,
+    // so the scan is cheap.
+    let isAnyPending = false;
+    for (const name of this.core.state.unexpectedStopsDuringStartup.keys()) {
+      if (run.startedComponents.includes(name)) {
+        isAnyPending = true;
+        break;
+      }
+    }
+    if (!isAnyPending) {
       return;
     }
     try {

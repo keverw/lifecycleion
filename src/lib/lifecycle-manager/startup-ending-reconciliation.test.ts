@@ -251,3 +251,109 @@ test.each([
     }
   },
 );
+
+test('a rollback skips reconciliation when the only pending report is from a member the startup never reached', async () => {
+  const { logger, manager } = setup();
+  for (const name of ['a', 'b', 'c', 'd']) {
+    await manager.registerComponent(new Plain(logger, name));
+  }
+  const api = new Plain(logger, 'api');
+  const apiEntered = deferred();
+  const apiGate = deferred();
+  api.start = () => {
+    apiEntered.resolve();
+    return apiGate.promise;
+  };
+  await manager.registerComponent(api);
+  const cache = new Plain(logger, 'cache');
+  Object.defineProperty(cache, 'optional', { value: true });
+  await manager.registerComponent(cache);
+  const unexpectedStops = coreOf(manager).unexpectedStops;
+  const consume =
+    unexpectedStops.consumeUnexpectedStopsDuringStartup.bind(unexpectedStops);
+  let calls = 0;
+  let isRollingBack = false;
+  manager.on('component:startup-rollback', () => {
+    isRollingBack = true;
+  });
+  unexpectedStops.consumeUnexpectedStopsDuringStartup = (...args) => {
+    if (isRollingBack) {
+      calls++;
+    }
+    return consume(...args);
+  };
+  try {
+    const startup = manager.startAllComponents();
+    await apiEntered.promise;
+    expect(
+      (
+        await manager.startComponent('cache', {
+          allowDuringBulkStartup: true,
+        })
+      ).success,
+    ).toBe(true);
+    (cache as unknown as Reporter).reportUnexpectedStop(
+      new Error('cache disconnected'),
+    );
+    apiGate.reject(new Error('api failed'));
+    const result = await startup;
+    expect(result.code).toBe('required_component_failed');
+    expect(calls).toBe(0);
+  } finally {
+    apiGate.resolve();
+    await logger.close();
+  }
+});
+
+test('a bulk startup a shutdown interrupts keeps the error of an optional member it found already running', async () => {
+  const { logger, manager } = setup();
+  const first = new Plain(logger, 'first');
+  const firstEntered = deferred();
+  const firstGate = deferred();
+  first.start = () => {
+    firstEntered.resolve();
+    return firstGate.promise;
+  };
+  const cache = new Plain(logger, 'cache');
+  Object.defineProperty(cache, 'optional', { value: true });
+  await manager.registerComponent(first);
+  await manager.registerComponent(cache);
+  const startup = manager.startAllComponents();
+  try {
+    await firstEntered.promise;
+    // Started independently while the startup waits on `first`, then stopped with a
+    // report still pending for this startup, and started again.
+    const options = { allowDuringBulkStartup: true };
+    expect((await manager.startComponent('cache', options)).success).toBe(true);
+    (cache as unknown as Reporter).reportUnexpectedStop(
+      new Error('cache disconnected'),
+    );
+    expect((await manager.startComponent('cache', options)).success).toBe(true);
+    // The startup reads the status of `cache` as it answers it already running; the
+    // shutdown begins before the startup accounts for that answer.
+    let shutdown: Promise<unknown> | undefined;
+    const getComponentStatus = manager.getComponentStatus.bind(manager);
+    manager.getComponentStatus = (name) => {
+      if (name === 'cache' && shutdown === undefined) {
+        queueMicrotask(() => {
+          shutdown = manager.stopAllComponents();
+        });
+      }
+      return getComponentStatus(name);
+    };
+    firstGate.resolve();
+    const result = await startup;
+    await shutdown;
+    expect(shutdown).toBeDefined();
+    expect(result.code).toBe('shutdown_in_progress');
+    expect(
+      result.failedOptionalComponents.map((entry) => [
+        entry.name,
+        entry.error.message,
+      ]),
+    ).toEqual([['cache', 'cache disconnected']]);
+  } finally {
+    firstGate.resolve();
+    await logger.close();
+  }
+});
