@@ -672,3 +672,54 @@ test('a required stop reported by the timeout log after a late start failed to a
     await cleanUp(manager, logger);
   }
 });
+
+test('a startup whose reconciliation spends the budget after a late start failed to attach signals answers startup_timeout', async () => {
+  const { logger, manager } = setupWithSink();
+  // Only the late start's attach fails: the first start's attaches fine.
+  let attachCalls = 0;
+  manager.attachSignals = (): void => {
+    attachCalls++;
+    if (attachCalls === 2) {
+      throw new Error('attach exploded');
+    }
+  };
+  const flaky = new Plain(logger, 'flaky');
+  // Read when the startup reconciles the stop it reports: past the budget by then.
+  let isSlowOnce = false;
+  Object.defineProperty(flaky, 'optional', {
+    get: () => {
+      if (isSlowOnce) {
+        isSlowOnce = false;
+        const until = Date.now() + 150;
+        while (Date.now() < until) {
+          // busy
+        }
+      }
+      return true;
+    },
+  });
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  await manager.registerComponent(flaky);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+
+  try {
+    const startup = manager.startAllComponents({ timeoutMS: 100 });
+    await dependent.entered.promise;
+    // Down before the late start comes up, so that start is the first one up again.
+    isSlowOnce = true;
+    (
+      flaky as unknown as { reportUnexpectedStop: () => boolean }
+    ).reportUnexpectedStop();
+    optional.gate.resolve();
+    await tick(20);
+    dependent.gate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('startup_timeout');
+    expect(result.timedOut).toBe(true);
+    expect(result.error?.message).toBe('attach exploded');
+  } finally {
+    await cleanUp(manager, logger);
+  }
+});

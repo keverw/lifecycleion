@@ -277,10 +277,12 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
   await manager.startComponent('first');
   await manager.startComponent('second');
   const timedOut: string[] = [];
+  const reportedBudgets: number[] = [];
   manager.on(
     'component:shutdown-warning-timeout',
-    ({ name }: { name: string }) => {
+    ({ name, timeoutMS }: { name: string; timeoutMS: number }) => {
       timedOut.push(name);
+      reportedBudgets.push(timeoutMS);
     },
   );
   const completed: string[] = [];
@@ -305,11 +307,73 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
     const skipped = called[0] === 'first' ? 'second' : 'first';
     expect(timedOut).toEqual([skipped]);
     expect(phaseTimeouts).toEqual([[skipped]]);
+    // The pass's budget that ran out, not the disabled warning timeout.
+    expect(reportedBudgets[0]).toBeGreaterThan(0);
+    expect(reportedBudgets[0]).toBeLessThanOrEqual(30);
     settleHook.resolve();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(completed).toEqual([called[0]]);
   } finally {
     settleHook.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('no further warning hook is read once a hook read has spent the budget', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  let reads = 0;
+  for (const component of [first, second]) {
+    Object.defineProperty(component, 'onShutdownWarning', {
+      get: () => {
+        reads++;
+        spin(60);
+        return () => {};
+      },
+    });
+  }
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startComponent('first');
+  await manager.startComponent('second');
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(reads).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a warning timeout reports the budget its hooks had after the hook reads', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 110 });
+  const slow = new Plain(logger, 'slow');
+  Object.defineProperty(slow, 'onShutdownWarning', {
+    get: () => {
+      spin(90);
+      return () => new Promise(() => {});
+    },
+  });
+  await manager.registerComponent(slow);
+  await manager.startComponent('slow');
+  const reportedBudgets: number[] = [];
+  manager.on(
+    'component:shutdown-warning-timeout',
+    ({ timeoutMS }: { timeoutMS: number }) => {
+      reportedBudgets.push(timeoutMS);
+    },
+  );
+
+  try {
+    await manager.stopAllComponents({ timeoutMS: 155 });
+    expect(reportedBudgets).toHaveLength(1);
+    expect(reportedBudgets[0]).toBeGreaterThan(0);
+    expect(reportedBudgets[0]).toBeLessThanOrEqual(65);
+  } finally {
     await manager.stopAllComponents();
     await logger.close();
   }

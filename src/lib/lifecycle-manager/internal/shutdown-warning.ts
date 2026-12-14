@@ -21,9 +21,9 @@ export type ShutdownWarningContext = Pick<
  * the logger exit hook, a restart's stop phase - but not of a single `stopComponent()`.
  * Calls onShutdownWarning() on running components, and on stalled ones the pass is
  * retrying, under one shared timeout. Both modes also end by `deadlineAt`, the pass's
- * own deadline, read from the clock right before each hook is called: the hook reads,
- * the announcements, and earlier hooks are caller code that spends the pass's budget
- * too. A hook whose turn comes past it is not called, and its component is reported
+ * own deadline, read from the clock before each hook is read and again right before
+ * it is called: the hook reads, the announcements, and earlier hooks are caller code
+ * that spends the pass's budget too. A hook whose turn comes past it is not called, and its component is reported
  * as timed out, with the budget the phase actually had.
  */
 export async function runShutdownWarningPhase(
@@ -36,6 +36,8 @@ export async function runShutdownWarningPhase(
     return;
   }
   const phaseStartedAt = Date.now();
+  const isPastPassDeadline = (): boolean =>
+    deadlineAt !== undefined && Date.now() >= deadlineAt;
 
   // Running components and deliberately retried stalls may receive warnings.
   const warningTargets: Array<{
@@ -46,6 +48,11 @@ export async function runShutdownWarningPhase(
   }> = [];
 
   for (const name of componentNames) {
+    // Each read runs the component's code: once one has spent the pass's budget, no
+    // further hook is read. Those already selected are reported as timed out below.
+    if (isPastPassDeadline()) {
+      break;
+    }
     const component = context.getComponent(name);
     const state = context.componentStates.get(name);
 
@@ -121,8 +128,6 @@ export async function runShutdownWarningPhase(
   // Both delivery modes share the invocation boundary. Neither awaits the outcome: the
   // timed mode races the settled promises against its deadline, and the detached mode
   // ignores them.
-  const isPastPassDeadline = (): boolean =>
-    deadlineAt !== undefined && Date.now() >= deadlineAt;
   // The targets whose hook was not called because the pass's deadline had passed by
   // their turn.
   const skippedForDeadline = new Set<string>();
@@ -204,17 +209,13 @@ export async function runShutdownWarningPhase(
     })();
   };
 
-  // The budget the phase had: the configured one, cut short by the pass's deadline.
-  const effectiveTimeoutMS = (): number =>
-    deadlineAt === undefined
-      ? timeoutMS
-      : Math.max(0, Math.min(timeoutMS, deadlineAt - phaseStartedAt));
-
-  // `onlyNames` limits the report to those targets: a fire-and-forget phase times out
-  // only the hooks it did not call, and leaves the called ones to report when they
-  // settle.
-  const reportTimeout = (onlyNames?: ReadonlySet<string>): void => {
-    const budgetMS = effectiveTimeoutMS();
+  // `budgetMS` is the budget the hooks had. `onlyNames` limits the report to those
+  // targets: a fire-and-forget phase times out only the hooks it did not call, and
+  // leaves the called ones to report when they settle.
+  const reportTimeout = (
+    budgetMS: number,
+    onlyNames?: ReadonlySet<string>,
+  ): void => {
     // Components whose hook already completed, failed, or was skipped are not pending.
     const pendingComponents = warningTargets.filter(
       ({ name }) =>
@@ -249,7 +250,12 @@ export async function runShutdownWarningPhase(
     // has checked the deadline by then, and called its hook's synchronous part.
     await Promise.resolve(undefined);
     if (skippedForDeadline.size > 0) {
-      reportTimeout(skippedForDeadline);
+      // The phase has no deadline of its own here: the pass's, as it stood when the
+      // phase began, is the budget that ran out.
+      reportTimeout(
+        Math.max(0, (deadlineAt ?? phaseStartedAt) - phaseStartedAt),
+        skippedForDeadline,
+      );
       return;
     }
     context.lifecycleEvents.lifecycleManagerShutdownWarningCompleted(timeoutMS);
@@ -263,22 +269,27 @@ export async function runShutdownWarningPhase(
 
   // Read now, after the hook reads and the announcements above, which are caller
   // code: whatever they spent of the pass's budget is gone.
-  const remainingMS =
-    deadlineAt === undefined ? timeoutMS : deadlineAt - Date.now();
+  // The budget the hooks get, and the one a timeout reports.
+  const budgetMS = Math.max(
+    0,
+    deadlineAt === undefined
+      ? timeoutMS
+      : Math.min(timeoutMS, deadlineAt - Date.now()),
+  );
   // The warning phase uses an ordinary deadline; shutdown abort hooks stay local.
   const result =
-    remainingMS <= 0
+    budgetMS === 0
       ? ('timeout' as const)
       : await raceDeadline(
           Promise.allSettled(warningPromises).then(() => 'completed' as const),
-          Math.min(timeoutMS, remainingMS),
+          budgetMS,
           () => 'timeout' as const,
         );
 
   // A hook not called because its turn came past the deadline leaves its component
   // pending, even when every other hook settled in time.
   if (result === 'timeout' || skippedForDeadline.size > 0) {
-    reportTimeout();
+    reportTimeout(budgetMS);
     return;
   }
 

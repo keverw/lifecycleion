@@ -1355,6 +1355,18 @@ export class StartupOrchestration {
         error: reconciled.requiredFailure.error,
       };
     }
+    // Taking the stops ran optionality getters and log sinks: past the deadline now,
+    // a late attach failure is answered as a timeout. Expiring logs, and a stop that
+    // log reports is taken by the reconciliation run again, where it ranks first.
+    if (
+      run.bulkStartup.lateSignalAttachFailure !== undefined &&
+      !run.hasTimedOut
+    ) {
+      this.refreshStartupDeadline(run);
+      if (run.hasTimedOut) {
+        return this.reconcileOrFail(run);
+      }
+    }
     const lateAttachExit = this.lateSignalAttachExit(run);
     if (lateAttachExit !== undefined) {
       return lateAttachExit;

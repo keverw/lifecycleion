@@ -617,7 +617,7 @@ The shutdown process has three phases:
    - Best for quick, non-blocking prep (stop accepting new work)
    - Avoid long-running persistence here, treat it as best-effort and minimal
    - Non-blocking - components continue running and there is no cancellation signal
-   - Ends by the pass's own `timeoutMS` deadline too, in both modes. The clock is read right before each hook is called, so hook reads, announcements, listeners, and earlier hooks all spend that budget. A hook whose turn comes past the deadline is not called, and its component is reported as timed out. Timeout events and logs report the budget the phase actually had, the configured warning timeout cut short by the pass's deadline
+   - Ends by the pass's own `timeoutMS` deadline too, in both modes. The clock is read right before each hook is called, so hook reads, announcements, listeners, and earlier hooks all spend that budget. Once a hook read has spent that budget, no further hook is read. A hook whose turn comes past the deadline is not called, and its component is reported as timed out. Timeout events and logs report the budget the hooks actually had: the configured warning timeout, cut short by what was left of the pass's deadline once the hooks had been read and announced. With `shutdownWarningTimeoutMS: 0` they report what was left of the pass's deadline when the phase began
 
 2. **Graceful Phase** (per-component timeout)
    - Calls `stop(signal)` on each component in reverse dependency order
