@@ -949,6 +949,22 @@ export class StartupOrchestration {
       return { kind: 'result', value: this.abortedByShutdown(run) };
     }
 
+    // A failed signal attach for a late start this pass kept up came before this
+    // answer, so it is the startup's answer. This member is counted if it is up, so
+    // the rollback stops it too.
+    if (run.bulkStartup.lateSignalAttachFailure !== undefined) {
+      if (
+        this.core.registry.isComponentUp(name) &&
+        !run.startedComponents.includes(name)
+      ) {
+        run.startedComponents.push(name);
+      }
+      const lateAttachExit = this.lateSignalAttachExit(run);
+      if (lateAttachExit !== undefined) {
+        return lateAttachExit;
+      }
+    }
+
     // A bulk timeout has no completed outcome to account for. Other results
     // must be handled before checking the clock so failures retain their errors
     // and rollback, and already-running components remain in the snapshot.
@@ -1330,28 +1346,46 @@ export class StartupOrchestration {
         error: reconciled.requiredFailure.error,
       };
     }
-    // A late start this pass kept up for its dependents could not attach signals: as
-    // fatal as a failed attach for a component the pass started (see the batch loop).
-    const lateAttach = run.bulkStartup.lateSignalAttachFailure;
-    if (lateAttach !== undefined) {
-      return {
-        kind: 'rollback',
-        pending: this.rollBackOnce(run, run.startedComponents),
-        error: lateAttach.error,
-        finish: () =>
-          this.signalAttachFailure(run, lateAttach.name, {
-            success: false,
-            componentName: lateAttach.name,
-            code: 'signal_attach_failed',
-            reason: `Could not attach process signals: ${describeError(lateAttach.error)}`,
-            error: lateAttach.error,
-          }),
-      };
+    const lateAttachExit = this.lateSignalAttachExit(run);
+    if (lateAttachExit !== undefined) {
+      return lateAttachExit;
     }
     // Only rollback is awaited; even a shutdown refusal must release its latch
     // without an extra microtask. With no outcome, callers must not yield between
     // successful reconciliation and the next synchronous startup decision.
     return undefined;
+  }
+
+  /**
+   * A late start this pass kept up for its dependents could not attach signals: as
+   * fatal as a failed attach for a component the pass started (see the batch loop), and
+   * the pass's answer whatever failed after it. `undefined` when none did.
+   */
+  private lateSignalAttachExit(run: StartupRun):
+    | {
+        kind: 'rollback';
+        pending: Promise<void>;
+        error: Error;
+        finish: () => StartupResult;
+      }
+    | undefined {
+    const lateAttach = run.bulkStartup.lateSignalAttachFailure;
+    if (lateAttach === undefined) {
+      return undefined;
+    }
+    return {
+      kind: 'rollback',
+      pending: this.rollBackOnce(run, run.startedComponents),
+      error: lateAttach.error,
+      finish: () =>
+        this.signalAttachFailure(run, lateAttach.name, {
+          success: false,
+          componentName: lateAttach.name,
+          code: 'signal_attach_failed',
+          reason: `Could not attach process signals: ${describeError(lateAttach.error)}`,
+          error: lateAttach.error,
+        }),
+    };
   }
 
   /**
@@ -1426,7 +1460,7 @@ export class StartupOrchestration {
     run.detachReason = 'completed bulk startup';
     return {
       success: true,
-      ...this.startupProgress(run),
+      ...this.startupProgress(run, true),
       durationMS,
       timedOut: false,
     };
@@ -1642,9 +1676,16 @@ export class StartupOrchestration {
     // is marked before its stop, so a stop that throws is not retried either. A late
     // start kept up while this rollback runs - its dependent's stop still pending - is
     // met by a further round, which retries what was refused for its dependents too.
+    // Startup order: the names the loop reached, follow-up batches included, then the
+    // rest of the initial order and anything else this startup started.
     const orderIndex = new Map<string, number>();
-    for (const name of run.bulkStartup.initialOrderNames) {
-      orderIndex.set(name, orderIndex.size);
+    for (const name of [
+      ...run.bulkStartup.reachedNames,
+      ...run.bulkStartup.initialOrderNames,
+    ]) {
+      if (!orderIndex.has(name)) {
+        orderIndex.set(name, orderIndex.size);
+      }
     }
     for (const name of startedComponents) {
       if (!orderIndex.has(name)) {
@@ -1765,14 +1806,12 @@ export class StartupOrchestration {
   }
 
   /**
-   * `names`, and once the startup has rolled back, the late starts it kept up for a
-   * dependent that are not among them: one the rollback could not stop is still up, and
-   * the answer must say so. The snapshot that reads this drops whatever is not up.
+   * `names`, and the late starts the startup kept up for a dependent that are not among
+   * them: a failed startup - rolled back, timed out or cut short by a shutdown - may
+   * leave one up, and its answer must say so. The snapshot that reads this drops
+   * whatever is not up. A successful answer reports it as the optional failure it was.
    */
   private withKeptLateStarts(run: StartupRun, names: string[]): string[] {
-    if (!run.bulkStartup.isRollingBack) {
-      return names;
-    }
     return [...new Set([...names, ...run.bulkStartup.keptLateStarts])];
   }
 
@@ -1782,13 +1821,16 @@ export class StartupOrchestration {
    */
   private startupProgress(
     run: StartupRun,
+    isSuccess = false,
   ): Pick<
     StartupResult,
     'startedComponents' | 'failedOptionalComponents' | 'skippedDueToDependency'
   > {
     return {
       startedComponents: this.runningStartupSnapshot(
-        this.withKeptLateStarts(run, run.startedComponents),
+        isSuccess
+          ? run.startedComponents
+          : this.withKeptLateStarts(run, run.startedComponents),
       ),
       failedOptionalComponents: run.failedOptionalComponents,
       skippedDueToDependency: Array.from(run.skippedDueToDependency),

@@ -141,11 +141,12 @@ test('a rolled-back startup reports a late optional start it could not stop as s
 });
 
 test.each([
-  ['after its dependent comes up', false],
-  ['in the same turn as its dependent', true],
-])(
+  ['before its dependent comes up', 'before'],
+  ['in the same turn as its dependent', 'same-turn'],
+  ['after its dependent comes up', 'after'],
+] as const)(
   'a late optional start kept up for its dependent leaves signals attached under attachSignalsOnStart (resolved %s)',
-  async (_label, isSameTurn) => {
+  async (_label, timing) => {
     const { logger, manager } = setup({ attachSignalsOnStart: true });
     const signals = fakeSignals(manager);
     const optional = lateOptional(logger, 'optional');
@@ -157,12 +158,17 @@ test.each([
       const startup = manager.startAllComponents();
       await dependent.entered.promise;
       await tick(30);
+      if (timing === 'after') {
+        dependent.gate.resolve();
+        await tick(20);
+      }
       optional.gate.resolve();
-      if (!isSameTurn) {
+      if (timing === 'before') {
         await tick(20);
       }
       dependent.gate.resolve();
       const result = await startup;
+      await tick(20);
       expect(result.success).toBe(true);
       expect(manager.isComponentRunning('optional')).toBe(true);
       expect(manager.isComponentRunning('dependent')).toBe(true);
@@ -217,6 +223,86 @@ test('a signal attach that fails for a late optional start kept up fails the sta
     expect(result.success).toBe(false);
     expect(result.code).toBe('signal_attach_failed');
     expect(manager.isComponentRunning('dependent')).toBe(false);
+    expect(manager.isComponentRunning('optional')).toBe(false);
+  } finally {
+    await cleanUp(manager, logger);
+  }
+});
+
+test('a startup rolled back in a follow-up batch stops a late optional start it kept up after its dependent', async () => {
+  const { logger, manager } = setup();
+  const blocker = gated(logger, 'blocker', []);
+  await manager.registerComponent(blocker.component);
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  const failing = gated(logger, 'failing', ['dependent']);
+
+  try {
+    const startup = manager.startAllComponents();
+    await blocker.entered.promise;
+    // Registered while the initial batch runs: started by a follow-up batch.
+    const registrations = Promise.all([
+      manager.registerComponent(optional.component, { autoStart: true }),
+      manager.registerComponent(dependent.component, { autoStart: true }),
+      manager.registerComponent(failing.component, { autoStart: true }),
+    ]);
+    blocker.gate.resolve();
+    await dependent.entered.promise;
+    optional.gate.resolve();
+    await tick(20);
+    dependent.gate.resolve();
+    await failing.entered.promise;
+    failing.gate.reject(new Error('failing failed'));
+    const result = await startup;
+    await registrations;
+    expect(result.code).toBe('required_component_failed');
+    expect(manager.isComponentRunning('dependent')).toBe(false);
+    expect(manager.isComponentRunning('optional')).toBe(false);
+  } finally {
+    await cleanUp(manager, logger);
+  }
+});
+
+test('a startup that times out lists a late optional start it kept up as started', async () => {
+  const { logger, manager } = setup();
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+
+  try {
+    const startup = manager.startAllComponents({ timeoutMS: 80 });
+    await dependent.entered.promise;
+    optional.gate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('startup_timeout');
+    expect(manager.isComponentRunning('optional')).toBe(true);
+    expect(result.startedComponents).toContain('optional');
+  } finally {
+    dependent.gate.resolve();
+    await cleanUp(manager, logger);
+  }
+});
+
+test('a failed signal attach for a late optional start is the answer even when its dependent fails after it', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  manager.attachSignals = (): never => {
+    throw new Error('attach exploded');
+  };
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+
+  try {
+    const startup = manager.startAllComponents();
+    await dependent.entered.promise;
+    optional.gate.resolve();
+    await tick(20);
+    dependent.gate.reject(new Error('dependent failed'));
+    const result = await startup;
+    expect(result.code).toBe('signal_attach_failed');
+    expect(result.error?.message).toBe('attach exploded');
     expect(manager.isComponentRunning('optional')).toBe(false);
   } finally {
     await cleanUp(manager, logger);
