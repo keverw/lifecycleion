@@ -392,3 +392,62 @@ test('a component whose own signal attach failed keeps that failure as the answe
     await logger.close();
   }
 });
+
+test('a required failure that happens before a late start fails to attach signals stays the answer when both land in the same turn', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  manager.attachSignals = (): never => {
+    throw new Error('attach exploded');
+  };
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+
+  try {
+    const startup = manager.startAllComponents();
+    await dependent.entered.promise;
+    await tick(30);
+    dependent.gate.reject(new Error('dependent failed'));
+    optional.gate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('required_component_failed');
+    expect(result.error?.message).toBe('dependent failed');
+  } finally {
+    await cleanUp(manager, logger);
+  }
+});
+
+test('a late start that failed to attach signals first stays the answer over its dependent failing to attach later', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  let attachCalls = 0;
+  manager.attachSignals = (): never => {
+    attachCalls++;
+    throw new Error(`attach ${attachCalls} exploded`);
+  };
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+
+  try {
+    const startup = manager.startAllComponents();
+    await dependent.entered.promise;
+    optional.gate.resolve();
+    await tick(20);
+    expect(attachCalls).toBe(1);
+    // The late start goes down again before its dependent comes up, so the
+    // dependent's start attaches signals for itself, and fails too.
+    (
+      optional.component as unknown as {
+        reportUnexpectedStop: (error?: Error) => boolean;
+      }
+    ).reportUnexpectedStop(new Error('optional lost'));
+    dependent.gate.resolve();
+    const result = await startup;
+    expect(attachCalls).toBe(2);
+    expect(result.code).toBe('signal_attach_failed');
+    expect(result.error?.message).toBe('attach 1 exploded');
+  } finally {
+    await cleanUp(manager, logger);
+  }
+});

@@ -736,6 +736,7 @@ export class ComponentStart {
 
       const endedDuringStart = this.answerStartEndedDuringHook(run);
       if (endedDuringStart !== undefined) {
+        this.noteStartFailure(name);
         return endedDuringStart;
       }
 
@@ -783,6 +784,7 @@ export class ComponentStart {
 
       const signalAttachFailure = this.completeStart(run);
       if (signalAttachFailure !== undefined) {
+        this.noteStartFailure(name);
         return await this.core.signals.rollBackStartForSignalAttach(
           name,
           signalAttachFailure.attachError,
@@ -797,6 +799,7 @@ export class ComponentStart {
       run.detachTrigger = 'completed component startup';
       return startedResult;
     } catch (error) {
+      this.noteStartFailure(name);
       if (run.abort.cause === 'shutdown') {
         run.didFailBeforeCue = (await run.abort.settledBeforeCue) === true;
       }
@@ -2022,6 +2025,19 @@ export class ComponentStart {
     }
 
     return undefined;
+  }
+
+  /**
+   * A start failed - its own failure, an unexpected stop from inside `start()`, or a
+   * failed signal attach: note for the bulk startup running it whether a late start's
+   * signal attach had already failed (`ActiveBulkStartup.isLateAttachFailureFirst`).
+   */
+  private noteStartFailure(name: string): void {
+    const startup = this.core.state.activeBulkStartup;
+    startup?.isLateAttachFailureFirst.set(
+      name,
+      startup.lateSignalAttachFailure !== undefined,
+    );
   }
 
   /**

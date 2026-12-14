@@ -72,6 +72,7 @@ class StartupRun {
     reachedNames: new Set<string>(),
     frozenAutoStarts: new Set<string>(),
     keptLateStarts: new Set<string>(),
+    isLateAttachFailureFirst: new Map<string, boolean>(),
   };
   // The order the next drain of the batch loop starts with: the initial order, then
   // empty for the drains that only own follow-up batches.
@@ -503,12 +504,16 @@ export class StartupOrchestration {
           );
 
           // A late start this pass kept up that failed to attach signals before this
-          // member answered: the startup's answer if this member's failure rolls it
-          // back, unless that failure is its own failed attach, which came first.
+          // member's own failure happened - noted when the member failed, since the
+          // two results can reach here in either order: the startup's answer if this
+          // member's failure rolls it back.
+          const lateAttach = run.bulkStartup.lateSignalAttachFailure;
           const earlierLateAttach =
-            result.code === 'signal_attach_failed'
-              ? undefined
-              : run.bulkStartup.lateSignalAttachFailure;
+            lateAttach !== undefined &&
+            (result.success ||
+              run.bulkStartup.isLateAttachFailureFirst.get(name) !== false)
+              ? lateAttach
+              : undefined;
           const settled = this.settleBatchMemberStart(
             run,
             name,
