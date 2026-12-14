@@ -799,3 +799,65 @@ for (const hasOwnThen of [false, true]) {
     }
   });
 }
+
+describe('onNativeObservation', () => {
+  class SubPromise<T> extends Promise<T> {}
+
+  test.each([
+    ['a native promise', (): unknown => Promise.resolve(1), true],
+    [
+      'a native promise with an own then',
+      (): unknown => {
+        const promise = Promise.resolve(1);
+        void Object.defineProperty(promise, 'then', { value: () => {} });
+        return promise;
+      },
+      true,
+    ],
+    [
+      'a Promise subclass instance',
+      (): unknown => SubPromise.resolve(1),
+      false,
+    ],
+    [
+      'a plain thenable',
+      (): unknown => ({
+        then(resolve: (value: number) => void): void {
+          resolve(1);
+        },
+      }),
+      false,
+    ],
+    ['a plain value', (): unknown => 1, false],
+  ] as const)(
+    'fires synchronously before adoptPromise returns for %s only when read natively',
+    async (_label, make, isNative) => {
+      const calls: string[] = [];
+      const adopted = adoptPromise(make(), {
+        onNativeObservation: () => {
+          calls.push('observed');
+        },
+      });
+      calls.push('returned');
+      await adopted.catch(() => {});
+      expect(calls).toEqual(isNative ? ['observed', 'returned'] : ['returned']);
+    },
+  );
+
+  test('a throwing callback is reported and the result still settles from the value', async () => {
+    const captured = muteConsoleError();
+    try {
+      const adopted = adoptPromise(Promise.reject(new Error('own failure')), {
+        onNativeObservation: () => {
+          throw new Error('callback exploded');
+        },
+      });
+      expect(await settle(adopted)).toBe('own failure');
+      expect(captured.some((line) => line.includes('callback exploded'))).toBe(
+        true,
+      );
+    } finally {
+      restoreConsoleError();
+    }
+  });
+});

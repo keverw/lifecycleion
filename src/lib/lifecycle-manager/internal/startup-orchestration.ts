@@ -71,6 +71,7 @@ class StartupRun {
     initialOrderNames: new Set<string>(),
     reachedNames: new Set<string>(),
     frozenAutoStarts: new Set<string>(),
+    keptLateStarts: new Set<string>(),
   };
   // The order the next drain of the batch loop starts with: the initial order, then
   // empty for the drains that only own follow-up batches.
@@ -1130,8 +1131,14 @@ export class StartupOrchestration {
     run.abandonReason = abandonReason;
     run.detachReason = 'partial bulk startup';
     // Unexpected stops not yet reconciled are still this startup's to report. Nothing is
-    // rolled back for a `partial_state`, so a required one only leaves the started list.
-    this.reconcileEndingStartup(run);
+    // rolled back for a `partial_state`, so a required one leaves the started list and,
+    // unless the exit already carries a required stop, is named in the reason and
+    // carried as the error, as `inFlightOperationExit()` reports one.
+    const { requiredFailure } = this.reconcileEndingStartup(run);
+    if (error === undefined && requiredFailure !== undefined) {
+      reason = `${reason}; required component "${requiredFailure.name}" stopped unexpectedly: ${describeError(requiredFailure.error)}`;
+      error = requiredFailure.error;
+    }
     return {
       kind: 'result',
       value: this.failedStartup(run, {
@@ -1537,7 +1544,7 @@ export class StartupOrchestration {
       return;
     }
     try {
-      for (const name of this.reconcileEndingStartup(run)) {
+      for (const name of this.reconcileEndingStartup(run).stoppedNames) {
         rollback.stoppedNames.add(name);
       }
     } catch (error) {
@@ -1554,9 +1561,12 @@ export class StartupOrchestration {
    * Reconcile the unexpected stops still pending as the startup ends - by rollback or a
    * shutdown - without starting a rollback of its own: an optional one is recorded as a
    * failed optional start, and a member no longer up leaves `startedComponents`.
-   * Returns the names that left.
+   * Returns the names that left, and the first required one that stopped.
    */
-  private reconcileEndingStartup(run: StartupRun): Set<string> {
+  private reconcileEndingStartup(run: StartupRun): {
+    stoppedNames: Set<string>;
+    requiredFailure?: { name: string; error: Error };
+  } {
     const reconciled =
       this.core.unexpectedStops.consumeUnexpectedStopsDuringStartup(
         run.startedComponents,
@@ -1568,7 +1578,9 @@ export class StartupOrchestration {
     );
     run.startedComponents.splice(0, run.startedComponents.length);
     run.startedComponents.push(...reconciled.startedComponents);
-    return stoppedNames;
+    return reconciled.requiredFailure === undefined
+      ? { stoppedNames }
+      : { stoppedNames, requiredFailure: reconciled.requiredFailure };
   }
 
   /**
@@ -1597,8 +1609,14 @@ export class StartupOrchestration {
     }
     // Stop components in reverse order - skipping any an earlier rollback of this same
     // startup already reached, which is marked before its stop, so a stop that throws is
-    // not retried either.
-    const componentsToRollback = [...startedComponents]
+    // not retried either. Late starts left up for a dependent this startup started come
+    // last, once those dependents are down; one no longer up is not stopped again.
+    const keptLateStarts = [...run.bulkStartup.keptLateStarts].filter(
+      (name) =>
+        !startedComponents.includes(name) &&
+        this.core.state.runningComponents.has(name),
+    );
+    const componentsToRollback = [...keptLateStarts, ...startedComponents]
       .reverse()
       .filter((name) => !rolledBackNames.has(name) && !stoppedNames.has(name));
 

@@ -30,6 +30,7 @@ import type {
   ValueResult,
   LifecycleInternalCallbacks,
 } from './types';
+import { observeVoidHookResult } from './internal/void-hook-result';
 
 export class ComponentLifecycle implements ComponentLifecycleRef {
   private readonly manager: LifecycleCommon;
@@ -184,11 +185,17 @@ export class ComponentLifecycle implements ComponentLifecycleRef {
   }
 
   public attachSignals(): void {
-    this.manager.attachSignals();
+    observeVoidHookResult(
+      this.manager.attachSignals(),
+      'lifecycle-manager signal attach from a component',
+    );
   }
 
   public detachSignals(): void {
-    this.manager.detachSignals();
+    observeVoidHookResult(
+      this.manager.detachSignals(),
+      'lifecycle-manager signal detach from a component',
+    );
   }
 
   public getSignalStatus(): LifecycleSignalStatus {

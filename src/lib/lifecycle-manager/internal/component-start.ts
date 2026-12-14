@@ -57,6 +57,7 @@ import { takeRestartStartDispatch } from './restart-dispatch';
 import { readComponentStatus } from './read-status';
 import { isGivenUp } from './start-settlements';
 import { isFailedStop } from './stop-outcomes';
+import { observeVoidHookResult } from './void-hook-result';
 
 /** The running registration and start options approved before restart stops it. */
 export interface RestartStartSnapshot {
@@ -364,6 +365,31 @@ export class ComponentStart {
         Date.now() - retiredStall.stalledAt,
         retirementReason,
       );
+    }
+  }
+
+  /**
+   * `attachSignalsOnStart` for a component that came up without a start of its own
+   * finishing - a late start its cleanup left up for its dependents - by the rule a
+   * finished start follows. Nothing is rolled back if the attach fails: the failure is
+   * logged by `autoAttachSignals()` and reported here.
+   */
+  public attachSignalsForComponentUp(name: string): void {
+    if (
+      this.core.config.attachSignalsOnStart &&
+      this.core.state.processSignalManager?.getStatus().isAttached !== true &&
+      this.core.registry.isComponentUp(name) &&
+      !this.isAnotherComponentUp(name)
+    ) {
+      const signalAttach = this.core.signals.autoAttachSignals(
+        'late start left running',
+      );
+      if (signalAttach.outcome === 'failed') {
+        reportCallbackError(
+          'lifecycle-manager signal attach for a late start left running',
+          signalAttach.error,
+        );
+      }
     }
   }
 
@@ -1209,11 +1235,14 @@ export class ComponentStart {
     // Called inside `startComponentAttempt()`'s `try`, so a failure here is a failed
     // start like any other - reported with `component:start-failed`, and its
     // auto-attached signals detached.
-    component._setUnexpectedStopHandler(
-      this.core.unexpectedStops.createUnexpectedStopHandler(
-        name,
-        run.startAttemptToken,
+    observeVoidHookResult(
+      component._setUnexpectedStopHandler(
+        this.core.unexpectedStops.createUnexpectedStopHandler(
+          name,
+          run.startAttemptToken,
+        ),
       ),
+      `lifecycle-manager start ${name} _setUnexpectedStopHandler`,
     );
 
     // All refusal points and the overridable handler setup are past. Only now
@@ -1253,6 +1282,13 @@ export class ComponentStart {
       abort.settledBeforeCue = probeSettledBeforeCue(run);
       abort.cause = 'shutdown';
       abort.shutdownReason = reason;
+      // A `start()` that returned something other than an object finished as it
+      // returned: its signal is not aborted after the fact, where a listener it left
+      // would run cleanup beside the stop that follows. It is answered as settled before
+      // the cue all the same.
+      if (run.rawStart !== START_NOT_RETURNED && !isObjectLike(run.rawStart)) {
+        return true;
+      }
       abortHookSignal(startAbort, reason, name, 'start');
       return true;
     };

@@ -903,3 +903,34 @@ test.each(['a Promise subclass', "another realm's promise"] as const)(
     }
   },
 );
+
+test('a synchronous start() that already returned is not aborted by a shutdown cue in the same turn', async () => {
+  const { logger, manager } = setup();
+  const a = new Plain(logger, 'a');
+  let wasAborted = false;
+  let stops = 0;
+  (a as unknown as { start: (signal: AbortSignal) => void }).start = (
+    signal,
+  ): void => {
+    signal.addEventListener('abort', () => {
+      wasAborted = true;
+    });
+  };
+  a.stop = (): Promise<void> => {
+    stops++;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(a);
+
+  try {
+    const start = manager.startComponent('a');
+    const shutdown = manager.stopAllComponents({ abortPendingStarts: true });
+    expect((await start).code).toBe('shutdown_in_progress');
+    expect((await shutdown).success).toBe(true);
+    expect(wasAborted).toBe(false);
+    expect(stops).toBe(1);
+    expect(manager.isComponentRunning('a')).toBe(false);
+  } finally {
+    await logger.close();
+  }
+});

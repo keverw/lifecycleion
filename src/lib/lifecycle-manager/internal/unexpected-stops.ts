@@ -8,6 +8,7 @@ import {
 } from '../constants';
 import type { ManagerCore } from './manager-core';
 import { readComponentStatus } from './read-status';
+import { observeVoidHookResult } from './void-hook-result';
 
 /**
  * Unexpected stops: a component that reports through `reportUnexpectedStop()` that it
@@ -42,7 +43,10 @@ export class UnexpectedStops {
     context: string,
   ): void {
     try {
-      component._clearUnexpectedStopHandler();
+      observeVoidHookResult(
+        component._clearUnexpectedStopHandler(),
+        `lifecycle-manager ${context} _clearUnexpectedStopHandler`,
+      );
     } catch (error) {
       reportCallbackError(
         `lifecycle-manager ${context} _clearUnexpectedStopHandler`,

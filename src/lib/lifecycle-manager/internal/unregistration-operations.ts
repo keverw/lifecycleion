@@ -24,6 +24,7 @@ import {
   registrationBoundStopOptions,
   revokeRegistrationBoundStop,
 } from './registration-bound-stop';
+import { observeVoidHookResult } from './void-hook-result';
 
 /**
  * What an unregister has done so far, shared with the safety net that wraps it, so a
@@ -632,7 +633,11 @@ export class UnregistrationOperations {
           ((settlement.didFailRawStartObservation === true &&
             isStartUnfinished(settlement)) ||
             (!settlement.rawStartPending &&
-              settlement.isAwaitingLateStart === true))
+              settlement.isAwaitingLateStart === true) ||
+            // A `start()` still running that the manager has not given up on - one
+            // that reported an unexpected stop and is still finishing, say - may still
+            // use its dependencies; its state alone no longer says `starting`.
+            (settlement.rawStartPending && settlement.wasAbandoned !== true))
         ) {
           return true;
         }
@@ -755,7 +760,10 @@ export function markComponentUnregistered(
   }
 
   try {
-    component._markUnregistered();
+    observeVoidHookResult(
+      component._markUnregistered(),
+      `${label} _markUnregistered`,
+    );
   } catch (unmarkError) {
     reportCallbackError(`${label} _markUnregistered`, unmarkError);
 

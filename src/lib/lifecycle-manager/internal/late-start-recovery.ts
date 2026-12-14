@@ -4,6 +4,7 @@ import { toError } from '../../to-error';
 import type { ManagerCore } from './manager-core';
 import type { StartSettlement } from './manager-state';
 import { isFailedStop } from './stop-outcomes';
+import { observeVoidHookResult } from './void-hook-result';
 
 /**
  * Late-start recovery: a start the manager stopped waiting for - its deadline passed,
@@ -245,11 +246,14 @@ export class LateStartRecovery {
           (failureKind === 'superseded' || cleanupToken !== startAttemptToken)
         ) {
           try {
-            lateComponent._setUnexpectedStopHandler(
-              this.core.unexpectedStops.createUnexpectedStopHandler(
-                name,
-                cleanupToken,
+            observeVoidHookResult(
+              lateComponent._setUnexpectedStopHandler(
+                this.core.unexpectedStops.createUnexpectedStopHandler(
+                  name,
+                  cleanupToken,
+                ),
               ),
+              'lifecycle-manager late startup _setUnexpectedStopHandler',
             );
           } catch (error) {
             reportCallbackError(
@@ -316,6 +320,11 @@ export class LateStartRecovery {
                 'Late start left running until its active dependents are stopped',
                 { params: { reason: stopResult.reason } },
               );
+            // Up for good now, as any started component: a bulk startup starting its
+            // dependents stops it too if it rolls back, and under
+            // `attachSignalsOnStart` it attaches signals if it is the first one up.
+            this.core.state.activeBulkStartup?.keptLateStarts.add(name);
+            this.core.componentStart.attachSignalsForComponentUp(name);
           }
         } else if (!stopResult.success) {
           this.core.logger

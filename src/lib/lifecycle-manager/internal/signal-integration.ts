@@ -19,6 +19,7 @@ import {
   failedSignalCallbackResult,
   settleOperation,
 } from './operation-policy';
+import { observeVoidHookResult } from './void-hook-result';
 
 type SignalRequestKind = SignalBroadcastResult['signal'];
 
@@ -247,7 +248,10 @@ export class SignalIntegration {
     this.core.logger.info(`Auto-attaching process signals on ${trigger}`);
 
     try {
-      this.core.manager.attachSignals();
+      observeVoidHookResult(
+        this.core.manager.attachSignals(),
+        `lifecycle-manager signal attach on ${trigger}`,
+      );
     } catch (error) {
       const err = toError(error);
 
@@ -442,7 +446,10 @@ export class SignalIntegration {
    */
   private autoDetachSignals(trigger: string): boolean {
     try {
-      this.core.manager.detachSignals();
+      observeVoidHookResult(
+        this.core.manager.detachSignals(),
+        `lifecycle-manager signal detach after ${trigger}`,
+      );
 
       return true;
     } catch (error) {

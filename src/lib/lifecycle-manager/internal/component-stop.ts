@@ -1671,18 +1671,21 @@ export class ComponentStop {
       this.unattemptedRetryResults.add(result);
       return result;
     }
-    if (priorStall) {
-      this.core.logger
-        .entity(name)
-        .warn('Retrying stalled component shutdown (force phase)');
-    }
 
+    // Nothing between the recheck and the claim runs caller code: a log sink that
+    // retried the stall itself would otherwise pass its own recheck and run the force
+    // hook alongside this attempt. The retry is announced once the claim is held.
     this.core.claims.take(name, 'force-stopping', claim, {
       startedAt: context.startedAt,
       gracefulTimedOut: context.gracefulTimedOut,
     });
     if (stopContext) {
       stopContext.claimed = true;
+    }
+    if (priorStall) {
+      this.core.logger
+        .entity(name)
+        .warn('Retrying stalled component shutdown (force phase)');
     }
     // A fresh force-immediate stop or stalled retry needs a token. Graceful
     // escalation keeps its token.

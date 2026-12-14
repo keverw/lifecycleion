@@ -72,8 +72,7 @@ import {
 import { ProcessSignalManager } from '../process-signal-manager';
 import { createGuardedLoggerService } from './guarded-logger';
 import { reportCallbackError } from '../safe-handle-callback';
-import { observeRejection } from '../internal/promise-reactions';
-import { adoptPromise } from '../internal/adopt-promise';
+import { observeVoidHookResult } from './internal/void-hook-result';
 
 /**
  * `getSystemState()`'s answer, from the manager's own state: shared with `getStatus()`
@@ -219,7 +218,10 @@ export class LifecycleManager
     // Enable logger exit hook if requested: only the literal `true` enables it, like
     // every other constructor flag
     if (options.enableLoggerExitHook === true) {
-      this.enableLoggerExitHook();
+      observeVoidHookResult(
+        this.enableLoggerExitHook(),
+        'lifecycle-manager enableLoggerExitHook',
+      );
     }
   }
 
@@ -1049,15 +1051,10 @@ export class LifecycleManager
       // An `async` override still type-checks against the `void` return: its rejection
       // is observed and reported here, so it cannot go unhandled. Delivery stays
       // synchronous; nothing waits for it.
-      const returned: unknown = this.emit(event, data);
-      if (
-        (typeof returned === 'object' && returned !== null) ||
-        typeof returned === 'function'
-      ) {
-        observeRejection(adoptPromise(returned), (error: unknown) => {
-          reportCallbackError(`lifecycle-manager emit for ${event}`, error);
-        });
-      }
+      observeVoidHookResult(
+        this.emit(event, data),
+        `lifecycle-manager emit for ${event}`,
+      );
     } catch (error) {
       reportCallbackError(`lifecycle-manager emit for ${event}`, error);
     }

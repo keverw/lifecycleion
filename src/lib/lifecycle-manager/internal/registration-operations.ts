@@ -54,6 +54,7 @@ import {
 import { markComponentUnregistered } from './unregistration-operations';
 import { readComponentStatus } from './read-status';
 import { adoptPromise } from '../../internal/adopt-promise';
+import { observeVoidHookResult } from './void-hook-result';
 
 /**
  * One registration call: what it was asked, what it has read of the caller's code, and
@@ -462,7 +463,14 @@ export class RegistrationOperations {
         this.refuseRegistration({
           ...refusal,
           code: 'invalid_position',
-          message: `Invalid insert position: "${String(position)}". Expected one of: start, end, before, after.`,
+          // An object is described by type, not `String()`, which runs its own
+          // `toString` and could throw in place of this refusal.
+          message: `Invalid insert position: ${
+            (typeof position === 'object' && position !== null) ||
+            typeof position === 'function'
+              ? typeof position
+              : `"${String(position)}"`
+          }. Expected one of: start, end, before, after.`,
           logLine: 'Invalid insertion position',
           logParams: { position },
         }),
@@ -748,7 +756,10 @@ export class RegistrationOperations {
           component as unknown as { lifecycle: ComponentLifecycleRef }
         ).lifecycle = assignedLifecycle;
         hasCalledMarkRegistered = true;
-        component._markRegistered();
+        observeVoidHookResult(
+          component._markRegistered(),
+          `lifecycle-manager register ${componentName} _markRegistered`,
+        );
         // A hook may start shutdown while this entry is invisible to that pass.
         // It must not publish a new component into the pass after its snapshot.
         progress.wasDuringStartup = this.core.state.isStarting;
@@ -1462,12 +1473,13 @@ export class RegistrationOperations {
         name: input.name,
         reason: input.reason,
         ...('target' in input ? { target: input.target } : {}),
-        ...(input.cycle !== undefined ? { cycle: input.cycle } : {}),
+        // Copies: a listener that edits its payload must not change the result's lists.
+        ...(input.cycle !== undefined ? { cycle: [...input.cycle] } : {}),
         message: input.message,
         registrationIndexBefore: input.registrationIndexBefore,
         registrationIndexAfter: input.registrationIndexBefore,
         ...(input.startupOrder !== undefined
-          ? { startupOrder: input.startupOrder }
+          ? { startupOrder: [...input.startupOrder] }
           : {}),
         requestedPosition: input.isInsertAction
           ? {
@@ -1515,6 +1527,11 @@ export class RegistrationOperations {
             }
           : undefined,
         ...input.report,
+        // Copies: a listener that edits its payload must not change the result.
+        startupOrder: [...input.report.startupOrder],
+        ...(input.report.actualPosition === undefined
+          ? {}
+          : { actualPosition: { ...input.report.actualPosition } }),
       });
       // Once queued: a payload builder that throws leaves it unannounced for the
       // failure path to announce. Delivery waits until this flag is consistent,

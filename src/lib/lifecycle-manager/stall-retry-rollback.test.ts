@@ -750,3 +750,59 @@ describe('LifecycleManager - stall retry and rollback', () => {
     );
   });
 });
+
+test('a stalled retry started by a log sink as another retry begins does not run the force hook alongside it', async () => {
+  const { logger, manager } = setup();
+  let activeForceHooks = 0;
+  let maxActiveForceHooks = 0;
+  let forceCalls = 0;
+  class CountsForce extends HangsThroughForce {
+    public override onShutdownForce(): Promise<void> {
+      forceCalls++;
+      if (forceCalls === 1) {
+        // The first stop's force phase never settles, so it stalls.
+        return new Promise<void>(() => {});
+      }
+      activeForceHooks++;
+      maxActiveForceHooks = Math.max(maxActiveForceHooks, activeForceHooks);
+      return new Promise<void>((resolve) => {
+        setTimeout(() => {
+          activeForceHooks--;
+          resolve();
+        }, 40);
+      });
+    }
+  }
+  await manager.registerComponent(new CountsForce(logger, 'x'));
+  await manager.startComponent('x');
+  await manager.stopComponent('x');
+  expect(manager.getComponentStatus('x')?.state).toBe('stalled');
+
+  let nested: Promise<ComponentOperationResult> | undefined;
+  let hasReentered = false;
+  logger.addSink({
+    write(entry) {
+      if (
+        !hasReentered &&
+        entry.template === 'Retrying stalled component shutdown (force phase)'
+      ) {
+        hasReentered = true;
+        nested = retryStalled(manager, 'x');
+      }
+    },
+  });
+  const callsBefore = forceCalls;
+
+  try {
+    await retryStalled(manager, 'x');
+    await nested;
+    await sleep(60);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+
+  expect(nested).toBeDefined();
+  expect(forceCalls - callsBefore).toBe(1);
+  expect(maxActiveForceHooks).toBe(1);
+});

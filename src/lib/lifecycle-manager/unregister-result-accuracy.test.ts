@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Logger } from '../logger';
 import { LifecycleManager } from './lifecycle-manager';
-import { claimReports, coreOf, Plain, setup } from './test-helpers';
+import { claimReports, coreOf, deferred, Plain, setup } from './test-helpers';
 
 // A component whose unexpected stop a test can report from outside, as its own
 // monitoring would.
@@ -213,4 +213,34 @@ describe('LifecycleManager - registration and count reads', () => {
 
     await manager.stopAllComponents();
   });
+});
+
+test('unregister is refused while a start() that reported an unexpected stop is still running', async () => {
+  const { logger, manager } = setup();
+  const a = new Plain(logger, 'a');
+  const startGate = deferred();
+  const reported = deferred();
+  a.start = async (): Promise<void> => {
+    (
+      a as unknown as { reportUnexpectedStop: (error?: Error) => boolean }
+    ).reportUnexpectedStop(new Error('lost connection'));
+    reported.resolve();
+    await startGate.promise;
+  };
+  await manager.registerComponent(a);
+
+  try {
+    const start = manager.startComponent('a');
+    await reported.promise;
+    const refused = await manager.unregisterComponent('a');
+    expect(refused.success).toBe(false);
+    expect(refused.code).toBe('component_starting');
+    expect(manager.hasComponent('a')).toBe(true);
+    startGate.resolve();
+    await start;
+    expect((await manager.unregisterComponent('a')).success).toBe(true);
+  } finally {
+    startGate.resolve();
+    await logger.close();
+  }
 });

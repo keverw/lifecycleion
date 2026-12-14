@@ -453,12 +453,20 @@ class BaseComponentWithDeps extends BaseComponent {
   public async stop(): Promise<void> {}
 }
 
-test.each([0, 1, 2, 3, 4, 6, 8])(
-  'an optional component that stops %i microtasks after it started, while a partial-state startup is still active, is reported',
-  async (microtasks) => {
+test.each(
+  [true, false].flatMap((isOptional) =>
+    [0, 1, 2, 3, 4, 6, 8].map((microtasks) => [
+      isOptional ? 'an optional' : 'a required',
+      microtasks,
+      isOptional,
+    ]),
+  ) as Array<[string, number, boolean]>,
+)(
+  '%s component that stops %i microtasks after it started, while a partial-state startup is still active, is reported',
+  async (_kind, microtasks, isOptional) => {
     const { logger, manager } = setup();
     const optional = new Plain(logger, 'optional');
-    Object.defineProperty(optional, 'optional', { value: true });
+    Object.defineProperty(optional, 'optional', { value: isOptional });
     const optionalGate = deferred();
     const optionalEntered = deferred();
     optional.start = () => {
@@ -505,16 +513,33 @@ test.each([0, 1, 2, 3, 4, 6, 8])(
       optionalGate.resolve();
       const result = await startup;
       await reported.promise;
+      // A required stop the start loop meets itself fails the startup before the
+      // independent start is reached.
+      if (!isOptional && result.code === 'component_unexpected_stop') {
+        expect(result.error?.message).toBe('optional disconnected');
+        return;
+      }
       expect(result.code).toBe('partial_state');
       // Reported once the startup had answered, it is not this startup's to report.
+      const isReportedHere = wasStartingAtReport;
       expect(
         result.failedOptionalComponents.map((entry) => [
           entry.name,
           entry.error.message,
         ]),
       ).toEqual(
-        wasStartingAtReport ? [['optional', 'optional disconnected']] : [],
+        isReportedHere && isOptional
+          ? [['optional', 'optional disconnected']]
+          : [],
       );
+      if (!isOptional) {
+        expect(result.error?.message).toBe(
+          isReportedHere ? 'optional disconnected' : undefined,
+        );
+        expect(result.reason?.includes('stopped unexpectedly')).toBe(
+          isReportedHere,
+        );
+      }
       independentGate.resolve();
       await independentStart;
     } finally {

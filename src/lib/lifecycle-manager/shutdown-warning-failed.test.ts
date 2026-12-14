@@ -249,3 +249,38 @@ test('a hook that rejects between the deadline firing and the timeout report get
   ]);
   expect(timeouts).toEqual([{ timeoutMS: 20, pending: [] }]);
 });
+
+test('a shutdown timeout shorter than the warning timeout announces the warning outcomes before shutdown-completed', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 400 });
+  const a = new Plain(logger, 'a');
+  Object.assign(a, {
+    onShutdownWarning: (): Promise<void> => new Promise<void>(() => {}),
+  });
+  await manager.registerComponent(a);
+  await manager.startComponent('a');
+  const order: string[] = [];
+  for (const event of [
+    'component:shutdown-warning-timeout',
+    'lifecycle-manager:shutdown-warning-timeout',
+    'lifecycle-manager:shutdown-completed',
+  ] as const) {
+    manager.on(event, () => {
+      order.push(event);
+    });
+  }
+
+  try {
+    const startedAt = Date.now();
+    const result = await manager.stopAllComponents({ timeoutMS: 50 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(Date.now() - startedAt).toBeLessThan(300);
+    expect(order).toEqual([
+      'component:shutdown-warning-timeout',
+      'lifecycle-manager:shutdown-warning-timeout',
+      'lifecycle-manager:shutdown-completed',
+    ]);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

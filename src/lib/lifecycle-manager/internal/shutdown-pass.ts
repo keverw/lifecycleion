@@ -442,6 +442,10 @@ export class ShutdownPassRunner {
     let isPastDeadline = (): boolean => hasTimedOut;
     let timeoutHandle: NodeJS.Timeout | undefined;
     let pendingShutdownOperation: Promise<void> | null = null;
+    // The pass's warning phase, once begun. A pass that times out during it still
+    // waits for its outcomes, which its own timer bounds by the same deadline, so its
+    // events come before `shutdown-completed`.
+    let warningPhase: Promise<void> | undefined;
     let isDuringStartup = false;
     // Set just before the `shutdown-initiated` emit, so a pass that dies earlier can
     // still announce itself before its `shutdown-completed`, and one whose emit threw
@@ -1021,21 +1025,35 @@ export class ShutdownPassRunner {
             protectDependencies(name, warningExcluded);
           }
         }
-        // A stall the pass leaves as it found it holds its dependencies for as long as it
-        // stays stalled, so they are expected to stay up too. One that clears before the
-        // loop ends releases them to be stopped without the warning.
+        // A stall the pass leaves as it found it is not warned: nothing this pass runs
+        // will stop it. It holds its dependencies for as long as it stays stalled, so
+        // they are expected to stay up too. One that clears before the loop ends
+        // releases them to be stopped without the warning.
         for (const name of heldStalls) {
+          warningExcluded.add(name);
           protectDependencies(name, warningExcluded);
         }
         // These dependencies are already known to remain available this pass.
         // Do not ask them to drain before deciding to preserve them.
         // Skipped when setup has already spent the budget.
         if (!isPastDeadline()) {
-          await this.runShutdownWarningPhase(
+          // Bounded by what the pass has left, too, so the phase announces its
+          // outcomes by the pass's deadline rather than after its completion.
+          const configuredWarningMS = this.core.config.shutdownWarningTimeoutMS;
+          const warningTimeoutMS =
+            configuredWarningMS > 0 && effectiveTimeout > 0
+              ? Math.min(
+                  configuredWarningMS,
+                  Math.max(1, effectiveTimeout - (Date.now() - startTime)),
+                )
+              : configuredWarningMS;
+          warningPhase = this.runShutdownWarningPhase(
             runningComponentsToStop.filter(
               (name) => !warningExcluded.has(name),
             ),
+            warningTimeoutMS,
           );
+          await warningPhase;
         }
         let didJoinStarts = false;
         // The component whose failure halts the pass under `haltOnStall`: a concurrent
@@ -1814,6 +1832,15 @@ export class ShutdownPassRunner {
 
       if (timeoutPromise) {
         await Promise.race([pendingShutdownOperation, timeoutPromise]);
+        // Only a pass that timed out can answer with the phase still running: otherwise
+        // the operation already awaited it, and no extra turn is spent here. A failure
+        // of the phase is the operation's own, answered through it.
+        if (hasTimedOut && warningPhase !== undefined) {
+          await warningPhase.then(
+            () => {},
+            () => {},
+          );
+        }
       } else {
         await pendingShutdownOperation;
       }
@@ -2270,11 +2297,14 @@ export class ShutdownPassRunner {
    * The pass's warning phase (see `runShutdownWarningPhase()` in `shutdown-warning.ts`).
    * Kept as a method, not inlined: it is the seam tests use to make a pass crash.
    */
-  private runShutdownWarningPhase(componentNames: string[]): Promise<void> {
+  private runShutdownWarningPhase(
+    componentNames: string[],
+    timeoutMS: number,
+  ): Promise<void> {
     return runShutdownWarningPhase(
       this.core.componentAccess,
       componentNames,
-      this.core.config.shutdownWarningTimeoutMS,
+      timeoutMS,
     );
   }
 }

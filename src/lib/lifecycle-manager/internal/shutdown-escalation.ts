@@ -650,6 +650,11 @@ export class ShutdownEscalation {
         },
       },
     );
+    // Rechecked for the reason the tracking log above is: a sink that reset the cycle
+    // leaves the live one to force on its own count.
+    if (this.core.state.repeatedShutdownRequestState !== state) {
+      return;
+    }
     // The count and context are fixed above; the handler runs when the caller fires
     // it - at once, or, for an armed retry, after its `signal:shutdown` is delivered,
     // so a force handler that exits the process cannot keep that event from listeners.

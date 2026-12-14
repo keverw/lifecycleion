@@ -208,6 +208,9 @@ export interface ActiveBulkStartup {
   readonly reachedNames: Set<string>;
   // Deferred auto-starts this pass owns and has not reached yet.
   readonly frozenAutoStarts: Set<string>;
+  // Late starts whose cleanup left them up for a dependent this pass was starting. A
+  // rollback stops them too, after the dependents it stops.
+  readonly keptLateStarts: Set<string>;
 }
 
 /** Which attempt last claimed a component, and the state its claim replaced. */

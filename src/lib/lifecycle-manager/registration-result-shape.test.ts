@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
+import { DependencyCycleError } from './errors';
 import { claimReports, deferred, Plain, setup } from './test-helpers';
+import type { LifecycleManagerEventMap } from './events';
 import type { RegisterComponentResult } from './types';
+
+type RegisteredPayload = LifecycleManagerEventMap['component:registered'];
+type RejectedPayload =
+  LifecycleManagerEventMap['component:registration-rejected'];
 
 function expectRegistrationShape(result: RegisterComponentResult): void {
   expect(result.action).toBe('register');
@@ -107,4 +113,69 @@ test('insertion still returns its position metadata', async () => {
     actualPosition: { index: 0 },
     manualPositionRespected: true,
   });
+});
+
+test('a component:registered listener that edits its payload does not change the result', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'a'));
+  manager.on('component:registered', (event: RegisteredPayload) => {
+    event.startupOrder?.push('evil');
+    if (event.actualPosition) {
+      event.actualPosition.index = 999;
+    }
+  });
+
+  try {
+    const result = await manager.insertComponentAt(
+      new Plain(logger, 'b'),
+      'end',
+    );
+    expect(result.startupOrder).toEqual(['a', 'b']);
+    expect(result.actualPosition?.index).toBe(1);
+  } finally {
+    await logger.close();
+  }
+});
+
+test('a component:registration-rejected listener that edits its payload does not change the result', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'a', ['b']));
+  manager.on('component:registration-rejected', (event: RejectedPayload) => {
+    event.startupOrder?.push('evil');
+    event.cycle?.push('evil');
+  });
+
+  try {
+    const result = await manager.registerComponent(
+      new Plain(logger, 'b', ['a']),
+    );
+    expect(result.code).toBe('dependency_cycle');
+    expect(result.startupOrder).toEqual(['a']);
+    expect(result.error).toBeInstanceOf(DependencyCycleError);
+    expect(
+      (result.error as DependencyCycleError).additionalInfo.cycle,
+    ).not.toContain('evil');
+  } finally {
+    await logger.close();
+  }
+});
+
+test('an insert position whose toString throws is refused as invalid_position', async () => {
+  const { logger, manager } = setup();
+  const position = {
+    toString(): string {
+      throw new Error('toString exploded');
+    },
+  };
+
+  try {
+    const result = await manager.insertComponentAt(
+      new Plain(logger, 'a'),
+      position as unknown as 'end',
+    );
+    expect(result.code).toBe('invalid_position');
+    expect(result.reason).toContain('Invalid insert position: object');
+  } finally {
+    await logger.close();
+  }
 });
