@@ -268,6 +268,8 @@ export class LateStartRecovery {
             false,
             'late-start-cleanup',
           );
+          // Checked if its cleanup leaves it up for its dependents, below.
+          this.core.state.componentsAwaitingSignalCheck.add(name);
         });
         this.core.logger
           .entity(name)
@@ -323,8 +325,23 @@ export class LateStartRecovery {
             // Up for good now, as any started component: a bulk startup starting its
             // dependents stops it too if it rolls back, and under
             // `attachSignalsOnStart` it attaches signals if it is the first one up.
-            this.core.state.activeBulkStartup?.keptLateStarts.add(name);
-            this.core.componentStart.attachSignalsForComponentUp(name);
+            const bulkStartup = this.core.state.activeBulkStartup;
+            bulkStartup?.keptLateStarts.add(name);
+            const attachError =
+              this.core.componentStart.attachSignalsForComponentUp(name);
+            if (attachError !== undefined) {
+              if (bulkStartup) {
+                bulkStartup.lateSignalAttachFailure ??= {
+                  name,
+                  error: attachError,
+                };
+              } else {
+                reportCallbackError(
+                  'lifecycle-manager signal attach for a late start left running',
+                  attachError,
+                );
+              }
+            }
           }
         } else if (!stopResult.success) {
           this.core.logger
@@ -354,6 +371,8 @@ export class LateStartRecovery {
           });
         reportCallbackError('lifecycle-manager late startup cleanup', error);
       } finally {
+        // Its signal check ran above if it was left up; otherwise it is not up to check.
+        this.core.state.componentsAwaitingSignalCheck.delete(name);
         releaseCleanup?.();
         if (settlement) {
           settlement.isAwaitingLateStart = false;

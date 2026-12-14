@@ -921,6 +921,12 @@ test('a synchronous start() that already returned is not aborted by a shutdown c
     return Promise.resolve();
   };
   await manager.registerComponent(a);
+  const messages: string[] = [];
+  logger.addSink({
+    write(entry) {
+      messages.push(entry.message);
+    },
+  });
 
   try {
     const start = manager.startComponent('a');
@@ -928,6 +934,7 @@ test('a synchronous start() that already returned is not aborted by a shutdown c
     expect((await start).code).toBe('shutdown_in_progress');
     expect((await shutdown).success).toBe(true);
     expect(wasAborted).toBe(false);
+    expect(messages).not.toContain('Aborted pending start for shutdown');
     expect(stops).toBe(1);
     expect(manager.isComponentRunning('a')).toBe(false);
   } finally {

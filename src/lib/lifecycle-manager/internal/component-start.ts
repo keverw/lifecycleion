@@ -371,10 +371,12 @@ export class ComponentStart {
   /**
    * `attachSignalsOnStart` for a component that came up without a start of its own
    * finishing - a late start its cleanup left up for its dependents - by the rule a
-   * finished start follows. Nothing is rolled back if the attach fails: the failure is
-   * logged by `autoAttachSignals()` and reported here.
+   * finished start follows. A failed attach is logged by `autoAttachSignals()` and
+   * answered with its error, which the caller hands to the bulk startup that kept the
+   * component up; nothing is rolled back here.
    */
-  public attachSignalsForComponentUp(name: string): void {
+  public attachSignalsForComponentUp(name: string): Error | undefined {
+    this.core.state.componentsAwaitingSignalCheck.delete(name);
     if (
       this.core.config.attachSignalsOnStart &&
       this.core.state.processSignalManager?.getStatus().isAttached !== true &&
@@ -385,12 +387,10 @@ export class ComponentStart {
         'late start left running',
       );
       if (signalAttach.outcome === 'failed') {
-        reportCallbackError(
-          'lifecycle-manager signal attach for a late start left running',
-          signalAttach.error,
-        );
+        return signalAttach.error;
       }
     }
+    return undefined;
   }
 
   /**
@@ -1285,9 +1285,9 @@ export class ComponentStart {
       // A `start()` that returned something other than an object finished as it
       // returned: its signal is not aborted after the fact, where a listener it left
       // would run cleanup beside the stop that follows. It is answered as settled before
-      // the cue all the same.
+      // the cue all the same, but reported as not aborted, so nothing logs an abort.
       if (run.rawStart !== START_NOT_RETURNED && !isObjectLike(run.rawStart)) {
-        return true;
+        return false;
       }
       abortHookSignal(startAbort, reason, name, 'start');
       return true;
@@ -1981,6 +1981,8 @@ export class ComponentStart {
       // A successful forceStalled start creates a new run. Any late stop
       // promise from the previous stalled run must no longer own state.
       this.markStartRunning(name, run.preparation.flags.forceStalled);
+      // Its signal check runs below, once the transition ends.
+      this.core.state.componentsAwaitingSignalCheck.add(name);
 
       this.core.logger.entity(name).success('Component started');
       const status = this.statusOf(name);
@@ -2003,6 +2005,7 @@ export class ComponentStart {
     //
     // Handlers already attached are checked first, and the scan stops at the first other
     // component up: a bulk startup runs this for every component it starts.
+    this.core.state.componentsAwaitingSignalCheck.delete(name);
     if (
       this.core.config.attachSignalsOnStart &&
       this.core.state.processSignalManager?.getStatus().isAttached !== true &&
@@ -2035,7 +2038,11 @@ export class ComponentStart {
   /** Whether any component other than `name` is up, stopping at the first found. */
   private isAnotherComponentUp(name: string): boolean {
     for (const other of this.core.state.runningComponents) {
-      if (other !== name && this.core.registry.isComponentUp(other)) {
+      if (
+        other !== name &&
+        !this.core.state.componentsAwaitingSignalCheck.has(other) &&
+        this.core.registry.isComponentUp(other)
+      ) {
         return true;
       }
     }

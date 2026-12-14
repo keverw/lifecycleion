@@ -100,7 +100,13 @@ class StartupRun {
 /** What `reconcileOrFail()` decided: an answer now, or one once its rollback settles. */
 type ReconciliationOutcome =
   | { kind: 'result'; value: StartupResult }
-  | { kind: 'rollback'; pending: Promise<void>; error: Error };
+  | {
+      kind: 'rollback';
+      pending: Promise<void>;
+      error: Error;
+      // The answer once rolled back, when it is not a required unexpected stop's.
+      finish?: () => StartupResult;
+    };
 
 /** A step's answer now, which reconciliation can give as well. */
 type ResultExit = { readonly kind: 'result'; readonly value: StartupResult };
@@ -520,7 +526,10 @@ export class StartupOrchestration {
             if (reconciliation.kind === 'rollback') {
               await reconciliation.pending;
               this.reconcileAfterRollback(run);
-              return this.unexpectedStopFailure(run, reconciliation.error);
+              return (
+                reconciliation.finish?.() ??
+                this.unexpectedStopFailure(run, reconciliation.error)
+              );
             }
             return reconciliation.value;
           }
@@ -538,7 +547,10 @@ export class StartupOrchestration {
           if (reconciliation.kind === 'rollback') {
             await reconciliation.pending;
             this.reconcileAfterRollback(run);
-            return this.unexpectedStopFailure(run, reconciliation.error);
+            return (
+              reconciliation.finish?.() ??
+              this.unexpectedStopFailure(run, reconciliation.error)
+            );
           }
           return reconciliation.value;
         }
@@ -1218,10 +1230,9 @@ export class StartupOrchestration {
       ),
       // Whatever the rollback could not stop, so the result matches the registry,
       // excluding teardown as every other failure exit does.
-      startedComponents: this.runningStartupSnapshot([
-        ...run.startedComponents,
-        name,
-      ]),
+      startedComponents: this.runningStartupSnapshot(
+        this.withKeptLateStarts(run, [...run.startedComponents, name]),
+      ),
       failedOptionalComponents: run.failedOptionalComponents,
       skippedDueToDependency: Array.from(run.skippedDueToDependency),
       error: result.error,
@@ -1317,6 +1328,24 @@ export class StartupOrchestration {
         kind: 'rollback',
         pending: this.rollBackOnce(run, run.startedComponents),
         error: reconciled.requiredFailure.error,
+      };
+    }
+    // A late start this pass kept up for its dependents could not attach signals: as
+    // fatal as a failed attach for a component the pass started (see the batch loop).
+    const lateAttach = run.bulkStartup.lateSignalAttachFailure;
+    if (lateAttach !== undefined) {
+      return {
+        kind: 'rollback',
+        pending: this.rollBackOnce(run, run.startedComponents),
+        error: lateAttach.error,
+        finish: () =>
+          this.signalAttachFailure(run, lateAttach.name, {
+            success: false,
+            componentName: lateAttach.name,
+            code: 'signal_attach_failed',
+            reason: `Could not attach process signals: ${describeError(lateAttach.error)}`,
+            error: lateAttach.error,
+          }),
       };
     }
     // Only rollback is awaited; even a shutdown refusal must release its latch
@@ -1607,18 +1636,41 @@ export class StartupOrchestration {
     if (hasShutdownBegun()) {
       return;
     }
-    // Stop components in reverse order - skipping any an earlier rollback of this same
-    // startup already reached, which is marked before its stop, so a stop that throws is
-    // not retried either. Late starts left up for a dependent this startup started come
-    // last, once those dependents are down; one no longer up is not stopped again.
-    const keptLateStarts = [...run.bulkStartup.keptLateStarts].filter(
-      (name) =>
-        !startedComponents.includes(name) &&
+    // Stop in reverse startup order what this startup started and the late starts it
+    // kept up for a dependent, merged, so a dependency is stopped after what depends on
+    // it - skipping any an earlier rollback of this same startup already reached, which
+    // is marked before its stop, so a stop that throws is not retried either. A late
+    // start kept up while this rollback runs - its dependent's stop still pending - is
+    // met by a further round, which retries what was refused for its dependents too.
+    const orderIndex = new Map<string, number>();
+    for (const name of run.bulkStartup.initialOrderNames) {
+      orderIndex.set(name, orderIndex.size);
+    }
+    for (const name of startedComponents) {
+      if (!orderIndex.has(name)) {
+        orderIndex.set(name, orderIndex.size);
+      }
+    }
+    const attempted = new Set<string>();
+    const refusedForDependents = new Set<string>();
+    const nextRound = (): string[] => {
+      const keptUp = [...run.bulkStartup.keptLateStarts].filter((name) =>
         this.core.state.runningComponents.has(name),
-    );
-    const componentsToRollback = [...keptLateStarts, ...startedComponents]
-      .reverse()
-      .filter((name) => !rolledBackNames.has(name) && !stoppedNames.has(name));
+      );
+      return [...new Set([...startedComponents, ...keptUp])]
+        .filter(
+          (name) =>
+            (!attempted.has(name) || refusedForDependents.has(name)) &&
+            !rolledBackNames.has(name) &&
+            !stoppedNames.has(name),
+        )
+        .sort(
+          (left, right) =>
+            (orderIndex.get(right) ?? orderIndex.size) -
+            (orderIndex.get(left) ?? orderIndex.size),
+        );
+    };
+    let componentsToRollback = nextRound();
 
     if (componentsToRollback.length === 0) {
       return;
@@ -1630,73 +1682,98 @@ export class StartupOrchestration {
       params: { components: [...componentsToRollback] },
     });
 
-    for (const name of componentsToRollback) {
-      // A shutdown that began while the previous stop was awaited owns the rest of the
-      // teardown: announcing or marking a rollback this loop will not run would mislead.
-      if (hasShutdownBegun()) {
-        return;
-      }
-      this.reconcileDuringRollback(run, rollback);
-      if (hasShutdownBegun()) {
-        return;
-      }
-      if (stoppedNames.has(name)) {
-        continue;
-      }
-      rolledBackNames.add(name);
-      this.core.logger.entity(name).info('Rolling back component');
-      this.core.lifecycleEvents.componentStartupRollback(name);
+    for (;;) {
+      const keptBefore = run.bulkStartup.keptLateStarts.size;
+      refusedForDependents.clear();
+      for (const name of componentsToRollback) {
+        // A shutdown that began while the previous stop was awaited owns the rest of the
+        // teardown: announcing or marking a rollback this loop will not run would mislead.
+        if (hasShutdownBegun()) {
+          return;
+        }
+        this.reconcileDuringRollback(run, rollback);
+        if (hasShutdownBegun()) {
+          return;
+        }
+        if (stoppedNames.has(name)) {
+          continue;
+        }
+        attempted.add(name);
+        rolledBackNames.add(name);
+        this.core.logger.entity(name).info('Rolling back component');
+        this.core.lifecycleEvents.componentStartupRollback(name);
 
-      // Shutdown may also begin from either rollback notification. It owns teardown
-      // and its halt-on-stall policy must not be bypassed by this older startup. Not
-      // marked rolled back, as the refusal below is not: this rollback never stopped it.
-      if (hasShutdownBegun()) {
-        rolledBackNames.delete(name);
-        return;
-      }
-      // Retain dependency protection for independently started work, while allowing
-      // this rollback to run under the startup latch it already owns.
-      const result = await this.core.componentStop.stopComponentInternal(
-        name,
-        undefined,
-        {
-          operation: 'stop',
-          claimed: false,
-          isStartupRollback: true,
-          stallsBeforeStartup,
-          hasShutdownBegun,
-        },
-      );
-      // Refused because a shutdown began while the stop was being prepared - one of
-      // its getters began it. Not a failed stop: that shutdown owns this component and
-      // the rest of the teardown, as the checks above already hand it over. Not marked
-      // rolled back either, since this rollback never stopped it.
-      if (result.code === 'shutdown_in_progress') {
-        rolledBackNames.delete(name);
-        return;
-      }
-      // Refused for its running dependents: its stop never ran, so a later rollback of
-      // this startup, after those dependents have stopped, must still reach it.
-      if (result.code === 'has_running_dependents') {
-        rolledBackNames.delete(name);
-      }
-      if (!result.success) {
-        this.core.logger
-          .entity(name)
-          .warn(
-            'Failed to stop component during rollback, continuing: {{error.message}}',
-            {
-              params: {
-                error: failureError(result),
+        // Shutdown may also begin from either rollback notification. It owns teardown
+        // and its halt-on-stall policy must not be bypassed by this older startup. Not
+        // marked rolled back, as the refusal below is not: this rollback never stopped it.
+        if (hasShutdownBegun()) {
+          rolledBackNames.delete(name);
+          return;
+        }
+        // Retain dependency protection for independently started work, while allowing
+        // this rollback to run under the startup latch it already owns.
+        const result = await this.core.componentStop.stopComponentInternal(
+          name,
+          undefined,
+          {
+            operation: 'stop',
+            claimed: false,
+            isStartupRollback: true,
+            stallsBeforeStartup,
+            hasShutdownBegun,
+          },
+        );
+        // Refused because a shutdown began while the stop was being prepared - one of
+        // its getters began it. Not a failed stop: that shutdown owns this component and
+        // the rest of the teardown, as the checks above already hand it over. Not marked
+        // rolled back either, since this rollback never stopped it.
+        if (result.code === 'shutdown_in_progress') {
+          rolledBackNames.delete(name);
+          return;
+        }
+        // Refused for its running dependents: its stop never ran, so a later rollback of
+        // this startup, after those dependents have stopped, must still reach it.
+        if (result.code === 'has_running_dependents') {
+          rolledBackNames.delete(name);
+          refusedForDependents.add(name);
+        }
+        if (!result.success) {
+          this.core.logger
+            .entity(name)
+            .warn(
+              'Failed to stop component during rollback, continuing: {{error.message}}',
+              {
+                params: {
+                  error: failureError(result),
+                },
               },
-            },
-          );
+            );
+        }
+      }
+      if (run.bulkStartup.keptLateStarts.size === keptBefore) {
+        break;
+      }
+      componentsToRollback = nextRound();
+      if (componentsToRollback.length === 0) {
+        break;
       }
     }
 
     // Reported while the last stop was awaited, or by a sink of the log just above.
     this.core.logger.info('Rollback completed');
     this.reconcileDuringRollback(run, rollback);
+  }
+
+  /**
+   * `names`, and once the startup has rolled back, the late starts it kept up for a
+   * dependent that are not among them: one the rollback could not stop is still up, and
+   * the answer must say so. The snapshot that reads this drops whatever is not up.
+   */
+  private withKeptLateStarts(run: StartupRun, names: string[]): string[] {
+    if (!run.bulkStartup.isRollingBack) {
+      return names;
+    }
+    return [...new Set([...names, ...run.bulkStartup.keptLateStarts])];
   }
 
   /**
@@ -1710,7 +1787,9 @@ export class StartupOrchestration {
     'startedComponents' | 'failedOptionalComponents' | 'skippedDueToDependency'
   > {
     return {
-      startedComponents: this.runningStartupSnapshot(run.startedComponents),
+      startedComponents: this.runningStartupSnapshot(
+        this.withKeptLateStarts(run, run.startedComponents),
+      ),
       failedOptionalComponents: run.failedOptionalComponents,
       skippedDueToDependency: Array.from(run.skippedDueToDependency),
     };

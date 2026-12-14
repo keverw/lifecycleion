@@ -66,7 +66,7 @@ export interface StartSettlement {
   /**
    * Abort this attempt's start signal as a shutdown's cue (`abortPendingStarts`), unless
    * `start()` has settled or its signal was already aborted. Set by the attempt once it
-   * has handed `start()` its signal.
+   * has handed `start()` its signal. Answers whether it aborted the signal.
    */
   interruptStart?: (reason: StartupInterruptedByShutdownError) => boolean;
   /** Set once this start call has lifted its block on the instance. */
@@ -209,8 +209,13 @@ export interface ActiveBulkStartup {
   // Deferred auto-starts this pass owns and has not reached yet.
   readonly frozenAutoStarts: Set<string>;
   // Late starts whose cleanup left them up for a dependent this pass was starting. A
-  // rollback stops them too, after the dependents it stops.
+  // rollback stops them too, in dependency order with what the pass started, and a
+  // rolled-back result reports any it could not stop.
   readonly keptLateStarts: Set<string>;
+  // A signal attach under `attachSignalsOnStart` that failed for one of those: the
+  // pass fails with `signal_attach_failed` at its next reconciliation, as it does for
+  // a component it started itself.
+  lateSignalAttachFailure?: { readonly name: string; readonly error: Error };
 }
 
 /** Which attempt last claimed a component, and the state its claim replaced. */
@@ -319,6 +324,10 @@ export class LifecycleManagerState {
   // replaced is cleaned up under that attempt's token only if it never came up.
   public startTokenThatCameUp: Map<string, string> = new Map();
   public pendingBulkStartupCleanup = new Map<string, string>();
+  // Components marked running whose `attachSignalsOnStart` check has not run yet. Not
+  // counted as another component up by that check (`isAnotherComponentUp()`): two that
+  // come up in the same turn would otherwise each leave the attach to the other.
+  public componentsAwaitingSignalCheck = new Set<string>();
   // The state and error a late-start cleanup's stop leaves its component in, keyed by
   // name with the cleanup's start token. Written by `markComponentStopped()` itself, so
   // the cleanup's `component:stopped` carries the status the component keeps rather than
