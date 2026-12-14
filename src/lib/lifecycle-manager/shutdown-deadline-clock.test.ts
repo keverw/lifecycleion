@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Plain, setup } from './test-helpers';
+import { Plain, setup, Stalls } from './test-helpers';
 
 // The shutdown budget is counted from when the pass is accepted, and read from the
 // clock at each stop: synchronous caller code can spend it before the timer ever runs.
@@ -127,6 +127,131 @@ test('a warning hook read that spends the budget keeps the hook from being calle
     expect(Date.now() - startedAt).toBeLessThan(500);
   } finally {
     await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a warning hook whose turn comes after an earlier hook spent the budget is not called', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  // Whichever is warned first spends the budget.
+  const warned: string[] = [];
+  Object.assign(first, {
+    onShutdownWarning: () => {
+      warned.push('first');
+      spin(60);
+    },
+  });
+  Object.assign(second, {
+    onShutdownWarning: () => {
+      warned.push('second');
+      spin(60);
+    },
+  });
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startComponent('first');
+  await manager.startComponent('second');
+  const timeouts: Array<{ name: string; timeoutMS: number }> = [];
+  manager.on(
+    'component:shutdown-warning-timeout',
+    (event: { name: string; timeoutMS: number }) => {
+      timeouts.push({ name: event.name, timeoutMS: event.timeoutMS });
+    },
+  );
+  const phaseTimeouts: string[][] = [];
+  manager.on(
+    'lifecycle-manager:shutdown-warning-timeout',
+    ({ pending }: { pending: string[] }) => {
+      phaseTimeouts.push(pending);
+    },
+  );
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(warned).toHaveLength(1);
+    const skipped = warned[0] === 'first' ? 'second' : 'first';
+    expect(phaseTimeouts).toEqual([[skipped]]);
+    // The budget the phase had, not the configured warning timeout.
+    expect(timeouts).toHaveLength(1);
+    expect(timeouts[0].timeoutMS).toBeLessThanOrEqual(30);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a fire-and-forget warning hook read that spends the budget keeps the hook from being called', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 0 });
+  const slow = new Plain(logger, 'slow');
+  let warnings = 0;
+  Object.defineProperty(slow, 'onShutdownWarning', {
+    get: () => {
+      spin(60);
+      return () => {
+        warnings++;
+      };
+    },
+  });
+  await manager.registerComponent(slow);
+  await manager.startComponent('slow');
+  const timedOut: string[][] = [];
+  manager.on(
+    'lifecycle-manager:shutdown-warning-timeout',
+    ({ pending }: { pending: string[] }) => {
+      timedOut.push(pending);
+    },
+  );
+  let completed = 0;
+  manager.on('lifecycle-manager:shutdown-warning-completed', () => {
+    completed++;
+  });
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(warnings).toBe(0);
+    expect(timedOut).toEqual([['slow']]);
+    expect(completed).toBe(0);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a stalled retry whose option reads spend the budget does not call onShutdownForce()', async () => {
+  const { logger, manager } = setup();
+  const stuck = new Stalls(logger, 'stuck');
+  await manager.registerComponent(stuck);
+  await manager.startComponent('stuck');
+  await manager.stopComponent('stuck');
+  expect(manager.getStalledComponents().map(({ name }) => name)).toEqual([
+    'stuck',
+  ]);
+  const forceCallsBefore = stuck.forceCalls;
+  // Read as the retry prepares its force phase, before it claims the component.
+  Object.defineProperty(stuck, 'shutdownForceTimeoutMS', {
+    get: () => {
+      spin(60);
+      return 1000;
+    },
+    configurable: true,
+  });
+
+  try {
+    const result = await manager.stopAllComponents({
+      timeoutMS: 30,
+      retryStalled: true,
+    });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(stuck.forceCalls).toBe(forceCallsBefore);
+    expect(manager.getStalledComponents().map(({ name }) => name)).toEqual([
+      'stuck',
+    ]);
+  } finally {
+    Object.defineProperty(stuck, 'shutdownForceTimeoutMS', { value: 1000 });
     await logger.close();
   }
 });

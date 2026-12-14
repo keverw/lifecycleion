@@ -1577,7 +1577,10 @@ export class ShutdownPassRunner {
                   undefined,
                   passDeadline,
                 )
-              : await this.core.componentStop.retryStalledComponent(name);
+              : await this.core.componentStop.retryStalledComponent(
+                  name,
+                  passDeadline,
+                );
             // Its own reads spent the rest of the budget: never attempted.
             if (passDeadline.didSkip) {
               attemptedStopNames.delete(name);

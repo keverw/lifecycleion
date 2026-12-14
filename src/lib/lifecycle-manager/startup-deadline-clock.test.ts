@@ -66,3 +66,47 @@ test('a startup whose last member is skipped by a listener that spends the budge
     await logger.close();
   }
 });
+
+test('a startup whose final reconciliation spends the budget answers startup_timeout', async () => {
+  const { logger, manager } = setup();
+  const base = new Plain(logger, 'base');
+  let isBaseOptional = true;
+  Object.defineProperty(base, 'optional', { get: () => isBaseOptional });
+  base.start = () => Promise.reject(new Error('base failed'));
+  const last = new Plain(logger, 'last', ['base']);
+  const flaky = new Plain(logger, 'flaky');
+  // Read when the startup reconciles the stop it reports: past the budget by then.
+  let isSlowOnce = false;
+  Object.defineProperty(flaky, 'optional', {
+    get: () => {
+      if (isSlowOnce) {
+        isSlowOnce = false;
+        spin(60);
+      }
+      return true;
+    },
+  });
+  await manager.registerComponent(flaky);
+  await manager.registerComponent(base);
+  await manager.registerComponent(last);
+  manager.on('component:start-failed-optional', () => {
+    isBaseOptional = false;
+  });
+  // The last member is skipped; its listener reports the optional one down.
+  manager.on('component:start-skipped', () => {
+    isSlowOnce = true;
+    (
+      flaky as unknown as { reportUnexpectedStop: () => boolean }
+    ).reportUnexpectedStop();
+  });
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    expect(result.skippedDueToDependency).toEqual(['last']);
+    expect(result.code).toBe('startup_timeout');
+    expect(result.timedOut).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

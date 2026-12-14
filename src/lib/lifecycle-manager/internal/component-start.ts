@@ -370,7 +370,7 @@ export class ComponentStart {
 
   /**
    * `attachSignalsOnStart` for a component that came up without a start of its own
-   * finishing - a late start its cleanup left up for its dependents - by the rule a
+   * finishing - a late start its cleanup left up, or left stalled - by the rule a
    * finished start follows. A failed attach is logged by `autoAttachSignals()` and
    * answered with its error, which the caller hands to the bulk startup that kept the
    * component up; nothing is rolled back here.
@@ -380,7 +380,8 @@ export class ComponentStart {
     if (
       this.core.config.attachSignalsOnStart &&
       this.core.state.processSignalManager?.getStatus().isAttached !== true &&
-      this.core.registry.isComponentUp(name) &&
+      (this.core.registry.isComponentUp(name) ||
+        this.core.state.stalledComponents.has(name)) &&
       !this.isAnotherComponentUp(name)
     ) {
       const signalAttach = this.core.signals.autoAttachSignals(
@@ -2021,7 +2022,8 @@ export class ComponentStart {
     if (
       this.core.config.attachSignalsOnStart &&
       this.core.state.processSignalManager?.getStatus().isAttached !== true &&
-      this.core.registry.isComponentUp(name) &&
+      (this.core.registry.isComponentUp(name) ||
+        this.core.state.stalledComponents.has(name)) &&
       !this.isAnotherComponentUp(name)
     ) {
       const signalAttach = this.core.signals.autoAttachSignals(

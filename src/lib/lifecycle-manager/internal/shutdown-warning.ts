@@ -20,10 +20,11 @@ export type ShutdownWarningContext = Pick<
  * The warning phase of every shutdown pass - `stopAllComponents()`, a shutdown signal,
  * the logger exit hook, a restart's stop phase - but not of a single `stopComponent()`.
  * Calls onShutdownWarning() on running components, and on stalled ones the pass is
- * retrying, under one shared timeout. A timed phase also ends by `deadlineAt`, the
- * pass's own deadline, read from the clock once the hooks have been read and the
- * phase announced: that caller code spends the pass's budget too. A phase past it by
- * then calls no hook, and reports every target as timed out.
+ * retrying, under one shared timeout. Both modes also end by `deadlineAt`, the pass's
+ * own deadline, read from the clock right before each hook is called: the hook reads,
+ * the announcements, and earlier hooks are caller code that spends the pass's budget
+ * too. A hook whose turn comes past it is not called, and its component is reported
+ * as timed out, with the budget the phase actually had.
  */
 export async function runShutdownWarningPhase(
   context: ShutdownWarningContext,
@@ -34,6 +35,7 @@ export async function runShutdownWarningPhase(
   if (timeoutMS < 0 || componentNames.length === 0) {
     return;
   }
+  const phaseStartedAt = Date.now();
 
   // Running components and deliberately retried stalls may receive warnings.
   const warningTargets: Array<{
@@ -119,8 +121,10 @@ export async function runShutdownWarningPhase(
   // Both delivery modes share the invocation boundary. Neither awaits the outcome: the
   // timed mode races the settled promises against its deadline, and the detached mode
   // ignores them.
-  // Set once the pass's deadline has passed before the hooks were called: none is.
-  let isPastPassDeadline = false;
+  const isPastPassDeadline = (): boolean =>
+    deadlineAt !== undefined && Date.now() >= deadlineAt;
+  // Set once a hook was not called because the pass's deadline had passed by its turn.
+  let didReachPassDeadline = false;
   const startWarning = ({
     name,
     component,
@@ -131,8 +135,9 @@ export async function runShutdownWarningPhase(
     return (async () => {
       try {
         await Promise.resolve(undefined);
-        // Reported as timed out by the phase, which calls no hook past the deadline.
-        if (isPastPassDeadline) {
+        // Reported as timed out by the phase: no hook is called past the deadline.
+        if (isPastPassDeadline()) {
+          didReachPassDeadline = true;
           return;
         }
         // Target selection and notifications preceded this microtask. Automatic
@@ -198,12 +203,49 @@ export async function runShutdownWarningPhase(
     })();
   };
 
+  // The budget the phase had: the configured one, cut short by the pass's deadline.
+  const effectiveTimeoutMS = (): number =>
+    deadlineAt === undefined
+      ? timeoutMS
+      : Math.max(0, Math.min(timeoutMS, deadlineAt - phaseStartedAt));
+
+  const reportTimeout = (): void => {
+    const budgetMS = effectiveTimeoutMS();
+    // Components whose hook already completed, failed, or was skipped are not pending.
+    const pendingComponents = warningTargets.filter(({ name }) =>
+      settle(name, 'timeout'),
+    );
+
+    for (const { name } of pendingComponents) {
+      context.logger.entity(name).warn('Shutdown warning phase timed out', {
+        params: { timeoutMS: budgetMS },
+      });
+
+      context.lifecycleEvents.componentShutdownWarningTimeout(name, budgetMS);
+    }
+
+    // Global timeout: proceed to graceful shutdown regardless of pending warnings.
+    context.logger.warn('Shutdown warning phase timed out', {
+      params: { timeoutMS: budgetMS, pending: pendingComponents.length },
+    });
+
+    context.lifecycleEvents.lifecycleManagerShutdownWarningTimeout(
+      budgetMS,
+      pendingComponents.map(({ name }) => name),
+    );
+  };
+
   if (timeoutMS === 0) {
     for (const target of warningTargets) {
       void startWarning(target);
     }
-    // Start warning callbacks before publishing the fire-and-forget broadcast.
+    // Start warning callbacks before publishing the fire-and-forget broadcast. Each
+    // has checked the deadline by then, and called its hook's synchronous part.
     await Promise.resolve(undefined);
+    if (didReachPassDeadline) {
+      reportTimeout();
+      return;
+    }
     context.lifecycleEvents.lifecycleManagerShutdownWarningCompleted(timeoutMS);
     return;
   }
@@ -217,42 +259,20 @@ export async function runShutdownWarningPhase(
   // code: whatever they spent of the pass's budget is gone.
   const remainingMS =
     deadlineAt === undefined ? timeoutMS : deadlineAt - Date.now();
-  if (remainingMS <= 0) {
-    isPastPassDeadline = true;
-  }
   // The warning phase uses an ordinary deadline; shutdown abort hooks stay local.
-  const result = isPastPassDeadline
-    ? ('timeout' as const)
-    : await raceDeadline(
-        Promise.allSettled(warningPromises).then(() => 'completed' as const),
-        Math.min(timeoutMS, remainingMS),
-        () => 'timeout' as const,
-      );
+  const result =
+    remainingMS <= 0
+      ? ('timeout' as const)
+      : await raceDeadline(
+          Promise.allSettled(warningPromises).then(() => 'completed' as const),
+          Math.min(timeoutMS, remainingMS),
+          () => 'timeout' as const,
+        );
 
-  if (result === 'timeout') {
-    // Components whose hook already completed, failed, or was skipped are not pending.
-    const pendingComponents = warningTargets.filter(({ name }) =>
-      settle(name, 'timeout'),
-    );
-
-    for (const { name } of pendingComponents) {
-      context.logger.entity(name).warn('Shutdown warning phase timed out', {
-        params: { timeoutMS },
-      });
-
-      context.lifecycleEvents.componentShutdownWarningTimeout(name, timeoutMS);
-    }
-
-    // Global timeout: proceed to graceful shutdown regardless of pending warnings.
-    context.logger.warn('Shutdown warning phase timed out', {
-      params: { timeoutMS, pending: pendingComponents.length },
-    });
-
-    context.lifecycleEvents.lifecycleManagerShutdownWarningTimeout(
-      timeoutMS,
-      pendingComponents.map(({ name }) => name),
-    );
-
+  // A hook not called because its turn came past the deadline leaves its component
+  // pending, even when every other hook settled in time.
+  if (result === 'timeout' || didReachPassDeadline) {
+    reportTimeout();
     return;
   }
 

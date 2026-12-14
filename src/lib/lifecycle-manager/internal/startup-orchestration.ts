@@ -1277,6 +1277,18 @@ export class StartupOrchestration {
     if (reconciliation !== undefined) {
       return reconciliation;
     }
+    // So can the reconciliation itself, through optionality getters and log sinks.
+    // The timeout log that expiring the run writes can report a required stop too:
+    // reconciled before the timeout summary, so that known failure is the answer.
+    if (!run.hasTimedOut) {
+      this.refreshStartupDeadline(run);
+      if (run.hasTimedOut) {
+        const afterExpiry = this.reconcileOrFail(run);
+        if (afterExpiry !== undefined) {
+          return afterExpiry;
+        }
+      }
+    }
     if (run.hasTimedOut) {
       this.core.logger.warn('Startup completed with timeout', {
         params: {
@@ -1305,6 +1317,13 @@ export class StartupOrchestration {
    * run goes on.
    */
   private reconcileOrFail(run: StartupRun): ReconciliationOutcome | undefined {
+    // A late start's failed attach is answered by the clock too (see
+    // `lateSignalAttachExit()`). Read it before the stops are taken: the timeout log
+    // runs caller code, and a required stop it reports must be among them, to rank
+    // above the timeout.
+    if (run.bulkStartup.lateSignalAttachFailure !== undefined) {
+      this.refreshStartupDeadline(run);
+    }
     const reconciled =
       this.core.unexpectedStops.consumeUnexpectedStopsDuringStartup(
         run.startedComponents,
@@ -1368,8 +1387,8 @@ export class StartupOrchestration {
     // startup rolls back even when it also timed out - by the clock, too, since
     // caller code can pass the deadline before the timer fires. The timeout then
     // ranks above the attach failure, as a component's own failure does, and the
-    // answer is `startup_timeout` with the attach error.
-    this.refreshStartupDeadline(run);
+    // answer is `startup_timeout` with the attach error. `reconcileOrFail()` read the
+    // clock before taking the stops.
     return {
       kind: 'rollback',
       pending: this.rollBackOnce(run, run.startedComponents),

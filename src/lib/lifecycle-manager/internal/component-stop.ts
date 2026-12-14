@@ -553,9 +553,10 @@ export class ComponentStop {
    */
   public retryStalledComponent(
     name: string,
+    passDeadline?: StopPassDeadline,
   ): Promise<ComponentOperationResult> {
     return this.withComponentStopNet(name, (claim) =>
-      this.retryStalledComponentAttempt(name, claim),
+      this.retryStalledComponentAttempt(name, claim, passDeadline),
     );
   }
 
@@ -958,6 +959,7 @@ export class ComponentStop {
   private async retryStalledComponentAttempt(
     name: string,
     claim: symbol,
+    passDeadline: StopPassDeadline | undefined,
   ): Promise<ComponentOperationResult> {
     // A stale retry request may now name an ordinary in-progress start. Preserve
     // its former not-running result; only an actual stalled retry reports the
@@ -993,8 +995,22 @@ export class ComponentStop {
         undefined,
         claim,
         undefined,
-        undefined,
+        passDeadline,
       );
+    }
+
+    // Read before the claim, and checked against the pass's deadline as an ordinary
+    // stop's reads are (see `shutdownComponent()`): past it, `onShutdownForce()` is not
+    // called and the component stays stalled, for the pass to report.
+    const forcePreparation = this.prepareForceShutdown(name, component);
+    if (passDeadline?.isPast() === true) {
+      passDeadline.didSkip = true;
+      return {
+        success: false,
+        componentName: name,
+        code: 'component_shutdown_timeout',
+        reason: 'Shutdown deadline passed before onShutdownForce() was called',
+      };
     }
 
     // A retry continues the stop that stalled: it keeps when that stop began and
@@ -1010,6 +1026,7 @@ export class ComponentStop {
         isStalledRetry: true,
       },
       claim,
+      forcePreparation,
     );
   }
 

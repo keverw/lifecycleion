@@ -310,11 +310,16 @@ export class LateStartRecovery {
 
         // Only while it still is: a report it made once the stop answered - through a
         // reporter `start()` captured, say - has recorded it stopped.
-        const isStillUp =
+        const isThisAttempt =
           !stopResult.success &&
-          this.core.registry.isComponentUp(name) &&
           this.core.state.componentStartAttemptTokens.get(name) ===
             cleanupToken;
+        const isStillUp =
+          isThisAttempt && this.core.registry.isComponentUp(name);
+        // A stop that failed for good leaves it stalled: not up, but still the
+        // manager's to stop, so it needs the signals that would retry it.
+        const isStalled =
+          isThisAttempt && this.core.state.stalledComponents.has(name);
         if (stopResult.code === 'has_running_dependents') {
           if (isStillUp) {
             this.core.logger
@@ -341,8 +346,8 @@ export class LateStartRecovery {
               },
             );
         }
-        if (isStillUp) {
-          this.keepLateStartUp(name);
+        if (isStillUp || isStalled) {
+          this.keepLateStartUp(name, isStillUp);
         }
       } catch (error) {
         // The recovery body above failed - after the component was marked running, and
@@ -440,11 +445,15 @@ export class LateStartRecovery {
    * A late start its cleanup left running - for its dependents, or after a stop that
    * failed - is up for good now, as any started component: a bulk startup stops it
    * too if it rolls back, and under `attachSignalsOnStart` it attaches signals if it
-   * is the first one up.
+   * is the first one up. One whose cleanup left it stalled attaches them too: a stall
+   * keeps signals attached, as `detachSignalsOnStop` does, so a shutdown signal can
+   * retry it. A rollback has nothing to stop in it.
    */
-  private keepLateStartUp(name: string): void {
+  private keepLateStartUp(name: string, isUp: boolean): void {
     const bulkStartup = this.core.state.activeBulkStartup;
-    bulkStartup?.keptLateStarts.add(name);
+    if (isUp) {
+      bulkStartup?.keptLateStarts.add(name);
+    }
     const attachError =
       this.core.componentStart.attachSignalsForComponentUp(name);
     if (attachError === undefined) {

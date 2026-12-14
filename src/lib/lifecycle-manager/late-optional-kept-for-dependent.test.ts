@@ -584,3 +584,91 @@ test('a late optional start whose cleanup stop is refused stays in a rolled-back
     await cleanUp(manager, logger);
   }
 });
+
+test('a late optional start whose cleanup stop leaves it stalled attaches signals', async () => {
+  const { logger, manager } = setupWithSink();
+  let attachCalls = 0;
+  manager.attachSignals = (): void => {
+    attachCalls++;
+  };
+  const optional = lateOptional(logger, 'optional');
+  Object.assign(optional.component, {
+    stop: () => Promise.reject(new Error('stop exploded')),
+    onShutdownForce: undefined,
+  });
+  const other = gated(logger, 'other', []);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(other.component);
+
+  try {
+    const startup = manager.startAllComponents();
+    await other.entered.promise;
+    optional.gate.resolve();
+    await tick(20);
+    expect(manager.getStalledComponents().map(({ name }) => name)).toEqual([
+      'optional',
+    ]);
+    expect(attachCalls).toBe(1);
+    other.gate.resolve();
+    await startup;
+  } finally {
+    other.gate.resolve();
+    await logger.close();
+  }
+});
+
+test('a required stop reported by the timeout log after a late start failed to attach signals is the answer', async () => {
+  const reported: { component?: Plain } = {};
+  // Reports the dependent down from the startup's own timeout log.
+  class ReportingSink extends ArraySink {
+    public override write(entry: Parameters<ArraySink['write']>[0]): void {
+      if (entry.message.startsWith('Startup timeout exceeded')) {
+        (
+          reported.component as unknown as {
+            reportUnexpectedStop: (error?: Error) => boolean;
+          }
+        ).reportUnexpectedStop(new Error('dependent went down'));
+      }
+      super.write(entry);
+    }
+  }
+  const logger = new Logger({
+    sinks: [new ReportingSink()],
+    callProcessExit: false,
+  });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+    attachSignalsOnStart: true,
+  });
+  manager.attachSignals = (): never => {
+    throw new Error('attach exploded');
+  };
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  reported.component = dependent.component;
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+  manager.on('component:started', ({ name }: { name: string }) => {
+    if (name === 'dependent') {
+      // Spends the rest of the budget before the startup's timer can fire.
+      const until = Date.now() + 150;
+      while (Date.now() < until) {
+        // busy
+      }
+    }
+  });
+
+  try {
+    const startup = manager.startAllComponents({ timeoutMS: 100 });
+    await dependent.entered.promise;
+    optional.gate.resolve();
+    await tick(20);
+    dependent.gate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('component_unexpected_stop');
+    expect(result.error?.message).toBe('dependent went down');
+  } finally {
+    await cleanUp(manager, logger);
+  }
+});
