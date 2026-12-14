@@ -723,3 +723,59 @@ test('a startup whose reconciliation spends the budget after a late start failed
     await cleanUp(manager, logger);
   }
 });
+
+test('a partial_state startup names a late start failed signal attach in its answer', async () => {
+  const { logger, manager } = setupWithSink();
+  // Only the late start's attach fails: the first start's attaches fine.
+  let attachCalls = 0;
+  manager.attachSignals = (): void => {
+    attachCalls++;
+    if (attachCalls === 2) {
+      throw new Error('attach exploded');
+    }
+  };
+  const base = new Plain(logger, 'base');
+  const restartGate = deferred();
+  let baseStarts = 0;
+  base.start = async (): Promise<void> => {
+    baseStarts++;
+    if (baseStarts > 1) {
+      await restartGate.promise;
+    }
+  };
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  await manager.registerComponent(base);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+  let restart: Promise<unknown> | undefined;
+  manager.on('component:unexpected-stop', ({ name }: { name: string }) => {
+    if (name === 'base') {
+      restart = manager.startComponent('base', {
+        allowDuringBulkStartup: true,
+      });
+    }
+  });
+
+  try {
+    const startup = manager.startAllComponents();
+    await dependent.entered.promise;
+    // Down and restarting independently, so the late start is the first one up.
+    (
+      base as unknown as { reportUnexpectedStop: () => boolean }
+    ).reportUnexpectedStop();
+    optional.gate.resolve();
+    await tick(20);
+    dependent.gate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('partial_state');
+    expect(result.reason).toContain(
+      'could not attach process signals: attach exploded',
+    );
+    expect(result.error?.message).toBe('attach exploded');
+  } finally {
+    restartGate.resolve();
+    await restart;
+    await cleanUp(manager, logger);
+  }
+});

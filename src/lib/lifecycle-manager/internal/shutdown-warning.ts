@@ -31,6 +31,7 @@ export async function runShutdownWarningPhase(
   componentNames: string[],
   timeoutMS: number,
   deadlineAt?: number,
+  afterNotifications?: (operation: () => void) => void,
 ): Promise<void> {
   if (timeoutMS < 0 || componentNames.length === 0) {
     return;
@@ -272,24 +273,36 @@ export async function runShutdownWarningPhase(
     warningPromises.push(startWarning(target));
   }
 
-  // Read now, after the hook reads and the announcements above, which are caller
-  // code: whatever they spent of the pass's budget is gone.
-  // The budget the hooks get, and the one a timeout reports.
+  // The announcements can be queued behind a transition the pass is still inside:
+  // their listeners run once it ends, before the hooks are called. The phase's own
+  // timeout counts from once they have run - caller code that is not the hooks' - and
+  // the pass's deadline is read then too, since they spend it.
+  let announcedAt = Date.now();
+  if (afterNotifications !== undefined) {
+    await new Promise<void>((resolve) => {
+      afterNotifications(() => {
+        announcedAt = Date.now();
+        resolve();
+      });
+    });
+  }
+  // The budget the hooks had, which a timeout reports.
   const budgetMS = Math.max(
     0,
     deadlineAt === undefined
       ? timeoutMS
-      : Math.min(timeoutMS, deadlineAt - Date.now()),
+      : Math.min(timeoutMS, deadlineAt - announcedAt),
   );
+  // What is left of it now: the hooks' synchronous parts may have run meanwhile.
+  const remainingMS = Math.max(0, budgetMS - (Date.now() - announcedAt));
   // The warning phase uses an ordinary deadline; shutdown abort hooks stay local.
-  const result =
-    budgetMS === 0
-      ? ('timeout' as const)
-      : await raceDeadline(
-          Promise.allSettled(warningPromises).then(() => 'completed' as const),
-          budgetMS,
-          () => 'timeout' as const,
-        );
+  // Raced even with nothing left: a hook that already settled, synchronously say,
+  // reports its own outcome before the timer's turn.
+  const result = await raceDeadline(
+    Promise.allSettled(warningPromises).then(() => 'completed' as const),
+    remainingMS,
+    () => 'timeout' as const,
+  );
 
   // A hook not called because its turn came past the deadline leaves its component
   // pending, even when every other hook settled in time.

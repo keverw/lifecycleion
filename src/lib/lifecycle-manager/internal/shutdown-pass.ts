@@ -2319,6 +2319,7 @@ export class ShutdownPassRunner {
       componentNames,
       timeoutMS,
       deadlineAt,
+      (operation) => this.core.dispatcher.afterNotifications(operation),
     );
   }
 }

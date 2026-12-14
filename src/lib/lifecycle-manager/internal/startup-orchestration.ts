@@ -1154,6 +1154,13 @@ export class StartupOrchestration {
       reason = `${reason}; required component "${requiredFailure.name}" stopped unexpectedly: ${describeError(requiredFailure.error)}`;
       error = requiredFailure.error;
     }
+    // Nor for a late start that failed to attach signals, which every other exit rolls
+    // back: what this startup brought up is left as it is, the failure named with it.
+    const lateAttach = run.bulkStartup.lateSignalAttachFailure;
+    if (lateAttach !== undefined) {
+      reason = `${reason}; could not attach process signals: ${describeError(lateAttach.error)}`;
+      error ??= lateAttach.error;
+    }
     return {
       kind: 'result',
       value: this.failedStartup(run, {
