@@ -1,6 +1,7 @@
 import type { BaseComponent } from '../base-component';
 import type { ComponentAccessContext } from './component-access-context';
 import { adoptPromise } from '../../internal/adopt-promise';
+import { isObjectLike } from '../../internal/is-object-like';
 import { raceDeadline } from '../../internal/race-deadline';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { toError } from '../../to-error';
@@ -194,8 +195,16 @@ export async function runShutdownWarningPhase(
           }
           return;
         }
-        await adoptPromise(Reflect.apply(hook, component, []));
-        if (isPastWarningDeadline()) {
+        const returned: unknown = Reflect.apply(hook, component, []);
+        // A hook that returned no promise or thenable completed as it returned: read
+        // the clock now, not after the await, whose continuation a sibling hook can
+        // hold past the deadline. A returned promise is judged when its settlement is
+        // observed, which is the earliest the phase can know of it.
+        const didReturnLate = isObjectLike(returned)
+          ? undefined
+          : isPastWarningDeadline();
+        await adoptPromise(returned);
+        if (didReturnLate ?? isPastWarningDeadline()) {
           return;
         }
         if (settle(name, 'completed')) {

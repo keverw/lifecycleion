@@ -612,6 +612,54 @@ test('a warning hook that settles in a continuation past the warning timeout is 
   }
 });
 
+test('a warning hook that returns in time is completed even when a later hook blocks past the warning timeout', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  // The first hook called returns at once; the next one blocks past the timeout.
+  let calls = 0;
+  const calledFirst: string[] = [];
+  for (const component of [first, second]) {
+    Object.assign(component, {
+      onShutdownWarning: (): void => {
+        calls++;
+        if (calls === 1) {
+          calledFirst.push(component.getName());
+          return;
+        }
+        spin(80);
+      },
+    });
+  }
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startComponent('first');
+  await manager.startComponent('second');
+  const completed: string[] = [];
+  manager.on(
+    'component:shutdown-warning-completed',
+    ({ name }: { name: string }) => {
+      completed.push(name);
+    },
+  );
+  const timedOut: string[] = [];
+  manager.on(
+    'component:shutdown-warning-timeout',
+    ({ name }: { name: string }) => {
+      timedOut.push(name);
+    },
+  );
+
+  try {
+    await manager.stopAllComponents({ timeoutMS: 500 });
+    expect(completed).toEqual(calledFirst);
+    expect(timedOut).not.toContain(calledFirst[0]);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
 function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
