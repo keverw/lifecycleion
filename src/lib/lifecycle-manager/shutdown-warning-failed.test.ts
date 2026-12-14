@@ -202,7 +202,7 @@ test('a hook that rejects after its timeout was announced emits no second termin
   ]);
 });
 
-test('a hook that rejects between the deadline firing and the timeout report gets only failed', async () => {
+test("a hook that rejects in its deadline's own timer turn is reported only as timed out", async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
   const component = new Plain(logger, 'component');
   const hook = deferred();
@@ -210,9 +210,9 @@ test('a hook that rejects between the deadline firing and the timeout report get
   const { events, timeouts } = recordWarningEvents(manager);
 
   // Reject the hook in the deadline's own timer turn, just before the deadline fires.
-  // The timeout then wins the race, but the hook's rejection reaches its handler
-  // before the phase resumes from its await to report pending components: the gap in
-  // which a failure used to be reported and then announced as timed out as well.
+  // The hook's rejection reaches its handler before the phase resumes from its await
+  // to report pending components. It is past the deadline by then, so it is only
+  // logged: the component gets exactly one terminal event, the timeout.
   const realSetTimeout = globalThis.setTimeout;
   let isArmed = false;
   globalThis.setTimeout = ((
@@ -244,10 +244,10 @@ test('a hook that rejects between the deadline firing and the timeout report get
   // Exactly one terminal event for the component, and the phase's pending list agrees.
   expect(events).toEqual([
     'selected:component',
-    'failed:component',
+    'timeout:component',
     'phase-timeout',
   ]);
-  expect(timeouts).toEqual([{ timeoutMS: 20, pending: [] }]);
+  expect(timeouts).toEqual([{ timeoutMS: 20, pending: ['component'] }]);
 });
 
 test('a shutdown timeout shorter than the warning timeout announces the warning outcomes before shutdown-completed', async () => {

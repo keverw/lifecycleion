@@ -303,7 +303,7 @@ test('positive timeout reports only pending components and contains late failure
   reject(error);
   await flushWarnings();
   expect(warning).toHaveBeenLastCalledWith(
-    'Shutdown warning failed after its outcome was reported: {{error.message}}',
+    'Shutdown warning failed after its deadline: {{error.message}}',
     { params: { error } },
   );
   // The timeout was this component's terminal event; the late failure is only logged.

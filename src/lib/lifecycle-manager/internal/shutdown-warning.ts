@@ -140,6 +140,12 @@ export async function runShutdownWarningPhase(
   // A timed phase's own deadline, set as its timer is armed, before any hook is called:
   // an earlier hook can spend it, and a hook whose turn comes after it is not called.
   let warningDeadlineAt: number | undefined;
+  // Whether a timed phase's deadline has passed by the clock. A hook that settles
+  // after it - in a continuation that ran before the phase's timer got its turn, say -
+  // settled late: its component is left for the timeout report, and a late failure is
+  // only logged.
+  const isPastWarningDeadline = (): boolean =>
+    warningDeadlineAt !== undefined && Date.now() >= warningDeadlineAt;
   const startWarning = ({
     name,
     component,
@@ -154,7 +160,7 @@ export async function runShutdownWarningPhase(
         if (
           hook === undefined ||
           isPastPassDeadline() ||
-          (warningDeadlineAt !== undefined && Date.now() >= warningDeadlineAt)
+          isPastWarningDeadline()
         ) {
           skippedForDeadline.add(name);
           return;
@@ -189,14 +195,18 @@ export async function runShutdownWarningPhase(
           return;
         }
         await adoptPromise(Reflect.apply(hook, component, []));
+        if (isPastWarningDeadline()) {
+          return;
+        }
         if (settle(name, 'completed')) {
           context.lifecycleEvents.componentShutdownWarningCompleted(name);
         }
       } catch (error) {
         // A synchronous throw from the hook lands here too, through `Reflect.apply`.
-        // After the timeout was announced the failure is only logged: the component
-        // already has its terminal event.
-        const isFirstOutcome = settle(name, 'failed');
+        // Past the deadline the failure is only logged: the component's terminal event
+        // is its timeout.
+        const isFirstOutcome =
+          !isPastWarningDeadline() && settle(name, 'failed');
         let failure: Error | undefined;
         try {
           failure = toError(error);
@@ -205,7 +215,7 @@ export async function runShutdownWarningPhase(
             .warn(
               isFirstOutcome
                 ? 'Shutdown warning phase failed: {{error.message}}'
-                : 'Shutdown warning failed after its outcome was reported: {{error.message}}',
+                : 'Shutdown warning failed after its deadline: {{error.message}}',
               { params: { error: failure } },
             );
         } catch {
@@ -319,9 +329,12 @@ export async function runShutdownWarningPhase(
   }
   const result = await race;
 
-  // A hook not called because its turn came past the deadline leaves its component
-  // pending, even when every other hook settled in time.
-  if (result === 'timeout' || skippedForDeadline.size > 0) {
+  // A hook not called, or one that settled past the deadline, leaves its component
+  // without an outcome: pending, even when the race saw every hook settle.
+  if (
+    result === 'timeout' ||
+    warningTargets.some(({ name }) => !outcomes.has(name))
+  ) {
     reportTimeout(budgetMS);
     return;
   }

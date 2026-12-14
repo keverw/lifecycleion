@@ -172,10 +172,11 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
     const result = await manager.stopAllComponents({ timeoutMS: 30 });
     expect(result.code).toBe('shutdown_timeout');
     expect(warned).toHaveLength(1);
-    const skipped = warned[0] === 'first' ? 'second' : 'first';
-    expect(phaseTimeouts).toEqual([[skipped]]);
+    // The hook called returned past the deadline: late, so timed out as well.
+    expect(phaseTimeouts).toHaveLength(1);
+    expect([...phaseTimeouts[0]].sort()).toEqual(['first', 'second']);
     // The budget the phase had, not the configured warning timeout.
-    expect(timeouts).toHaveLength(1);
+    expect(timeouts).toHaveLength(2);
     expect(timeouts[0].timeoutMS).toBeLessThanOrEqual(30);
   } finally {
     await manager.stopAllComponents();
@@ -513,7 +514,9 @@ test('a warning hook whose own timer is due after the warning timeout is reporte
 
   try {
     await manager.stopAllComponents({ timeoutMS: 5000 });
-    expect(timedOut).toEqual(calledFirst);
+    // The blocking hook returned past the deadline too: both are late.
+    expect(timedOut).toHaveLength(2);
+    expect(timedOut).toContain(calledFirst[0]);
   } finally {
     await manager.stopAllComponents();
     await logger.close();
@@ -550,7 +553,59 @@ test('a warning hook whose turn comes after the warning timeout is not called', 
     const result = await manager.stopAllComponents({ timeoutMS: 500 });
     expect(result.success).toBe(true);
     expect(warned).toHaveLength(1);
-    expect(timedOut).toEqual([warned[0] === 'first' ? 'second' : 'first']);
+    // The one called returned past the deadline, so both are timed out.
+    expect([...timedOut].sort()).toEqual(['first', 'second']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a warning hook that settles in a continuation past the warning timeout is reported as timed out', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  // The first hook called stays pending until the second, which blocks past the
+  // warning timeout, has returned: it then settles in a continuation, ahead of the
+  // phase's timer.
+  let calls = 0;
+  let release: () => void = () => {};
+  const calledFirst: string[] = [];
+  for (const component of [first, second]) {
+    Object.assign(component, {
+      onShutdownWarning: (): Promise<void> | void => {
+        calls++;
+        if (calls === 1) {
+          calledFirst.push(component.getName());
+          return new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        spin(80);
+        release();
+      },
+    });
+  }
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startComponent('first');
+  await manager.startComponent('second');
+  const timedOut: string[] = [];
+  manager.on(
+    'component:shutdown-warning-timeout',
+    ({ name }: { name: string }) => {
+      timedOut.push(name);
+    },
+  );
+  let phaseCompleted = 0;
+  manager.on('lifecycle-manager:shutdown-warning-completed', () => {
+    phaseCompleted++;
+  });
+
+  try {
+    await manager.stopAllComponents({ timeoutMS: 500 });
+    expect(timedOut).toContain(calledFirst[0]);
+    expect(phaseCompleted).toBe(0);
   } finally {
     await manager.stopAllComponents();
     await logger.close();
