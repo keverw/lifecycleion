@@ -1,0 +1,48 @@
+# Plans in Suggested Order
+
+Each file in this folder is one plan. This page ranks them in the order to do them once PR #35 has merged. Each plan's own `Status:` line still says what it depends on. Update this list when a plan lands, is dropped or is added.
+
+## Before the Next Release
+
+These ship with 0.2.0, which is already a breaking release.
+
+1. [no-uncaught-failures.md](no-uncaught-failures.md): the audit that nothing the library runs on its own schedule can end the process. PR #35 already covers the `void` hooks, so the rest is the sweep and the lint rules.
+2. [utility-fixes.md](utility-fixes.md): small, real defects in older modules, each with a failing test. Low risk and quick.
+3. [esm-only.md](esm-only.md): a packaging change that breaks some callers, so it belongs in a release that is breaking anyway.
+4. [http-client-docs-readability.md](http-client-docs-readability.md): last, so the docs describe what actually ships.
+
+## Refactors That Shrink the Bug Surface
+
+No behavior changes. The existing tests are the safety net. These come before new features because most review findings came from the code they replace.
+
+5. [lifecycle-state-machine.md](lifecycle-state-machine.md): one owner per component's state, which closes the class of "two records disagree for a few microtasks" bugs.
+6. [threat-model-trim.md](threat-model-trim.md): removes about 400 lines that guard against a replaced environment, where the HTTP review rounds kept finding edge cases. Do it before the next one, so there is less code to split.
+7. [shared-refusal-helpers.md](shared-refusal-helpers.md): three small simplifications in the adapters.
+8. [split-large-http-methods.md](split-large-http-methods.md): breaks up the three largest HTTP methods, easier once the two above have removed code.
+
+## Features
+
+9. [start-all-wait-for-pending-starts.md](start-all-wait-for-pending-starts.md): an opt-in wait for starts already running. Easier on top of the state machine.
+10. [total-timeout.md](total-timeout.md): a deadline for a whole request, retries included.
+11. [event-meta.md](event-meta.md): timestamps and sequence numbers on lifecycle events.
+12. [is-plain-record.md](is-plain-record.md): publish an existing helper.
+13. [clear-site-data.md](clear-site-data.md): honor `Clear-Site-Data: "cookies"` in the cookie jar.
+14. [react-native-target.md](react-native-target.md): the largest feature here, and the only one that needs testing on a device. Easier after the HTTP refactors above.
+
+## Waiting on a Decision
+
+- [interceptor-host-choices.md](interceptor-host-choices.md): needs the owner to pick a direction before any work starts.
+
+## Only If a Trigger Comes Up
+
+Each of these says in its own file when it becomes worth doing. Until then they stay parked.
+
+- [cookie-jar-limits.md](cookie-jar-limits.md): when a jar is meant to live long and talk to untrusted servers.
+- [decoded-body-readable.md](decoded-body-readable.md): when `DecodedResponseBody` needs another fix.
+- [endless-prototype-chains.md](endless-prototype-chains.md): when an endless prototype chain becomes a real concern for `deepClone`.
+- [lru-object-size-estimate.md](lru-object-size-estimate.md): when `LRUCache`'s default size estimate causes a problem.
+- [sparse-array-walk.md](sparse-array-walk.md): the remaining steps, partly done in PR #34.
+
+## Not Yet a Plan
+
+- Deadlines measured with a monotonic clock instead of `Date.now()`, so a wall-clock jump cannot cut a timeout short or stretch it. Raised in the PR #35 reviews. Write a plan file before starting.
