@@ -155,6 +155,10 @@ export async function runShutdownWarningPhase(
   }: (typeof warningTargets)[number]): Promise<void> => {
     context.lifecycleEvents.componentShutdownWarning(name);
     return (async () => {
+      // Whether the hook's returned promise settled past the deadline, read by the
+      // reaction that observed the settlement: the continuation after the `await` below
+      // can come later, once a sibling hook's turn has run.
+      let didSettleLate: boolean | undefined;
       try {
         await Promise.resolve(undefined);
         // Reported as timed out by the phase: no hook is called past the deadline.
@@ -196,15 +200,25 @@ export async function runShutdownWarningPhase(
           return;
         }
         const returned: unknown = Reflect.apply(hook, component, []);
-        // A hook that returned no promise or thenable completed as it returned: read
-        // the clock now, not after the await, whose continuation a sibling hook can
-        // hold past the deadline. A returned promise is judged when its settlement is
-        // observed, which is the earliest the phase can know of it.
-        const didReturnLate = isObjectLike(returned)
-          ? undefined
-          : isPastWarningDeadline();
-        await adoptPromise(returned);
-        if (didReturnLate ?? isPastWarningDeadline()) {
+        // A hook that returned no thenable - nothing, or a plain object such as a
+        // `Map.set()` result - completed as it returned: judged now, since a sibling
+        // hook's turn can run before any reaction to it. A thenable's `then` is read
+        // again when it is adopted, as a consistent getter answers the same both times.
+        if (
+          !isObjectLike(returned) ||
+          typeof Reflect.get(returned, 'then') !== 'function'
+        ) {
+          if (!isPastWarningDeadline() && settle(name, 'completed')) {
+            context.lifecycleEvents.componentShutdownWarningCompleted(name);
+          }
+          return;
+        }
+        await adoptPromise(returned, {
+          onSettled: () => {
+            didSettleLate = isPastWarningDeadline();
+          },
+        });
+        if (didSettleLate ?? isPastWarningDeadline()) {
           return;
         }
         if (settle(name, 'completed')) {
@@ -215,7 +229,7 @@ export async function runShutdownWarningPhase(
         // Past the deadline the failure is only logged: the component's terminal event
         // is its timeout.
         const isFirstOutcome =
-          !isPastWarningDeadline() && settle(name, 'failed');
+          !(didSettleLate ?? isPastWarningDeadline()) && settle(name, 'failed');
         let failure: Error | undefined;
         try {
           failure = toError(error);

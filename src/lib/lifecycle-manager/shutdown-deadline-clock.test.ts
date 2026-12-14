@@ -652,13 +652,113 @@ test('a warning hook that returns in time is completed even when a later hook bl
 
   try {
     await manager.stopAllComponents({ timeoutMS: 500 });
+    expect(calls).toBe(2);
+    expect(calledFirst).toHaveLength(1);
     expect(completed).toEqual(calledFirst);
-    expect(timedOut).not.toContain(calledFirst[0]);
+    // The blocking hook returned past the timeout.
+    expect(timedOut).toEqual([calledFirst[0] === 'first' ? 'second' : 'first']);
   } finally {
     await manager.stopAllComponents();
     await logger.close();
   }
 });
+
+test.each([['a plain object', (): unknown => new Map().set('key', 'value')]])(
+  'a warning hook that returns %s in time keeps its own outcome when a later hook blocks past the warning timeout',
+  async (_label, returnValue) => {
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+    const first = new Plain(logger, 'first');
+    const second = new Plain(logger, 'second');
+    let calls = 0;
+    const calledFirst: string[] = [];
+    for (const component of [first, second]) {
+      Object.assign(component, {
+        onShutdownWarning: (): unknown => {
+          calls++;
+          if (calls === 1) {
+            calledFirst.push(component.getName());
+            return returnValue();
+          }
+          spin(80);
+          return undefined;
+        },
+      });
+    }
+    await manager.registerComponent(first);
+    await manager.registerComponent(second);
+    await manager.startComponent('first');
+    await manager.startComponent('second');
+    const outcomes: string[] = [];
+    for (const event of [
+      'component:shutdown-warning-completed',
+      'component:shutdown-warning-failed',
+      'component:shutdown-warning-timeout',
+    ] as const) {
+      manager.on(event, ({ name }: { name: string }) => {
+        outcomes.push(
+          `${event.slice('component:shutdown-warning-'.length)}:${name}`,
+        );
+      });
+    }
+
+    try {
+      await manager.stopAllComponents({ timeoutMS: 500 });
+      expect(calls).toBe(2);
+      const blocking = calledFirst[0] === 'first' ? 'second' : 'first';
+      expect(outcomes).toContain(`timeout:${blocking}`);
+      expect(outcomes).not.toContain(`timeout:${calledFirst[0]}`);
+    } finally {
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  },
+);
+
+test.each([
+  ['completed', true],
+  ['failed', false],
+] as const)(
+  'a warning hook whose promise settles in time is %s when a microtask blocks before the phase resumes',
+  async (outcome, shouldFulfill) => {
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+    const quick = new Plain(logger, 'quick');
+    // Settles at about 5 ms; a microtask queued right after it blocks past the timeout,
+    // between the reaction that observes the settlement and the phase's continuation.
+    Object.assign(quick, {
+      onShutdownWarning: (): Promise<void> =>
+        new Promise<void>((resolve, reject) => {
+          setTimeout(() => {
+            if (shouldFulfill) {
+              resolve();
+            } else {
+              reject(new Error('warning failed'));
+            }
+            queueMicrotask(() => spin(80));
+          }, 5);
+        }),
+    });
+    await manager.registerComponent(quick);
+    await manager.startComponent('quick');
+    const outcomes: string[] = [];
+    for (const event of [
+      'component:shutdown-warning-completed',
+      'component:shutdown-warning-failed',
+      'component:shutdown-warning-timeout',
+    ] as const) {
+      manager.on(event, () => {
+        outcomes.push(event.slice('component:shutdown-warning-'.length));
+      });
+    }
+
+    try {
+      await manager.stopAllComponents({ timeoutMS: 500 });
+      expect(outcomes).toEqual([outcome]);
+    } finally {
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  },
+);
 
 function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
