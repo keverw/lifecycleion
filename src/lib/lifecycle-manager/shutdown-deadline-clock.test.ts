@@ -255,3 +255,70 @@ test('a stalled retry whose option reads spend the budget does not call onShutdo
     await logger.close();
   }
 });
+
+test('a fire-and-forget warning hook that was called reports its own outcome when a later hook is skipped for the deadline', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 0 });
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  // Whichever is warned first spends the budget, and settles later.
+  const called: string[] = [];
+  const settleHook = deferredVoid();
+  for (const component of [first, second]) {
+    Object.assign(component, {
+      onShutdownWarning: () => {
+        called.push(component.getName());
+        spin(60);
+        return settleHook.promise;
+      },
+    });
+  }
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startComponent('first');
+  await manager.startComponent('second');
+  const timedOut: string[] = [];
+  manager.on(
+    'component:shutdown-warning-timeout',
+    ({ name }: { name: string }) => {
+      timedOut.push(name);
+    },
+  );
+  const completed: string[] = [];
+  manager.on(
+    'component:shutdown-warning-completed',
+    ({ name }: { name: string }) => {
+      completed.push(name);
+    },
+  );
+  const phaseTimeouts: string[][] = [];
+  manager.on(
+    'lifecycle-manager:shutdown-warning-timeout',
+    ({ pending }: { pending: string[] }) => {
+      phaseTimeouts.push(pending);
+    },
+  );
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(called).toHaveLength(1);
+    const skipped = called[0] === 'first' ? 'second' : 'first';
+    expect(timedOut).toEqual([skipped]);
+    expect(phaseTimeouts).toEqual([[skipped]]);
+    settleHook.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(completed).toEqual([called[0]]);
+  } finally {
+    settleHook.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}

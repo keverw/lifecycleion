@@ -123,8 +123,9 @@ export async function runShutdownWarningPhase(
   // ignores them.
   const isPastPassDeadline = (): boolean =>
     deadlineAt !== undefined && Date.now() >= deadlineAt;
-  // Set once a hook was not called because the pass's deadline had passed by its turn.
-  let didReachPassDeadline = false;
+  // The targets whose hook was not called because the pass's deadline had passed by
+  // their turn.
+  const skippedForDeadline = new Set<string>();
   const startWarning = ({
     name,
     component,
@@ -137,7 +138,7 @@ export async function runShutdownWarningPhase(
         await Promise.resolve(undefined);
         // Reported as timed out by the phase: no hook is called past the deadline.
         if (isPastPassDeadline()) {
-          didReachPassDeadline = true;
+          skippedForDeadline.add(name);
           return;
         }
         // Target selection and notifications preceded this microtask. Automatic
@@ -209,11 +210,16 @@ export async function runShutdownWarningPhase(
       ? timeoutMS
       : Math.max(0, Math.min(timeoutMS, deadlineAt - phaseStartedAt));
 
-  const reportTimeout = (): void => {
+  // `onlyNames` limits the report to those targets: a fire-and-forget phase times out
+  // only the hooks it did not call, and leaves the called ones to report when they
+  // settle.
+  const reportTimeout = (onlyNames?: ReadonlySet<string>): void => {
     const budgetMS = effectiveTimeoutMS();
     // Components whose hook already completed, failed, or was skipped are not pending.
-    const pendingComponents = warningTargets.filter(({ name }) =>
-      settle(name, 'timeout'),
+    const pendingComponents = warningTargets.filter(
+      ({ name }) =>
+        (onlyNames === undefined || onlyNames.has(name)) &&
+        settle(name, 'timeout'),
     );
 
     for (const { name } of pendingComponents) {
@@ -242,8 +248,8 @@ export async function runShutdownWarningPhase(
     // Start warning callbacks before publishing the fire-and-forget broadcast. Each
     // has checked the deadline by then, and called its hook's synchronous part.
     await Promise.resolve(undefined);
-    if (didReachPassDeadline) {
-      reportTimeout();
+    if (skippedForDeadline.size > 0) {
+      reportTimeout(skippedForDeadline);
       return;
     }
     context.lifecycleEvents.lifecycleManagerShutdownWarningCompleted(timeoutMS);
@@ -271,7 +277,7 @@ export async function runShutdownWarningPhase(
 
   // A hook not called because its turn came past the deadline leaves its component
   // pending, even when every other hook settled in time.
-  if (result === 'timeout' || didReachPassDeadline) {
+  if (result === 'timeout' || skippedForDeadline.size > 0) {
     reportTimeout();
     return;
   }
