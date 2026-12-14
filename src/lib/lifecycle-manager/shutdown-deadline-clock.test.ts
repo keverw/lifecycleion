@@ -479,6 +479,47 @@ test('a warning timeout reports the budget left once the announcement listeners 
   }
 });
 
+test('a warning hook whose own timer is due after the warning timeout is reported as timed out', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 30 });
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  // The first hook called sets a timer past the warning timeout; the next one then
+  // blocks past both, so both timers are due when the phase next gets a turn.
+  let calls = 0;
+  const calledFirst: string[] = [];
+  for (const component of [first, second]) {
+    Object.assign(component, {
+      onShutdownWarning: (): Promise<void> | void => {
+        calls++;
+        if (calls === 1) {
+          calledFirst.push(component.getName());
+          return new Promise<void>((resolve) => setTimeout(resolve, 65));
+        }
+        spin(105);
+      },
+    });
+  }
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startComponent('first');
+  await manager.startComponent('second');
+  const timedOut: string[] = [];
+  manager.on(
+    'component:shutdown-warning-timeout',
+    ({ name }: { name: string }) => {
+      timedOut.push(name);
+    },
+  );
+
+  try {
+    await manager.stopAllComponents({ timeoutMS: 5000 });
+    expect(timedOut).toEqual(calledFirst);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
 function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {

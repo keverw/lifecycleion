@@ -277,32 +277,39 @@ export async function runShutdownWarningPhase(
   // their listeners run once it ends, before the hooks are called. The phase's own
   // timeout counts from once they have run - caller code that is not the hooks' - and
   // the pass's deadline is read then too, since they spend it.
-  let announcedAt = Date.now();
-  if (afterNotifications !== undefined) {
+  // Armed in that same turn, before any hook is called: a timer a hook sets must
+  // not get its turn ahead of the phase's own. The budget is read then, and is what
+  // a timeout reports.
+  let budgetMS = 0;
+  let race!: Promise<'completed' | 'timeout'>;
+  const armDeadline = (): void => {
+    const armedAt = Date.now();
+    budgetMS = Math.max(
+      0,
+      deadlineAt === undefined
+        ? timeoutMS
+        : Math.min(timeoutMS, deadlineAt - armedAt),
+    );
+    // The warning phase uses an ordinary deadline; shutdown abort hooks stay local.
+    // Raced even with nothing left: a hook that settled synchronously still reports
+    // its own outcome before the timer's turn.
+    race = raceDeadline(
+      Promise.allSettled(warningPromises).then(() => 'completed' as const),
+      budgetMS,
+      () => 'timeout' as const,
+    );
+  };
+  if (afterNotifications === undefined) {
+    armDeadline();
+  } else {
     await new Promise<void>((resolve) => {
       afterNotifications(() => {
-        announcedAt = Date.now();
+        armDeadline();
         resolve();
       });
     });
   }
-  // The budget the hooks had, which a timeout reports.
-  const budgetMS = Math.max(
-    0,
-    deadlineAt === undefined
-      ? timeoutMS
-      : Math.min(timeoutMS, deadlineAt - announcedAt),
-  );
-  // What is left of it now: the hooks' synchronous parts may have run meanwhile.
-  const remainingMS = Math.max(0, budgetMS - (Date.now() - announcedAt));
-  // The warning phase uses an ordinary deadline; shutdown abort hooks stay local.
-  // Raced even with nothing left: a hook that already settled, synchronously say,
-  // reports its own outcome before the timer's turn.
-  const result = await raceDeadline(
-    Promise.allSettled(warningPromises).then(() => 'completed' as const),
-    remainingMS,
-    () => 'timeout' as const,
-  );
+  const result = await race;
 
   // A hook not called because its turn came past the deadline leaves its component
   // pending, even when every other hook settled in time.
