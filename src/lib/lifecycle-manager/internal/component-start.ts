@@ -667,6 +667,18 @@ export class ComponentStart {
     if ('success' in preparation) {
       return preparation;
     }
+    // Its reads ran caller code, which can spend what was left of a bulk startup's
+    // budget: then `start()` is not called at all, and the startup ends as a timeout
+    // that never reached this component.
+    if (bulkStartup !== undefined && Date.now() >= bulkStartup.deadline) {
+      bulkStartup.onTimeout();
+      return {
+        success: false,
+        componentName: name,
+        code: 'component_startup_timeout',
+        reason: 'Startup deadline passed before start() was called',
+      };
+    }
 
     const run = this.claimStart(
       name,

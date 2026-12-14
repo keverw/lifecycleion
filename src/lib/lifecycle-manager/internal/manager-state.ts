@@ -214,8 +214,8 @@ export interface ActiveBulkStartup {
   readonly keptLateStarts: Set<string>;
   // A signal attach under `attachSignalsOnStart` that failed for one of those: the
   // pass fails with `signal_attach_failed` at its next reconciliation, as it does for
-  // a component it started itself, unless a component's own failure fails it, which
-  // is the answer whichever happened first.
+  // a component it started itself. A component's own failure, then a timeout, ranks
+  // above it as the answer, whichever happened first; the rollback runs either way.
   lateSignalAttachFailure?: { readonly name: string; readonly error: Error };
 }
 

@@ -179,3 +179,29 @@ test('an insert position whose toString throws is refused as invalid_position', 
     await logger.close();
   }
 });
+
+test('an insertion whose component a listener unregisters and inserts again does not report the new position', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'b'));
+  const a = new Plain(logger, 'a');
+  a.start = () => Promise.reject(new Error('a failed'));
+  let reinserted: Promise<unknown> | undefined;
+  manager.on('component:start-failed', ({ name }: { name: string }) => {
+    if (name === 'a' && reinserted === undefined) {
+      void manager.unregisterComponent('a');
+      reinserted = manager.insertComponentAt(a, 'end');
+    }
+  });
+
+  try {
+    const result = await manager.insertComponentAt(a, 'start', undefined, {
+      autoStart: true,
+    });
+    await reinserted;
+    expect(manager.getComponentNames()).toEqual(['b', 'a']);
+    expect(result.registrationIndexAfter).toBeNull();
+    expect(result.actualPosition).toBeUndefined();
+  } finally {
+    await logger.close();
+  }
+});

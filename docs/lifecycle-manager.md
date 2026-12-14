@@ -617,12 +617,14 @@ The shutdown process has three phases:
    - Best for quick, non-blocking prep (stop accepting new work)
    - Avoid long-running persistence here, treat it as best-effort and minimal
    - Non-blocking - components continue running and there is no cancellation signal
+   - Ends by the pass's own `timeoutMS` deadline too, counted from the clock once the hooks have been read and the phase announced. A phase that finds the deadline already passed calls no hook and reports each one as timed out
 
 2. **Graceful Phase** (per-component timeout)
    - Calls `stop(signal)` on each component in reverse dependency order
    - Components shut down cleanly
    - At `shutdownGracefulTimeoutMS` the signal is aborted (see [Stop Abort Signals](#stop-abort-signals))
    - Timeout or error triggers force phase for that component
+   - A stop whose option reads spend the rest of the pass's budget does not call `stop()`: the pass ends as `shutdown_timeout` with that component left running
 
 3. **Force Phase** (per-component)
    - Calls `onShutdownForce(signal)` with a fresh signal, aborted at `shutdownForceTimeoutMS`, or earlier if a late graceful completion ends the force phase first
@@ -757,7 +759,7 @@ interface RegisterComponentResult {
   code?: RegistrationFailureCode;
   error?: Error;
   registrationIndexBefore: number | null;
-  registrationIndexAfter: number | null;
+  registrationIndexAfter: number | null; // null once a listener has unregistered it, or replaced it, even with the same instance
   startupOrder: string[]; // empty on a refusal made before every dependency list was read, or an unexpected failure
   duringStartup?: boolean; // true if registered during bulk startup
   autoStartAttempted?: boolean; // includes an auto-start refused before start() is called
@@ -984,8 +986,8 @@ Validate environment-derived values before passing them in, or omit an unset opt
 
 - `startAllComponents({ timeoutMS })` sets a time budget for starting components. Failure rollback uses its own shutdown timeouts
 - If exceeded: manager stops initiating new components and promptly returns a snapshot of partial results with `timedOut: true` and `code: 'startup_timeout'`. Unexpected stops reported by timeout logging, including further stops reported by reconciliation getters or logs, are drained first: a required stop returns `component_unexpected_stop` after rollback, while an optional stop is recorded in `failedOptionalComponents`. Shutdown begun by the final timeout warning or reconciliation callbacks returns `shutdown_in_progress`. Shutdown owns teardown, so startup does not begin a competing rollback.
-- The remaining bulk budget also bounds the current component start, even when its own timeout is disabled. Previously started components remain running unless rollback had already begun for a separate failure.
-- A start still in flight has its start signal aborted. Unregistration is allowed while the abandoned start remains pending, and a restart once it has settled. If it later resolves and still owns the component, automatic cleanup stops it, unless the component sets `ownsLateStartCleanup: true` and undoes it itself. When a component that depends on it is still starting, cleanup leaves it running for that dependent. It then counts as up: under `attachSignalsOnStart` it attaches signals if nothing else has, and a failed attach is logged as an error and fails the bulk startup with `signal_attach_failed`, unless a component's own failure or the startup timeout fails it too. That failure or `startup_timeout` is then the answer, whichever happened first. If that startup rolls back, the rollback stops it too, in dependency order. Any answer other than success lists it in `startedComponents` while it is still up: a rollback, a timeout, or a shutdown that cut the startup short. Recovery is blocked only while that cleanup runs. A stale completion cannot stop a replacement.
+- The remaining bulk budget also bounds the current component start, even when its own timeout is disabled. Previously started components remain running unless rollback had already begun for a separate failure. The budget is a point in time, read from the clock: caller code such as option getters and event listeners spends it too. A start whose option reads pass the deadline does not call `start()`, and a startup whose listeners pass it before the timer fires still answers `startup_timeout`.
+- A start still in flight has its start signal aborted. Unregistration is allowed while the abandoned start remains pending, and a restart once it has settled. If it later resolves and still owns the component, automatic cleanup stops it, unless the component sets `ownsLateStartCleanup: true` and undoes it itself. When a component that depends on it is still starting, cleanup leaves it running for that dependent. A cleanup stop that fails or is refused leaves it running too. Either way it then counts as up: under `attachSignalsOnStart` it attaches signals if nothing else has, and a failed attach is logged as an error and rolls the bulk startup back. The answer is `signal_attach_failed`, unless a component's own failure or the startup timeout also fails the startup. Those rank above the attach failure whatever the order they happened in: a component's own failure is the answer, then `startup_timeout` with the attach error on `error`. The rollback stops it too, in dependency order. Any answer other than success lists it in `startedComponents` while it is still up: a rollback, a timeout, or a shutdown that cut the startup short. Recovery is blocked only while that cleanup runs. A stale completion cannot stop a replacement.
 - Once a required failure starts rollback, the startup timer is cleared. Startup waits for rollback and returns the original failure. Another bulk startup is blocked until rollback finishes.
 - Timeouts cannot preempt synchronous JavaScript that blocks the event loop.
 - Constructor option sets the default: `new LifecycleManager({ startupTimeoutMS: 60000 })`

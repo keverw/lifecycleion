@@ -308,40 +308,21 @@ export class LateStartRecovery {
           pass.notifyFailure();
         }
 
+        // Only while it still is: a report it made once the stop answered - through a
+        // reporter `start()` captured, say - has recorded it stopped.
+        const isStillUp =
+          !stopResult.success &&
+          this.core.registry.isComponentUp(name) &&
+          this.core.state.componentStartAttemptTokens.get(name) ===
+            cleanupToken;
         if (stopResult.code === 'has_running_dependents') {
-          // Only while it still is: a report it made once the refusal answered - through
-          // a reporter `start()` captured, say - has recorded it stopped.
-          if (
-            this.core.registry.isComponentUp(name) &&
-            this.core.state.componentStartAttemptTokens.get(name) ===
-              cleanupToken
-          ) {
+          if (isStillUp) {
             this.core.logger
               .entity(name)
               .info(
                 'Late start left running until its active dependents are stopped',
                 { params: { reason: stopResult.reason } },
               );
-            // Up for good now, as any started component: a bulk startup starting its
-            // dependents stops it too if it rolls back, and under
-            // `attachSignalsOnStart` it attaches signals if it is the first one up.
-            const bulkStartup = this.core.state.activeBulkStartup;
-            bulkStartup?.keptLateStarts.add(name);
-            const attachError =
-              this.core.componentStart.attachSignalsForComponentUp(name);
-            if (attachError !== undefined) {
-              if (bulkStartup) {
-                bulkStartup.lateSignalAttachFailure ??= {
-                  name,
-                  error: attachError,
-                };
-              } else {
-                reportCallbackError(
-                  'lifecycle-manager signal attach for a late start left running',
-                  attachError,
-                );
-              }
-            }
           }
         } else if (!stopResult.success) {
           this.core.logger
@@ -359,6 +340,9 @@ export class LateStartRecovery {
                 },
               },
             );
+        }
+        if (isStillUp) {
+          this.keepLateStartUp(name);
         }
       } catch (error) {
         // The recovery body above failed - after the component was marked running, and
@@ -450,6 +434,30 @@ export class LateStartRecovery {
     }
 
     return false;
+  }
+
+  /**
+   * A late start its cleanup left running - for its dependents, or after a stop that
+   * failed - is up for good now, as any started component: a bulk startup stops it
+   * too if it rolls back, and under `attachSignalsOnStart` it attaches signals if it
+   * is the first one up.
+   */
+  private keepLateStartUp(name: string): void {
+    const bulkStartup = this.core.state.activeBulkStartup;
+    bulkStartup?.keptLateStarts.add(name);
+    const attachError =
+      this.core.componentStart.attachSignalsForComponentUp(name);
+    if (attachError === undefined) {
+      return;
+    }
+    if (bulkStartup) {
+      bulkStartup.lateSignalAttachFailure ??= { name, error: attachError };
+    } else {
+      reportCallbackError(
+        'lifecycle-manager signal attach for a late start left running',
+        attachError,
+      );
+    }
   }
 
   /**

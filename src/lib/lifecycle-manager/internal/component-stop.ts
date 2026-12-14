@@ -65,6 +65,16 @@ export interface IndividualStopContext {
   readonly onStopHookEntered?: () => void;
 }
 
+/**
+ * A shutdown pass's deadline, for a stop it runs: its preparation reads caller code
+ * that can spend what is left, and `stop()` is not called past it.
+ */
+export interface StopPassDeadline {
+  readonly isPast: () => boolean;
+  /** Set when the stop was not attempted because the deadline had passed. */
+  didSkip: boolean;
+}
+
 /** What a dependent is doing that keeps an individual stop from removing its dependency. */
 type DependentWork = 'running' | 'starting' | 'pending' | 'stalled';
 
@@ -482,6 +492,7 @@ export class ComponentStop {
     name: string,
     options?: StopOptionsSnapshot,
     stopContext?: IndividualStopContext,
+    passDeadline?: StopPassDeadline,
   ): Promise<ComponentOperationResult> {
     const onStopHookEntered = stopContext?.onStopHookEntered;
     return this.withComponentStopNet(name, async (claim) => {
@@ -491,6 +502,7 @@ export class ComponentStop {
           options,
           claim,
           stopContext,
+          passDeadline,
         );
       }
       this.stopHookObservers.set(claim, onStopHookEntered);
@@ -500,6 +512,7 @@ export class ComponentStop {
           options,
           claim,
           stopContext,
+          passDeadline,
         );
       } finally {
         this.stopHookObservers.delete(claim);
@@ -975,7 +988,13 @@ export class ComponentStop {
     // net and claim rather than nesting another net inside this one.
     const priorStall = this.core.state.stalledComponents.get(name);
     if (!priorStall) {
-      return await this.stopComponentAttempt(name, undefined, claim, undefined);
+      return await this.stopComponentAttempt(
+        name,
+        undefined,
+        claim,
+        undefined,
+        undefined,
+      );
     }
 
     // A retry continues the stop that stalled: it keeps when that stop began and
@@ -999,6 +1018,7 @@ export class ComponentStop {
     options: StopOptionsSnapshot | undefined,
     claim: symbol,
     stopContext: IndividualStopContext | undefined,
+    passDeadline: StopPassDeadline | undefined,
   ): Promise<ComponentOperationResult> {
     const preconditions = this.checkStopPreconditions(name);
     if ('success' in preconditions) {
@@ -1030,6 +1050,7 @@ export class ComponentStop {
       options,
       claim,
       stopContext,
+      passDeadline,
     );
   }
 
@@ -1045,6 +1066,7 @@ export class ComponentStop {
     options: StopOptionsSnapshot | undefined,
     claim: symbol,
     stopContext: IndividualStopContext | undefined,
+    passDeadline: StopPassDeadline | undefined,
   ): Promise<ComponentOperationResult> {
     const shutdownStartedAt = Date.now();
     // Prepare both phases before claiming the component or calling stop(). An invalid
@@ -1061,6 +1083,17 @@ export class ComponentStop {
         : 'stopComponent timeout',
     );
     const forcePreparation = this.prepareForceShutdown(name, component);
+    // Those reads ran caller code, before the claim: past the pass's deadline, `stop()`
+    // is not called and the component is left as it is, for the pass to report.
+    if (passDeadline?.isPast() === true) {
+      passDeadline.didSkip = true;
+      return {
+        success: false,
+        componentName: name,
+        code: 'component_shutdown_timeout',
+        reason: 'Shutdown deadline passed before stop() was called',
+      };
+    }
 
     // ============================================================================
     // Phase 1: Graceful (always)

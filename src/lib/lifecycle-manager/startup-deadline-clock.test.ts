@@ -1,0 +1,68 @@
+import { expect, test } from 'bun:test';
+import { Plain, setup } from './test-helpers';
+
+// A bulk startup's budget is a point in time: synchronous caller code can spend it
+// before the timer ever runs, and the startup reads the clock where that matters.
+
+function spin(ms: number): void {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    // busy wait: synchronous caller code
+  }
+}
+
+test('a start whose option reads spend the bulk budget does not call start()', async () => {
+  const { logger, manager } = setup();
+  const slow = new Plain(logger, 'slow');
+  let starts = 0;
+  slow.start = () => {
+    starts++;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(slow);
+  // Read as the start prepares, before it claims the component.
+  Object.defineProperty(slow, 'startupTimeoutMS', {
+    get: () => {
+      spin(60);
+      return 1000;
+    },
+  });
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('startup_timeout');
+    expect(result.timedOut).toBe(true);
+    expect(starts).toBe(0);
+    expect(manager.isComponentRunning('slow')).toBe(false);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a startup whose last member is skipped by a listener that spends the budget answers startup_timeout', async () => {
+  const { logger, manager } = setup();
+  const base = new Plain(logger, 'base');
+  // Optional when it fails, so the startup goes on; required once its dependent is
+  // checked, so that dependent is skipped.
+  let isBaseOptional = true;
+  Object.defineProperty(base, 'optional', { get: () => isBaseOptional });
+  base.start = () => Promise.reject(new Error('base failed'));
+  const last = new Plain(logger, 'last', ['base']);
+  await manager.registerComponent(base);
+  await manager.registerComponent(last);
+  manager.on('component:start-failed-optional', () => {
+    isBaseOptional = false;
+  });
+  manager.on('component:start-skipped', () => spin(60));
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    expect(result.skippedDueToDependency).toEqual(['last']);
+    expect(result.code).toBe('startup_timeout');
+    expect(result.timedOut).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

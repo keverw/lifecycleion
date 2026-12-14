@@ -481,7 +481,7 @@ test('a dependent whose own signal attach fails is the answer over a late start 
   }
 });
 
-test('a startup that times out after a late optional start failed to attach signals answers startup_timeout, and the attach failure is logged', async () => {
+test('a startup that times out after a late optional start failed to attach signals answers startup_timeout with the attach error, and the attach failure is logged', async () => {
   const { sink, logger, manager } = setupWithSink();
   manager.attachSignals = (): never => {
     throw new Error('attach exploded');
@@ -502,9 +502,85 @@ test('a startup that times out after a late optional start failed to attach sign
     const result = await startup;
     expect(result.code).toBe('startup_timeout');
     expect(result.timedOut).toBe(true);
+    expect(result.error?.message).toBe('attach exploded');
+    // Its dependent's start is still pending, so the rollback cannot stop it.
     expect(result.startedComponents).toContain('optional');
   } finally {
     dependent.gate.resolve();
+    await cleanUp(manager, logger);
+  }
+});
+
+test('a startup whose deadline a listener passes after a late optional start failed to attach signals rolls back and answers startup_timeout', async () => {
+  const { logger, manager } = setupWithSink();
+  manager.attachSignals = (): never => {
+    throw new Error('attach exploded');
+  };
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+  manager.on('component:started', ({ name }: { name: string }) => {
+    if (name === 'dependent') {
+      // Spends the rest of the budget before the startup's timer can fire.
+      const until = Date.now() + 150;
+      while (Date.now() < until) {
+        // busy
+      }
+    }
+  });
+
+  try {
+    const startup = manager.startAllComponents({ timeoutMS: 100 });
+    await dependent.entered.promise;
+    optional.gate.resolve();
+    await tick(20);
+    dependent.gate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('startup_timeout');
+    expect(result.timedOut).toBe(true);
+    expect(result.error?.message).toBe('attach exploded');
+    expect(manager.isComponentRunning('optional')).toBe(false);
+    expect(manager.isComponentRunning('dependent')).toBe(false);
+    expect(result.startedComponents).toEqual([]);
+  } finally {
+    await cleanUp(manager, logger);
+  }
+});
+
+test('a late optional start whose cleanup stop is refused stays in a rolled-back startup and attaches signals', async () => {
+  const { logger, manager } = setupWithSink();
+  let attachCalls = 0;
+  manager.attachSignals = (): void => {
+    attachCalls++;
+  };
+  const optional = lateOptional(logger, 'optional');
+  const other = gated(logger, 'other', []);
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(other.component);
+
+  try {
+    const startup = manager.startAllComponents();
+    await other.entered.promise;
+    // Its stop is refused as invalid configuration, so cleanup leaves it running.
+    Object.defineProperty(optional.component, 'shutdownGracefulTimeoutMS', {
+      value: NaN,
+      configurable: true,
+    });
+    optional.gate.resolve();
+    await tick(20);
+    expect(manager.isComponentRunning('optional')).toBe(true);
+    expect(attachCalls).toBe(1);
+    other.gate.reject(new Error('other failed'));
+    const result = await startup;
+    expect(result.code).toBe('required_component_failed');
+    // The rollback's stop is refused too, so the result lists it as still up.
+    expect(result.startedComponents).toEqual(['optional']);
+  } finally {
+    other.gate.resolve();
+    Object.defineProperty(optional.component, 'shutdownGracefulTimeoutMS', {
+      value: 1000,
+    });
     await cleanUp(manager, logger);
   }
 });

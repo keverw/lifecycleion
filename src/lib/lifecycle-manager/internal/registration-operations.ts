@@ -342,6 +342,7 @@ export class RegistrationOperations {
           isInsertAction,
           registrationIndexBefore: attempt.registrationIndexBefore,
           progress,
+          registrationGeneration: attempt.registrationGeneration,
         }),
         isInsertAction,
       );
@@ -887,9 +888,11 @@ export class RegistrationOperations {
     }
 
     // `null` once a listener has removed it, as the result reports it.
-    const indexOfComponent = this.core.state.components.indexOf(component);
-    const registrationIndexAfter =
-      indexOfComponent === -1 ? null : indexOfComponent;
+    const registrationIndexAfter = this.indexOfThisRegistration(
+      componentName,
+      component,
+      attempt.registrationGeneration,
+    );
 
     if (attempt.isInsertAction) {
       this.core.logger.entity(componentName).info('Component inserted', {
@@ -1051,6 +1054,29 @@ export class RegistrationOperations {
     );
   }
 
+  /**
+   * Where this registration sits now, or `null` once it is gone: removed, or replaced
+   * under its name - even by the same instance, under a new generation.
+   */
+  private indexOfThisRegistration(
+    componentName: string,
+    component: BaseComponent,
+    registrationGeneration: number | undefined,
+  ): number | null {
+    if (
+      registrationGeneration === undefined ||
+      !this.core.registry.isCurrentRegistration(
+        componentName,
+        component,
+        registrationGeneration,
+      )
+    ) {
+      return null;
+    }
+    const index = this.core.state.components.indexOf(component);
+    return index === -1 ? null : index;
+  }
+
   private skipReplacedAutoStart(attempt: RegistrationAttempt): void {
     this.core.logger
       .entity(attempt.componentName)
@@ -1107,13 +1133,13 @@ export class RegistrationOperations {
   ): InsertComponentAtResult {
     const { componentName, position, targetComponentName, progress } = attempt;
     // Where it is now, not where it landed: an auto-start can register or remove
-    // components around it. By instance, as the failure path reads it: one unregistered
-    // and replaced under its name by a listener must not be described as the other.
-    const indexOfComponent = this.core.state.components.indexOf(
+    // components around it. Only while it is still this registration: one a listener
+    // unregistered and replaced - even by the same instance - is not described.
+    const registrationIndexNow = this.indexOfThisRegistration(
+      componentName,
       attempt.component,
+      attempt.registrationGeneration,
     );
-    const registrationIndexNow =
-      indexOfComponent === -1 ? null : indexOfComponent;
     // The same report, and the same event, as a failure after the commit gives.
     const report = committedRegistrationReport(
       progress,
@@ -1336,6 +1362,8 @@ export class RegistrationOperations {
     isInsertAction: boolean;
     registrationIndexBefore: number | null;
     progress: RegistrationProgress;
+    // The generation its commit allocated, when it committed.
+    registrationGeneration?: number;
   }): InsertComponentAtResult {
     return this.core.dispatcher.withTransition(() => {
       const { componentName, position, progress } = input;
@@ -1378,11 +1406,13 @@ export class RegistrationOperations {
       // and the result must say so. Where it is now is read back from the registry, and
       // is `null` if a listener has removed it since.
       const isRegistered = progress.hasCommitted;
-      const indexOfComponent = this.core.state.components.indexOf(
-        input.component,
-      );
-      const registrationIndexNow =
-        isRegistered && indexOfComponent !== -1 ? indexOfComponent : null;
+      const registrationIndexNow = isRegistered
+        ? this.indexOfThisRegistration(
+            componentName,
+            input.component,
+            input.registrationGeneration,
+          )
+        : null;
       let actualPosition: InsertComponentAtResult['actualPosition'];
 
       contain('position', () => {

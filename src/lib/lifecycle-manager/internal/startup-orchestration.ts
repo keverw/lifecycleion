@@ -1268,6 +1268,9 @@ export class StartupOrchestration {
   private reconcileAfterBatches(
     run: StartupRun,
   ): ReconciliationOutcome | undefined {
+    // Caller code since the last check - the events of a member it skipped, say - can
+    // have spent the budget before the timer ran: read the clock first.
+    this.refreshStartupDeadline(run);
     // Reconcile known stops before timeout reporting, then drain any new
     // reports its sinks produce. Neither successful check yields a microtask.
     const reconciliation = this.reconcileOrFail(run);
@@ -1346,8 +1349,7 @@ export class StartupOrchestration {
   /**
    * A late start this pass kept up for its dependents could not attach signals: as
    * fatal as a failed attach for a component the pass started, but checked after a
-   * required failure, and skipped once the startup timed out: either is the answer
-   * when both happened, in either order.
+   * required failure, which is the answer when both happened, in either order.
    * `undefined` when none did.
    */
   private lateSignalAttachExit(run: StartupRun):
@@ -1359,17 +1361,40 @@ export class StartupOrchestration {
       }
     | undefined {
     const lateAttach = run.bulkStartup.lateSignalAttachFailure;
-    // A startup that timed out answers `startup_timeout`: the timeout is a failure
-    // too, and wins as any other does.
-    if (lateAttach === undefined || run.hasTimedOut) {
+    if (lateAttach === undefined) {
       return undefined;
     }
+    // A process configured to handle signals does not stay up without them, so the
+    // startup rolls back even when it also timed out - by the clock, too, since
+    // caller code can pass the deadline before the timer fires. The timeout then
+    // ranks above the attach failure, as a component's own failure does, and the
+    // answer is `startup_timeout` with the attach error.
+    this.refreshStartupDeadline(run);
     return {
       kind: 'rollback',
       pending: this.rollBackOnce(run, run.startedComponents),
       error: lateAttach.error,
-      finish: () => this.lateSignalAttachResult(run, lateAttach),
+      finish: () =>
+        run.hasTimedOut
+          ? this.lateSignalAttachTimeoutResult(run, lateAttach.error)
+          : this.lateSignalAttachResult(run, lateAttach),
     };
+  }
+
+  /** The `startup_timeout` answer for a timed-out startup a late attach rolled back. */
+  private lateSignalAttachTimeoutResult(
+    run: StartupRun,
+    error: Error,
+  ): StartupResult {
+    if (run.hasShutdownBegun()) {
+      return this.abortedByShutdown(run);
+    }
+    return this.failedStartup(run, {
+      timedOut: true,
+      reason: `Startup timeout exceeded (${run.effectiveTimeout}ms); could not attach process signals: ${describeError(error)}`,
+      code: 'startup_timeout',
+      error,
+    });
   }
 
   /** The `signal_attach_failed` answer for a late start's failed attach. */

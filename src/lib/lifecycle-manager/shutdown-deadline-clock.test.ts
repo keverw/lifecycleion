@@ -62,3 +62,71 @@ test('a stop that spends the budget synchronously keeps the next stop from start
     await logger.close();
   }
 });
+
+test('a stop whose option reads spend the budget does not call stop()', async () => {
+  const { logger, manager } = setup();
+  const slow = new Plain(logger, 'slow');
+  let stops = 0;
+  slow.stop = () => {
+    stops++;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(slow);
+  await manager.startComponent('slow');
+  // Read as the stop prepares, before it claims the component.
+  Object.defineProperty(slow, 'shutdownGracefulTimeoutMS', {
+    get: () => {
+      spin(60);
+      return 1000;
+    },
+    configurable: true,
+  });
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(stops).toBe(0);
+    expect(manager.isComponentRunning('slow')).toBe(true);
+  } finally {
+    Object.defineProperty(slow, 'shutdownGracefulTimeoutMS', { value: 1000 });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a warning hook read that spends the budget keeps the hook from being called', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const slow = new Plain(logger, 'slow');
+  let warnings = 0;
+  Object.defineProperty(slow, 'onShutdownWarning', {
+    get: () => {
+      spin(60);
+      return () => {
+        warnings++;
+        return new Promise(() => {});
+      };
+    },
+  });
+  await manager.registerComponent(slow);
+  await manager.startComponent('slow');
+  const timedOut: string[][] = [];
+  manager.on(
+    'lifecycle-manager:shutdown-warning-timeout',
+    ({ pending }: { pending: string[] }) => {
+      timedOut.push(pending);
+    },
+  );
+
+  try {
+    const startedAt = Date.now();
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(warnings).toBe(0);
+    expect(timedOut).toEqual([['slow']]);
+    // Not another warning budget past the pass's deadline.
+    expect(Date.now() - startedAt).toBeLessThan(500);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

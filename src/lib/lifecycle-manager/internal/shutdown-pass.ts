@@ -12,6 +12,7 @@ import type {
   ShutdownResult,
   StopAllOptions,
 } from '../types';
+import type { StopPassDeadline } from './component-stop';
 import type { ShutdownPassOptions } from './manager-config';
 import type { ManagerCore } from './manager-core';
 import {
@@ -1037,21 +1038,15 @@ export class ShutdownPassRunner {
         // Do not ask them to drain before deciding to preserve them.
         // Skipped when setup has already spent the budget.
         if (!isPastDeadline()) {
-          // Bounded by what the pass has left, too, so the phase announces its
-          // outcomes by the pass's deadline rather than after its completion.
-          const configuredWarningMS = this.core.config.shutdownWarningTimeoutMS;
-          const warningTimeoutMS =
-            configuredWarningMS > 0 && effectiveTimeout > 0
-              ? Math.min(
-                  configuredWarningMS,
-                  Math.max(1, effectiveTimeout - (Date.now() - startTime)),
-                )
-              : configuredWarningMS;
+          // Bounded by the pass's deadline, too, read from the clock as the phase
+          // arms its own: the phase announces its outcomes by then, however long the
+          // hook reads and listeners before its timer took.
           warningPhase = this.runShutdownWarningPhase(
             runningComponentsToStop.filter(
               (name) => !warningExcluded.has(name),
             ),
-            warningTimeoutMS,
+            this.core.config.shutdownWarningTimeoutMS,
+            effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
           );
           await warningPhase;
         }
@@ -1571,9 +1566,23 @@ export class ShutdownPassRunner {
               return true;
             }
             attemptedStopNames.add(name);
+            const passDeadline: StopPassDeadline = {
+              isPast: isPastDeadline,
+              didSkip: false,
+            };
             const result: ComponentOperationResult = isRunning
-              ? await this.core.componentStop.stopComponentInternal(name)
+              ? await this.core.componentStop.stopComponentInternal(
+                  name,
+                  undefined,
+                  undefined,
+                  passDeadline,
+                )
               : await this.core.componentStop.retryStalledComponent(name);
+            // Its own reads spent the rest of the budget: never attempted.
+            if (passDeadline.didSkip) {
+              attemptedStopNames.delete(name);
+              return true;
+            }
 
             if (
               result.code === 'invalid_options' &&
@@ -2300,11 +2309,13 @@ export class ShutdownPassRunner {
   private runShutdownWarningPhase(
     componentNames: string[],
     timeoutMS: number,
+    deadlineAt: number | undefined,
   ): Promise<void> {
     return runShutdownWarningPhase(
       this.core.componentAccess,
       componentNames,
       timeoutMS,
+      deadlineAt,
     );
   }
 }
