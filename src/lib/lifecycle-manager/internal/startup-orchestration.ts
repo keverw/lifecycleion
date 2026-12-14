@@ -502,6 +502,13 @@ export class StartupOrchestration {
             run.restartSnapshots?.get(name),
           );
 
+          // A late start this pass kept up that failed to attach signals before this
+          // member answered: the startup's answer if this member's failure rolls it
+          // back, unless that failure is its own failed attach, which came first.
+          const earlierLateAttach =
+            result.code === 'signal_attach_failed'
+              ? undefined
+              : run.bulkStartup.lateSignalAttachFailure;
           const settled = this.settleBatchMemberStart(
             run,
             name,
@@ -518,7 +525,9 @@ export class StartupOrchestration {
             }
             await settled.pending;
             this.reconcileAfterRollback(run);
-            return settled.finish();
+            return earlierLateAttach === undefined
+              ? settled.finish()
+              : this.lateSignalAttachResult(run, earlierLateAttach);
           }
 
           const reconciliation = this.reconcileOrFail(run);
@@ -949,22 +958,6 @@ export class StartupOrchestration {
       return { kind: 'result', value: this.abortedByShutdown(run) };
     }
 
-    // A failed signal attach for a late start this pass kept up came before this
-    // answer, so it is the startup's answer. This member is counted if it is up, so
-    // the rollback stops it too.
-    if (run.bulkStartup.lateSignalAttachFailure !== undefined) {
-      if (
-        this.core.registry.isComponentUp(name) &&
-        !run.startedComponents.includes(name)
-      ) {
-        run.startedComponents.push(name);
-      }
-      const lateAttachExit = this.lateSignalAttachExit(run);
-      if (lateAttachExit !== undefined) {
-        return lateAttachExit;
-      }
-    }
-
     // A bulk timeout has no completed outcome to account for. Other results
     // must be handled before checking the clock so failures retain their errors
     // and rollback, and already-running components remain in the snapshot.
@@ -1358,8 +1351,8 @@ export class StartupOrchestration {
 
   /**
    * A late start this pass kept up for its dependents could not attach signals: as
-   * fatal as a failed attach for a component the pass started (see the batch loop), and
-   * the pass's answer whatever failed after it. `undefined` when none did.
+   * fatal as a failed attach for a component the pass started (see the batch loop).
+   * `undefined` when none did.
    */
   private lateSignalAttachExit(run: StartupRun):
     | {
@@ -1377,15 +1370,22 @@ export class StartupOrchestration {
       kind: 'rollback',
       pending: this.rollBackOnce(run, run.startedComponents),
       error: lateAttach.error,
-      finish: () =>
-        this.signalAttachFailure(run, lateAttach.name, {
-          success: false,
-          componentName: lateAttach.name,
-          code: 'signal_attach_failed',
-          reason: `Could not attach process signals: ${describeError(lateAttach.error)}`,
-          error: lateAttach.error,
-        }),
+      finish: () => this.lateSignalAttachResult(run, lateAttach),
     };
+  }
+
+  /** The `signal_attach_failed` answer for a late start's failed attach. */
+  private lateSignalAttachResult(
+    run: StartupRun,
+    lateAttach: { readonly name: string; readonly error: Error },
+  ): StartupResult {
+    return this.signalAttachFailure(run, lateAttach.name, {
+      success: false,
+      componentName: lateAttach.name,
+      code: 'signal_attach_failed',
+      reason: `Could not attach process signals: ${describeError(lateAttach.error)}`,
+      error: lateAttach.error,
+    });
   }
 
   /**
