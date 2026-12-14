@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
-import type { Logger } from '../logger';
-import type { LifecycleManager } from './lifecycle-manager';
+import { Logger } from '../logger';
+import { ArraySink } from '../logger/sinks/array';
+import { LifecycleManager } from './lifecycle-manager';
 import { deferred, fakeSignals, Plain, setup } from './test-helpers';
 
 // A timed-out optional start whose late completion lands while a component that needs
@@ -42,6 +43,32 @@ function gated(
     return gate.promise;
   };
   return { component, gate, entered };
+}
+
+/** `setup()` with its log sink, under `attachSignalsOnStart`. */
+function setupWithSink(): {
+  sink: ArraySink;
+  logger: Logger;
+  manager: LifecycleManager;
+} {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+    attachSignalsOnStart: true,
+  });
+  return { sink, logger, manager };
+}
+
+/** Whether `sink` logged the failed signal attach whose error says `message`. */
+function hasLoggedAttachFailure(sink: ArraySink, message: string): boolean {
+  return sink.logs.some(
+    (entry) =>
+      entry.type === 'error' &&
+      entry.message.startsWith('Could not attach process signals') &&
+      entry.message.includes(message),
+  );
 }
 
 async function cleanUp(manager: LifecycleManager, logger: Logger) {
@@ -284,8 +311,8 @@ test('a startup that times out lists a late optional start it kept up as started
   }
 });
 
-test('a failed signal attach for a late optional start is the answer even when its dependent fails after it', async () => {
-  const { logger, manager } = setup({ attachSignalsOnStart: true });
+test('a dependent failing after a late optional start failed to attach signals is the answer, and the attach failure is logged', async () => {
+  const { sink, logger, manager } = setupWithSink();
   manager.attachSignals = (): never => {
     throw new Error('attach exploded');
   };
@@ -301,8 +328,9 @@ test('a failed signal attach for a late optional start is the answer even when i
     await tick(20);
     dependent.gate.reject(new Error('dependent failed'));
     const result = await startup;
-    expect(result.code).toBe('signal_attach_failed');
-    expect(result.error?.message).toBe('attach exploded');
+    expect(result.code).toBe('required_component_failed');
+    expect(result.error?.message).toBe('dependent failed');
+    expect(hasLoggedAttachFailure(sink, 'attach exploded')).toBe(true);
     expect(manager.isComponentRunning('optional')).toBe(false);
   } finally {
     await cleanUp(manager, logger);
@@ -417,8 +445,8 @@ test('a required failure that happens before a late start fails to attach signal
   }
 });
 
-test('a late start that failed to attach signals first stays the answer over its dependent failing to attach later', async () => {
-  const { logger, manager } = setup({ attachSignalsOnStart: true });
+test('a dependent whose own signal attach fails is the answer over a late start that failed to attach first', async () => {
+  const { sink, logger, manager } = setupWithSink();
   let attachCalls = 0;
   manager.attachSignals = (): never => {
     attachCalls++;
@@ -446,7 +474,8 @@ test('a late start that failed to attach signals first stays the answer over its
     const result = await startup;
     expect(attachCalls).toBe(2);
     expect(result.code).toBe('signal_attach_failed');
-    expect(result.error?.message).toBe('attach 1 exploded');
+    expect(result.error?.message).toBe('attach 2 exploded');
+    expect(hasLoggedAttachFailure(sink, 'attach 1 exploded')).toBe(true);
   } finally {
     await cleanUp(manager, logger);
   }

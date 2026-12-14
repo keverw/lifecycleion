@@ -214,12 +214,9 @@ export interface ActiveBulkStartup {
   readonly keptLateStarts: Set<string>;
   // A signal attach under `attachSignalsOnStart` that failed for one of those: the
   // pass fails with `signal_attach_failed` at its next reconciliation, as it does for
-  // a component it started itself.
+  // a component it started itself, unless a component's own failure fails it, which
+  // is the answer whichever happened first.
   lateSignalAttachFailure?: { readonly name: string; readonly error: Error };
-  // For each member whose start failed: whether that late attach had already failed
-  // when it did. Noted as the failure happens, since the two results can reach the
-  // batch loop in either order, and the one that happened first is the answer.
-  readonly isLateAttachFailureFirst: Map<string, boolean>;
 }
 
 /** Which attempt last claimed a component, and the state its claim replaced. */

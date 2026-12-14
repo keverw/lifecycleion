@@ -72,7 +72,6 @@ class StartupRun {
     reachedNames: new Set<string>(),
     frozenAutoStarts: new Set<string>(),
     keptLateStarts: new Set<string>(),
-    isLateAttachFailureFirst: new Map<string, boolean>(),
   };
   // The order the next drain of the batch loop starts with: the initial order, then
   // empty for the drains that only own follow-up batches.
@@ -503,17 +502,6 @@ export class StartupOrchestration {
             run.restartSnapshots?.get(name),
           );
 
-          // A late start this pass kept up that failed to attach signals before this
-          // member's own failure happened - noted when the member failed, since the
-          // two results can reach here in either order: the startup's answer if this
-          // member's failure rolls it back.
-          const lateAttach = run.bulkStartup.lateSignalAttachFailure;
-          const earlierLateAttach =
-            lateAttach !== undefined &&
-            (result.success ||
-              run.bulkStartup.isLateAttachFailureFirst.get(name) !== false)
-              ? lateAttach
-              : undefined;
           const settled = this.settleBatchMemberStart(
             run,
             name,
@@ -530,9 +518,10 @@ export class StartupOrchestration {
             }
             await settled.pending;
             this.reconcileAfterRollback(run);
-            return earlierLateAttach === undefined
-              ? settled.finish()
-              : this.lateSignalAttachResult(run, earlierLateAttach);
+            // A member's own failure is the answer even when a late start kept up
+            // for it failed to attach signals: that attach failure was reported
+            // when it happened, and wins only when nothing else failed.
+            return settled.finish();
           }
 
           const reconciliation = this.reconcileOrFail(run);
@@ -1356,7 +1345,8 @@ export class StartupOrchestration {
 
   /**
    * A late start this pass kept up for its dependents could not attach signals: as
-   * fatal as a failed attach for a component the pass started (see the batch loop).
+   * fatal as a failed attach for a component the pass started, but checked after a
+   * required failure, which is the answer when both happened, in either order.
    * `undefined` when none did.
    */
   private lateSignalAttachExit(run: StartupRun):
