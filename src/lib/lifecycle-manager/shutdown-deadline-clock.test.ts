@@ -379,6 +379,49 @@ test('a warning timeout reports the budget its hooks had after the hook reads', 
   }
 });
 
+test('a component whose warning hook is left unread at the deadline is reported as timed out', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  // Whichever is read first spends the budget and has no hook to call.
+  for (const component of [first, second]) {
+    Object.defineProperty(component, 'onShutdownWarning', {
+      get: () => {
+        spin(60);
+        return undefined;
+      },
+    });
+  }
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startComponent('first');
+  await manager.startComponent('second');
+  const timedOut: string[] = [];
+  manager.on(
+    'component:shutdown-warning-timeout',
+    ({ name }: { name: string }) => {
+      timedOut.push(name);
+    },
+  );
+  const phaseTimeouts: string[][] = [];
+  manager.on(
+    'lifecycle-manager:shutdown-warning-timeout',
+    ({ pending }: { pending: string[] }) => {
+      phaseTimeouts.push(pending);
+    },
+  );
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(timedOut).toHaveLength(1);
+    expect(phaseTimeouts).toEqual([timedOut]);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
 function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {

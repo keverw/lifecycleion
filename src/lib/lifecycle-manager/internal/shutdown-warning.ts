@@ -43,16 +43,14 @@ export async function runShutdownWarningPhase(
   const warningTargets: Array<{
     name: string;
     component: BaseComponent;
-    hook: () => unknown;
+    // `undefined` for an eligible component whose hook was never read: the pass's
+    // deadline had passed by its turn. It is selected all the same, and reported as
+    // timed out with the hooks not called.
+    hook: (() => unknown) | undefined;
     state: 'running' | 'stalled';
   }> = [];
 
   for (const name of componentNames) {
-    // Each read runs the component's code: once one has spent the pass's budget, no
-    // further hook is read. Those already selected are reported as timed out below.
-    if (isPastPassDeadline()) {
-      break;
-    }
     const component = context.getComponent(name);
     const state = context.componentStates.get(name);
 
@@ -69,6 +67,13 @@ export async function runShutdownWarningPhase(
       (state !== 'running' && state !== 'stalled') ||
       isHookEntryBlocked(context, name, state)
     ) {
+      continue;
+    }
+
+    // Each read runs the component's code: once one has spent the pass's budget, no
+    // further hook is read, and the component is reported as timed out below.
+    if (isPastPassDeadline()) {
+      warningTargets.push({ name, component, hook: undefined, state });
       continue;
     }
 
@@ -142,7 +147,7 @@ export async function runShutdownWarningPhase(
       try {
         await Promise.resolve(undefined);
         // Reported as timed out by the phase: no hook is called past the deadline.
-        if (isPastPassDeadline()) {
+        if (hook === undefined || isPastPassDeadline()) {
           skippedForDeadline.add(name);
           return;
         }
