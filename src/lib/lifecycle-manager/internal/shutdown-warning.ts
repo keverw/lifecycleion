@@ -134,9 +134,12 @@ export async function runShutdownWarningPhase(
   // Both delivery modes share the invocation boundary. Neither awaits the outcome: the
   // timed mode races the settled promises against its deadline, and the detached mode
   // ignores them.
-  // The targets whose hook was not called because the pass's deadline had passed by
-  // their turn.
+  // The targets whose hook was not called because the pass's deadline, or a timed
+  // phase's own, had passed by their turn.
   const skippedForDeadline = new Set<string>();
+  // A timed phase's own deadline, set as its timer is armed, before any hook is called:
+  // an earlier hook can spend it, and a hook whose turn comes after it is not called.
+  let warningDeadlineAt: number | undefined;
   const startWarning = ({
     name,
     component,
@@ -148,7 +151,11 @@ export async function runShutdownWarningPhase(
       try {
         await Promise.resolve(undefined);
         // Reported as timed out by the phase: no hook is called past the deadline.
-        if (hook === undefined || isPastPassDeadline()) {
+        if (
+          hook === undefined ||
+          isPastPassDeadline() ||
+          (warningDeadlineAt !== undefined && Date.now() >= warningDeadlineAt)
+        ) {
           skippedForDeadline.add(name);
           return;
         }
@@ -290,6 +297,7 @@ export async function runShutdownWarningPhase(
         ? timeoutMS
         : Math.min(timeoutMS, deadlineAt - armedAt),
     );
+    warningDeadlineAt = armedAt + budgetMS;
     // The warning phase uses an ordinary deadline; shutdown abort hooks stay local.
     // Raced even with nothing left: a hook that settled synchronously still reports
     // its own outcome before the timer's turn.

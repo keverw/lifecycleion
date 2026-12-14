@@ -520,6 +520,43 @@ test('a warning hook whose own timer is due after the warning timeout is reporte
   }
 });
 
+test('a warning hook whose turn comes after the warning timeout is not called', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  // Whichever is warned first spends the warning timeout.
+  const warned: string[] = [];
+  for (const component of [first, second]) {
+    Object.assign(component, {
+      onShutdownWarning: () => {
+        warned.push(component.getName());
+        spin(80);
+      },
+    });
+  }
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startComponent('first');
+  await manager.startComponent('second');
+  const timedOut: string[] = [];
+  manager.on(
+    'component:shutdown-warning-timeout',
+    ({ name }: { name: string }) => {
+      timedOut.push(name);
+    },
+  );
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 500 });
+    expect(result.success).toBe(true);
+    expect(warned).toHaveLength(1);
+    expect(timedOut).toEqual([warned[0] === 'first' ? 'second' : 'first']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
 function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
