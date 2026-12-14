@@ -1346,7 +1346,8 @@ export class StartupOrchestration {
   /**
    * A late start this pass kept up for its dependents could not attach signals: as
    * fatal as a failed attach for a component the pass started, but checked after a
-   * required failure, which is the answer when both happened, in either order.
+   * required failure, and skipped once the startup timed out: either is the answer
+   * when both happened, in either order.
    * `undefined` when none did.
    */
   private lateSignalAttachExit(run: StartupRun):
@@ -1358,7 +1359,9 @@ export class StartupOrchestration {
       }
     | undefined {
     const lateAttach = run.bulkStartup.lateSignalAttachFailure;
-    if (lateAttach === undefined) {
+    // A startup that timed out answers `startup_timeout`: the timeout is a failure
+    // too, and wins as any other does.
+    if (lateAttach === undefined || run.hasTimedOut) {
       return undefined;
     }
     return {

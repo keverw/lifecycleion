@@ -480,3 +480,31 @@ test('a dependent whose own signal attach fails is the answer over a late start 
     await cleanUp(manager, logger);
   }
 });
+
+test('a startup that times out after a late optional start failed to attach signals answers startup_timeout, and the attach failure is logged', async () => {
+  const { sink, logger, manager } = setupWithSink();
+  manager.attachSignals = (): never => {
+    throw new Error('attach exploded');
+  };
+  const optional = lateOptional(logger, 'optional');
+  const dependent = gated(logger, 'dependent', ['optional']);
+  // Only the bulk budget bounds the dependent's start.
+  Object.assign(dependent.component, { startupTimeoutMS: 0 });
+  await manager.registerComponent(optional.component);
+  await manager.registerComponent(dependent.component);
+
+  try {
+    const startup = manager.startAllComponents({ timeoutMS: 150 });
+    await dependent.entered.promise;
+    optional.gate.resolve();
+    await tick(20);
+    expect(hasLoggedAttachFailure(sink, 'attach exploded')).toBe(true);
+    const result = await startup;
+    expect(result.code).toBe('startup_timeout');
+    expect(result.timedOut).toBe(true);
+    expect(result.startedComponents).toContain('optional');
+  } finally {
+    dependent.gate.resolve();
+    await cleanUp(manager, logger);
+  }
+});
