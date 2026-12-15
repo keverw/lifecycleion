@@ -12,7 +12,8 @@ import type {
 } from './types';
 import { claimReports, Plain, setup } from './test-helpers';
 
-// Options objects, the operation's own and nested ones, must be plain objects; each
+// Options objects, the operation's own and nested ones, must be objects that are not
+// arrays, functions or thenables; each
 // value is type-checked as it is read, before the next is read; and a promise refused
 // anywhere has its rejection observed.
 

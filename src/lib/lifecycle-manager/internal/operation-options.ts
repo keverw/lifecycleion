@@ -31,8 +31,8 @@ import { invalidOperationOptionError } from './operation-policy';
  * caller's object instead: re-reading it deeper in is a compile error. A read that
  * throws is not caught here; the public safety net classifies it as `operation_crashed`.
  * Each value's type is checked as it is read, before the next is read - the options
- * object itself and any nested one must be a plain object (not an array, function or
- * thenable), a flag a boolean, a timeout a number - and anything else, a promise
+ * object itself and any nested one must be an object that is not an array, a function
+ * or a thenable, read through its properties, a flag a boolean, a timeout a number - and anything else, a promise
  * included, is refused as `invalid_options` ({@link refuseOption}). A value left out, or
  * `null`, takes its default. Further validation (a timeout's range, say) stays with the code
  * that uses it, so an operation can still refuse for availability before it refuses a

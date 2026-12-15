@@ -697,16 +697,16 @@ new LifecycleManager(options: LifecycleManagerOptions)
 
 ```typescript
 interface LifecycleManagerOptions {
-  name?: string; // Manager name for logging (default: 'lifecycle-manager')
+  name?: string | null; // Manager name for logging (default: 'lifecycle-manager')
   logger: Logger; // Logger instance (required)
   startupTimeoutMS?: number | null; // Global timeout for startup in ms (default: 60000, 0 = disabled)
-  shutdownOptions?: StopAllOptions; // Defaults for every stopAllComponents() pass, manual or hook-triggered; per-call options override them field by field (defaults: timeoutMS=30000, retryStalled=true, haltOnStall=true, allowStopWithPendingStarts=false, waitForAbandonedStarts=false, abortPendingStarts=false)
+  shutdownOptions?: StopAllOptions | null; // Defaults for every stopAllComponents() pass, manual or hook-triggered; per-call options override them field by field (defaults: timeoutMS=30000, retryStalled=true, haltOnStall=true, allowStopWithPendingStarts=false, waitForAbandonedStarts=false, abortPendingStarts=false)
   shutdownWarningTimeoutMS?: number | null; // Global warning phase timeout in ms (default: 500, 0 = fire-and-forget, <0 = skip)
   messageTimeoutMS?: number | null; // Default message timeout in ms (default: 5000, 0 = disabled)
-  attachSignalsBeforeStartup?: boolean; // Auto-attach signals before startAllComponents()/startComponent() begins work, even if startup later fails (default: false)
-  attachSignalsOnStart?: boolean; // Auto-attach signals when the first component comes up (no other component is up) and none are attached (default: false)
-  detachSignalsOnStop?: boolean; // Auto-detach signals when last component stops (default: false)
-  enableLoggerExitHook?: boolean; // Auto-enable logger exit hook integration (default: false)
+  attachSignalsBeforeStartup?: boolean | null; // Auto-attach signals before startAllComponents()/startComponent() begins work, even if startup later fails (default: false)
+  attachSignalsOnStart?: boolean | null; // Auto-attach signals when the first component comes up (no other component is up) and none are attached (default: false)
+  detachSignalsOnStop?: boolean | null; // Auto-detach signals when last component stops (default: false)
+  enableLoggerExitHook?: boolean | null; // Auto-enable logger exit hook integration (default: false)
 
   // Custom signal handlers (optional)
   onReloadRequested?: (
@@ -735,7 +735,7 @@ Register a component with the manager.
 ```typescript
 registerComponent(
   component: BaseComponent,
-  options?: RegisterOptions
+  options?: RegisterOptions | null
 ): Promise<RegisterComponentResult>
 ```
 
@@ -743,7 +743,7 @@ registerComponent(
 
 ```typescript
 interface RegisterOptions {
-  autoStart?: boolean; // Auto-start component if possible (default: false)
+  autoStart?: boolean | null; // Auto-start component if possible (default: false)
 }
 ```
 
@@ -795,7 +795,7 @@ insertComponentAt(
   component: BaseComponent,
   position: 'start' | 'end' | 'before' | 'after',
   targetComponentName?: string,
-  options?: RegisterOptions
+  options?: RegisterOptions | null
 ): Promise<InsertComponentAtResult>
 ```
 
@@ -862,7 +862,7 @@ Unregister a component (stops it if running).
 ```typescript
 unregisterComponent(
   name: string,
-  options?: UnregisterOptions
+  options?: UnregisterOptions | null
 ): Promise<UnregisterComponentResult>
 ```
 
@@ -870,8 +870,8 @@ unregisterComponent(
 
 ```typescript
 interface UnregisterOptions {
-  stopIfRunning?: boolean; // Stop the component first if it's running (default: true)
-  forceStop?: boolean; // Allow stopping even if running dependents exist (default: false)
+  stopIfRunning?: boolean | null; // Stop the component first if it's running (default: true)
+  forceStop?: boolean | null; // Allow stopping even if running dependents exist (default: false)
 }
 ```
 
@@ -917,14 +917,14 @@ interface UnregisterComponentResult {
 Start all registered components in dependency order.
 
 ```typescript
-startAllComponents(options?: StartupOptions): Promise<StartupResult>
+startAllComponents(options?: StartupOptions | null): Promise<StartupResult>
 ```
 
 **Options:**
 
 ```typescript
 interface StartupOptions {
-  ignoreStalledComponents?: boolean; // Allow bulk startup to proceed by skipping stalled components
+  ignoreStalledComponents?: boolean | null; // Allow bulk startup to proceed by skipping stalled components
   timeoutMS?: number | null; // Startup time budget, excluding failure rollback (default: constructor's startupTimeoutMS)
 }
 ```
@@ -1053,7 +1053,7 @@ await lifecycle.startAllComponents({ timeoutMS: 0 });
 Stop all running components in reverse dependency order.
 
 ```typescript
-stopAllComponents(options?: StopAllOptions): Promise<ShutdownResult>
+stopAllComponents(options?: StopAllOptions | null): Promise<ShutdownResult>
 ```
 
 **Parameters:**
@@ -1065,11 +1065,11 @@ stopAllComponents(options?: StopAllOptions): Promise<ShutdownResult>
 ```typescript
 interface StopAllOptions {
   timeoutMS?: number | null; // Global shutdown timeout (default: 30000, 0 = disabled)
-  retryStalled?: boolean; // Retry components that were previously stalled (default: true)
-  haltOnStall?: boolean; // Stop processing after a stop failure or refusal (default: true)
-  allowStopWithPendingStarts?: boolean; // Release pending starts' dependency protection (default: false)
-  waitForAbandonedStarts?: boolean; // Wait, within timeoutMS, for starts already past startupTimeoutMS (default: false)
-  abortPendingStarts?: boolean; // Abort in-flight starts' signals as the pass begins; still waits for them (default: false)
+  retryStalled?: boolean | null; // Retry components that were previously stalled (default: true)
+  haltOnStall?: boolean | null; // Stop processing after a stop failure or refusal (default: true)
+  allowStopWithPendingStarts?: boolean | null; // Release pending starts' dependency protection (default: false)
+  waitForAbandonedStarts?: boolean | null; // Wait, within timeoutMS, for starts already past startupTimeoutMS (default: false)
+  abortPendingStarts?: boolean | null; // Abort in-flight starts' signals as the pass begins; still waits for them (default: false)
 }
 ```
 
@@ -1184,10 +1184,10 @@ A pass that throws outright - a bug in the manager, or a component getter that t
 Stop all components, then start them again.
 
 ```typescript
-restartAllComponents(options?: RestartAllOptions): Promise<RestartResult>
+restartAllComponents(options?: RestartAllOptions | null): Promise<RestartResult>
 
 interface RestartAllOptions {
-  startupOptions?: StartupOptions;     // Options for the start phase
+  startupOptions?: StartupOptions | null;     // Options for the start phase
   shutdownTimeoutMS?: number | null;         // Timeout for the shutdown phase
   // Note: retryStalled and haltOnStall are hardcoded to true during restart shutdown
 }
@@ -1269,7 +1269,7 @@ Start, stop, restart, and unregister recheck the component after reading options
 class AuditedManager extends LifecycleManager {
   public override startComponent(
     name: string,
-    options?: StartComponentOptions,
+    options?: StartComponentOptions | null,
   ) {
     audit.record('start', name); // runs for restartComponent() too
     return super.startComponent(name, options); // pass `options` on unchanged
@@ -1279,22 +1279,22 @@ class AuditedManager extends LifecycleManager {
 
 ```typescript
 // Start a single component
-startComponent(name: string, options?: StartComponentOptions): Promise<ComponentOperationResult>
+startComponent(name: string, options?: StartComponentOptions | null): Promise<ComponentOperationResult>
 
 // Stop a single component
-stopComponent(name: string, options?: StopComponentOptions): Promise<ComponentOperationResult>
+stopComponent(name: string, options?: StopComponentOptions | null): Promise<ComponentOperationResult>
 
 // Restart a single component
-restartComponent(name: string, options?: RestartComponentOptions): Promise<ComponentOperationResult>
+restartComponent(name: string, options?: RestartComponentOptions | null): Promise<ComponentOperationResult>
 ```
 
 **Options:**
 
 ```typescript
 interface StartComponentOptions {
-  allowNonRunningDependencies?: boolean; // Allow start with non-running registered deps (missing deps still fail)
-  forceStalled?: boolean; // Force starting a stalled component
-  allowDuringBulkStartup?: boolean; // Allow starting during startAllComponents() (default: false)
+  allowNonRunningDependencies?: boolean | null; // Allow start with non-running registered deps (missing deps still fail)
+  forceStalled?: boolean | null; // Force starting a stalled component
+  allowDuringBulkStartup?: boolean | null; // Allow starting during startAllComponents() (default: false)
   // Normally blocked to prevent race conditions with dependency ordering.
   // Only needed for dynamic mid-startup registration. Most users never need this option.
 }
@@ -1304,9 +1304,9 @@ interface StartComponentOptions {
 // goes down while the start reads the component's own getters is held to required.
 
 interface StopComponentOptions {
-  forceImmediate?: boolean; // Skip graceful phase, go straight to force
+  forceImmediate?: boolean | null; // Skip graceful phase, go straight to force
   timeout?: number | null; // Override default timeout
-  allowStopWithRunningDependents?: boolean; // Allow stopping despite running dependents (default: false)
+  allowStopWithRunningDependents?: boolean | null; // Allow stopping despite running dependents (default: false)
 }
 
 // Note: restartComponent() skips its start, returning 'shutdown_requested_during_restart',
@@ -1317,8 +1317,8 @@ interface StopComponentOptions {
 // include the onShutdownWarning() callback.
 
 interface RestartComponentOptions {
-  stopOptions?: StopComponentOptions; // Options for stop phase
-  startOptions?: StartComponentOptions; // Options for start phase
+  stopOptions?: StopComponentOptions | null; // Options for stop phase
+  startOptions?: StartComponentOptions | null; // Options for start phase
 }
 ```
 
@@ -1357,7 +1357,7 @@ Send a message to a specific component. By default, only running components rece
 sendMessageToComponent<T = unknown>(
   componentName: string,
   payload: T,
-  options?: SendMessageOptions
+  options?: SendMessageOptions | null
 ): Promise<MessageResult>
 ```
 
@@ -1366,8 +1366,8 @@ sendMessageToComponent<T = unknown>(
 ```typescript
 interface SendMessageOptions {
   timeout?: number | null; // Response timeout in milliseconds (default: manager messageTimeoutMS, 0 = disabled)
-  includeStopped?: boolean; // Allow stopped components (default: false)
-  includeStalled?: boolean; // Allow stalled components (default: false)
+  includeStopped?: boolean | null; // Allow stopped components (default: false)
+  includeStalled?: boolean | null; // Allow stalled components (default: false)
 }
 ```
 
@@ -1452,7 +1452,7 @@ An invalid shared timeout also refuses the whole broadcast before delivery, retu
 ```typescript
 broadcastMessage<T = unknown>(
   payload: T,
-  options?: BroadcastOptions
+  options?: BroadcastOptions | null
 ): Promise<BroadcastResult[]>
 ```
 
@@ -1461,8 +1461,8 @@ broadcastMessage<T = unknown>(
 ```typescript
 interface BroadcastOptions {
   timeout?: number | null; // Response timeout in milliseconds (default: manager messageTimeoutMS, 0 = disabled)
-  includeStopped?: boolean; // Include stopped components (default: false)
-  includeStalled?: boolean; // Include stalled components (default: false)
+  includeStopped?: boolean | null; // Include stopped components (default: false)
+  includeStalled?: boolean | null; // Include stalled components (default: false)
   componentNames?: string[] | null; // Filter by specific components; null uses the default
 }
 ```
@@ -1592,8 +1592,8 @@ const fallback = lifecycle.getValue('config', 'database-url', {
 
 ```typescript
 interface GetValueOptions {
-  includeStopped?: boolean; // Allow stopped components (default: false)
-  includeStalled?: boolean; // Allow stalled components (default: false)
+  includeStopped?: boolean | null; // Allow stopped components (default: false)
+  includeStalled?: boolean | null; // Allow stalled components (default: false)
 }
 ```
 
@@ -2416,7 +2416,7 @@ interface ComponentOptions {
 
 `name` must be a kebab-case string, and anything else makes the constructor throw an `InvalidComponentNameError`. `dependencies` must be an array, or `null` or omitted for none, and anything else makes it throw a `TypeError` (`dependencies must be an array`).
 
-Every flag and duration the manager reads follows the same rule, on the manager's constructor options and on each operation's options alike. A flag left out or `null` takes its default, and otherwise must be `true` or `false`. A duration left out or `null` takes its default, and otherwise must be a number. An operation's options object, or one nested in options such as `shutdownOptions` or a restart's `stopOptions`, must be an object that is not an array, a function or a promise, or left out or `null` for the defaults. Any such object is read through its properties, inherited ones included, so a class instance works and a `Map`'s entries are not read. A constructor's options object is required and must be such an object, with `name` required for a component and `logger` for the manager. The logger must have a `service()` method, checked before any other option is read, and what `service()` returns must be an object that is not a promise. Anything else, a string, a number where a flag belongs, an array, a function or a promise, makes the constructor throw a `TypeError` and an operation answer `invalid_options`. A list option, such as a broadcast's `componentNames`, must be an array and is refused the same way. Each value is checked as it is read, before the next one is read. A promise refused this way, or passed as the constructor's `logger`, returned by its `service()`, or found as a component's `name`, its `dependencies` or one of their entries, has its rejection observed, so it is not left unhandled.
+Every flag and duration the manager reads follows the same rule, on the manager's constructor options and on each operation's options alike. A flag left out or `null` takes its default, and otherwise must be `true` or `false`. A duration left out or `null` takes its default, and otherwise must be a number. An operation's options object, or one nested in options such as `shutdownOptions` or a restart's `stopOptions`, must be an object that is not an array, a function, a promise or another thenable (an object with a callable `then`), or left out or `null` for the defaults. Any such object is read through its properties, inherited ones included, so a class instance works and a `Map`'s entries are not read. A constructor's options object is required and must be such an object, with `name` required for a component and `logger` for the manager. The logger must have a `service()` method, checked before any other option is read, and what `service()` returns must be an object that is not a promise. Anything else, a string, a number where a flag belongs, an array, a function or a promise, makes the constructor throw a `TypeError` and an operation answer `invalid_options`, except `broadcastMessage()`, which answers `[]` and logs a warning because its array result has no code. A list option, such as a broadcast's `componentNames`, must be an array and is refused the same way. Each value is checked as it is read, before the next one is read. A promise refused this way, or passed as the constructor's `logger`, returned by its `service()`, or found as a component's `name`, its `dependencies` or one of their entries, has its rejection observed, so it is not left unhandled.
 
 ### Lifecycle Methods
 
@@ -2467,10 +2467,10 @@ onMessage?<TData = unknown>(payload: unknown, from: string | null): TData | Prom
 // from: component name when sent from another component, null when sent from manager/external
 
 // Send a message to another component (through the component-scoped lifecycle reference)
-this.lifecycle.sendMessageToComponent(componentName: string, payload: unknown, options?: SendMessageOptions): Promise<MessageResult>;
+this.lifecycle.sendMessageToComponent(componentName: string, payload: unknown, options?: SendMessageOptions | null): Promise<MessageResult>;
 
 // Broadcast a message to all components
-this.lifecycle.broadcastMessage(payload: unknown, options?: BroadcastOptions): Promise<BroadcastResult[]>;
+this.lifecycle.broadcastMessage(payload: unknown, options?: BroadcastOptions | null): Promise<BroadcastResult[]>;
 ```
 
 ### Health Checks

@@ -344,19 +344,20 @@ export class LoggerExitHook {
    * until its sink cleanup settles (see `isLoggerExitInProgress()`).
    */
   private proceedWithLoggerExit(): BeforeExitResult {
-    let doesEndProcess = true;
+    let doesEndProcess = false;
 
     try {
       // Read as the logger reads it for its own exit: only `true` ends the process, and
       // anything else - a logger copy without the getter, a promise from an
-      // accidentally `async` getter (its rejection observed) - leaves it simulated.
+      // accidentally `async` getter (its rejection observed), a getter that throws -
+      // leaves it simulated.
       const endsProcess: unknown = this.core.rootLogger.endsProcessOnExit;
       if (endsProcess !== true) {
         containStrayPromise(endsProcess);
       }
       doesEndProcess = endsProcess === true;
     } catch {
-      // Unreadable: the exit was told to proceed, so assume the process is ending.
+      // Unreadable: simulated, as the logger takes it.
     }
 
     if (doesEndProcess) {

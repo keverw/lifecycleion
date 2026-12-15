@@ -708,3 +708,50 @@ test.each([
     await manager.stopAllComponents();
   },
 );
+
+test('a simulated logger exit whose endsProcessOnExit throws for the manager leaves later starts allowed', async () => {
+  const logger = newLogger();
+  const seenByManager = new Proxy(logger, {
+    get: (target, key, receiver): unknown => {
+      if (key === 'endsProcessOnExit') {
+        throw new Error('endsProcessOnExit unreadable');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  logger.exit(0);
+  await waitUntil(() => logger.didExit);
+  await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  expect((await manager.startComponent('c')).success).toBe(true);
+  await manager.stopAllComponents();
+});
+
+test('a logger whose endsProcessOnExit throws exits simulated instead of throwing', async () => {
+  const exits: unknown[] = [];
+  const realExit = Reflect.get(process, 'exit') as unknown;
+  Reflect.set(process, 'exit', (code?: number): void => {
+    exits.push(code);
+  });
+  const logger = new Logger({ sinks: [new ArraySink()] });
+  void Object.defineProperty(logger, 'endsProcessOnExit', {
+    configurable: true,
+    get: (): never => {
+      throw new Error('endsProcessOnExit unreadable');
+    },
+  });
+  try {
+    expect(thrownMessage(() => logger.exit(3))).toBe('did not throw');
+    await waitUntil(() => logger.didExit);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(exits).toEqual([]);
+  } finally {
+    Reflect.set(process, 'exit', realExit);
+  }
+});

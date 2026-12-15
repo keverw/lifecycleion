@@ -2110,10 +2110,16 @@ export class Logger extends EventEmitter {
    * `endsProcessOnExit`, as an override answers it: only `true` ends the process. A
    * promise there - from a getter that is accidentally `async` - is no decision, so the
    * exit stays simulated rather than taking a truthy object for a real exit, and its
-   * rejection is observed.
+   * rejection is observed. A getter that throws is no decision either: the exit stays
+   * simulated rather than throwing out of `exit()` or the log call that asked for it.
    */
   private readEndsProcessOnExit(): boolean {
-    const endsProcess: unknown = this.endsProcessOnExit;
+    let endsProcess: unknown;
+    try {
+      endsProcess = this.endsProcessOnExit;
+    } catch {
+      return false;
+    }
     if (endsProcess === true) {
       return true;
     }
