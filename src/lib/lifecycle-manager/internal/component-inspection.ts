@@ -1,4 +1,4 @@
-import { awaitOverrideResult } from './override-result';
+import { adoptOverrideResult, readComponentSetting } from './override-result';
 import type { ComponentAccessContext } from './component-access-context';
 import type { BaseComponent } from '../base-component';
 import { reportCallbackError } from '../../safe-handle-callback';
@@ -151,7 +151,9 @@ export async function checkComponentHealthOperation(
   let readFailureMessage = 'Health check could not be read';
   const handlerRead = readHookThenRecheck(
     () => {
-      const handler: unknown = Reflect.get(component, 'healthCheck');
+      const handler: unknown = readComponentSetting(
+        Reflect.get(component, 'healthCheck'),
+      );
       // Configuration getters are caller code too. Capture the timeout before
       // announcing the check, and distinguish its failure from the handler itself.
       // A component without a health handler does not need timeout configuration.
@@ -489,9 +491,8 @@ export async function checkAllHealthOperation(
       async () =>
         snapshotHealthCheckResult(
           name,
-          (await awaitOverrideResult(
-            context.checkComponentHealth(name),
-          )) as Awaited<ReturnType<typeof context.checkComponentHealth>>,
+          (await adoptOverrideResult(context.checkComponentHealth(name)))
+            .value as Awaited<ReturnType<typeof context.checkComponentHealth>>,
         ),
       (error, _reason, code) => crashedHealthCheckResult(name, error, code),
     );

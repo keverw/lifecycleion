@@ -1,4 +1,4 @@
-import { awaitOverrideResult } from './override-result';
+import { containStrayPromise, adoptOverrideResult } from './override-result';
 import { reportCallbackError } from '../../safe-handle-callback';
 import type { BaseComponent } from '../base-component';
 import {
@@ -195,9 +195,11 @@ export class UnregistrationOperations {
       );
       let stopResult: ComponentOperationResult;
       try {
-        stopResult = (await awaitOverrideResult(
-          this.core.manager.stopComponent(name, stopOptions),
-        )) as ComponentOperationResult;
+        stopResult = (
+          await adoptOverrideResult(
+            this.core.manager.stopComponent(name, stopOptions),
+          )
+        ).value as ComponentOperationResult;
       } finally {
         revokeRegistrationBoundStop(stopOptions);
       }
@@ -796,6 +798,14 @@ export function markComponentUnregistered(
  * operation as before - but its answer does not decide what is stopped or unregistered.
  */
 function isRunningByRecord(core: ManagerCore, name: string): boolean {
-  core.manager.isComponentRunning(name);
+  // Its answer is unused; a promise an `async` override answered is still contained.
+  if (containStrayPromise(core.manager.isComponentRunning(name))) {
+    reportCallbackError(
+      'lifecycle-manager isComponentRunning',
+      new TypeError(
+        'isComponentRunning() answered a promise; it must answer synchronously',
+      ),
+    );
+  }
   return core.state.runningComponents.has(name);
 }

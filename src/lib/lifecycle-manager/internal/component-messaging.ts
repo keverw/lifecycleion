@@ -1,3 +1,4 @@
+import { readComponentSetting } from './override-result';
 import type { ComponentAccessContext } from './component-access-context';
 import type { BaseComponent } from '../base-component';
 import { reportCallbackError } from '../../safe-handle-callback';
@@ -157,7 +158,7 @@ export async function sendMessageInternal(
   // reads its handler. Unguarded, a getter that threw escaped to the generic safety
   // net, and one that answered differently the second time failed as a handler error.
   const handlerRead = readHookThenRecheck(
-    () => Reflect.get(component, 'onMessage') as unknown,
+    () => readComponentSetting(Reflect.get(component, 'onMessage')) as unknown,
     (error) => {
       reportCallbackError('lifecycle-manager sendMessageToComponent', error);
     },
@@ -766,7 +767,7 @@ function answerValueRequest<T>(
   // is never invoked after it removed/replaced the registration or handed the
   // component to teardown.
   const handlerRead = readHookThenRecheck(
-    () => Reflect.get(component, 'getValue') as unknown,
+    () => readComponentSetting(Reflect.get(component, 'getValue')) as unknown,
     (error) => {
       reportCallbackError('lifecycle-manager getValue', error);
     },

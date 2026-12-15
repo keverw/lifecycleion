@@ -5,7 +5,7 @@ import type {
   HealthCheckResult,
   StartupResult,
 } from './types';
-import { Plain, setup } from './test-helpers';
+import { claimReports, Plain, setup } from './test-helpers';
 
 // The manager calls its own overridable public methods - a restart calls
 // `stopComponent()`, `checkAllHealth()` calls `checkComponentHealth()` - and adopts what
@@ -95,11 +95,47 @@ test('a restart whose startAllComponents() override answers a result with a thro
   await manager.registerComponent(new Plain(logger, 'a'));
   await manager.startComponent('a');
 
+  // The crash is reported on the global channel; claimed so it is asserted, not printed.
+  const { reports, release } = claimReports();
   try {
     const result = await manager.restartAllComponents();
     expect(result.success).toBe(false);
     expect(result.startupResult.success).toBe(false);
     expect(result.shutdownResult.success).toBe(true);
+    expect(reports.length).toBeGreaterThan(0);
+  } finally {
+    release();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('checkAllHealth() does not resolve a checkComponentHealth() override result a second time', async () => {
+  let thenReads = 0;
+  class Overriding extends LifecycleManager {
+    public override checkComponentHealth(
+      name: string,
+    ): Promise<HealthCheckResult> {
+      return super.checkComponentHealth(name).then((result) =>
+        Object.defineProperty({ ...result }, 'then', {
+          get: (): undefined => {
+            thenReads++;
+            return undefined;
+          },
+        }),
+      );
+    }
+  }
+  const { logger } = setup();
+  const manager = new Overriding({ logger, shutdownWarningTimeoutMS: -1 });
+  await manager.registerComponent(new Plain(logger, 'a'));
+  await manager.startComponent('a');
+
+  try {
+    const report = await manager.checkAllHealth();
+    expect(report.healthy).toBe(true);
+    // Once, by the override's own promise as it fulfilled; never by the manager.
+    expect(thenReads).toBe(1);
   } finally {
     await manager.stopAllComponents();
     await logger.close();

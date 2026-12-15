@@ -102,12 +102,18 @@ export class ComponentMetadataReader {
    * Whether a component is optional, as startup and validation both decide it: only an
    * `isOptional()` that answers exactly `true`. One that throws counts as required - the
    * conservative answer, since a required failure is rolled back - and is reported once
-   * per registration rather than crashing the startup that asked.
+   * per registration rather than crashing the startup that asked. So does one that
+   * answers a promise, from an accidentally `async` override: contained, and reported
+   * the same way.
    */
   public isComponentOptional(component: BaseComponent): boolean {
     try {
       const isOptional: unknown = component.isOptional();
-      containStrayPromise(isOptional);
+      if (containStrayPromise(isOptional)) {
+        throw new TypeError(
+          'isOptional() answered a promise; it must answer synchronously',
+        );
+      }
       return isOptional === true;
     } catch (error) {
       this.reportOnce(

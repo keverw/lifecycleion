@@ -1,4 +1,4 @@
-import { awaitOverrideResult } from './override-result';
+import { adoptOverrideResult, readComponentSetting } from './override-result';
 import {
   LIFECYCLE_MANAGER_MESSAGE_BULK_STARTUP_IN_PROGRESS,
   LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
@@ -392,9 +392,11 @@ export class RestartOperations {
       const startupDispatchOptions = restartDispatchOptions(startupDispatch);
       let startupAnswer: unknown;
       try {
-        startupAnswer = await awaitOverrideResult(
-          this.core.manager.startAllComponents(startupDispatchOptions),
-        );
+        startupAnswer = (
+          await adoptOverrideResult(
+            this.core.manager.startAllComponents(startupDispatchOptions),
+          )
+        ).value;
       } finally {
         revokeRestartDispatch(startupDispatchOptions);
       }
@@ -521,11 +523,11 @@ export class RestartOperations {
       component,
       generation,
       timeoutMS: toOperationTimerDelayMS(
-        component.startupTimeoutMS,
+        readComponentSetting(component.startupTimeoutMS),
         `${name}.startupTimeoutMS`,
       ),
       ownsLateStartCleanup: toOperationFlag(
-        component.ownsLateStartCleanup,
+        readComponentSetting(component.ownsLateStartCleanup),
         `${name}.ownsLateStartCleanup`,
       ),
     };
@@ -592,9 +594,11 @@ export class RestartOperations {
     const stopDispatchOptions = restartDispatchOptions(stopDispatch);
     let stopResult: ComponentOperationResult;
     try {
-      stopResult = (await awaitOverrideResult(
-        this.core.manager.stopComponent(name, stopDispatchOptions),
-      )) as ComponentOperationResult;
+      stopResult = (
+        await adoptOverrideResult(
+          this.core.manager.stopComponent(name, stopDispatchOptions),
+        )
+      ).value as ComponentOperationResult;
     } finally {
       revokeRestartDispatch(stopDispatchOptions);
     }
@@ -665,9 +669,11 @@ export class RestartOperations {
     const startDispatchOptions = restartDispatchOptions(startDispatch);
     let startResult: ComponentOperationResult;
     try {
-      startResult = (await awaitOverrideResult(
-        this.core.manager.startComponent(name, startDispatchOptions),
-      )) as ComponentOperationResult;
+      startResult = (
+        await adoptOverrideResult(
+          this.core.manager.startComponent(name, startDispatchOptions),
+        )
+      ).value as ComponentOperationResult;
     } finally {
       revokeRestartDispatch(startDispatchOptions);
     }
@@ -987,15 +993,17 @@ export class RestartOperations {
     for (const component of [...this.core.state.components]) {
       const name = this.core.registry.nameOf(component);
       const generation = this.core.registryReads.currentGeneration(component);
-      const componentTimeoutMS = this.readRestartInput(
-        () => component.startupTimeoutMS,
+      const componentTimeoutMS = this.readRestartInput(() =>
+        readComponentSetting(component.startupTimeoutMS),
       );
       const timeoutMS = toOperationTimerDelayMS(
         componentTimeoutMS,
         `${name}.startupTimeoutMS`,
       );
       const doesOwnLateStartCleanup = toOperationFlag(
-        this.readRestartInput(() => component.ownsLateStartCleanup),
+        this.readRestartInput(() =>
+          readComponentSetting(component.ownsLateStartCleanup),
+        ),
         `${name}.ownsLateStartCleanup`,
       );
       restartSnapshots.set(name, {
@@ -1079,17 +1087,21 @@ export class RestartOperations {
   ): void {
     if (stopNeed === 'stop') {
       toOperationTimerDelayMS(
-        this.readRestartInput(() => component.shutdownGracefulTimeoutMS),
+        this.readRestartInput(() =>
+          readComponentSetting(component.shutdownGracefulTimeoutMS),
+        ),
         `${name}.shutdownGracefulTimeoutMS`,
       );
     }
 
     const onShutdownForce: unknown = this.readRestartInput(() =>
-      Reflect.get(component, 'onShutdownForce'),
+      readComponentSetting(Reflect.get(component, 'onShutdownForce')),
     );
     if (typeof onShutdownForce === 'function') {
       toOperationTimerDelayMS(
-        this.readRestartInput(() => component.shutdownForceTimeoutMS),
+        this.readRestartInput(() =>
+          readComponentSetting(component.shutdownForceTimeoutMS),
+        ),
         `${name}.shutdownForceTimeoutMS`,
       );
     }

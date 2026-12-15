@@ -1,3 +1,4 @@
+import { containStrayPromise } from './override-result';
 import { ulid } from 'ulid';
 import { observeRejection } from '../../internal/promise-reactions';
 import { reportCallbackError } from '../../safe-handle-callback';
@@ -2345,6 +2346,14 @@ export function copyShutdownResult(result: ShutdownResult): ShutdownResult {
  * operation as before - but its answer does not decide what is stopped or unregistered.
  */
 function isRunningByRecord(core: ManagerCore, name: string): boolean {
-  core.manager.isComponentRunning(name);
+  // Its answer is unused; a promise an `async` override answered is still contained.
+  if (containStrayPromise(core.manager.isComponentRunning(name))) {
+    reportCallbackError(
+      'lifecycle-manager isComponentRunning',
+      new TypeError(
+        'isComponentRunning() answered a promise; it must answer synchronously',
+      ),
+    );
+  }
   return core.state.runningComponents.has(name);
 }

@@ -1,3 +1,4 @@
+import { containStrayPromise } from './override-result';
 import { reportCallbackError } from '../../safe-handle-callback';
 import type { ComponentStatus } from '../types';
 import type { ManagerCore } from './manager-core';
@@ -15,7 +16,15 @@ export function readComponentStatus(
   context: string,
 ): ComponentStatus | undefined {
   try {
-    return core.manager.getComponentStatus(name);
+    const status: unknown = core.manager.getComponentStatus(name);
+    // A synchronous read: a promise an `async` override answered is contained,
+    // reported, and left out like a throw.
+    if (containStrayPromise(status)) {
+      throw new TypeError(
+        'getComponentStatus() answered a promise; it must answer synchronously',
+      );
+    }
+    return status as ComponentStatus | undefined;
   } catch (error) {
     reportCallbackError(context, error);
     return undefined;

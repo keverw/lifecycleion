@@ -1,3 +1,4 @@
+import { readComponentSetting } from './override-result';
 import type { BaseComponent } from '../base-component';
 import type { ComponentAccessContext } from './component-access-context';
 import { adoptResult, UnreadableReturn } from '../../internal/adopt-promise';
@@ -84,7 +85,9 @@ export async function runShutdownWarningPhase(
     let warningHook: unknown;
 
     try {
-      warningHook = Reflect.get(component, 'onShutdownWarning');
+      warningHook = readComponentSetting(
+        Reflect.get(component, 'onShutdownWarning'),
+      );
     } catch (error) {
       reportCallbackError(
         `lifecycle-manager shutdown warning for ${name}`,

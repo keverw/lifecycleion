@@ -1,3 +1,5 @@
+import { readComponentSetting } from './override-result';
+import { markRequestingComponent } from './requesting-component';
 import { ulid } from 'ulid';
 import { isNullish } from '../../internal/is-nullish';
 import { adoptPromise } from '../../internal/adopt-promise';
@@ -285,7 +287,11 @@ export class ComponentStop {
       return true;
     }
     try {
-      return typeof Reflect.get(component, 'onShutdownForce') === 'function';
+      return (
+        typeof readComponentSetting(
+          Reflect.get(component, 'onShutdownForce'),
+        ) === 'function'
+      );
     } catch {
       return true;
     }
@@ -1093,7 +1099,7 @@ export class ComponentStop {
     const isUsingComponentTimeout = isNullish(requestedTimeoutMS);
     const timeoutMS = toOperationTimerDelayMS(
       isUsingComponentTimeout
-        ? component.shutdownGracefulTimeoutMS
+        ? readComponentSetting(component.shutdownGracefulTimeoutMS)
         : requestedTimeoutMS,
       isUsingComponentTimeout
         ? `${name}.shutdownGracefulTimeoutMS`
@@ -1259,7 +1265,9 @@ export class ComponentStop {
     // Read apart from the call, after the claim: a `stop` getter that throws has not
     // run `stop()`, so it reaches the stop net as a crash (`operation_crashed`,
     // reported) rather than a failed graceful phase (`error`).
-    const stopHook: unknown = Reflect.get(component, 'stop');
+    const stopHook: unknown = readComponentSetting(
+      Reflect.get(component, 'stop'),
+    );
     // One controller per graceful attempt, its signal handed to `stop()`. Aborted only
     // at this attempt's graceful deadline - the timer `armGracefulDeadline()` arms -
     // never because `stop()` settled, either way, and never by the force phase that
@@ -1514,26 +1522,18 @@ export class ComponentStop {
   }
 
   /**
-   * Call `stop()` or `onShutdownForce()` with its component counted as a requester
-   * (`requestingComponents`) for the hook's synchronous part: a shutdown pass the hook
-   * starts there does not wait for this stop, which may be awaiting that pass, as one
-   * requested through the component's own `lifecycle` handle does not.
+   * Call `stop()` or `onShutdownForce()` with its component marked as a requester
+   * (`markRequestingComponent()`) for the hook's synchronous part: a shutdown pass the
+   * hook starts there neither waits for this stop nor joins the start that owns it -
+   * either may be awaiting that pass - as with a request through the component's own
+   * `lifecycle` handle.
    */
   private callStopHook<T>(component: BaseComponent, call: () => T): T {
-    const { requestingComponents } = this.core.state;
-    requestingComponents.set(
-      component,
-      (requestingComponents.get(component) ?? 0) + 1,
-    );
+    const release = markRequestingComponent(this.core, component);
     try {
       return call();
     } finally {
-      const count = (requestingComponents.get(component) ?? 1) - 1;
-      if (count > 0) {
-        requestingComponents.set(component, count);
-      } else {
-        requestingComponents.delete(component);
-      }
+      release();
     }
   }
 
@@ -1550,11 +1550,13 @@ export class ComponentStop {
     name: string,
     component: BaseComponent,
   ): ForceShutdownPreparation {
-    const onShutdownForce: unknown = Reflect.get(component, 'onShutdownForce');
+    const onShutdownForce: unknown = readComponentSetting(
+      Reflect.get(component, 'onShutdownForce'),
+    );
     const hasForceHandler = typeof onShutdownForce === 'function';
     const timeoutMS = hasForceHandler
       ? toOperationTimerDelayMS(
-          component.shutdownForceTimeoutMS,
+          readComponentSetting(component.shutdownForceTimeoutMS),
           `${name}.shutdownForceTimeoutMS`,
         )
       : 0;

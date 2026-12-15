@@ -1,3 +1,4 @@
+import { readComponentSetting } from './override-result';
 import type { ShutdownSignal } from '../../process-signal-manager';
 import {
   reportCallbackError,
@@ -537,7 +538,7 @@ export class SignalIntegration {
     return runSignalBroadcast(this.core.componentAccess, {
       signal,
       pickHandler: (component) =>
-        Reflect.get(component, descriptor.handlerName),
+        readComponentSetting(Reflect.get(component, descriptor.handlerName)),
       startupLog: descriptor.startupLog,
       timeoutLog: descriptor.timeoutLog,
       errorLog: descriptor.errorLog,

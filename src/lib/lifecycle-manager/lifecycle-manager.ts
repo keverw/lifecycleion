@@ -1,3 +1,4 @@
+import { containStrayPromise } from './internal/override-result';
 import { ComponentMetadataReader } from './internal/component-metadata-reader';
 import { TransitionEventDispatcher } from './internal/transition-event-dispatcher';
 import { RegistrationReadTracker } from './internal/registration-read-tracker';
@@ -1011,7 +1012,20 @@ export class LifecycleManager
         return manager.lifecycleEvents;
       },
       nameOf: (component) => manager.core.registry.nameOf(component),
-      isComponentRunning: (name) => manager.isComponentRunning(name),
+      isComponentRunning: (name) => {
+        const isRunning = manager.isComponentRunning(name);
+        // A promise an `async` override answered is contained and reported; its
+        // answer is used as before.
+        if (containStrayPromise(isRunning)) {
+          reportCallbackError(
+            'lifecycle-manager isComponentRunning',
+            new TypeError(
+              'isComponentRunning() answered a promise; it must answer synchronously',
+            ),
+          );
+        }
+        return isRunning;
+      },
       getComponent: (name) => manager.core.registry.getComponent(name),
       registrationGenerationOf: (component) =>
         manager.core.registryReads.currentGeneration(component),

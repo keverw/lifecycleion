@@ -1,3 +1,4 @@
+import { readComponentSetting } from './override-result';
 import { ulid } from 'ulid';
 import { isNullish } from '../../internal/is-nullish';
 import { isObjectLike } from '../../internal/is-object-like';
@@ -759,42 +760,11 @@ export class ComponentStart {
         run.shutdownTokenAtStart !== this.core.state.shutdownToken
       ) {
         const shutdownPass = this.markStartedUnderShutdown(run);
-        // Not stopped beside another `start()` call of this instance still running:
-        // left up for the pass, which reports it, when one still is.
-        if (await this.awaitOtherRunningStarts(run, shutdownPass)) {
-          return this.shutdownDuringStartResult(run, shutdownPass, undefined);
+        try {
+          return await this.stopStartedUnderShutdown(run, shutdownPass);
+        } finally {
+          this.core.state.componentsAwaitingSignalCheck.delete(name);
         }
-
-        // A stop that fails here - an invalid shutdown timeout, say - leaves the
-        // component up with no start owning it, so the result says so rather than
-        // answer only that shutdown began. Not when the `started` listeners or the log
-        // in `markStartedUnderShutdown()` already took it down - an unexpected stop it
-        // reported there - or began stopping it: there is nothing left to stop, or that
-        // stop owns it, and stopping it again only failed as not running or already
-        // stopping.
-        const stopResult = this.core.registry.isComponentUp(name)
-          ? await this.core.componentStop.stopComponentAutomatically(name)
-          : undefined;
-        // A stop that failed leaves it up or stalled, still the manager's to stop: it
-        // attaches signals by the rule a finished start follows, so a shutdown signal
-        // can retry it, as a late start's cleanup does.
-        if (
-          stopResult !== undefined &&
-          !stopResult.success &&
-          this.core.registry.getComponent(name) === run.preparation.component &&
-          (this.core.registry.isComponentUp(name) ||
-            this.core.state.stalledComponents.has(name))
-        ) {
-          const attachError = this.attachSignalsForComponentUp(name);
-          if (attachError !== undefined) {
-            reportCallbackError(
-              'lifecycle-manager signal attach for a start interrupted by shutdown',
-              attachError,
-            );
-          }
-        }
-
-        return this.shutdownDuringStartResult(run, shutdownPass, stopResult);
       }
 
       // The outer deadline can win before the inner timer fires. A successful
@@ -967,7 +937,7 @@ export class ComponentStart {
     const componentTimeout =
       restartSnapshot?.timeoutMS ??
       toOperationTimerDelayMS(
-        component.startupTimeoutMS,
+        readComponentSetting(component.startupTimeoutMS),
         `${name}.startupTimeoutMS`,
       );
     // Read here for the same reason, and because the timer callback that uses it runs
@@ -977,7 +947,7 @@ export class ComponentStart {
     const doesOwnLateStartCleanup =
       restartSnapshot?.ownsLateStartCleanup ??
       toOperationFlag(
-        component.ownsLateStartCleanup,
+        readComponentSetting(component.ownsLateStartCleanup),
         `${name}.ownsLateStartCleanup`,
       );
 
@@ -1356,7 +1326,9 @@ export class ComponentStart {
     try {
       settlement.rawStartPending = true;
       this.core.startSettlements.addRunningStart(settlement);
-      const startHook: unknown = Reflect.get(component, 'start');
+      const startHook: unknown = readComponentSetting(
+        Reflect.get(component, 'start'),
+      );
       didReadStartHook = true;
       const rawStart = Reflect.apply(
         startHook as (signal: AbortSignal) => void | Promise<void>,
@@ -1824,6 +1796,55 @@ export class ComponentStart {
   }
 
   /**
+   * The automatic stop of a start that finished after shutdown began, once
+   * `markStartedUnderShutdown()` marked it running: not beside another `start()` call of
+   * this instance still running, which leaves it up for the pass. A stop that fails
+   * leaves it up or stalled, and its signal check runs then.
+   */
+  private async stopStartedUnderShutdown(
+    run: StartRun,
+    shutdownPass: ShutdownPass | null,
+  ): Promise<ComponentOperationResult> {
+    const { name } = run;
+    // Not stopped beside another `start()` call of this instance still running:
+    // left up for the pass, which reports it, when one still is.
+    if (await this.awaitOtherRunningStarts(run, shutdownPass)) {
+      return this.shutdownDuringStartResult(run, shutdownPass, undefined);
+    }
+
+    // A stop that fails here - an invalid shutdown timeout, say - leaves the
+    // component up with no start owning it, so the result says so rather than
+    // answer only that shutdown began. Not when the `started` listeners or the log
+    // in `markStartedUnderShutdown()` already took it down - an unexpected stop it
+    // reported there - or began stopping it: there is nothing left to stop, or that
+    // stop owns it, and stopping it again only failed as not running or already
+    // stopping.
+    const stopResult = this.core.registry.isComponentUp(name)
+      ? await this.core.componentStop.stopComponentAutomatically(name)
+      : undefined;
+    // A stop that failed leaves it up or stalled, still the manager's to stop: it
+    // attaches signals by the rule a finished start follows, so a shutdown signal
+    // can retry it, as a late start's cleanup does.
+    if (
+      stopResult !== undefined &&
+      !stopResult.success &&
+      this.core.registry.getComponent(name) === run.preparation.component &&
+      (this.core.registry.isComponentUp(name) ||
+        this.core.state.stalledComponents.has(name))
+    ) {
+      const attachError = this.attachSignalsForComponentUp(name);
+      if (attachError !== undefined) {
+        reportCallbackError(
+          'lifecycle-manager signal attach for a start interrupted by shutdown',
+          attachError,
+        );
+      }
+    }
+
+    return this.shutdownDuringStartResult(run, shutdownPass, stopResult);
+  }
+
+  /**
    * A start that resolved after a shutdown began, marked running and announced as
    * started so the attempt can send it through the stop pipeline. Answers the shutdown
    * pass the stop is for.
@@ -1836,6 +1857,10 @@ export class ComponentStart {
       // A new run, as on the success path (`completeStart()`): a forced start retires
       // the old stall and its stop token before this stop takes the component over.
       this.markStartRunning(name, run.preparation.flags.forceStalled);
+      // Its signal check runs once its automatic stop has answered: another start
+      // interrupted alongside it must not take it for a component already up, which
+      // has attached signals, and skip its own check (see `isAnotherComponentUp()`).
+      this.core.state.componentsAwaitingSignalCheck.add(name);
       // Announced as started, as `completeStart()` announces a component before a
       // failed signal attach rolls it back: observers see an ordinary start followed by
       // a stop. Without it, `component:stopping` / `component:stopped` arrived for
@@ -2040,8 +2065,7 @@ export class ComponentStart {
     if (
       this.core.config.attachSignalsOnStart &&
       this.core.state.processSignalManager?.getStatus().isAttached !== true &&
-      (this.core.registry.isComponentUp(name) ||
-        this.core.state.stalledComponents.has(name)) &&
+      this.core.registry.isComponentUp(name) &&
       !this.isAnotherComponentUp(name)
     ) {
       const signalAttach = this.core.signals.autoAttachSignals(

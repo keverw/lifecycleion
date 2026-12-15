@@ -1,3 +1,4 @@
+import { markRequestingComponent } from './requesting-component';
 import { containStrayPromise } from './override-result';
 import { ulid } from 'ulid';
 import { reportCallbackError } from '../../safe-handle-callback';
@@ -29,11 +30,7 @@ import type {
 } from '../types';
 import { type DependencyRead, tryReadDependencies } from './dependency-policy';
 import type { ManagerCore } from './manager-core';
-import {
-  type ActiveBulkStartup,
-  isStartUnfinished,
-  type StartSettlement,
-} from './manager-state';
+import type { ActiveBulkStartup } from './manager-state';
 import {
   snapshotRegisterOptions,
   snapshotStartOptions,
@@ -1699,47 +1696,7 @@ export class RegistrationOperations {
     component: BaseComponent,
     request: () => Promise<T>,
   ): Promise<T> {
-    const requesting: StartSettlement[] = [];
-    for (const [claim, settlement] of this.core.state.startSettlements) {
-      // An attempt records its instance only once its `component:starting` listeners
-      // have run; from its claim on, the name's registered instance is the one it starts.
-      const startingComponent =
-        settlement.component ??
-        (this.core.state.componentClaims.get(settlement.name)?.claim === claim
-          ? this.core.registry.getComponent(settlement.name)
-          : undefined);
-      if (startingComponent === component && isStartUnfinished(settlement)) {
-        requesting.push(settlement);
-        this.core.state.invokingStarts.add(settlement);
-      }
-    }
-    // Any other `start()` call of it still running may be the requester too - one a newer
-    // attempt replaced, no longer published by its claim (`runningStarts`).
-    for (const settlement of this.core.state.runningStarts) {
-      if (
-        settlement.component === component &&
-        !requesting.includes(settlement)
-      ) {
-        requesting.push(settlement);
-        this.core.state.invokingStarts.add(settlement);
-      }
-    }
-    const { requestingComponents } = this.core.state;
-    requestingComponents.set(
-      component,
-      (requestingComponents.get(component) ?? 0) + 1,
-    );
-    const release = (): void => {
-      for (const settlement of requesting) {
-        this.core.state.invokingStarts.delete(settlement);
-      }
-      const count = (requestingComponents.get(component) ?? 1) - 1;
-      if (count > 0) {
-        requestingComponents.set(component, count);
-      } else {
-        requestingComponents.delete(component);
-      }
-    };
+    const release = markRequestingComponent(this.core, component);
     let pending: Promise<T>;
     try {
       pending = request();

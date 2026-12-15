@@ -1,5 +1,5 @@
 import { observeVoidHookResult } from './void-hook-result';
-import { awaitOverrideResult } from './override-result';
+import { adoptOverrideResult } from './override-result';
 import { LIFECYCLE_MANAGER_LOG_LOGGER_EXIT_DURING_SHUTDOWN } from '../constants';
 import type { BeforeExitResult } from '../../logger';
 import type { ManagerCore } from './manager-core';
@@ -207,9 +207,9 @@ export class LoggerExitHook {
           let didStopFail = false;
 
           try {
-            const shutdownResult = await awaitOverrideResult(
-              this.core.manager.stopAllComponents(),
-            );
+            const shutdownResult = (
+              await adoptOverrideResult(this.core.manager.stopAllComponents())
+            ).value;
             shutdownCode = isObjectLike(shutdownResult)
               ? Reflect.get(shutdownResult, 'code')
               : undefined;
