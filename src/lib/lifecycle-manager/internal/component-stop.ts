@@ -1279,9 +1279,13 @@ export class ComponentStop {
       // Adopted, for the reason `startComponentAttempt()` adopts `start()`'s.
       this.markStopHookEntered(claim);
       const stopPromise = adoptPromise(
-        Reflect.apply(stopHook as (signal: AbortSignal) => unknown, component, [
-          stopAbort.signal,
-        ]),
+        this.callStopHook(component, () =>
+          Reflect.apply(
+            stopHook as (signal: AbortSignal) => unknown,
+            component,
+            [stopAbort.signal],
+          ),
+        ),
         {
           // A stop that succeeds once its deadline has fired - a bare promise the
           // deadline's abort listener resolved - is recorded by the reaction that
@@ -1509,6 +1513,30 @@ export class ComponentStop {
     }
   }
 
+  /**
+   * Call `stop()` or `onShutdownForce()` with its component counted as a requester
+   * (`requestingComponents`) for the hook's synchronous part: a shutdown pass the hook
+   * starts there does not wait for this stop, which may be awaiting that pass, as one
+   * requested through the component's own `lifecycle` handle does not.
+   */
+  private callStopHook<T>(component: BaseComponent, call: () => T): T {
+    const { requestingComponents } = this.core.state;
+    requestingComponents.set(
+      component,
+      (requestingComponents.get(component) ?? 0) + 1,
+    );
+    try {
+      return call();
+    } finally {
+      const count = (requestingComponents.get(component) ?? 1) - 1;
+      if (count > 0) {
+        requestingComponents.set(component, count);
+      } else {
+        requestingComponents.delete(component);
+      }
+    }
+  }
+
   /** Tell the stop that holds `claim` it called `stop()` or `onShutdownForce()`. */
   private markStopHookEntered(claim: symbol): void {
     this.stopHookObservers.get(claim)?.();
@@ -1601,10 +1629,12 @@ export class ComponentStop {
       let forceReturn: unknown;
       this.markStopHookEntered(run.claim);
       try {
-        forceReturn = Reflect.apply(
-          onShutdownForce as (signal: AbortSignal) => unknown,
-          component,
-          [forceAbort.signal],
+        forceReturn = this.callStopHook(component, () =>
+          Reflect.apply(
+            onShutdownForce as (signal: AbortSignal) => unknown,
+            component,
+            [forceAbort.signal],
+          ),
         );
       } catch (hookError) {
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors

@@ -1,3 +1,4 @@
+import { containStrayPromise } from './override-result';
 import type { BaseComponent } from '../base-component';
 import { reportCallbackError } from '../../safe-handle-callback';
 import {
@@ -105,7 +106,9 @@ export class ComponentMetadataReader {
    */
   public isComponentOptional(component: BaseComponent): boolean {
     try {
-      return component.isOptional() === true;
+      const isOptional: unknown = component.isOptional();
+      containStrayPromise(isOptional);
+      return isOptional === true;
     } catch (error) {
       this.reportOnce(
         component,

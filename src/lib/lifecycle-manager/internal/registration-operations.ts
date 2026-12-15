@@ -1,3 +1,4 @@
+import { containStrayPromise } from './override-result';
 import { ulid } from 'ulid';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { describeError, toError } from '../../to-error';
@@ -177,6 +178,16 @@ type AutoStartRoute =
  * are `core.registry`'s; the per-component handle a registration builds
  * (`ComponentLifecycle`) calls back into the manager through the callbacks made here.
  */
+/**
+ * The instance's `_isRegisteredWithManager()` answer, its truthiness counted as before,
+ * with a promise an `async` override answered contained (`containStrayPromise()`).
+ */
+function isRegisteredWithAManager(component: BaseComponent): boolean {
+  const answer: unknown = component._isRegisteredWithManager();
+  containStrayPromise(answer);
+  return Boolean(answer);
+}
+
 export class RegistrationOperations {
   constructor(private readonly core: ManagerCore) {}
 
@@ -274,6 +285,7 @@ export class RegistrationOperations {
     // name every later lookup would fall through. Thrown, and answered like a throwing
     // `getName()`: with `operation_crashed`.
     if (typeof componentName !== 'string') {
+      containStrayPromise(componentName);
       throw new TypeError(
         `Component getName() must return a string, got ${typeof componentName}`,
       );
@@ -398,7 +410,7 @@ export class RegistrationOperations {
       // Before the registry's lists, so a component it registers is read with the
       // rest, and after the candidate's own, which could register this instance
       // elsewhere with nothing else read to ask again after.
-      attempt.isRegisteredWithAManager = component._isRegisteredWithManager();
+      attempt.isRegisteredWithAManager = isRegisteredWithAManager(component);
     }
 
     // The registry's lists, and the instance's answer each time they settle, until
@@ -412,7 +424,7 @@ export class RegistrationOperations {
         canRead,
         () => {
           attempt.isRegisteredWithAManager =
-            component._isRegisteredWithManager() ||
+            isRegisteredWithAManager(component) ||
             attempt.isRegisteredWithAManager;
         },
         () => this.core.state.componentEntries,

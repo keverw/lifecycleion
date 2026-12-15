@@ -1,3 +1,4 @@
+import { awaitOverrideResult } from './override-result';
 import { reportCallbackError } from '../../safe-handle-callback';
 import type { BaseComponent } from '../base-component';
 import {
@@ -194,7 +195,9 @@ export class UnregistrationOperations {
       );
       let stopResult: ComponentOperationResult;
       try {
-        stopResult = await this.core.manager.stopComponent(name, stopOptions);
+        stopResult = (await awaitOverrideResult(
+          this.core.manager.stopComponent(name, stopOptions),
+        )) as ComponentOperationResult;
       } finally {
         revokeRegistrationBoundStop(stopOptions);
       }

@@ -1,3 +1,4 @@
+import { awaitOverrideResult } from './override-result';
 import {
   LIFECYCLE_MANAGER_MESSAGE_BULK_STARTUP_IN_PROGRESS,
   LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
@@ -391,8 +392,8 @@ export class RestartOperations {
       const startupDispatchOptions = restartDispatchOptions(startupDispatch);
       let startupAnswer: unknown;
       try {
-        startupAnswer = await this.core.manager.startAllComponents(
-          startupDispatchOptions,
+        startupAnswer = await awaitOverrideResult(
+          this.core.manager.startAllComponents(startupDispatchOptions),
         );
       } finally {
         revokeRestartDispatch(startupDispatchOptions);
@@ -591,10 +592,9 @@ export class RestartOperations {
     const stopDispatchOptions = restartDispatchOptions(stopDispatch);
     let stopResult: ComponentOperationResult;
     try {
-      stopResult = await this.core.manager.stopComponent(
-        name,
-        stopDispatchOptions,
-      );
+      stopResult = (await awaitOverrideResult(
+        this.core.manager.stopComponent(name, stopDispatchOptions),
+      )) as ComponentOperationResult;
     } finally {
       revokeRestartDispatch(stopDispatchOptions);
     }
@@ -665,10 +665,9 @@ export class RestartOperations {
     const startDispatchOptions = restartDispatchOptions(startDispatch);
     let startResult: ComponentOperationResult;
     try {
-      startResult = await this.core.manager.startComponent(
-        name,
-        startDispatchOptions,
-      );
+      startResult = (await awaitOverrideResult(
+        this.core.manager.startComponent(name, startDispatchOptions),
+      )) as ComponentOperationResult;
     } finally {
       revokeRestartDispatch(startDispatchOptions);
     }

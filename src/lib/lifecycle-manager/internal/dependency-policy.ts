@@ -1,3 +1,4 @@
+import { containStrayPromise } from './override-result';
 import type { BaseComponent } from '../base-component';
 import { DependencyCycleError } from '../errors';
 import { copyBoundedArray } from './bounded-array-copy';
@@ -66,6 +67,7 @@ export function tryReadDependencies(component: BaseComponent): DependencyRead {
         : { dependencies: copy, invalidEntry };
     }
 
+    containStrayPromise(dependencies);
     return {
       error: new TypeError('getDependencies() did not return an array'),
     };

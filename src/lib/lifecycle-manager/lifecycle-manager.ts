@@ -702,7 +702,8 @@ export class LifecycleManager
         shutdownResult:
           phases.shutdownResult ?? crashedShutdownResult(error, reason, code),
         startupResult:
-          phases.startupResult ?? crashedStartupResult(error, reason, code),
+          readableStartupResult(phases.startupResult) ??
+          crashedStartupResult(error, reason, code),
         success: false,
       }),
     );
@@ -1058,5 +1059,24 @@ export class LifecycleManager
     } catch (error) {
       reportCallbackError(`lifecycle-manager emit for ${event}`, error);
     }
+  }
+}
+
+/**
+ * The startup result a crashed restart kept, unless reading its `success` throws: an
+ * overridden `startAllComponents()` can answer such an object, and handing it back would
+ * crash the caller's own read too. Then the crash answers for the startup phase instead.
+ */
+function readableStartupResult(
+  result: StartupResult | undefined,
+): StartupResult | undefined {
+  if (result === undefined) {
+    return undefined;
+  }
+  try {
+    void result.success;
+    return result;
+  } catch {
+    return undefined;
   }
 }

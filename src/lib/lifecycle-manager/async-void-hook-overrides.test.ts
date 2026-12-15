@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { Logger } from '../logger';
 import { LifecycleManager } from './lifecycle-manager';
 import {
   claimReports,
@@ -181,5 +182,27 @@ test('an async enableLoggerExitHook that rejects in the constructor is reported'
   }
 
   expect(hasReport(reports, 'exit hook rejected')).toBe(true);
+  expect(unhandled).toEqual([]);
+});
+
+test('an async setBeforeExitCallback of the logger that rejects is reported', async () => {
+  class AsyncSetterLogger extends Logger {
+    // eslint-disable-next-line @typescript-eslint/require-await, @typescript-eslint/no-misused-promises -- the async override under test
+    public override async setBeforeExitCallback(): Promise<void> {
+      throw new Error('setter rejected');
+    }
+  }
+  const logger = new AsyncSetterLogger({ callProcessExit: false });
+  const { reports, release } = claimReports();
+
+  try {
+    new LifecycleManager({ logger, enableLoggerExitHook: true });
+    await settleReports();
+  } finally {
+    release();
+    await logger.close();
+  }
+
+  expect(hasReport(reports, 'setter rejected')).toBe(true);
   expect(unhandled).toEqual([]);
 });

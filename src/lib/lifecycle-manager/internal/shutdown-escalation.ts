@@ -659,6 +659,13 @@ export class ShutdownEscalation {
     // it - at once, or, for an armed retry, after its `signal:shutdown` is delivered,
     // so a force handler that exits the process cannot keep that event from listeners.
     return () => {
+      // A deferred fire runs after `signal:shutdown`'s listeners, which can reset the
+      // cycle - a fresh `startAllComponents()` - leaving the live one to force on its
+      // own count. A pass a listener starts does not change the context: the press was
+      // counted as an armed retry, never one landing on a running pass.
+      if (this.core.state.repeatedShutdownRequestState !== state) {
+        return;
+      }
       this.core.state.escalationHandlingDepth++;
       this.core.state.forceHandlingDepth++;
 

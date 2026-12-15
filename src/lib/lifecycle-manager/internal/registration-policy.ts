@@ -1,3 +1,4 @@
+import { containStrayPromise } from './override-result';
 import type { BaseComponent } from '../base-component';
 import type {
   ComponentOperationResult,
@@ -217,7 +218,9 @@ export function removedTimeoutHooksReason(
   for (const [hook, reason] of REMOVED_TIMEOUT_HOOKS) {
     let isDefined: boolean;
     try {
-      isDefined = Reflect.get(component, hook) !== undefined;
+      const value: unknown = Reflect.get(component, hook);
+      containStrayPromise(value);
+      isDefined = value !== undefined;
     } catch {
       isDefined = true;
     }

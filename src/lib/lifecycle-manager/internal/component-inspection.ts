@@ -1,3 +1,4 @@
+import { awaitOverrideResult } from './override-result';
 import type { ComponentAccessContext } from './component-access-context';
 import type { BaseComponent } from '../base-component';
 import { reportCallbackError } from '../../safe-handle-callback';
@@ -488,7 +489,9 @@ export async function checkAllHealthOperation(
       async () =>
         snapshotHealthCheckResult(
           name,
-          await context.checkComponentHealth(name),
+          (await awaitOverrideResult(
+            context.checkComponentHealth(name),
+          )) as Awaited<ReturnType<typeof context.checkComponentHealth>>,
         ),
       (error, _reason, code) => crashedHealthCheckResult(name, error, code),
     );

@@ -775,6 +775,24 @@ export class ComponentStart {
         const stopResult = this.core.registry.isComponentUp(name)
           ? await this.core.componentStop.stopComponentAutomatically(name)
           : undefined;
+        // A stop that failed leaves it up or stalled, still the manager's to stop: it
+        // attaches signals by the rule a finished start follows, so a shutdown signal
+        // can retry it, as a late start's cleanup does.
+        if (
+          stopResult !== undefined &&
+          !stopResult.success &&
+          this.core.registry.getComponent(name) === run.preparation.component &&
+          (this.core.registry.isComponentUp(name) ||
+            this.core.state.stalledComponents.has(name))
+        ) {
+          const attachError = this.attachSignalsForComponentUp(name);
+          if (attachError !== undefined) {
+            reportCallbackError(
+              'lifecycle-manager signal attach for a start interrupted by shutdown',
+              attachError,
+            );
+          }
+        }
 
         return this.shutdownDuringStartResult(run, shutdownPass, stopResult);
       }
