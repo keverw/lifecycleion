@@ -14,7 +14,7 @@ import {
   sendMessageInternal,
 } from './component-messaging';
 import type { ManagerCore } from './manager-core';
-import { settleOperation } from './operation-policy';
+import { settleOperation, takeSettledFailureCode } from './operation-policy';
 
 /**
  * Messages, broadcasts and value reads under the public-method safety net (see
@@ -104,7 +104,8 @@ export class MessagingOperations {
    * (see {@link settleOperation}): `getValue()` answers synchronously, so it gets a
    * `try`/`catch` rather than a settled promise, but the same promise - an unexpected
    * failure comes back as `code: 'operation_crashed'` with the original on `error`, and is reported
-   * on the global `'error'` channel. Shared by `getValue()` and the component-scoped
+   * on the global `'error'` channel, and an invalid option as `code: 'invalid_options'`,
+   * unreported. Shared by `getValue()` and the component-scoped
    * `ComponentLifecycle.getValue()`.
    */
   public getValueSettled<T = unknown>(
@@ -122,13 +123,18 @@ export class MessagingOperations {
         options,
       );
     } catch (error) {
-      reportCallbackError('lifecycle-manager getValue', error);
+      // The manager's own refusal of an option is answered, not reported.
+      const code = takeSettledFailureCode(error);
+      if (code === 'operation_crashed') {
+        reportCallbackError('lifecycle-manager getValue', error);
+      }
 
       return crashedValueResult<T>(
         from,
         error,
         this.core.registry.isNameRegistered(componentName),
         this.core.state.runningComponents.has(componentName),
+        code,
       );
     }
   }

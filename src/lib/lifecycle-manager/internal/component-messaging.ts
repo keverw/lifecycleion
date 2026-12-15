@@ -602,6 +602,7 @@ export function crashedValueResult<T>(
   error: unknown,
   isComponentFound: boolean,
   isComponentRunning: boolean,
+  code: 'invalid_options' | 'operation_crashed' = 'operation_crashed',
 ): ValueResult<T> {
   return {
     found: false,
@@ -610,7 +611,7 @@ export function crashedValueResult<T>(
     componentRunning: isComponentRunning,
     handlerImplemented: false,
     requestedBy: from,
-    code: 'operation_crashed',
+    code,
     error: toError(error),
   };
 }

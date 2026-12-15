@@ -14,6 +14,7 @@ import type {
 import { containDeferredResult } from '../../internal/adopt-promise';
 import { isObjectLike } from '../../internal/is-object-like';
 import { copyBoundedArray } from './bounded-array-copy';
+import { isOptionsObject } from './options-object';
 import { invalidOperationOptionError } from './operation-policy';
 
 /*
@@ -29,10 +30,11 @@ import { invalidOperationOptionError } from './operation-policy';
  * The snapshot types are branded, so internal code that takes one cannot be handed the
  * caller's object instead: re-reading it deeper in is a compile error. A read that
  * throws is not caught here; the public safety net classifies it as `operation_crashed`.
- * Each value's type is checked as it is read - a flag must be a boolean, a timeout a
- * number, a nested options object an object - and anything else, a promise included, is
- * refused as `invalid_options` ({@link refuseOption}). A value left out, or `null`,
- * takes its default. Further validation (a timeout's range, say) stays with the code
+ * Each value's type is checked as it is read, before the next is read - the options
+ * object itself and any nested one must be a plain object (not an array, function or
+ * thenable), a flag a boolean, a timeout a number - and anything else, a promise
+ * included, is refused as `invalid_options` ({@link refuseOption}). A value left out, or
+ * `null`, takes its default. Further validation (a timeout's range, say) stays with the code
  * that uses it, so an operation can still refuse for availability before it refuses a
  * range it would never use.
  */
@@ -44,6 +46,9 @@ type Snapshot<T, Brand extends string> = Readonly<T> & {
   readonly [snapshotBrand]: Brand;
 };
 
+/** Every field of an options type, present and neither `null` nor `undefined`. */
+type Resolved<T> = { [K in keyof T]-?: Exclude<T[K], null | undefined> };
+
 function freezeSnapshot<S extends { readonly [snapshotBrand]: string }>(
   values: Omit<S, typeof snapshotBrand>,
 ): S {
@@ -51,7 +56,7 @@ function freezeSnapshot<S extends { readonly [snapshotBrand]: string }>(
 }
 
 export type StartOptionsSnapshot = Snapshot<
-  Required<StartComponentOptions>,
+  Resolved<StartComponentOptions>,
   'StartComponentOptions'
 >;
 
@@ -63,6 +68,12 @@ export const DEFAULT_START_OPTIONS: StartOptionsSnapshot = freezeSnapshot({
 });
 
 export function snapshotStartOptions(
+  options: StartComponentOptions | null | undefined,
+): StartOptionsSnapshot {
+  return readStartOptions(objectOption(options, 'options'));
+}
+
+function readStartOptions(
   options: StartComponentOptions | undefined,
 ): StartOptionsSnapshot {
   return freezeSnapshot<StartOptionsSnapshot>({
@@ -91,6 +102,12 @@ export type StopOptionsSnapshot = Snapshot<
 >;
 
 export function snapshotStopOptions(
+  options: StopComponentOptions | null | undefined,
+): StopOptionsSnapshot {
+  return readStopOptions(objectOption(options, 'options'));
+}
+
+function readStopOptions(
   options: StopComponentOptions | undefined,
 ): StopOptionsSnapshot {
   return freezeSnapshot<StopOptionsSnapshot>({
@@ -117,14 +134,15 @@ export type RestartComponentOptionsSnapshot = Snapshot<
 >;
 
 export function snapshotRestartComponentOptions(
-  options: RestartComponentOptions | undefined,
+  restartOptions: RestartComponentOptions | null | undefined,
 ): RestartComponentOptionsSnapshot {
+  const options = objectOption(restartOptions, 'options');
   const stopOptions = objectOption(options?.stopOptions, 'stopOptions');
-  const startOptions = snapshotStartOptions(
+  const startOptions = readStartOptions(
     objectOption(options?.startOptions, 'startOptions'),
   );
   return freezeSnapshot<RestartComponentOptionsSnapshot>({
-    stopOptions: snapshotStopOptions(stopOptions),
+    stopOptions: readStopOptions(stopOptions),
     startOptions,
   });
 }
@@ -139,6 +157,12 @@ export type StartupOptionsSnapshot = Snapshot<
 >;
 
 export function snapshotStartupOptions(
+  options: StartupOptions | null | undefined,
+): StartupOptionsSnapshot {
+  return readStartupOptions(objectOption(options, 'options'));
+}
+
+function readStartupOptions(
   options: StartupOptions | undefined,
 ): StartupOptionsSnapshot {
   return freezeSnapshot<StartupOptionsSnapshot>({
@@ -169,6 +193,12 @@ export type StopAllOptionsSnapshot = Snapshot<
 >;
 
 export function snapshotStopAllOptions(
+  options: StopAllOptions | null | undefined,
+): StopAllOptionsSnapshot {
+  return readStopAllOptions(objectOption(options, 'options'));
+}
+
+function readStopAllOptions(
   options: StopAllOptions | undefined,
 ): StopAllOptionsSnapshot {
   return freezeSnapshot<StopAllOptionsSnapshot>({
@@ -200,8 +230,9 @@ export type RestartAllOptionsSnapshot = Snapshot<
 >;
 
 export function snapshotRestartAllOptions(
-  options: RestartAllOptions | undefined,
+  restartOptions: RestartAllOptions | null | undefined,
 ): RestartAllOptionsSnapshot {
+  const options = objectOption(restartOptions, 'options');
   // The startup timeout is read ahead of `ignoreStalledComponents` here, as restart
   // always has, and both ahead of the shutdown timeout.
   const startupOptions = objectOption(
@@ -230,11 +261,17 @@ export function snapshotRestartAllOptions(
 }
 
 export type RegisterOptionsSnapshot = Snapshot<
-  Required<RegisterOptions>,
+  Resolved<RegisterOptions>,
   'RegisterOptions'
 >;
 
 export function snapshotRegisterOptions(
+  options: RegisterOptions | null | undefined,
+): RegisterOptionsSnapshot {
+  return readRegisterOptions(objectOption(options, 'options'));
+}
+
+function readRegisterOptions(
   options: RegisterOptions | undefined,
 ): RegisterOptionsSnapshot {
   return freezeSnapshot<RegisterOptionsSnapshot>({
@@ -243,11 +280,17 @@ export function snapshotRegisterOptions(
 }
 
 export type UnregisterOptionsSnapshot = Snapshot<
-  Required<UnregisterOptions>,
+  Resolved<UnregisterOptions>,
   'UnregisterOptions'
 >;
 
 export function snapshotUnregisterOptions(
+  options: UnregisterOptions | null | undefined,
+): UnregisterOptionsSnapshot {
+  return readUnregisterOptions(objectOption(options, 'options'));
+}
+
+function readUnregisterOptions(
   options: UnregisterOptions | undefined,
 ): UnregisterOptionsSnapshot {
   return freezeSnapshot<UnregisterOptionsSnapshot>({
@@ -268,6 +311,12 @@ export type SendMessageOptionsSnapshot = Snapshot<
 >;
 
 export function snapshotSendMessageOptions(
+  options: SendMessageOptions | null | undefined,
+): SendMessageOptionsSnapshot {
+  return readSendMessageOptions(objectOption(options, 'options'));
+}
+
+function readSendMessageOptions(
   options: SendMessageOptions | undefined,
 ): SendMessageOptionsSnapshot {
   return freezeSnapshot<SendMessageOptionsSnapshot>({
@@ -286,11 +335,17 @@ export function snapshotSendMessageOptions(
 }
 
 export type GetValueOptionsSnapshot = Snapshot<
-  Required<GetValueOptions>,
+  Resolved<GetValueOptions>,
   'GetValueOptions'
 >;
 
 export function snapshotGetValueOptions(
+  options: GetValueOptions | null | undefined,
+): GetValueOptionsSnapshot {
+  return readGetValueOptions(objectOption(options, 'options'));
+}
+
+function readGetValueOptions(
   options: GetValueOptions | undefined,
 ): GetValueOptionsSnapshot {
   return freezeSnapshot<GetValueOptionsSnapshot>({
@@ -322,6 +377,12 @@ export type BroadcastOptionsSnapshot = Snapshot<
 >;
 
 export function snapshotBroadcastOptions(
+  options: BroadcastOptions | null | undefined,
+): BroadcastOptionsSnapshot {
+  return readBroadcastOptions(objectOption(options, 'options'));
+}
+
+function readBroadcastOptions(
   options: BroadcastOptions | undefined,
 ): BroadcastOptionsSnapshot {
   return freezeSnapshot<BroadcastOptionsSnapshot>({
@@ -435,8 +496,9 @@ function numberOption<T>(value: T, name: string): T {
 }
 
 /**
- * A nested options object: `undefined` when left out or `null`, otherwise an object
- * that is not a promise or other thenable. Telling that reads its `then`, once.
+ * An options object - the operation's own, or one nested in it: `undefined` when left
+ * out or `null`, otherwise an object that is not an array, a function, or a promise or
+ * other thenable ({@link isOptionsObject}).
  */
 function objectOption<T>(
   value: T | null | undefined,
@@ -445,8 +507,7 @@ function objectOption<T>(
   if (value === undefined || value === null) {
     return undefined;
   }
-  // Checked once: a thenable has its rejection observed here, so it is refused as is.
-  if (!isObjectLike(value) || containDeferredResult(value) !== false) {
+  if (!isOptionsObject(value)) {
     throw invalidOperationOptionError(`${name} must be an options object`);
   }
   return value;

@@ -38,6 +38,7 @@ import {
 import {
   invalidOperationOptionError,
   settleOperation,
+  takeSettledFailureCode,
 } from './operation-policy';
 import {
   type RegistrationProgress,
@@ -1388,10 +1389,11 @@ export class RegistrationOperations {
           );
         }
       };
-      // A crash, whatever was thrown: the registration's own cycle check answers a cycle
+      // A crash, whatever was thrown, unless it is the manager's own refusal of an
+      // option (`autoStart: 'yes'`): the registration's own cycle check answers a cycle
       // in this registry itself (`dependency_cycle`), so a `DependencyCycleError` that
       // reaches here came from component code - another manager's graph, say.
-      const code: RegistrationFailureCode = 'operation_crashed';
+      const code: RegistrationFailureCode = takeSettledFailureCode(input.error);
 
       // Reported for the reason `getStartupOrder()` reports it; a cycle is the caller's
       // configuration, answered by the result.
@@ -1400,6 +1402,14 @@ export class RegistrationOperations {
       }
 
       contain('log', () => {
+        if (code === 'invalid_options') {
+          this.core.logger
+            .entity(componentName)
+            .warn('Registration refused: {{error.message}}', {
+              params: { error: err },
+            });
+          return;
+        }
         this.core.logger
           .entity(componentName)
           .error(

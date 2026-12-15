@@ -1,4 +1,5 @@
 import { containStrayPromise } from './internal/override-result';
+import { isOptionsObject } from './internal/options-object';
 import { configFlag } from './internal/manager-config';
 import { ComponentMetadataReader } from './internal/component-metadata-reader';
 import { TransitionEventDispatcher } from './internal/transition-event-dispatcher';
@@ -178,10 +179,18 @@ export class LifecycleManager
   constructor(options: LifecycleManagerOptions & { logger: Logger }) {
     super();
 
+    if (!isOptionsObject(options)) {
+      throw new TypeError('LifecycleManager options must be an options object');
+    }
     // Read once: a getter could answer the check and the assignment differently.
     const rootLogger = options.logger;
     if (!rootLogger) {
       throw new Error('LifecycleManager requires a root logger');
+    }
+    // A promise is refused as it is read, its rejection observed, rather than failing
+    // later at `service()` with that rejection left unhandled.
+    if (containStrayPromise(rootLogger)) {
+      throw new TypeError('logger must be a Logger, not a promise');
     }
 
     this.config = resolveManagerConfig(options);

@@ -1,6 +1,7 @@
 import { containDeferredResult } from '../../internal/adopt-promise';
 import { isObjectLike } from '../../internal/is-object-like';
 import { isNullish } from '../../internal/is-nullish';
+import { isOptionsObject } from './options-object';
 import { isFunction } from '../../is-function';
 import { finiteClampMin } from '../../clamp';
 import {
@@ -98,48 +99,50 @@ export function resolveManagerConfig(
   );
   // Each field read once, off the caller's object itself, so inherited and
   // non-enumerable ones - a class getter's timeout - count like own fields; a spread
-  // copy would drop them.
-  const {
-    timeoutMS: shutdownTimeoutMS,
+  // copy would drop them. Each is validated as it is read, before the next is read: a
+  // flag is exactly a boolean, or left out for its default, and anything else - `0`,
+  // `'yes'`, a promise - is refused rather than read as truthy or falsy.
+  const requestedShutdownOptions = configObject(
+    options.shutdownOptions,
+    'shutdownOptions',
+  );
+  const shutdownTimeoutMS = resolveTimeoutMS(
+    requestedShutdownOptions?.timeoutMS,
+    30000,
+    'shutdownOptions.timeoutMS',
+  );
+  const shouldRetryStalled = configFlag(
+    requestedShutdownOptions?.retryStalled,
+    'shutdownOptions.retryStalled',
+    true,
+  );
+  const shouldHaltOnStall = configFlag(
+    requestedShutdownOptions?.haltOnStall,
+    'shutdownOptions.haltOnStall',
+    true,
+  );
+  const allowStopWithPendingStarts = configFlag(
+    requestedShutdownOptions?.allowStopWithPendingStarts,
+    'shutdownOptions.allowStopWithPendingStarts',
+    false,
+  );
+  const shouldWaitForAbandonedStarts = configFlag(
+    requestedShutdownOptions?.waitForAbandonedStarts,
+    'shutdownOptions.waitForAbandonedStarts',
+    false,
+  );
+  const shouldAbortPendingStarts = configFlag(
+    requestedShutdownOptions?.abortPendingStarts,
+    'shutdownOptions.abortPendingStarts',
+    false,
+  );
+  const shutdownOptions: ShutdownPassOptions = Object.freeze({
     retryStalled: shouldRetryStalled,
     haltOnStall: shouldHaltOnStall,
     allowStopWithPendingStarts,
     waitForAbandonedStarts: shouldWaitForAbandonedStarts,
     abortPendingStarts: shouldAbortPendingStarts,
-  } = configObject(options.shutdownOptions, 'shutdownOptions') ?? {};
-  // Each flag is exactly a boolean, or left out for its default: anything else - `0`,
-  // `'yes'`, a promise - is refused rather than read as truthy or falsy.
-  const shutdownOptions: ShutdownPassOptions = Object.freeze({
-    retryStalled: configFlag(
-      shouldRetryStalled,
-      'shutdownOptions.retryStalled',
-      true,
-    ),
-    haltOnStall: configFlag(
-      shouldHaltOnStall,
-      'shutdownOptions.haltOnStall',
-      true,
-    ),
-    allowStopWithPendingStarts: configFlag(
-      allowStopWithPendingStarts,
-      'shutdownOptions.allowStopWithPendingStarts',
-      false,
-    ),
-    waitForAbandonedStarts: configFlag(
-      shouldWaitForAbandonedStarts,
-      'shutdownOptions.waitForAbandonedStarts',
-      false,
-    ),
-    abortPendingStarts: configFlag(
-      shouldAbortPendingStarts,
-      'shutdownOptions.abortPendingStarts',
-      false,
-    ),
-    timeoutMS: resolveTimeoutMS(
-      shutdownTimeoutMS,
-      30000,
-      'shutdownOptions.timeoutMS',
-    ),
+    timeoutMS: shutdownTimeoutMS,
   });
 
   // The rest are read in property order.
@@ -233,7 +236,12 @@ function resolveRepeatedShutdownPolicy(
     return undefined;
   }
 
-  const requestedArmedAfterFailureMS = policy.armedAfterFailureMS;
+  // Type-checked as it is read, so a refusal of a later field cannot leave a promise
+  // here unobserved; its range is checked once the window it defaults from is known.
+  const requestedArmedAfterFailureMS = configNumber(
+    policy.armedAfterFailureMS,
+    'repeatedShutdownRequestPolicy.armedAfterFailureMS',
+  );
   // Require at least one follow-up request so threshold comparisons stay meaningful.
   const forceAfterCount = finiteClampMin(
     configNumber(
@@ -329,18 +337,18 @@ function configNumber<T>(value: T, name: string): T {
 }
 
 /**
- * A nested configuration object: `undefined` when left out or `null`, otherwise an
- * object that is not a promise or other thenable. Telling that reads its `then`, once.
+ * A configuration object - the options themselves, or one nested in them: `undefined`
+ * when left out or `null`, otherwise an object that is not an array, a function, or a
+ * promise or other thenable ({@link isOptionsObject}).
  */
-function configObject<T>(
+export function configObject<T>(
   value: T | null | undefined,
   name: string,
 ): T | undefined {
   if (isNullish(value)) {
     return undefined;
   }
-  // Checked once: a thenable has its rejection observed here, so it is refused as is.
-  if (!isObjectLike(value) || containDeferredResult(value) !== false) {
+  if (!isOptionsObject(value)) {
     throw new TypeError(`${name} must be an options object`);
   }
   return value;

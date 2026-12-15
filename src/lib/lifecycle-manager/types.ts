@@ -12,7 +12,7 @@ export interface ComponentOptions {
   name: string;
 
   /** Names of components this one depends on (default: []) */
-  dependencies?: string[];
+  dependencies?: string[] | null;
 
   /**
    * If true, startup failure doesn't trigger rollback (default: false). Must be a
@@ -166,7 +166,7 @@ export interface StartComponentOptions {
    * but not running. Missing dependencies still cause failure.
    * This is an explicit override that bypasses normal dependency checks.
    */
-  allowNonRunningDependencies?: boolean;
+  allowNonRunningDependencies?: boolean | null;
 
   /**
    * If true, allow starting a component during bulk startup (startAllComponents).
@@ -178,7 +178,7 @@ export interface StartComponentOptions {
    *
    * Default: false
    */
-  allowDuringBulkStartup?: boolean;
+  allowDuringBulkStartup?: boolean | null;
 
   /**
    * If true, force starting this component even if it's stalled without requiring
@@ -186,7 +186,7 @@ export interface StartComponentOptions {
    *
    * Default: false
    */
-  forceStalled?: boolean;
+  forceStalled?: boolean | null;
 }
 
 /**
@@ -199,7 +199,7 @@ export interface StopComponentOptions {
    * aborts at the component's shutdownForceTimeoutMS, as in any force phase
    * (default: false)
    */
-  forceImmediate?: boolean;
+  forceImmediate?: boolean | null;
 
   /**
    * Override the component's configured shutdown timeout in milliseconds
@@ -214,7 +214,7 @@ export interface StopComponentOptions {
    * Without this flag, stopping a component with running dependents will fail
    * (default: false)
    */
-  allowStopWithRunningDependents?: boolean;
+  allowStopWithRunningDependents?: boolean | null;
 }
 
 /**
@@ -224,10 +224,10 @@ export interface StopComponentOptions {
  */
 export interface RestartComponentOptions {
   /** Options for the stop phase */
-  stopOptions?: StopComponentOptions;
+  stopOptions?: StopComponentOptions | null;
 
   /** Options for the start phase */
-  startOptions?: StartComponentOptions;
+  startOptions?: StartComponentOptions | null;
 }
 
 /**
@@ -436,7 +436,7 @@ export interface StopAllOptions {
    */
   timeoutMS?: number | null;
   /** Retry stalled components during stopAllComponents (default: true) */
-  retryStalled?: boolean;
+  retryStalled?: boolean | null;
   /**
    * Stop processing further components after a stop failure or refusal (default: true).
    * A component a concurrent stop or start already owns is not a failure: the pass
@@ -446,7 +446,7 @@ export interface StopAllOptions {
    * its own `lifecycle` handle, when that stop may be awaiting the pass. Only that direct
    * request is recognized: a stop that awaits the pass indirectly is still waited for.
    */
-  haltOnStall?: boolean;
+  haltOnStall?: boolean | null;
   /**
    * Allow stopping dependencies while start() remains unresolved (default: false).
    * Skips waiting for those starts so the shutdown budget is available for stops.
@@ -454,7 +454,7 @@ export interface StopAllOptions {
    * Cleanup already underway and other stop failures retain dependency protection.
    * restartAllComponents always disables this override, including when configured globally.
    */
-  allowStopWithPendingStarts?: boolean;
+  allowStopWithPendingStarts?: boolean | null;
   /**
    * Wait for a start the manager has given up on - its `startupTimeoutMS` or a bulk
    * deadline passed, or its promise could not be observed - while its `start()` is still
@@ -467,7 +467,7 @@ export interface StopAllOptions {
    * precedence: with it enabled, starts are not waited for at all.
    * restartAllComponents always disables this, including when configured globally.
    */
-  waitForAbandonedStarts?: boolean;
+  waitForAbandonedStarts?: boolean | null;
   /**
    * Abort the start signal of each start still in flight as the pass begins, before its
    * warning phase, with a `StartupInterruptedByShutdownError` as `signal.reason`
@@ -483,7 +483,7 @@ export interface StopAllOptions {
    * `error`, exactly as without this option.
    * restartAllComponents always disables this, including when configured globally.
    */
-  abortPendingStarts?: boolean;
+  abortPendingStarts?: boolean | null;
 }
 
 /**
@@ -563,12 +563,12 @@ export interface SendMessageOptions {
   /**
    * Include stopped (not running, not stalled) components (default: false)
    */
-  includeStopped?: boolean;
+  includeStopped?: boolean | null;
 
   /**
    * Include stalled components (default: false)
    */
-  includeStalled?: boolean;
+  includeStalled?: boolean | null;
 }
 
 /**
@@ -579,12 +579,12 @@ export interface GetValueOptions {
   /**
    * Include stopped (not running, not stalled) components (default: false)
    */
-  includeStopped?: boolean;
+  includeStopped?: boolean | null;
 
   /**
    * Include stalled components (default: false)
    */
-  includeStalled?: boolean;
+  includeStalled?: boolean | null;
 }
 
 /**
@@ -814,6 +814,7 @@ export interface ValueResult<T = unknown> {
     | 'stalled'
     | 'no_handler'
     | 'error'
+    | 'invalid_options'
     | 'operation_crashed';
 
   /**
@@ -1006,7 +1007,7 @@ export interface LifecycleManagerStatus {
  */
 export interface RegisterOptions {
   /** Request auto-start (default: false); active bulk startup defers it to a batch. */
-  autoStart?: boolean;
+  autoStart?: boolean | null;
 }
 
 /**
@@ -1017,14 +1018,14 @@ export interface UnregisterOptions {
    * Stop the component first if it's running (default: true)
    * Set to false to require manual stop before unregister
    */
-  stopIfRunning?: boolean;
+  stopIfRunning?: boolean | null;
 
   /**
    * If true (along with stopIfRunning), allows stopping a component even if
    * other components depend on it before unregistering
    * (default: false)
    */
-  forceStop?: boolean;
+  forceStop?: boolean | null;
 }
 
 /**
@@ -1032,7 +1033,7 @@ export interface UnregisterOptions {
  */
 export interface StartupOptions {
   /** Allow bulk startup to proceed by skipping stalled components (default: false) */
-  ignoreStalledComponents?: boolean;
+  ignoreStalledComponents?: boolean | null;
   /** Startup time budget in milliseconds, excluding failure rollback (default: constructor's startupTimeoutMS) */
   timeoutMS?: number | null;
 }
@@ -1042,7 +1043,7 @@ export interface StartupOptions {
  */
 export interface RestartAllOptions {
   /** Startup options for the start phase */
-  startupOptions?: StartupOptions;
+  startupOptions?: StartupOptions | null;
 
   /** Timeout for the shutdown phase in milliseconds (default: shutdownOptions.timeoutMS) */
   shutdownTimeoutMS?: number | null;
@@ -1419,7 +1420,7 @@ export interface RepeatedShutdownRequestPolicy {
    * Fractions are accepted: force runs once the integer count reaches the threshold.
    * @default 3
    */
-  forceAfterCount?: number;
+  forceAfterCount?: number | null;
 
   /**
    * Time window in ms for counting follow-up escalation requests received
@@ -1447,7 +1448,7 @@ export interface RepeatedShutdownRequestPolicy {
    * When false, manual retries always start a fresh escalation cycle.
    * @default false
    */
-  countManualRetriesTowardEscalation?: boolean;
+  countManualRetriesTowardEscalation?: boolean | null;
 
   /**
    * Invoked once per shutdown cycle when repeated requests reach the threshold.
@@ -1477,7 +1478,7 @@ export interface LifecycleManagerOptions {
    * Defaults for every stopAllComponents() pass - manual calls as well as signal and
    * logger hooks. A call's own options override them field by field.
    */
-  shutdownOptions?: StopAllOptions;
+  shutdownOptions?: StopAllOptions | null;
 
   /** Global warning phase timeout in ms (default: 500, 0 = fire-and-forget, <0 = skip) */
   shutdownWarningTimeoutMS?: number | null;
@@ -1486,16 +1487,16 @@ export interface LifecycleManagerOptions {
   messageTimeoutMS?: number | null;
 
   /** Auto-attach signals before startAllComponents()/startComponent() begins work, even if startup later fails (default: false) */
-  attachSignalsBeforeStartup?: boolean;
+  attachSignalsBeforeStartup?: boolean | null;
 
   /** Auto-attach signals when the first component successfully starts (default: false) */
-  attachSignalsOnStart?: boolean;
+  attachSignalsOnStart?: boolean | null;
 
   /** Auto-detach signals when last component stops (default: false) */
-  detachSignalsOnStop?: boolean;
+  detachSignalsOnStop?: boolean | null;
 
   /** Enable Logger exit hook integration (default: false). When enabled, logger.exit() triggers graceful component shutdown before process exit. */
-  enableLoggerExitHook?: boolean;
+  enableLoggerExitHook?: boolean | null;
 
   /** Custom reload signal handler (called instead of default broadcast, receives broadcast function you can optionally call) */
   onReloadRequested?:

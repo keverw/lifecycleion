@@ -127,19 +127,38 @@ export abstract class BaseComponent {
    * @throws {InvalidComponentNameError} If name doesn't match kebab-case pattern
    */
   constructor(rootLogger: Logger, options: ComponentOptions) {
-    // Validate kebab-case name
+    // Read once and validated as read: a kebab-case string. Anything else, a promise
+    // included, is refused without being converted to a string first, its rejection
+    // observed.
+    const name: unknown = options.name;
+    if (typeof name !== 'string') {
+      if (isObjectLike(name)) {
+        void containDeferredResult(name);
+      }
+      throw new InvalidComponentNameError({
+        name: isObjectLike(name)
+          ? Object.prototype.toString.call(name)
+          : String(name),
+      });
+    }
     const kebabCaseRegex = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-    if (!kebabCaseRegex.test(options.name)) {
-      throw new InvalidComponentNameError({ name: options.name });
+    if (!kebabCaseRegex.test(name)) {
+      throw new InvalidComponentNameError({ name });
     }
 
-    this.name = options.name;
+    this.name = name;
 
     // Create component logger (component logs as its own service)
     this.logger = rootLogger.service(this.name);
 
     // Dependency configuration
-    this.dependencies = options.dependencies ?? [];
+    // Null or omitted declares none. Anything else must be an array, refused here, a
+    // promise's rejection observed, rather than stored for the manager to find later.
+    const dependencies: unknown = options.dependencies ?? [];
+    if (!isArrayValue(dependencies)) {
+      refuseComponentOption(dependencies, 'dependencies must be an array');
+    }
+    this.dependencies = dependencies as string[];
 
     // Null or omitted selects the default, as for the timeouts below. Anything else that
     // is not a boolean is a configuration mistake, refused here rather than read as
@@ -526,6 +545,15 @@ export abstract class BaseComponent {
  * getter's - has its rejection observed first, so refusing it does not leave that
  * rejection unhandled.
  */
+/** `Array.isArray`, answering `false` for a value it cannot classify (a revoked proxy). */
+function isArrayValue(value: unknown): boolean {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function refuseComponentOption(value: unknown, message: string): never {
   if (isObjectLike(value)) {
     void containDeferredResult(value);

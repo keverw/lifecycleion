@@ -976,7 +976,7 @@ Individual restart returns pre-stop refusals directly, including `component_not_
 
 Each operation reads its options once, every field in a fixed order, at its start - after the refusals that need no options - so an option getter runs at most once per call and later changes to the object do not reach a call already under way.
 
-Availability refusals take precedence over options that would never be used: an active bulk startup returns `already_in_progress` without reading new options, and messages to missing, unavailable, or handlerless components retain `not_found`, `stopped`, `stalled`, or `no_handler`. `restartComponent()` is the exception: it reads its `stopOptions` and `startOptions` before its `component_not_found`, `component_not_running` and `has_running_dependents` refusals (after only the refusal for a bulk operation in progress), so a throwing option getter answers `operation_crashed` even for a component that is missing or not running. Broadcast validates its shared budget before dispatching any recipients. A message that can be dispatched validates its budget before emitting `message-sent` or invoking the handler.
+Each option's type is checked as it is read, and its range later, where it is used. So the refusals made before the options are read take precedence over any option error: an active bulk startup returns `already_in_progress` without reading new options, and a message to a missing component returns `not_found`. Refusals made after the read take precedence over an option's range, but not its type: a message to a stopped, stalled, or handlerless component returns `stopped`, `stalled`, or `no_handler` for a negative `timeout`, and `invalid_options` for a `timeout` of `'10'`. `restartComponent()` is the exception: it reads its `stopOptions` and `startOptions` before its `component_not_found`, `component_not_running` and `has_running_dependents` refusals (after only the refusal for a bulk operation in progress), so a throwing option getter answers `operation_crashed` even for a component that is missing or not running. Broadcast validates its shared budget before dispatching any recipients. A message that can be dispatched validates its budget before emitting `message-sent` or invoking the handler.
 
 Zero means disabled wherever an option documents it. BaseComponent graceful and force timeouts enforce their 1,000ms and 500ms minimums after validation. The warning phase is the exception for negatives: any negative duration skips the warning phase entirely. HTTP request timeouts have their own documented disable sentinels. Logger/sink zero budgets expire immediately. All modules share the same numeric validation. These per-option meanings apply on top of it.
 
@@ -1597,7 +1597,7 @@ interface GetValueOptions {
 }
 ```
 
-`getValue()` is synchronous and never throws. A component's own `getValue()` handler that throws returns `code: 'error'`, as does one that answers something other than a `ComponentValueResult` - a non-object, a promise or other thenable (the handler must answer synchronously), or a result whose `found` is not a boolean. `componentFound` and `componentRunning` describe the component as of the last check before its handler was called, as for messages. An unexpected failure in the lookup itself returns `code: 'operation_crashed'`, carries the thrown value on `error`, and is reported on the global `'error'` channel.
+`getValue()` is synchronous and never throws. A component's own `getValue()` handler that throws returns `code: 'error'`, as does one that answers something other than a `ComponentValueResult` - a non-object, a promise or other thenable (the handler must answer synchronously), or a result whose `found` is not a boolean. `componentFound` and `componentRunning` describe the component as of the last check before its handler was called, as for messages. An invalid option, such as `includeStopped: 'yes'`, returns `code: 'invalid_options'` with the refusal on `error`, unreported. An unexpected failure in the lookup itself returns `code: 'operation_crashed'`, carries the thrown value on `error`, and is reported on the global `'error'` channel.
 
 ### Signal Integration
 
@@ -2399,7 +2399,7 @@ constructor(logger: Logger, options?: ComponentOptions)
 ```typescript
 interface ComponentOptions {
   name: string; // Component name (kebab-case)
-  dependencies?: string[]; // Component dependencies
+  dependencies?: string[] | null; // Component dependencies
   optional?: boolean | null; // If true, failure doesn't stop startup (default: false); must be a boolean
   startupTimeoutMS?: number | null; // Start timeout in milliseconds (default: 30000, 0 = disabled)
   shutdownGracefulTimeoutMS?: number | null; // Graceful shutdown timeout in ms (default: 5000, minimum: 1000)
@@ -2414,7 +2414,9 @@ interface ComponentOptions {
 
 `optional` and `ownsLateStartCleanup` must be booleans: `null` or omitted selects the default (`false`), and anything else - `'yes'`, `1` - makes the constructor throw a `TypeError` (`optional must be a boolean`, `ownsLateStartCleanup must be a boolean`) rather than read it as truthy or falsy.
 
-Every flag and duration the manager reads follows the same rule, on the manager's constructor options and on each operation's options alike. A flag left out or `null` takes its default, and otherwise must be `true` or `false`. A duration left out or `null` takes its default, and otherwise must be a number. A nested options object, such as `shutdownOptions` or a restart's `stopOptions`, must be an object. Anything else, a string, a number where a flag belongs, an array or a promise, makes the constructor throw a `TypeError` and an operation answer `invalid_options`. A promise refused this way has its rejection observed, so it is not left unhandled.
+`name` must be a kebab-case string, and anything else makes the constructor throw an `InvalidComponentNameError`. `dependencies` must be an array, or `null` or omitted for none, and anything else makes it throw a `TypeError` (`dependencies must be an array`).
+
+Every flag and duration the manager reads follows the same rule, on the manager's constructor options and on each operation's options alike. A flag left out or `null` takes its default, and otherwise must be `true` or `false`. A duration left out or `null` takes its default, and otherwise must be a number. An options object, the one an operation or the constructor is given or one nested in it such as `shutdownOptions` or a restart's `stopOptions`, must be a plain object, or left out or `null` for the defaults. Anything else, a string, a number where a flag belongs, an array, a function or a promise, makes the constructor throw a `TypeError` and an operation answer `invalid_options`. A list option, such as a broadcast's `componentNames`, must be an array and is refused the same way. Each value is checked as it is read, before the next one is read. A promise refused this way, or passed as the constructor's `logger`, a component's `name` or its `dependencies`, has its rejection observed, so it is not left unhandled.
 
 ### Lifecycle Methods
 
