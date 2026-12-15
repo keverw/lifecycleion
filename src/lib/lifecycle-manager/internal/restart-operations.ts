@@ -523,11 +523,11 @@ export class RestartOperations {
       component,
       generation,
       timeoutMS: toOperationTimerDelayMS(
-        readComponentSetting(component.startupTimeoutMS),
+        component.startupTimeoutMS,
         `${name}.startupTimeoutMS`,
       ),
       ownsLateStartCleanup: toOperationFlag(
-        readComponentSetting(component.ownsLateStartCleanup),
+        component.ownsLateStartCleanup,
         `${name}.ownsLateStartCleanup`,
       ),
     };
@@ -993,17 +993,15 @@ export class RestartOperations {
     for (const component of [...this.core.state.components]) {
       const name = this.core.registry.nameOf(component);
       const generation = this.core.registryReads.currentGeneration(component);
-      const componentTimeoutMS = this.readRestartInput(() =>
-        readComponentSetting(component.startupTimeoutMS),
+      const componentTimeoutMS = this.readRestartInput(
+        () => component.startupTimeoutMS,
       );
       const timeoutMS = toOperationTimerDelayMS(
         componentTimeoutMS,
         `${name}.startupTimeoutMS`,
       );
       const doesOwnLateStartCleanup = toOperationFlag(
-        this.readRestartInput(() =>
-          readComponentSetting(component.ownsLateStartCleanup),
-        ),
+        this.readRestartInput(() => component.ownsLateStartCleanup),
         `${name}.ownsLateStartCleanup`,
       );
       restartSnapshots.set(name, {
@@ -1087,9 +1085,7 @@ export class RestartOperations {
   ): void {
     if (stopNeed === 'stop') {
       toOperationTimerDelayMS(
-        this.readRestartInput(() =>
-          readComponentSetting(component.shutdownGracefulTimeoutMS),
-        ),
+        this.readRestartInput(() => component.shutdownGracefulTimeoutMS),
         `${name}.shutdownGracefulTimeoutMS`,
       );
     }
@@ -1099,9 +1095,7 @@ export class RestartOperations {
     );
     if (typeof onShutdownForce === 'function') {
       toOperationTimerDelayMS(
-        this.readRestartInput(() =>
-          readComponentSetting(component.shutdownForceTimeoutMS),
-        ),
+        this.readRestartInput(() => component.shutdownForceTimeoutMS),
         `${name}.shutdownForceTimeoutMS`,
       );
     }

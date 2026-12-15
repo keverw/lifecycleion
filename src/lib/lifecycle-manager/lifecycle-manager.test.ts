@@ -4654,15 +4654,22 @@ describe('LifecycleManager - Bulk Operations', () => {
           });
         }
 
-        public async start(): Promise<void> {
-          await sleep(700);
+        // Every step is released by the test, not by timers a slow runner reorders:
+        // the first start comes up at once, the forced one waits on `forcedStart`, and
+        // the stop on `lateStop`.
+        public start(): Promise<void> | void {
+          starts++;
+          return starts === 1 ? undefined : forcedStart.promise;
         }
 
-        public async stop(): Promise<void> {
-          await sleep(1500);
+        public stop(): Promise<void> {
+          return lateStop.promise;
         }
       }
 
+      let starts = 0;
+      const forcedStart = Promise.withResolvers<void>();
+      const lateStop = Promise.withResolvers<void>();
       await lifecycle.registerComponent(new RestartableSlowStopComponent());
       await lifecycle.startComponent('restartable');
 
@@ -4683,7 +4690,6 @@ describe('LifecycleManager - Bulk Operations', () => {
         },
       );
 
-      // Gated on events, not fixed sleeps: a slow runner shifts every timer.
       const stalled = new Promise<void>((resolve) => {
         lifecycle.once('component:stalled', () => resolve());
       });
@@ -4701,6 +4707,7 @@ describe('LifecycleManager - Bulk Operations', () => {
         forceStalled: true,
       });
 
+      lateStop.resolve();
       await stallResolved;
 
       // The old stop finishing ends its stall, and says so, but owns no state: the
@@ -4712,6 +4719,7 @@ describe('LifecycleManager - Bulk Operations', () => {
       expect(stalledResolvedEvents[0].reason).toBeUndefined();
       expect(stoppedEvents).toHaveLength(0);
 
+      forcedStart.resolve();
       const startResult = await startPromise;
       const stopResult = await stopPromise;
 

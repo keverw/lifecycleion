@@ -154,7 +154,7 @@ export async function checkComponentHealthOperation(
       const handler: unknown = Reflect.get(component, 'healthCheck');
       // A promise is not a missing handler: a getter that failed to answer must not
       // make the component healthy. Contained, and failed as a read that threw.
-      if (containStrayPromise(handler)) {
+      if (typeof handler !== 'function' && containStrayPromise(handler)) {
         throw new TypeError('healthCheck must be a function, not a promise');
       }
       // Configuration getters are caller code too. Capture the timeout before

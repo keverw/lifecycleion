@@ -473,12 +473,14 @@ describe('LifecycleManager - hostile thrown values', () => {
         });
       }
       public start(): void {}
-      public async stop(): Promise<void> {
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        throw new Error('late graceful failure');
+      // Rejected by the test once the stop has answered its timeout: released by hand,
+      // not by a timer that a slow runner could fire before the deadline's.
+      public stop(): Promise<void> {
+        return lateStop.promise;
       }
     }
 
+    const lateStop = Promise.withResolvers<void>();
     const component = new LateRejectingStop();
 
     // Keep the regression fast while exercising the same post-timeout branch. The
@@ -490,6 +492,7 @@ describe('LifecycleManager - hostile thrown values', () => {
     await lifecycle.registerComponent(component);
     await lifecycle.startComponent('late-stop-rejection');
     await lifecycle.stopComponent('late-stop-rejection');
+    lateStop.reject(new Error('late graceful failure'));
 
     const report = await untilLogged(
       arraySink,
@@ -516,12 +519,13 @@ describe('LifecycleManager - hostile thrown values', () => {
       public stop(): void {
         throw new Error('enter force phase');
       }
-      public async onShutdownForce(): Promise<void> {
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        throw new Error('late force failure');
+      // Rejected by the test once the stop has answered the force timeout.
+      public onShutdownForce(): Promise<void> {
+        return lateForce.promise;
       }
     }
 
+    const lateForce = Promise.withResolvers<void>();
     const component = new LateRejectingForceStop();
 
     // As above, bypass only the public minimum so the test need not sleep for 500ms.
@@ -532,6 +536,7 @@ describe('LifecycleManager - hostile thrown values', () => {
     await lifecycle.registerComponent(component);
     await lifecycle.startComponent('late-force-rejection');
     await lifecycle.stopComponent('late-force-rejection');
+    lateForce.reject(new Error('late force failure'));
 
     const report = await untilLogged(
       arraySink,

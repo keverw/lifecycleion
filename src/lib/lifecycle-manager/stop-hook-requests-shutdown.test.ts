@@ -137,3 +137,37 @@ test('two starts interrupted by shutdown whose automatic stops are both refused 
     await logger.close();
   }
 });
+
+test('a start interrupted by shutdown that a started listener stalls attaches signals', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  let attachCalls = 0;
+  manager.attachSignals = (): void => {
+    attachCalls++;
+  };
+  const stuck = new Plain(logger, 'stuck');
+  const gate = deferred();
+  Object.assign(stuck, {
+    start: () => gate.promise,
+    onShutdownForce: undefined,
+  });
+  await manager.registerComponent(stuck);
+  let stop: Promise<unknown> | undefined;
+  manager.once('component:started', () => {
+    stop = manager.stopComponent('stuck', { forceImmediate: true });
+  });
+
+  try {
+    const start = manager.startComponent('stuck');
+    // The pass gives up on the pending start at its deadline.
+    await manager.stopAllComponents({ timeoutMS: 20 });
+    gate.resolve();
+    await start;
+    await stop;
+    expect(manager.getStalledComponents().map(({ name }) => name)).toEqual([
+      'stuck',
+    ]);
+    expect(attachCalls).toBe(1);
+  } finally {
+    await logger.close();
+  }
+});

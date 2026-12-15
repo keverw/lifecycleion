@@ -316,3 +316,72 @@ test('a component started by a started listener that stalls it attaches signals'
     await logger.close();
   }
 });
+
+test('an allowStopWithRunningDependents whose then cannot be read grants nothing', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(new Plain(logger, 'api', ['db']));
+  await manager.startAllComponents();
+  const unreadable = {
+    get then(): never {
+      throw new Error('Cannot read then');
+    },
+  };
+
+  try {
+    const result = await manager.stopComponent('db', {
+      allowStopWithRunningDependents: unreadable as unknown as boolean,
+    });
+    expect(result.code).toBe('invalid_options');
+    expect(manager.isComponentRunning('db')).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a callable healthCheck carrying its own then still runs', async () => {
+  const { logger, manager } = setup();
+  const a = new Plain(logger, 'a');
+  let calls = 0;
+  Object.assign(a, {
+    healthCheck: Object.assign(
+      () => {
+        calls++;
+        return { healthy: true };
+      },
+      { then(): void {} },
+    ),
+  });
+  await manager.registerComponent(a);
+  await manager.startComponent('a');
+
+  try {
+    expect((await manager.checkComponentHealth('a')).healthy).toBe(true);
+    expect(calls).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a promise-valued startupTimeoutMS has its then read once', async () => {
+  const { logger, manager } = setup();
+  const a = new Plain(logger, 'a');
+  let thenReads = 0;
+  const value = {
+    get then(): undefined {
+      thenReads++;
+      return undefined;
+    },
+  };
+  Object.defineProperty(a, 'startupTimeoutMS', { get: () => value });
+  await manager.registerComponent(a);
+
+  try {
+    expect((await manager.startComponent('a')).code).toBe('invalid_options');
+    expect(thenReads).toBe(1);
+  } finally {
+    await logger.close();
+  }
+});

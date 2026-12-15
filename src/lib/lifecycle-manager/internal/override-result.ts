@@ -27,14 +27,16 @@ export function adoptOverrideResult(
  * overridable `getComponentStatus()` or `isComponentRunning()`: a promise or other
  * thenable there, from an accidentally `async` override or getter, has its rejection
  * observed and contained (`containDeferredResult()`), so refusing or ignoring the value
- * does not leave that rejection unhandled. Answers whether it was one, for a caller that
- * reports it or refuses it. Anything else is left alone.
+ * does not leave that rejection unhandled. Answers whether it was one - or a value whose
+ * `then` could not be read - for a caller that reports it or refuses it. Anything else is left alone.
  */
 export function containStrayPromise(value: unknown): boolean {
   if (!isObjectLike(value)) {
     return false;
   }
-  return containDeferredResult(value) === true;
+  // A `then` that cannot be read (an `UnreadableReturn`) counts too: it is no plain
+  // value, and a caller refusing promises must not take it as one.
+  return containDeferredResult(value) !== false;
 }
 
 /**

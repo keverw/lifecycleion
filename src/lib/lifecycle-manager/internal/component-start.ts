@@ -937,7 +937,7 @@ export class ComponentStart {
     const componentTimeout =
       restartSnapshot?.timeoutMS ??
       toOperationTimerDelayMS(
-        readComponentSetting(component.startupTimeoutMS),
+        component.startupTimeoutMS,
         `${name}.startupTimeoutMS`,
       );
     // Read here for the same reason, and because the timer callback that uses it runs
@@ -947,7 +947,7 @@ export class ComponentStart {
     const doesOwnLateStartCleanup =
       restartSnapshot?.ownsLateStartCleanup ??
       toOperationFlag(
-        readComponentSetting(component.ownsLateStartCleanup),
+        component.ownsLateStartCleanup,
         `${name}.ownsLateStartCleanup`,
       );
 
@@ -1825,9 +1825,9 @@ export class ComponentStart {
     // A stop that failed leaves it up or stalled, still the manager's to stop: it
     // attaches signals by the rule a finished start follows, so a shutdown signal
     // can retry it, as a late start's cleanup does.
+    // Or no stop at all because a `started` listener already left it stalled.
     if (
-      stopResult !== undefined &&
-      !stopResult.success &&
+      stopResult?.success !== true &&
       this.core.registry.getComponent(name) === run.preparation.component &&
       (this.core.registry.isComponentUp(name) ||
         this.core.state.stalledComponents.has(name))

@@ -1099,7 +1099,7 @@ export class ComponentStop {
     const isUsingComponentTimeout = isNullish(requestedTimeoutMS);
     const timeoutMS = toOperationTimerDelayMS(
       isUsingComponentTimeout
-        ? readComponentSetting(component.shutdownGracefulTimeoutMS)
+        ? component.shutdownGracefulTimeoutMS
         : requestedTimeoutMS,
       isUsingComponentTimeout
         ? `${name}.shutdownGracefulTimeoutMS`
@@ -1556,7 +1556,7 @@ export class ComponentStop {
     const hasForceHandler = typeof onShutdownForce === 'function';
     const timeoutMS = hasForceHandler
       ? toOperationTimerDelayMS(
-          readComponentSetting(component.shutdownForceTimeoutMS),
+          component.shutdownForceTimeoutMS,
           `${name}.shutdownForceTimeoutMS`,
         )
       : 0;
