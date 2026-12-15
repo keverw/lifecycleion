@@ -526,8 +526,9 @@ function containNativePromise(value: object): boolean {
  * promise of any realm has its rejection observed and contained through the native
  * `then`, which reads its `constructor` and species as any reaction would, but never its
  * own or inherited `then` method. Any other value has its `then` read, once, and never
- * called - a lazy thenable that starts its work there is not started. A `then` that
- * cannot be read answers an {@link UnreadableReturn}.
+ * called - a lazy thenable that starts its work there is not started; a `then` that is
+ * itself a native promise has its rejection contained. A `then` that cannot be read
+ * answers an {@link UnreadableReturn}.
  *
  * Known limit: a native promise whose `constructor` misbehaves cannot be observed, as
  * {@link adoptPromise} documents, and neither can a proxy around a promise, which has
@@ -546,7 +547,15 @@ export function containDeferredResult(
   } catch (error) {
     return new UnreadableReturn(error);
   }
-  return typeof then === 'function';
+  if (typeof then === 'function') {
+    return true;
+  }
+  // Not a thenable, but a `then` that is itself a native promise - from a getter that
+  // is accidentally `async` - is read here, and its rejection must not go unhandled.
+  if (then !== null && typeof then === 'object') {
+    containNativePromise(then);
+  }
+  return false;
 }
 
 /**

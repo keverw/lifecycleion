@@ -609,3 +609,31 @@ test('null is accepted as the whole options argument', async () => {
     await logger.close();
   }
 });
+
+test('an options object whose then is a rejected promise runs, and that promise is observed', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startComponent('c');
+  // A native reaction reads `constructor`: a read means the rejection was observed.
+  let constructorReads = 0;
+  const thenValue = Promise.reject(new Error('then rejected'));
+  void Object.defineProperty(thenValue, 'constructor', {
+    get: (): PromiseConstructor => {
+      constructorReads++;
+      return Promise;
+    },
+  });
+  try {
+    const result = await manager.stopAllComponents({
+      get then(): unknown {
+        return thenValue;
+      },
+    } as never);
+    expect(result.success).toBe(true);
+    expect(constructorReads).toBeGreaterThanOrEqual(1);
+    await settle();
+    expect(unhandled).toEqual([]);
+  } finally {
+    await logger.close();
+  }
+});
