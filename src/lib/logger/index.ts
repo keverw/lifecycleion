@@ -2112,17 +2112,18 @@ export class Logger extends EventEmitter {
    * exit stays simulated rather than taking a truthy object for a real exit, and its
    * rejection is observed. A getter that throws is no decision either: the exit stays
    * simulated rather than throwing out of `exit()` or the log call that asked for it.
-   * The commit passes `shouldReport`, so that failure is reported once per exit, on the
-   * standard host path: a process that stays up says why.
+   * The commit passes `onUnreadable`, and reports that failure once the exit's state is
+   * published, once per exit, on the standard host path: a process that stays up says
+   * why.
    */
-  private readEndsProcessOnExit(shouldReport = false): boolean {
+  private readEndsProcessOnExit(
+    onUnreadable?: (error: unknown) => void,
+  ): boolean {
     let endsProcess: unknown;
     try {
       endsProcess = this.endsProcessOnExit;
     } catch (error) {
-      if (shouldReport) {
-        reportCallbackError('endsProcessOnExit', error);
-      }
+      onUnreadable?.(error);
       return false;
     }
     if (endsProcess === true) {
@@ -2302,7 +2303,10 @@ export class Logger extends EventEmitter {
     // that starts a new pending exit.
     this._pendingExit = undefined;
     this._isFinishingExit = true;
-    this._hasScheduledProcessExit = this.readEndsProcessOnExit(true);
+    let unreadableExitMode: { error: unknown } | undefined;
+    this._hasScheduledProcessExit = this.readEndsProcessOnExit((error) => {
+      unreadableExitMode = { error };
+    });
     // Each request was normalized in the mode that held when it was made, but the mode
     // that counts is the one this commit runs in. A code kept by a simulated request -
     // `exit(256)` while `process.exit` was absent - would otherwise reach a real
@@ -2316,6 +2320,9 @@ export class Logger extends EventEmitter {
     // one, and `ignoreAfterCommit` judges that request against the code committed here.
     this._didExit = true;
     this._exitCode = exitCode;
+    if (unreadableExitMode !== undefined) {
+      reportCallbackError('endsProcessOnExit', unreadableExitMode.error);
+    }
     // Replacements past the first were counted rather than reported (see
     // `recordExitRequest`); say once what they settled on, so the bound costs no answer.
     if (pendingExit.suppressedReplacements > 0) {

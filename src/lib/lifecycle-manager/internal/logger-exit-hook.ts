@@ -84,11 +84,13 @@ export class LoggerExitHook {
             this.core.shutdownPass.noteShutdownRequestDuringActivePass();
           }
 
-          // Committed before the log line, so a sink behind it cannot start anything.
-          const result = this.proceedWithLoggerExit();
+          // Committed before the log line, so a sink behind it cannot start anything,
+          // and held from before the commit, whose own warning is a log line too.
           this.isProceedingForcedExit = true;
+          let result: BeforeExitResult;
 
           try {
+            result = this.proceedWithLoggerExit();
             this.core.logger.info(
               'Logger exit during forced shutdown, exiting now',
               {
@@ -345,6 +347,7 @@ export class LoggerExitHook {
    */
   private proceedWithLoggerExit(): BeforeExitResult {
     let doesEndProcess = false;
+    let isUnreadable = false;
 
     try {
       // Read as the logger reads it for its own exit: only `true` ends the process, and
@@ -356,18 +359,24 @@ export class LoggerExitHook {
         containStrayPromise(endsProcess);
       }
       doesEndProcess = endsProcess === true;
-    } catch (error) {
-      // Unreadable: simulated, as the logger takes it, and said so.
-      this.core.logger.warn(
-        'Could not read the logger endsProcessOnExit; treating the exit as simulated: {{error.message}}',
-        { params: { error: toError(error) } },
-      );
+    } catch {
+      // Unreadable: simulated, as the logger takes it.
+      isUnreadable = true;
     }
 
     if (doesEndProcess) {
       this.isProcessExitCommitted = true;
     } else {
       this.markSimulatedExitProceeding();
+    }
+
+    // Said only once the guards above are set, so a sink behind the line cannot start a
+    // component under the exit. The thrown value is not read: its members are caller
+    // code, and the logger reports its own getter's failure itself.
+    if (isUnreadable) {
+      this.core.logger.warn(
+        'Could not read the logger endsProcessOnExit; treating the exit as simulated',
+      );
     }
 
     return { action: 'proceed' };

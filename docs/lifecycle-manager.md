@@ -2961,7 +2961,7 @@ type UnregisterFailureCode =
   | 'component_stopping' // A stop is in flight; wait for it to settle
   | 'stop_failed'
   | 'bulk_operation_in_progress'
-  | 'invalid_options' // An invalid timeout refused before the operation ran
+  | 'invalid_options' // An invalid option (a timeout, or a stopIfRunning or forceStop that is not a boolean) refused before the operation ran
   | 'operation_crashed';
 
 // Startup order failure codes

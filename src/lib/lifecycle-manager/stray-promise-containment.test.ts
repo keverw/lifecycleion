@@ -7,7 +7,13 @@ import { createGuardedLoggerService } from './guarded-logger';
 import { isLinkedToAbort } from './internal/operation-policy';
 import { LifecycleManager } from './lifecycle-manager';
 import type { ComponentHealthResult } from './types';
-import { claimReports, Plain, setup } from './test-helpers';
+import {
+  claimReports,
+  deferred,
+  Plain,
+  sendSignal,
+  setup,
+} from './test-helpers';
 
 // A promise the manager reads where it wants something else - a list entry, a result
 // field, a logger, a component's metadata method, a `then` - is refused or ignored with
@@ -776,4 +782,120 @@ test('abort classification observes a thrown name and cause that are promises', 
   expect(isLinkedToAbort(thrown, new Error('reason'))).toBe(false);
   expect(name.isObserved()).toBe(true);
   expect(cause.isObserved()).toBe(true);
+});
+
+/** A logger the manager sees with an `endsProcessOnExit` that throws, and a sink hook. */
+function unreadableExitModeLogger(onWarning: () => void): {
+  logger: Logger;
+  seenByManager: Logger;
+} {
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message.includes('endsProcessOnExit')) {
+            onWarning();
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  const seenByManager = new Proxy(logger, {
+    get: (target, key, receiver): unknown => {
+      if (key === 'endsProcessOnExit') {
+        throw new Error('endsProcessOnExit unreadable');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  return { logger, seenByManager };
+}
+
+test('a start from the unreadable exit-mode warning is refused', async () => {
+  const holder: { manager?: LifecycleManager } = {};
+  let startFromWarning: Promise<{ success: boolean }> | undefined;
+  const { logger, seenByManager } = unreadableExitModeLogger(() => {
+    startFromWarning ??= holder.manager?.startComponent('c');
+  });
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  holder.manager = manager;
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  logger.exit(0);
+  await waitUntil(() => logger.didExit && startFromWarning !== undefined);
+  expect((await startFromWarning)?.success).toBe(false);
+  await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  await manager.stopAllComponents();
+});
+
+test('a forced exit whose exit-mode warning makes a sink exit again does not re-enter', async () => {
+  let warnings = 0;
+  const { logger, seenByManager } = unreadableExitModeLogger(() => {
+    warnings++;
+    if (warnings < 20) {
+      logger.exit(1);
+    }
+  });
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+    repeatedShutdownRequestPolicy: {
+      forceAfterCount: 1,
+      withinMS: 1000,
+      onForceShutdown: () => {},
+    },
+  });
+  const gate = deferred();
+  const stopping = deferred();
+  const component = new Plain(logger, 'a');
+  component.stop = (): Promise<void> => {
+    stopping.resolve();
+    return gate.promise;
+  };
+  await manager.registerComponent(component);
+  await manager.startAllComponents();
+  const shutdown = manager.stopAllComponents();
+  await stopping.promise;
+  manager.once('lifecycle-manager:shutdown-escalation-forced', () => {
+    logger.exit(1);
+  });
+  try {
+    manager.once('signal:info', () => {
+      sendSignal(manager, 'SIGINT');
+    });
+    await manager.triggerInfo();
+    await waitUntil(() => logger.didExit);
+    expect(warnings).toBe(1);
+  } finally {
+    gate.resolve();
+    await shutdown;
+  }
+});
+
+test('the logger reports an unreadable endsProcessOnExit after publishing the exit code', async () => {
+  const logger = newLogger();
+  void Object.defineProperty(logger, 'endsProcessOnExit', {
+    configurable: true,
+    get: (): never => {
+      throw new Error('endsProcessOnExit unreadable');
+    },
+  });
+  const seen: Array<number | undefined> = [];
+  const onError = (): void => {
+    seen.push(logger.exitCode);
+  };
+  globalThis.addEventListener('error', onError);
+  try {
+    logger.exit(7);
+    await waitUntil(() => logger.didExit);
+    expect(seen).toEqual([7]);
+  } finally {
+    globalThis.removeEventListener('error', onError);
+  }
 });
