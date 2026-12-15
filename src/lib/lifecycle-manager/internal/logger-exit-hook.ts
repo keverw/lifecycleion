@@ -1,5 +1,9 @@
 import { observeVoidHookResult } from './void-hook-result';
-import { adoptOverrideResult, containStrayPromise } from './override-result';
+import {
+  adoptOverrideResult,
+  callMethodOnce,
+  containStrayPromise,
+} from './override-result';
 import { LIFECYCLE_MANAGER_LOG_LOGGER_EXIT_DURING_SHUTDOWN } from '../constants';
 import type { BeforeExitResult } from '../../logger';
 import type { ManagerCore } from './manager-core';
@@ -54,7 +58,11 @@ export class LoggerExitHook {
     // `setBeforeExitCallback()` is a `void` method of an overridable logger, which
     // TypeScript lets an `async` override implement: its rejection is reported rather
     // than left unhandled (`observeVoidHookResult()`).
-    const installed: unknown = this.core.rootLogger.setBeforeExitCallback(
+    // Read once, and a promise there observed before it is refused.
+    const installed: unknown = callMethodOnce(
+      this.core.rootLogger,
+      'setBeforeExitCallback',
+      'logger',
       async (exitCode: number) => {
         // An exit that ends the process has already proceeded, or a forced one is logging
         // that it is about to, and the logger is on its way to `process.exit()`. A later
@@ -318,7 +326,12 @@ export class LoggerExitHook {
   private readPendingExitCode(): number | undefined {
     try {
       const code: unknown = this.core.rootLogger.pendingExitCode;
-      return typeof code === 'number' ? code : undefined;
+      if (typeof code === 'number') {
+        return code;
+      }
+      // A promise there, from an accidentally `async` getter, has its rejection observed.
+      containStrayPromise(code);
+      return undefined;
     } catch {
       return undefined;
     }
@@ -336,7 +349,13 @@ export class LoggerExitHook {
     try {
       // Anything but an explicit `false` - a logger copy without the getter, say - is
       // treated as ending the process, the same assumption a throw gets below.
-      doesEndProcess = this.core.rootLogger.endsProcessOnExit !== false;
+      const endsProcess: unknown = this.core.rootLogger.endsProcessOnExit;
+      if (typeof endsProcess !== 'boolean') {
+        // A promise there, from an accidentally `async` getter, has its rejection
+        // observed.
+        containStrayPromise(endsProcess);
+      }
+      doesEndProcess = endsProcess !== false;
     } catch {
       // Unreadable: the exit was told to proceed, so assume the process is ending.
     }
@@ -363,15 +382,25 @@ export class LoggerExitHook {
     this.isSimulatedLoggerExitProceeding = true;
 
     try {
-      const unsubscribe = this.core.rootLogger.on<{ eventType?: unknown }>(
+      // Read once, a promise as the method or as its answer observed: one answer that is
+      // no function leaves the flag to `isLoggerExitInProgress()` as well.
+      const unsubscribe: unknown = callMethodOnce(
+        this.core.rootLogger,
+        'on',
         'logger',
-        (event) => {
+        'logger',
+        (event: { eventType?: unknown } | undefined) => {
           if (event?.eventType === 'exit-process') {
             this.isSimulatedLoggerExitProceeding = false;
-            unsubscribe();
+            if (typeof unsubscribe === 'function') {
+              Reflect.apply(unsubscribe, undefined, []);
+            }
           }
         },
       );
+      if (typeof unsubscribe !== 'function') {
+        containStrayPromise(unsubscribe);
+      }
     } catch {
       // Not subscribable: `isLoggerExitInProgress()` clears the flag lazily instead.
     }

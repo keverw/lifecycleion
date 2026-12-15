@@ -896,3 +896,51 @@ describe('a then that is itself a rejected native promise', () => {
     expect(isObserved()).toBe(true);
   });
 });
+
+describe('a native promise given a prototype without then', () => {
+  test('adoptPromise() follows its own state', async () => {
+    const { promise, reject } = Promise.withResolvers<void>();
+    void Object.setPrototypeOf(promise, { constructor: Promise });
+    const outcome = settle(adoptPromise(promise));
+    let isSettled = false;
+    void outcome.then(() => {
+      isSettled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(isSettled).toBe(false);
+    reject(new Error('own state'));
+    expect(await outcome).toBe('own state');
+  });
+
+  test('adoptResult() adopts it as async work', async () => {
+    const promise = Promise.reject(new Error('own state'));
+    void Object.setPrototypeOf(promise, { constructor: Promise });
+    const adopted = adoptResult(promise);
+    expect(adopted).toBeInstanceOf(Promise);
+    expect(await settle(adopted as Promise<unknown>)).toBe('own state');
+  });
+});
+
+test('a thenable fulfilling with a value whose then is a rejected promise adopts that value, observing it', async () => {
+  let constructorReads = 0;
+  const thenValue = Promise.reject(new Error('then rejected'));
+  void Object.defineProperty(thenValue, 'constructor', {
+    get: (): PromiseConstructor => {
+      constructorReads++;
+      return Promise;
+    },
+  });
+  const fulfilled = {
+    get then(): unknown {
+      return thenValue;
+    },
+  };
+  const thenable = {
+    then(onFulfilled: (value: unknown) => void): void {
+      onFulfilled(fulfilled);
+    },
+  };
+  const box = await adoptPromise(thenable);
+  expect(box.value).toBe(fulfilled);
+  expect(constructorReads).toBeGreaterThan(0);
+});

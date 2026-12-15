@@ -332,14 +332,18 @@ export async function checkComponentHealthOperation(
       } else if (typeof result !== 'boolean') {
         // Optional metadata from plain JavaScript and JSON often uses null for
         // absence. Normalize it before validation without re-reading any getter.
+        // `message` is validated before `details` is read, so a promise there is
+        // observed before a `details` getter could throw past it.
         message = result.message ?? undefined;
-        details = result.details ?? undefined;
         if (message !== undefined && typeof message !== 'string') {
           containStrayPromise(message);
           returnError = new TypeError(
             'healthCheck() result.message must be a string or undefined',
           );
-        } else if (
+        } else {
+          details = result.details ?? undefined;
+        }
+        if (
           details !== undefined &&
           (typeof details !== 'object' || Array.isArray(details))
         ) {

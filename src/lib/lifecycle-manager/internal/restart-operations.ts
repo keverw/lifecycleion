@@ -1037,13 +1037,16 @@ export class RestartOperations {
    * getter - followed by the active-operation check it requires: the read can start a
    * shutdown or a startup, which must stop preparation before validation or the next
    * getter runs. Throws a {@link RestartPreparationRefusal} carrying the refusal when
-   * one did, the value read discarded: a promise there has its rejection observed.
+   * one did, the value read discarded: a promise there has its rejection observed,
+   * unless `isInspected` says the read already did.
    */
-  private readRestartInput<V>(read: () => V): V {
+  private readRestartInput<V>(read: () => V, isInspected = false): V {
     const value = read();
     const refusal = this.refuseRestartDuringActiveBulkOperation();
     if (refusal) {
-      containStrayPromise(value);
+      if (!isInspected) {
+        containStrayPromise(value);
+      }
       throw new RestartPreparationRefusal(refusal);
     }
     return value;
@@ -1095,9 +1098,11 @@ export class RestartOperations {
       );
     }
 
-    // Inspected once: by the refusal if the read began a shutdown, otherwise here.
-    const onShutdownForce: unknown = readComponentSetting(
-      this.readRestartInput(() => Reflect.get(component, 'onShutdownForce')),
+    // Inspected as it is read, before the check for a shutdown or startup that the read
+    // or the inspection began, and not again on that refusal.
+    const onShutdownForce: unknown = this.readRestartInput(
+      () => readComponentSetting(Reflect.get(component, 'onShutdownForce')),
+      true,
     );
     if (typeof onShutdownForce === 'function') {
       toOperationTimerDelayMS(

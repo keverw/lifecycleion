@@ -54,21 +54,33 @@ export function readComponentSetting<T>(value: T): T {
 }
 
 /**
- * Call one of a component's synchronous metadata methods - `getName()`,
- * `getDependencies()`, `isOptional()` - reading the property once. One that is not a
- * function throws a `TypeError`, as calling it would, but a promise there - from a getter
- * that is accidentally `async` - has its rejection observed first.
+ * Call a caller object's method - `subject`'s `name` - reading the property once. One
+ * that is not a function throws a `TypeError`, as calling it would, but a promise there -
+ * from a getter that is accidentally `async` - has its rejection observed first.
+ */
+export function callMethodOnce(
+  target: object,
+  name: string,
+  subject: string,
+  ...args: unknown[]
+): unknown {
+  const method: unknown = Reflect.get(target, name);
+  if (typeof method !== 'function') {
+    containStrayPromise(method);
+    throw new TypeError(`${subject} ${name} is not a function`);
+  }
+  return Reflect.apply(method, target, args);
+}
+
+/**
+ * One of a component's synchronous metadata methods - `getName()`, `getDependencies()`,
+ * `isOptional()` - called through {@link callMethodOnce}.
  */
 export function callComponentMethod(
   component: object,
   name: 'getName' | 'getDependencies' | 'isOptional',
 ): unknown {
-  const method: unknown = Reflect.get(component, name);
-  if (typeof method !== 'function') {
-    containStrayPromise(method);
-    throw new TypeError(`Component ${name} is not a function`);
-  }
-  return Reflect.apply(method, component, []);
+  return callMethodOnce(component, name, 'Component');
 }
 
 /**

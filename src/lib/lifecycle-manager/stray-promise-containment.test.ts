@@ -367,3 +367,141 @@ test('restartAllComponents() inspects a force hook it discards for a shutdown it
     await logger.close();
   }
 });
+
+test('a health result whose message is a promise and whose details getter throws observes the promise', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  const tracked = trackedRejection();
+  c.healthCheck = (): ComponentHealthResult =>
+    ({
+      healthy: true,
+      message: tracked.promise,
+      get details(): never {
+        throw new Error('details failed');
+      },
+    }) as unknown as ComponentHealthResult;
+  try {
+    await manager.registerComponent(c);
+    await manager.startComponent('c');
+    expect((await manager.checkComponentHealth('c')).code).toBe('error');
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+async function waitUntil(condition: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !condition(); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+test.each([
+  ['pendingExitCode', 'value'],
+  ['endsProcessOnExit', 'value'],
+  ['on', 'value'],
+  ['on', 'returns'],
+] as const)(
+  'a logger exit observes a root logger %s that is a promise (%s)',
+  async (property, shape) => {
+    const logger = newLogger();
+    const tracked = trackedRejection();
+    // Only the manager sees the change: the logger's own exit reads the real getters.
+    const seenByManager = new Proxy(logger, {
+      get: (target, key, receiver): unknown => {
+        if (key !== property) {
+          return Reflect.get(target, key, receiver);
+        }
+        return shape === 'returns'
+          ? (): unknown => tracked.promise
+          : tracked.promise;
+      },
+    });
+    const manager = new LifecycleManager({
+      logger: seenByManager,
+      enableLoggerExitHook: true,
+      shutdownWarningTimeoutMS: -1,
+    });
+    await manager.registerComponent(new Plain(logger, 'c'));
+    await manager.startAllComponents();
+    logger.exit(0);
+    await waitUntil(() => tracked.isObserved());
+    expect(tracked.isObserved()).toBe(true);
+    await waitUntil(() => logger.didExit);
+  },
+);
+
+test('enabling the exit hook observes a setBeforeExitCallback that is a promise', async () => {
+  const logger = newLogger();
+  const tracked = trackedRejection();
+  void Object.defineProperty(logger, 'setBeforeExitCallback', {
+    configurable: true,
+    value: tracked.promise,
+  });
+  try {
+    try {
+      new LifecycleManager({ logger, enableLoggerExitHook: true });
+    } catch {
+      // Whether enabling throws is not what is checked here.
+    }
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await logger.close();
+  }
+});
+
+test('restartAllComponents() checks for a shutdown a force hook inspection began before reading on', async () => {
+  const { logger, manager } = setup();
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  let laterReads = 0;
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  await manager.startAllComponents();
+  const thenable = {
+    get then(): undefined {
+      void manager.stopAllComponents();
+      return undefined;
+    },
+  };
+  void Object.defineProperty(first, 'onShutdownForce', {
+    configurable: true,
+    get: (): unknown => thenable,
+  });
+  for (const key of [
+    'shutdownGracefulTimeoutMS',
+    'onShutdownForce',
+    'startupTimeoutMS',
+  ]) {
+    void Object.defineProperty(second, key, {
+      configurable: true,
+      get: (): never => {
+        laterReads++;
+        throw new Error(`${key} read after the shutdown began`);
+      },
+    });
+  }
+  try {
+    const result = await manager.restartAllComponents();
+    expect(laterReads).toBe(0);
+    expect(result.shutdownResult.code).not.toBe('operation_crashed');
+  } finally {
+    void Object.defineProperty(first, 'onShutdownForce', {
+      configurable: true,
+      value: (): void => {},
+    });
+    for (const key of [
+      'shutdownGracefulTimeoutMS',
+      'onShutdownForce',
+      'startupTimeoutMS',
+    ]) {
+      void Object.defineProperty(second, key, {
+        configurable: true,
+        value: 30000,
+      });
+    }
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
