@@ -21,7 +21,11 @@ import {
 } from '../global-event-target';
 import { CurlyBrackets } from '../curly-brackets';
 import { MAX_RENDER_LENGTH } from '../internal/render-budget';
-import { adoptResult, UnreadableReturn } from '../internal/adopt-promise';
+import {
+  adoptResult,
+  containDeferredResult,
+  UnreadableReturn,
+} from '../internal/adopt-promise';
 import { describeError, isErrorValue, toError } from '../to-error';
 import { readMember, readUnknownMember } from '../internal/read-member';
 import { renderEventName } from '../internal/render-name';
@@ -2103,12 +2107,29 @@ export class Logger extends EventEmitter {
   }
 
   /**
+   * `endsProcessOnExit`, as an override answers it: only `true` ends the process. A
+   * promise there - from a getter that is accidentally `async` - is no decision, so the
+   * exit stays simulated rather than taking a truthy object for a real exit, and its
+   * rejection is observed.
+   */
+  private readEndsProcessOnExit(): boolean {
+    const endsProcess: unknown = this.endsProcessOnExit;
+    if (endsProcess === true) {
+      return true;
+    }
+    if (isObjectLike(endsProcess)) {
+      void containDeferredResult(endsProcess);
+    }
+    return false;
+  }
+
+  /**
    * Whether a real exit must replace `code` with 1. Kept in the portable 0–255 range:
    * larger codes can wrap to success at the OS boundary. Simulated exits keep any code.
    */
   private isInvalidExitCode(code: number): boolean {
     return (
-      this.endsProcessOnExit &&
+      this.readEndsProcessOnExit() &&
       (!Number.isInteger(code) || code < 0 || code > 255)
     );
   }
@@ -2270,7 +2291,7 @@ export class Logger extends EventEmitter {
     // that starts a new pending exit.
     this._pendingExit = undefined;
     this._isFinishingExit = true;
-    this._hasScheduledProcessExit = this.endsProcessOnExit;
+    this._hasScheduledProcessExit = this.readEndsProcessOnExit();
     // Each request was normalized in the mode that held when it was made, but the mode
     // that counts is the one this commit runs in. A code kept by a simulated request -
     // `exit(256)` while `process.exit` was absent - would otherwise reach a real

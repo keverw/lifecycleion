@@ -164,6 +164,12 @@ class StartRun {
   // Whether the adoption observes `rawStart` through the native `then`, so its own
   // state says when the start settles (`AdoptionCallbacks.onNativeObservation`).
   public isRawStartObservedNatively = false;
+  // Whether the adoption found `rawStart` no thenable, so it settled as it returned
+  // (`AdoptionCallbacks.onPlainValue`).
+  public isRawStartPlainValue = false;
+  // The `then` the adoption follows `rawStart` through, read once when it classified it
+  // (`AdoptionCallbacks.onFollowedThen`); undefined when it read none of its own.
+  public rawStartFollowedThen: { then: unknown } | undefined = undefined;
   // What the `finally` names a detach of the signals this start attached after:
   // only a failure is a failed startup. Set by the paths that end otherwise.
   public detachTrigger = 'failed component startup';
@@ -1319,11 +1325,15 @@ export class ComponentStart {
       abort.settledBeforeCue = probeSettledBeforeCue(run);
       abort.cause = 'shutdown';
       abort.shutdownReason = reason;
-      // A `start()` that returned something other than an object finished as it
-      // returned: its signal is not aborted after the fact, where a listener it left
-      // would run cleanup beside the stop that follows. It is answered as settled before
-      // the cue all the same, but reported as not aborted, so nothing logs an abort.
-      if (run.rawStart !== START_NOT_RETURNED && !isObjectLike(run.rawStart)) {
+      // A `start()` that returned something other than a thenable - a primitive, or an
+      // object the adoption found no thenable - finished as it returned: its signal is
+      // not aborted after the fact, where a listener it left would run cleanup beside
+      // the stop that follows. It is answered as settled before the cue all the same,
+      // but reported as not aborted, so nothing logs an abort.
+      if (
+        run.rawStart !== START_NOT_RETURNED &&
+        (!isObjectLike(run.rawStart) || run.isRawStartPlainValue)
+      ) {
         return false;
       }
       abortHookSignal(startAbort, reason, name, 'start');
@@ -1381,6 +1391,12 @@ export class ComponentStart {
         },
         onNativeObservation: (): void => {
           run.isRawStartObservedNatively = true;
+        },
+        onPlainValue: (): void => {
+          run.isRawStartPlainValue = true;
+        },
+        onFollowedThen: (then): void => {
+          run.rawStartFollowedThen = { then };
         },
         onSettled: (didFulfill): void =>
           this.core.startSettlements.markRawStartSettled(
@@ -2506,8 +2522,8 @@ function isTakenAsSettledBeforeCue(
  * Whether what `start()` returned had already settled when a shutdown's cue landed, read
  * before that cue aborts the signal. A reaction attached to a promise that has settled is
  * queued at once, ahead of the microtask queued after it; one that has not runs only once
- * it settles, after that microtask. A value that is not an object settled as `start()`
- * returned it. `'unknown'` when its state cannot be read as the manager follows it, and
+ * it settles, after that microtask. A value that is not an object, or one the adoption
+ * found no thenable, settled as `start()` returned it. `'unknown'` when its state cannot be read as the manager follows it, and
  * `undefined` while `start()` has not returned.
  */
 function probeSettledBeforeCue(
@@ -2517,7 +2533,7 @@ function probeSettledBeforeCue(
   if (rawStart === START_NOT_RETURNED) {
     return undefined;
   }
-  if (!isObjectLike(rawStart)) {
+  if (!isObjectLike(rawStart) || run.isRawStartPlainValue) {
     return Promise.resolve(true);
   }
   // Read as `adoptPromise()` follows it, from what the adoption recorded rather than a
@@ -2531,8 +2547,12 @@ function probeSettledBeforeCue(
   if (!run.isRawStartObservedNatively) {
     let isReadable: boolean;
     try {
+      // The `then` the adoption read, when it read one, rather than a second read: a
+      // getter there would run again, and a promise it answers would go unobserved.
       isReadable =
-        (rawStart as { then?: unknown }).then === Promise.prototype.then;
+        (run.rawStartFollowedThen !== undefined
+          ? run.rawStartFollowedThen.then
+          : (rawStart as { then?: unknown }).then) === Promise.prototype.then;
     } catch {
       return Promise.resolve('unknown');
     }

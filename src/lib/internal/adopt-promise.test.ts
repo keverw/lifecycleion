@@ -944,3 +944,47 @@ test('a thenable fulfilling with a value whose then is a rejected promise adopts
   expect(box.value).toBe(fulfilled);
   expect(constructorReads).toBeGreaterThan(0);
 });
+
+describe('a native promise given a prototype whose constructor is Promise', () => {
+  test('is followed by its own state, not an inherited then that claims success', async () => {
+    for (const adopt of [
+      adoptPromise,
+      (value: unknown): Promise<unknown> =>
+        adoptResult(value) as Promise<unknown>,
+    ]) {
+      const { promise, reject } = Promise.withResolvers<void>();
+      void Object.setPrototypeOf(promise, {
+        constructor: Promise,
+        then(resolve: (value: unknown) => void): void {
+          resolve('early');
+        },
+      });
+      const outcome = settle(adopt(promise));
+      let isSettled = false;
+      void outcome.then(() => {
+        isSettled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(isSettled).toBe(false);
+      reject(new Error('own state'));
+      expect(await outcome).toBe('own state');
+    }
+  });
+
+  test('rejects with its own reason, not an inherited then getter that throws', async () => {
+    for (const adopt of [
+      adoptPromise,
+      (value: unknown): Promise<unknown> =>
+        adoptResult(value) as Promise<unknown>,
+    ]) {
+      const promise = Promise.reject(new Error('own reason'));
+      void Object.setPrototypeOf(promise, {
+        constructor: Promise,
+        get then(): never {
+          throw new Error('then getter');
+        },
+      });
+      expect(await settle(adopt(promise))).toBe('own reason');
+    }
+  });
+});

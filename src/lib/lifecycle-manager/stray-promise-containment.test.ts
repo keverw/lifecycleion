@@ -505,3 +505,109 @@ test('restartAllComponents() checks for a shutdown a force hook inspection began
     await logger.close();
   }
 });
+
+test('a shutdown cue reads a start answer whose then is no function only once', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  let thenReads = 0;
+  c.start = (() => ({
+    get then(): undefined {
+      thenReads++;
+      return undefined;
+    },
+  })) as never;
+  try {
+    await manager.registerComponent(c);
+    const starting = manager.startComponent('c');
+    const stopping = manager.stopAllComponents({ abortPendingStarts: true });
+    await Promise.all([starting, stopping]);
+    expect(thenReads).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+class ReturnsItself extends BaseComponent {
+  public aborts = 0;
+  // Returns the component itself, an object that is no thenable, which the declared
+  // return type cannot say.
+  public start(signal: AbortSignal): void {
+    signal.addEventListener('abort', () => {
+      this.aborts++;
+    });
+    return this as never;
+  }
+  public async stop(): Promise<void> {}
+}
+
+test('a shutdown cue does not abort a synchronous start that returned a non-thenable object', async () => {
+  const { logger, manager } = setup();
+  const c = new ReturnsItself(logger, {
+    name: 'c',
+    ownsLateStartCleanup: true,
+  });
+  try {
+    await manager.registerComponent(c);
+    const starting = manager.startComponent('c');
+    const stopping = manager.stopAllComponents({ abortPendingStarts: true });
+    await Promise.all([starting, stopping]);
+    expect(c.aborts).toBe(0);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a logger exit observes an unsubscribe function that rejects', async () => {
+  const logger = newLogger();
+  let tracked: ReturnType<typeof trackedRejection> | undefined;
+  const seenByManager = new Proxy(logger, {
+    get: (target, key, receiver): unknown => {
+      if (key !== 'on') {
+        return Reflect.get(target, key, receiver);
+      }
+      return (event: string, listener: (data: unknown) => void): unknown => {
+        const unsubscribe = target.on(event, listener);
+        return () => {
+          unsubscribe();
+          tracked = trackedRejection();
+          return tracked.promise;
+        };
+      };
+    },
+  });
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  logger.exit(0);
+  await waitUntil(() => logger.didExit && tracked !== undefined);
+  expect(tracked?.isObserved()).toBe(true);
+});
+
+test('a logger whose endsProcessOnExit is a promise stays simulated, observing it', async () => {
+  const exits: unknown[] = [];
+  const realExit = Reflect.get(process, 'exit') as unknown;
+  Reflect.set(process, 'exit', (code?: number): void => {
+    exits.push(code);
+  });
+  const logger = newLogger();
+  const tracked = trackedRejection();
+  void Object.defineProperty(logger, 'endsProcessOnExit', {
+    configurable: true,
+    get: (): unknown => tracked.promise,
+  });
+  try {
+    logger.exit(17);
+    await waitUntil(() => logger.didExit);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(exits).toEqual([]);
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    Reflect.set(process, 'exit', realExit);
+  }
+});

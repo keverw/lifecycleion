@@ -247,20 +247,24 @@ export function adoptPromise<T>(
     return adoptPrimitive(value as Awaited<T>, callbacks);
   }
   const isPromise = inheritsFromPromise(value);
-  const ownPromise = adoptOwnPromise(value, isPromise, callbacks);
-  if (ownPromise !== undefined) {
-    return ownPromise;
+  const own = adoptOwnPromise<Awaited<T>>(value, isPromise, callbacks);
+  if (own.promise !== undefined) {
+    return own.promise;
   }
   if (isPromise) {
     return adoptOnPromiseChain<Awaited<T>>(value, callbacks);
   }
-  const adopted = adoptByThen<Awaited<T>>(value, callbacks);
+  const adopted = adoptByThen<Awaited<T>>(value, own.hasOwnThen, callbacks);
   if (adopted instanceof ThenReadFailure) {
     // Rejected as `Promise.resolve()` rejects for a `then` that cannot be read.
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
     return boxSettlement(Promise.reject(adopted.error), callbacks);
   }
-  return adopted ?? fulfillWith(value as Awaited<T>, callbacks);
+  if (adopted !== undefined) {
+    return adopted;
+  }
+  notifyPlainValue(callbacks);
+  return fulfillWith(value as Awaited<T>, callbacks);
 }
 
 /** A `then` getter that threw, for the entry point to report its own way. */
@@ -269,20 +273,31 @@ class ThenReadFailure {
 }
 
 /**
- * Adopt an object off this realm's promise chain, without an own `then`, from a single
- * read of its `then`, as `Promise.resolve()` reads it once: a function is followed, as
- * `await` follows it. Anything else makes the value no thenable - unless it is a native
- * promise anyway, one given a prototype that supplies no `then`, whose own state is then
- * read through the native `then`. A `then` that is itself a native promise - from a
- * getter that is accidentally `async` - has its rejection contained.
+ * Adopt an object off this realm's promise chain. One whose `constructor` is `Promise`
+ * and that is a native promise all the same - given a different prototype - is observed
+ * through the native `then`, its own state read and whatever `then` it inherits ignored,
+ * as `await` ignores it. Only such a `constructor` is checked that way: the check throws
+ * for anything that is no promise, which would cost every plain object an exception. One
+ * with an own `then` was checked already (`isNativeChecked`). Anything else is classified
+ * from a single read of its `then`, as `Promise.resolve()` reads it once: a function is
+ * followed, as `await` follows it - another realm's promise through its own realm's
+ * `then` - and anything else makes the value no thenable. A `then` that is itself a native promise -
+ * from a getter that is accidentally `async` - has its rejection contained.
  *
  * Undefined for a value that is no thenable; a {@link ThenReadFailure} for a `then` that
  * could not be read.
  */
 function adoptByThen<T>(
   value: object,
+  isNativeChecked: boolean,
   callbacks: AdoptionCallbacks | undefined,
 ): Promise<PromiseResultBox<T>> | ThenReadFailure | undefined {
+  if (!isNativeChecked && isConstructedAsPromise(value)) {
+    const nativePromise = adoptNativePromise<T>(value, false, callbacks);
+    if (nativePromise !== undefined) {
+      return nativePromise;
+    }
+  }
   let then: unknown;
   try {
     then = Reflect.get(value, 'then', value);
@@ -290,6 +305,7 @@ function adoptByThen<T>(
     return new ThenReadFailure(error);
   }
   if (typeof then === 'function') {
+    notifyFollowedThen(callbacks, then);
     return followThen<T>(
       value,
       then as (...args: unknown[]) => unknown,
@@ -297,7 +313,7 @@ function adoptByThen<T>(
     );
   }
   containPromiseValuedThen(then);
-  return adoptNativePromise<T>(value, false, callbacks);
+  return undefined;
 }
 
 /**
@@ -337,6 +353,19 @@ function adoptOnPromiseChain<T>(
       reject(error);
     }
   });
+}
+
+/**
+ * Whether `value`'s `constructor` is this realm's `Promise`, the one `Promise.resolve()`
+ * hands a native promise back for. A getter that throws answers yes, so the native check
+ * decides, and a native promise's adoption rejects with that failure as `await` would.
+ */
+function isConstructedAsPromise(value: object): boolean {
+  try {
+    return Reflect.get(value, 'constructor', value) === Promise;
+  } catch {
+    return true;
+  }
 }
 
 /** A value already settled: fulfilled, boxed, without reading anything of it. */
@@ -388,10 +417,21 @@ export interface AdoptionCallbacks {
   /**
    * The value is observed through the native `then`, so its own state says when the
    * result settles. Called synchronously, before `adoptPromise()` returns, and only for
-   * a value read that way: one with an own `then`, or a native promise
-   * `Promise.resolve()` hands back as it is.
+   * a value read that way: one with an own `then`, a native promise off this realm's
+   * promise chain, or a native promise `Promise.resolve()` hands back as it is.
    */
   onNativeObservation?: () => void;
+  /**
+   * The value is no thenable, so the result fulfills with it as it is. Called
+   * synchronously, before `adoptPromise()` returns.
+   */
+  onPlainValue?: () => void;
+  /**
+   * The value is followed through `then`, the function read once when it was classified.
+   * Called synchronously, before `adoptPromise()` returns, for a value off this realm's
+   * promise chain; one on it is followed by native resolution, which reads its own.
+   */
+  onFollowedThen?: (then: unknown) => void;
 }
 
 /**
@@ -416,21 +456,21 @@ export interface AdoptionCallbacks {
  *
  * `isPromise` is {@link inheritsFromPromise}'s answer, when the caller already read it:
  * a proxy's `getPrototypeOf` trap can answer differently each time, so one
- * classification asks it once. Read here, once, otherwise.
+ * classification asks it once. Undefined for a value without an own `then`, or one the
+ * native `then` refuses as no promise; `hasOwnThen` says which.
  */
 function adoptOwnPromise<T>(
-  value: T,
-  isPromise?: boolean,
-  callbacks?: AdoptionCallbacks,
-): Promise<PromiseResultBox<Awaited<T>>> | undefined {
-  if (!isObjectLike(value) || !hasOwnThen(value)) {
-    return undefined;
+  value: object,
+  isPromise: boolean,
+  callbacks: AdoptionCallbacks | undefined,
+): { hasOwnThen: boolean; promise?: Promise<PromiseResultBox<T>> } {
+  if (!hasOwnThen(value)) {
+    return { hasOwnThen: false };
   }
-  return adoptNativePromise(
-    value,
-    isPromise ?? inheritsFromPromise(value),
-    callbacks,
-  );
+  return {
+    hasOwnThen: true,
+    promise: adoptNativePromise<T>(value, isPromise, callbacks),
+  };
 }
 
 /**
@@ -614,14 +654,14 @@ export function adoptResult(
     return undefined;
   }
   const isPromise = inheritsFromPromise(result);
-  const ownPromise = adoptOwnPromise(result, isPromise, callbacks);
-  if (ownPromise !== undefined) {
-    return ownPromise;
+  const own = adoptOwnPromise<unknown>(result, isPromise, callbacks);
+  if (own.promise !== undefined) {
+    return own.promise;
   }
   if (isPromise) {
     return adoptOnPromiseChain(result, callbacks);
   }
-  const adopted = adoptByThen<unknown>(result, callbacks);
+  const adopted = adoptByThen<unknown>(result, own.hasOwnThen, callbacks);
   if (adopted instanceof ThenReadFailure) {
     // Told before the wrapper is built: building it reads the error, which is caller
     // code too, and the failure happened when the read threw.
@@ -708,6 +748,39 @@ function notifyObservationFailure(
 }
 
 /** Tell the caller the value is read through the native `then`; a throw changes nothing. */
+/** Tell the caller the value is no thenable; see {@link notifyNativeObservation}. */
+function notifyPlainValue(callbacks: AdoptionCallbacks | undefined): void {
+  const onPlainValue = callbacks?.onPlainValue;
+  if (onPlainValue === undefined) {
+    return;
+  }
+  try {
+    onPlainValue();
+  } catch (callbackError) {
+    reportToConsole(
+      `An adoption observation callback threw: ${describeError(callbackError)}`,
+    );
+  }
+}
+
+/** Tell the caller which `then` is followed; see {@link notifyNativeObservation}. */
+function notifyFollowedThen(
+  callbacks: AdoptionCallbacks | undefined,
+  then: unknown,
+): void {
+  const onFollowedThen = callbacks?.onFollowedThen;
+  if (onFollowedThen === undefined) {
+    return;
+  }
+  try {
+    onFollowedThen(then);
+  } catch (callbackError) {
+    reportToConsole(
+      `An adoption observation callback threw: ${describeError(callbackError)}`,
+    );
+  }
+}
+
 function notifyNativeObservation(
   callbacks: AdoptionCallbacks | undefined,
 ): void {
