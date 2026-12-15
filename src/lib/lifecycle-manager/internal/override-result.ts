@@ -31,11 +31,11 @@ export function adoptOverrideResult(
  * `then` could not be read - for a caller that reports it or refuses it. Anything else is left alone.
  */
 export function containStrayPromise(value: unknown): boolean {
+  // A `then` that cannot be read (an `UnreadableReturn`) counts too: it is no plain
+  // value, and a caller refusing promises must not take it as one.
   if (!isObjectLike(value)) {
     return false;
   }
-  // A `then` that cannot be read (an `UnreadableReturn`) counts too: it is no plain
-  // value, and a caller refusing promises must not take it as one.
   return containDeferredResult(value) !== false;
 }
 
@@ -50,14 +50,4 @@ export function readComponentSetting<T>(value: T): T {
     containStrayPromise(value);
   }
   return value;
-}
-
-/**
- * A flag only an exact `true` sets, with a promise there - an accidentally `async`
- * getter's - contained (`containStrayPromise()`): it reads as unset, without leaving
- * its rejection unhandled.
- */
-export function isFlagSet(value: unknown): boolean {
-  containStrayPromise(value);
-  return value === true;
 }

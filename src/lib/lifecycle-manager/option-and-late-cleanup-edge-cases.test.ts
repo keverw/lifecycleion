@@ -77,51 +77,43 @@ test('shutdown continues after a shutdown option getter reports an unexpected st
   }
 });
 
-test('untyped false strings do not enable signal attachment or manual escalation', async () => {
-  const { logger, manager } = setup({
-    attachSignalsBeforeStartup: 'false' as unknown as boolean,
-    attachSignalsOnStart: 'false' as unknown as boolean,
-    detachSignalsOnStop: 'false' as unknown as boolean,
-    repeatedShutdownRequestPolicy: {
-      countManualRetriesTowardEscalation: 'false' as unknown as boolean,
-      onForceShutdown: () => {
-        throw new Error('unexpected escalation');
-      },
-    },
-  });
-  let attachments = 0;
-  let detachments = 0;
-  manager.attachSignals = () => {
-    attachments++;
-  };
-  manager.detachSignals = () => {
-    detachments++;
-  };
-  await manager.registerComponent(new Plain(logger, 'a'));
-  await manager.startComponent('a');
-  await manager.stopAllComponents();
-  expect(attachments).toBe(0);
-  expect(detachments).toBe(0);
-  expect(manager.getShutdownEscalationStatus()).toMatchObject({
-    countManualRetriesTowardEscalation: false,
-  });
-  await logger.close();
+test.each([
+  'attachSignalsBeforeStartup',
+  'attachSignalsOnStart',
+  'detachSignalsOnStop',
+  'enableLoggerExitHook',
+])('an untyped %s that is not a boolean is refused', (option) => {
+  for (const value of ['false', 1]) {
+    expect(() => setup({ [option]: value as unknown as boolean })).toThrow(
+      `${option} must be a boolean`,
+    );
+  }
 });
 
-for (const value of ['false', 1]) {
-  test(`enableLoggerExitHook: ${JSON.stringify(value)} does not install the exit hook`, async () => {
-    const install = spyOn(Logger.prototype, 'setBeforeExitCallback');
-    const { logger } = setup({
-      enableLoggerExitHook: value as unknown as boolean,
-    });
-    try {
-      expect(install).not.toHaveBeenCalled();
-    } finally {
-      install.mockRestore();
-      await logger.close();
-    }
-  });
-}
+test('an untyped countManualRetriesTowardEscalation that is not a boolean is refused', () => {
+  expect(() =>
+    setup({
+      repeatedShutdownRequestPolicy: {
+        countManualRetriesTowardEscalation: 'false' as unknown as boolean,
+        onForceShutdown: () => {},
+      },
+    }),
+  ).toThrow(
+    'repeatedShutdownRequestPolicy.countManualRetriesTowardEscalation must be a boolean',
+  );
+});
+
+test('a refused enableLoggerExitHook installs no exit hook', () => {
+  const install = spyOn(Logger.prototype, 'setBeforeExitCallback');
+  try {
+    expect(() =>
+      setup({ enableLoggerExitHook: 'false' as unknown as boolean }),
+    ).toThrow();
+    expect(install).not.toHaveBeenCalled();
+  } finally {
+    install.mockRestore();
+  }
+});
 
 test('late startup cleanup that stalls retains its timeout after stop eventually fulfills', async () => {
   const { logger, manager } = setup({ startupTimeoutMS: 5 });

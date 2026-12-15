@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
 import type { ComponentStatus } from './types';
-import { claimReports, Plain, setup } from './test-helpers';
+import { claimReports, Plain, setup, Stalls } from './test-helpers';
 
 // A component's metadata methods are synchronous: the manager never waits for one. An
 // accidentally `async` override answers a promise, which the manager refuses or ignores
@@ -365,14 +366,15 @@ test('a callable healthCheck carrying its own then still runs', async () => {
   }
 });
 
-test('a promise-valued startupTimeoutMS has its then read once', async () => {
+test('a thenable startupTimeoutMS has its then read once', async () => {
   const { logger, manager } = setup();
   const a = new Plain(logger, 'a');
   let thenReads = 0;
+  // A thenable that never settles: its `then` is read to tell it is one, never called.
   const value = {
-    get then(): undefined {
+    get then(): () => void {
       thenReads++;
-      return undefined;
+      return () => {};
     },
   };
   Object.defineProperty(a, 'startupTimeoutMS', { get: () => value });
@@ -385,3 +387,151 @@ test('a promise-valued startupTimeoutMS has its then read once', async () => {
     await logger.close();
   }
 });
+
+test('a promise-valued retryStalled is refused, leaving the stall as it is', async () => {
+  const { logger } = setup();
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+    shutdownOptions: { retryStalled: false },
+  });
+  const stuck = new Stalls(logger, 'stuck');
+  await manager.registerComponent(stuck);
+  await manager.startComponent('stuck');
+  await manager.stopAllComponents();
+  const forceCallsBefore = stuck.forceCalls;
+
+  try {
+    const result = await manager.stopAllComponents({
+      retryStalled: Promise.resolve(false) as unknown as boolean,
+    });
+    expect(result.code).toBe('invalid_options');
+    expect(stuck.forceCalls).toBe(forceCallsBefore);
+  } finally {
+    await logger.close();
+  }
+});
+
+/** An options object whose `key` getter answers a rejected promise. */
+function withRejected(key: string, base: object = {}): Record<string, unknown> {
+  return Object.defineProperty({ ...base }, key, { get: rejected });
+}
+
+test.each([
+  'retryStalled',
+  'haltOnStall',
+  'allowStopWithPendingStarts',
+  'waitForAbandonedStarts',
+  'abortPendingStarts',
+])(
+  'a stopAllComponents() %s getter answering a rejected promise leaves no unhandled rejection',
+  async (key) => {
+    const { logger, manager } = setup();
+    await manager.registerComponent(new Plain(logger, 'a'));
+    await manager.startComponent('a');
+
+    try {
+      await manager.stopAllComponents(withRejected(key));
+      await settle();
+      expect(unhandled).toEqual([]);
+    } finally {
+      await logger.close();
+    }
+  },
+);
+
+test.each([
+  [
+    'unregisterComponent stopIfRunning',
+    (manager: LifecycleManager) =>
+      manager.unregisterComponent('a', withRejected('stopIfRunning')),
+  ],
+  [
+    'sendMessageToComponent timeout',
+    (manager: LifecycleManager) =>
+      manager.sendMessageToComponent('a', 'hi', withRejected('timeout')),
+  ],
+  [
+    'restartComponent stopOptions',
+    (manager: LifecycleManager) =>
+      manager.restartComponent('a', withRejected('stopOptions')),
+  ],
+  [
+    'restartAllComponents startupOptions',
+    (manager: LifecycleManager) =>
+      manager.restartAllComponents(withRejected('startupOptions')),
+  ],
+  [
+    'restartAllComponents shutdownTimeoutMS',
+    (manager: LifecycleManager) =>
+      manager.restartAllComponents(withRejected('shutdownTimeoutMS')),
+  ],
+] as const)(
+  'a %s getter answering a rejected promise leaves no unhandled rejection',
+  async (_label, operate) => {
+    const { logger, manager } = setup();
+    await manager.registerComponent(new Plain(logger, 'a'));
+    await manager.startComponent('a');
+
+    try {
+      await operate(manager);
+      await settle();
+      expect(unhandled).toEqual([]);
+    } finally {
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  },
+);
+
+test.each(['optional', 'ownsLateStartCleanup', 'startupTimeoutMS'])(
+  'a component constructor %s option answering a rejected promise leaves no unhandled rejection',
+  async (key) => {
+    const { logger } = setup();
+    try {
+      // The options object itself, as BaseComponent reads it.
+      class Probe extends BaseComponent {
+        constructor() {
+          super(logger, withRejected(key, { name: 'probe' }) as never);
+        }
+        public start(): void {}
+        public stop(): void {}
+      }
+      try {
+        new Probe();
+      } catch {
+        // Refused as invalid configuration.
+      }
+      await settle();
+      expect(unhandled).toEqual([]);
+    } finally {
+      await logger.close();
+    }
+  },
+);
+
+test.each([
+  'enableLoggerExitHook',
+  'name',
+  'onReloadRequested',
+  'shutdownOptions',
+  'messageTimeoutMS',
+])(
+  'a manager constructor %s option answering a rejected promise leaves no unhandled rejection',
+  async (key) => {
+    const { logger } = setup();
+    try {
+      try {
+        new LifecycleManager(
+          withRejected(key, { logger, shutdownWarningTimeoutMS: -1 }) as never,
+        );
+      } catch {
+        // Refused as invalid configuration.
+      }
+      await settle();
+      expect(unhandled).toEqual([]);
+    } finally {
+      await logger.close();
+    }
+  },
+);

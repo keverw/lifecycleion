@@ -1,4 +1,5 @@
-import { isFlagSet } from './override-result';
+import { containDeferredResult } from '../../internal/adopt-promise';
+import { isObjectLike } from '../../internal/is-object-like';
 import { isNullish } from '../../internal/is-nullish';
 import { isFunction } from '../../is-function';
 import { finiteClampMin } from '../../clamp';
@@ -105,15 +106,35 @@ export function resolveManagerConfig(
     allowStopWithPendingStarts,
     waitForAbandonedStarts: shouldWaitForAbandonedStarts,
     abortPendingStarts: shouldAbortPendingStarts,
-  } = options.shutdownOptions ?? {};
-  // Only the literal non-default value switches an option, so untyped config such as
-  // `0` or `'yes'` keeps the default instead of being stored as a non-boolean.
+  } = configObject(options.shutdownOptions, 'shutdownOptions') ?? {};
+  // Each flag is exactly a boolean, or left out for its default: anything else - `0`,
+  // `'yes'`, a promise - is refused rather than read as truthy or falsy.
   const shutdownOptions: ShutdownPassOptions = Object.freeze({
-    retryStalled: shouldRetryStalled !== false,
-    haltOnStall: shouldHaltOnStall !== false,
-    allowStopWithPendingStarts: isFlagSet(allowStopWithPendingStarts),
-    waitForAbandonedStarts: isFlagSet(shouldWaitForAbandonedStarts),
-    abortPendingStarts: isFlagSet(shouldAbortPendingStarts),
+    retryStalled: configFlag(
+      shouldRetryStalled,
+      'shutdownOptions.retryStalled',
+      true,
+    ),
+    haltOnStall: configFlag(
+      shouldHaltOnStall,
+      'shutdownOptions.haltOnStall',
+      true,
+    ),
+    allowStopWithPendingStarts: configFlag(
+      allowStopWithPendingStarts,
+      'shutdownOptions.allowStopWithPendingStarts',
+      false,
+    ),
+    waitForAbandonedStarts: configFlag(
+      shouldWaitForAbandonedStarts,
+      'shutdownOptions.waitForAbandonedStarts',
+      false,
+    ),
+    abortPendingStarts: configFlag(
+      shouldAbortPendingStarts,
+      'shutdownOptions.abortPendingStarts',
+      false,
+    ),
     timeoutMS: resolveTimeoutMS(
       shutdownTimeoutMS,
       30000,
@@ -128,11 +149,26 @@ export function resolveManagerConfig(
     messageTimeoutMS,
     startupTimeoutMS,
     shutdownOptions,
-    attachSignalsBeforeStartup: isFlagSet(options.attachSignalsBeforeStartup),
-    attachSignalsOnStart: isFlagSet(options.attachSignalsOnStart),
-    detachSignalsOnStop: isFlagSet(options.detachSignalsOnStop),
+    attachSignalsBeforeStartup: configFlag(
+      options.attachSignalsBeforeStartup,
+      'attachSignalsBeforeStartup',
+      false,
+    ),
+    attachSignalsOnStart: configFlag(
+      options.attachSignalsOnStart,
+      'attachSignalsOnStart',
+      false,
+    ),
+    detachSignalsOnStop: configFlag(
+      options.detachSignalsOnStop,
+      'detachSignalsOnStop',
+      false,
+    ),
     repeatedShutdownRequestPolicy: resolveRepeatedShutdownPolicy(
-      options.repeatedShutdownRequestPolicy,
+      configObject(
+        options.repeatedShutdownRequestPolicy,
+        'repeatedShutdownRequestPolicy',
+      ),
     ),
     onReloadRequested: resolveOptionalCallback(
       options.onReloadRequested,
@@ -160,7 +196,7 @@ function resolveManagerName(name: string | null | undefined): string {
   }
 
   if (typeof name !== 'string' || name === '') {
-    throw new TypeError('name must be a non-empty string');
+    refuseConfig(name, 'name must be a non-empty string');
   }
 
   return name;
@@ -180,7 +216,7 @@ function resolveOptionalCallback<T>(
   }
 
   if (!isFunction(callback)) {
-    throw new TypeError(`${field} must be a function`);
+    refuseConfig(callback, `${field} must be a function`);
   }
 
   return callback;
@@ -199,7 +235,14 @@ function resolveRepeatedShutdownPolicy(
 
   const requestedArmedAfterFailureMS = policy.armedAfterFailureMS;
   // Require at least one follow-up request so threshold comparisons stay meaningful.
-  const forceAfterCount = finiteClampMin(policy.forceAfterCount, 1, 3);
+  const forceAfterCount = finiteClampMin(
+    configNumber(
+      policy.forceAfterCount,
+      'repeatedShutdownRequestPolicy.forceAfterCount',
+    ),
+    1,
+    3,
+  );
   // A zero-width window is valid and counts only same-tick requests. Invalid
   // explicit durations fail instead of changing the operator's escalation policy.
   const withinMS = resolveTimeoutMS(
@@ -223,8 +266,10 @@ function resolveRepeatedShutdownPolicy(
     forceAfterCount,
     withinMS,
     armedAfterFailureMS,
-    countManualRetriesTowardEscalation: isFlagSet(
+    countManualRetriesTowardEscalation: configFlag(
       policy.countManualRetriesTowardEscalation,
+      'repeatedShutdownRequestPolicy.countManualRetriesTowardEscalation',
+      false,
     ),
     hasExplicitArmedAfterFailureMS: !isNullish(requestedArmedAfterFailureMS),
     onForceShutdown: requireForceShutdownCallback(policy.onForceShutdown),
@@ -239,10 +284,64 @@ function requireForceShutdownCallback(
   callback: RepeatedShutdownRequestPolicy['onForceShutdown'],
 ): RepeatedShutdownRequestPolicy['onForceShutdown'] {
   if (!isFunction(callback)) {
-    throw new TypeError(
+    refuseConfig(
+      callback,
       'repeatedShutdownRequestPolicy.onForceShutdown must be a function',
     );
   }
 
   return callback;
+}
+
+/**
+ * Refuse a configuration value, as the constructor refuses every invalid option. A
+ * promise or other thenable there - an accidentally `async` getter's - has its
+ * rejection observed first, so refusing it does not leave that rejection unhandled.
+ */
+export function refuseConfig(value: unknown, message: string): never {
+  if (isObjectLike(value)) {
+    void containDeferredResult(value);
+  }
+  throw new TypeError(message);
+}
+
+/** A configuration flag: `isOnByDefault` when left out or `null`, otherwise a boolean. */
+export function configFlag(
+  value: unknown,
+  name: string,
+  isOnByDefault: boolean,
+): boolean {
+  if (isNullish(value)) {
+    return isOnByDefault;
+  }
+  if (typeof value !== 'boolean') {
+    refuseConfig(value, `${name} must be a boolean`);
+  }
+  return value;
+}
+
+/** A configuration number, as read: left out or `null` for its default. */
+function configNumber<T>(value: T, name: string): T {
+  if (!isNullish(value) && typeof value !== 'number') {
+    refuseConfig(value, `${name} must be a number`);
+  }
+  return value;
+}
+
+/**
+ * A nested configuration object: `undefined` when left out or `null`, otherwise an
+ * object that is not a promise or other thenable. Telling that reads its `then`, once.
+ */
+function configObject<T>(
+  value: T | null | undefined,
+  name: string,
+): T | undefined {
+  if (isNullish(value)) {
+    return undefined;
+  }
+  // Checked once: a thenable has its rejection observed here, so it is refused as is.
+  if (!isObjectLike(value) || containDeferredResult(value) !== false) {
+    throw new TypeError(`${name} must be an options object`);
+  }
+  return value;
 }

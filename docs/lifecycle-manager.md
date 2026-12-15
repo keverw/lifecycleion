@@ -2414,6 +2414,8 @@ interface ComponentOptions {
 
 `optional` and `ownsLateStartCleanup` must be booleans: `null` or omitted selects the default (`false`), and anything else - `'yes'`, `1` - makes the constructor throw a `TypeError` (`optional must be a boolean`, `ownsLateStartCleanup must be a boolean`) rather than read it as truthy or falsy.
 
+Every flag and duration the manager reads follows the same rule, on the manager's constructor options and on each operation's options alike. A flag left out or `null` takes its default, and otherwise must be `true` or `false`. A duration left out or `null` takes its default, and otherwise must be a number. A nested options object, such as `shutdownOptions` or a restart's `stopOptions`, must be an object. Anything else, a string, a number where a flag belongs, an array or a promise, makes the constructor throw a `TypeError` and an operation answer `invalid_options`. A promise refused this way has its rejection observed, so it is not left unhandled.
+
 ### Lifecycle Methods
 
 ```typescript

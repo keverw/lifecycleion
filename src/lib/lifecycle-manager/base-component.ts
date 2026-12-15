@@ -1,3 +1,5 @@
+import { containDeferredResult } from '../internal/adopt-promise';
+import { isObjectLike } from '../internal/is-object-like';
 import type { Logger } from '../logger';
 import type { LoggerService } from '../logger/logger-service';
 import type {
@@ -145,13 +147,16 @@ export abstract class BaseComponent {
     // would silently make a component required.
     const isOptional: unknown = options.optional ?? false;
     if (typeof isOptional !== 'boolean') {
-      throw new TypeError('optional must be a boolean');
+      refuseComponentOption(isOptional, 'optional must be a boolean');
     }
     this.optional = isOptional;
 
     const doesOwnLateStartCleanup = options.ownsLateStartCleanup ?? false;
     if (typeof doesOwnLateStartCleanup !== 'boolean') {
-      throw new TypeError('ownsLateStartCleanup must be a boolean');
+      refuseComponentOption(
+        doesOwnLateStartCleanup,
+        'ownsLateStartCleanup must be a boolean',
+      );
     }
     this.ownsLateStartCleanup = doesOwnLateStartCleanup;
 
@@ -514,4 +519,16 @@ export abstract class BaseComponent {
       return this._unexpectedStopHandler?.(error) ?? false;
     };
   }
+}
+
+/**
+ * Refuse a component option. A promise or other thenable there - an accidentally `async`
+ * getter's - has its rejection observed first, so refusing it does not leave that
+ * rejection unhandled.
+ */
+function refuseComponentOption(value: unknown, message: string): never {
+  if (isObjectLike(value)) {
+    void containDeferredResult(value);
+  }
+  throw new TypeError(message);
 }

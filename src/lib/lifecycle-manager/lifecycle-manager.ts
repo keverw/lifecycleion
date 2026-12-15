@@ -1,4 +1,5 @@
 import { containStrayPromise } from './internal/override-result';
+import { configFlag } from './internal/manager-config';
 import { ComponentMetadataReader } from './internal/component-metadata-reader';
 import { TransitionEventDispatcher } from './internal/transition-event-dispatcher';
 import { RegistrationReadTracker } from './internal/registration-read-tracker';
@@ -218,7 +219,9 @@ export class LifecycleManager
 
     // Enable logger exit hook if requested: only the literal `true` enables it, like
     // every other constructor flag
-    if (options.enableLoggerExitHook === true) {
+    if (
+      configFlag(options.enableLoggerExitHook, 'enableLoggerExitHook', false)
+    ) {
       observeVoidHookResult(
         this.enableLoggerExitHook(),
         'lifecycle-manager enableLoggerExitHook',
