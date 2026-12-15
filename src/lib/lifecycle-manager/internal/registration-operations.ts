@@ -94,7 +94,7 @@ class RegistrationAttempt {
     public readonly position: InsertPosition,
     public readonly targetComponentName: string | undefined,
     public readonly isInsertAction: boolean,
-    public readonly options: RegisterOptions | undefined,
+    public readonly options: RegisterOptions | null | undefined,
     // What a committed registration has done so far, for a failure after the commit to
     // report rather than contradict: a caller told `autoStartAttempted: false` for an
     // auto-start that ran could start the component a second time. Whether it committed
@@ -200,21 +200,21 @@ export class RegistrationOperations {
     position: 'end',
     targetComponentName: undefined,
     isInsertAction: false,
-    options?: RegisterOptions,
+    options?: RegisterOptions | null,
   ): Promise<RegisterComponentResult>;
   public registerComponentSettled(
     component: BaseComponent,
     position: InsertPosition,
     targetComponentName: string | undefined,
     isInsertAction: true,
-    options?: RegisterOptions,
+    options?: RegisterOptions | null,
   ): Promise<InsertComponentAtResult>;
   public registerComponentSettled(
     component: BaseComponent,
     position: InsertPosition,
     targetComponentName: string | undefined,
     isInsertAction: boolean,
-    options?: RegisterOptions,
+    options?: RegisterOptions | null,
   ): Promise<RegistrationResult> {
     // Shared with the registration, so this net answers `registered` and the auto-start
     // fields as it would.
@@ -269,7 +269,7 @@ export class RegistrationOperations {
     position: InsertPosition,
     targetComponentName: string | undefined,
     isInsertAction: boolean,
-    options: RegisterOptions | undefined,
+    options: RegisterOptions | null | undefined,
     // Whether this call committed, and the auto-start it attempted or deferred, kept
     // where the safety net above it can read them. Required: a call that made its own
     // would leave the net reading one that never changes.
@@ -1661,7 +1661,7 @@ export class RegistrationOperations {
         compName: string,
         payload: unknown,
         from: string | null,
-        options?: SendMessageOptions,
+        options?: SendMessageOptions | null,
       ) =>
         this.core.messaging.sendMessageSettled(
           compName,
@@ -1672,19 +1672,19 @@ export class RegistrationOperations {
       broadcastMessageInternal: (
         payload: unknown,
         from: string | null,
-        opts?: BroadcastOptions,
+        opts?: BroadcastOptions | null,
       ) => this.core.messaging.broadcastMessageSettled(payload, from, opts),
       getValueInternal: <T = unknown>(
         compName: string,
         key: string,
         from: string | null,
-        options?: GetValueOptions,
+        options?: GetValueOptions | null,
       ) => this.core.messaging.getValueSettled<T>(compName, key, from, options),
-      stopAllComponentsInternal: (options?: StopAllOptions) =>
+      stopAllComponentsInternal: (options?: StopAllOptions | null) =>
         this.requestedBy(component, () =>
           this.core.manager.stopAllComponents(options),
         ),
-      restartAllComponentsInternal: (options?: RestartAllOptions) =>
+      restartAllComponentsInternal: (options?: RestartAllOptions | null) =>
         this.requestedBy(component, () =>
           this.core.manager.restartAllComponents(options),
         ),

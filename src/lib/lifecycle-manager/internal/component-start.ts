@@ -228,7 +228,7 @@ export class ComponentStart {
    */
   public startComponentOperation(
     name: string,
-    options: StartComponentOptions | undefined,
+    options: StartComponentOptions | null | undefined,
   ): Promise<ComponentOperationResult> {
     const restart = takeRestartStartDispatch(this.core, name, options);
     return restart === undefined
@@ -474,22 +474,13 @@ export class ComponentStart {
   }
 
   /**
-   * Every check a start makes before it may claim the component, none of which runs the
-   * component's code. Made twice by an attempt: before it reads the component's
-   * dependency list, timeout and abort handler, and again right before it claims - those
-   * reads run the component's code, which can start, stop, unregister or shut down
-   * re-entrantly, and a start that trusted the first answer ran `start()` twice.
+   * The start refusals that depend on no option: a timed-out bulk start's cleanup, an
+   * active shutdown, a logger exit. Checked before the options are read, so a start
+   * refused anyway runs none of the caller's option getters, and again with the rest.
    */
-  private checkStartPreconditions(
+  private checkUnconditionalStartRefusals(
     name: string,
-    flags: StartOptionsSnapshot,
-    // On the check before the claim: the instance the attempt read, which must still be
-    // the one registered under `name` - it may have been unregistered, or replaced by
-    // another, while its code ran.
-    expected?: BaseComponent,
-  ):
-    | ComponentOperationResult
-    | { component: BaseComponent; currentState: ComponentState | undefined } {
+  ): ComponentOperationResult | undefined {
     // A timed-out bulk start owns the component until it settles and cleanup ends.
     // Answered as the stop refuses it, and as `startAllComponents()` lists it: that
     // ownership exists to tear the late start down, so `component_already_starting`
@@ -533,6 +524,31 @@ export class ComponentStart {
         reason: LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING,
         code: 'shutdown_in_progress',
       };
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Every check a start makes before it may claim the component, none of which runs the
+   * component's code. Made twice by an attempt: before it reads the component's
+   * dependency list, timeout and abort handler, and again right before it claims - those
+   * reads run the component's code, which can start, stop, unregister or shut down
+   * re-entrantly, and a start that trusted the first answer ran `start()` twice.
+   */
+  private checkStartPreconditions(
+    name: string,
+    flags: StartOptionsSnapshot,
+    // On the check before the claim: the instance the attempt read, which must still be
+    // the one registered under `name` - it may have been unregistered, or replaced by
+    // another, while its code ran.
+    expected?: BaseComponent,
+  ):
+    | ComponentOperationResult
+    | { component: BaseComponent; currentState: ComponentState | undefined } {
+    const unconditional = this.checkUnconditionalStartRefusals(name);
+    if (unconditional !== undefined) {
+      return unconditional;
     }
 
     // Reject during bulk startup (unless allowDuringBulkStartup is enabled)
@@ -835,6 +851,26 @@ export class ComponentStart {
     // for the stalled check, false where a forced start retires the stalled run's late
     // stop - split the start. A public start's read is deferred to here, so a getter
     // that throws fails under this start's net, as every other early failure does.
+    //
+    // The refusals that need no option come first, so a start refused anyway reads
+    // none: those that depend on no option at all, and, outside a bulk startup (whose
+    // refusal depends on `allowDuringBulkStartup`), a public start of a missing component.
+    const unconditional = this.checkUnconditionalStartRefusals(name);
+    if (unconditional !== undefined) {
+      return unconditional;
+    }
+    if (
+      typeof options === 'function' &&
+      !this.core.state.isStarting &&
+      !this.core.registry.getComponent(name)
+    ) {
+      return {
+        success: false,
+        componentName: name,
+        reason: LIFECYCLE_MANAGER_MESSAGE_COMPONENT_NOT_FOUND,
+        code: 'component_not_found',
+      };
+    }
     const flags =
       typeof options === 'function'
         ? options()

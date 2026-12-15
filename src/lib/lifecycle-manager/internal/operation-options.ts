@@ -15,6 +15,7 @@ import { containDeferredResult } from '../../internal/adopt-promise';
 import { isObjectLike } from '../../internal/is-object-like';
 import { copyBoundedArray } from './bounded-array-copy';
 import { isOptionsObject } from './options-object';
+import { containStrayPromise } from './override-result';
 import { invalidOperationOptionError } from './operation-policy';
 
 /*
@@ -74,7 +75,7 @@ export function snapshotStartOptions(
 }
 
 function readStartOptions(
-  options: StartComponentOptions | undefined,
+  options: StartComponentOptions | null | undefined,
 ): StartOptionsSnapshot {
   return freezeSnapshot<StartOptionsSnapshot>({
     allowDuringBulkStartup: flagOption(
@@ -108,7 +109,7 @@ export function snapshotStopOptions(
 }
 
 function readStopOptions(
-  options: StopComponentOptions | undefined,
+  options: StopComponentOptions | null | undefined,
 ): StopOptionsSnapshot {
   return freezeSnapshot<StopOptionsSnapshot>({
     allowStopWithRunningDependents: flagOption(
@@ -163,7 +164,7 @@ export function snapshotStartupOptions(
 }
 
 function readStartupOptions(
-  options: StartupOptions | undefined,
+  options: StartupOptions | null | undefined,
 ): StartupOptionsSnapshot {
   return freezeSnapshot<StartupOptionsSnapshot>({
     ignoreStalledComponents: flagOption(
@@ -199,7 +200,7 @@ export function snapshotStopAllOptions(
 }
 
 function readStopAllOptions(
-  options: StopAllOptions | undefined,
+  options: StopAllOptions | null | undefined,
 ): StopAllOptionsSnapshot {
   return freezeSnapshot<StopAllOptionsSnapshot>({
     timeoutMS: numberOption(options?.timeoutMS, 'timeoutMS'),
@@ -272,7 +273,7 @@ export function snapshotRegisterOptions(
 }
 
 function readRegisterOptions(
-  options: RegisterOptions | undefined,
+  options: RegisterOptions | null | undefined,
 ): RegisterOptionsSnapshot {
   return freezeSnapshot<RegisterOptionsSnapshot>({
     autoStart: flagOption(options?.autoStart, 'autoStart', false),
@@ -291,7 +292,7 @@ export function snapshotUnregisterOptions(
 }
 
 function readUnregisterOptions(
-  options: UnregisterOptions | undefined,
+  options: UnregisterOptions | null | undefined,
 ): UnregisterOptionsSnapshot {
   return freezeSnapshot<UnregisterOptionsSnapshot>({
     // Defaults to true: only an explicit `false` opts out.
@@ -317,7 +318,7 @@ export function snapshotSendMessageOptions(
 }
 
 function readSendMessageOptions(
-  options: SendMessageOptions | undefined,
+  options: SendMessageOptions | null | undefined,
 ): SendMessageOptionsSnapshot {
   return freezeSnapshot<SendMessageOptionsSnapshot>({
     includeStopped: flagOption(
@@ -346,7 +347,7 @@ export function snapshotGetValueOptions(
 }
 
 function readGetValueOptions(
-  options: GetValueOptions | undefined,
+  options: GetValueOptions | null | undefined,
 ): GetValueOptionsSnapshot {
   return freezeSnapshot<GetValueOptionsSnapshot>({
     includeStopped: flagOption(
@@ -383,7 +384,7 @@ export function snapshotBroadcastOptions(
 }
 
 function readBroadcastOptions(
-  options: BroadcastOptions | undefined,
+  options: BroadcastOptions | null | undefined,
 ): BroadcastOptionsSnapshot {
   return freezeSnapshot<BroadcastOptionsSnapshot>({
     componentNames: copyTargetNames(options?.componentNames ?? undefined),
@@ -442,6 +443,10 @@ function copyTargetNames(names: unknown): Set<unknown> | undefined {
   );
   const copy = new Set<unknown>();
   for (const name of entries) {
+    // A non-string names no component; a promise there has its rejection observed.
+    if (typeof name !== 'string') {
+      containStrayPromise(name);
+    }
     copy.add(name);
   }
   return copy;

@@ -314,7 +314,7 @@ export class ComponentStop {
    */
   public stopComponentOperation(
     name: string,
-    options: StopComponentOptions | undefined,
+    options: StopComponentOptions | null | undefined,
   ): Promise<ComponentOperationResult> {
     const restart = takeRestartStopDispatch(this.core, name, options);
     if (restart !== undefined) {
@@ -698,12 +698,22 @@ export class ComponentStop {
    */
   private async individualStopOperation(
     name: string,
-    options: StopComponentOptions | undefined,
+    options: StopComponentOptions | null | undefined,
     onStopHookEntered?: () => void,
   ): Promise<ComponentOperationResult> {
     const bulkRefusal = this.checkIndividualBulkPreconditions(name, 'stop');
     if (bulkRefusal) {
       return bulkRefusal;
+    }
+    // A missing component is refused before its options are read, as the other
+    // refusals that need none are; the registration is checked again after the read.
+    if (!this.core.registry.getComponent(name)) {
+      return {
+        success: false,
+        componentName: name,
+        reason: LIFECYCLE_MANAGER_MESSAGE_COMPONENT_NOT_FOUND,
+        code: 'component_not_found',
+      };
     }
 
     // Every option is read here, once, before the dependents refusal and the claim, and

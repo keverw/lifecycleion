@@ -39,7 +39,7 @@ export interface ComponentAccessContext {
     componentName: string,
     payload: unknown,
     from: string | null,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions | null,
   ) => Promise<MessageResult>;
   readonly checkComponentHealth: (name: string) => Promise<HealthCheckResult>;
   readonly observeFailureAfterTimeout: (

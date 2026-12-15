@@ -165,7 +165,7 @@ export class StartupOrchestration {
    * itself (`runStartup()`) - ordering, the batch loop, reconciliation, and finishing.
    */
   public async startAllComponentsOperation(
-    options: StartupOptions | undefined,
+    options: StartupOptions | null | undefined,
   ): Promise<StartupResult> {
     const restart = takeRestartStartupDispatch(this.core, options);
     // A restart asked to stay down while an override awaited before handing this on.

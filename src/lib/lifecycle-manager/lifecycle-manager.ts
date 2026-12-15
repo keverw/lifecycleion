@@ -1,3 +1,4 @@
+import { isObjectLike } from '../internal/is-object-like';
 import { containStrayPromise } from './internal/override-result';
 import { isOptionsObject } from './internal/options-object';
 import { configFlag } from './internal/manager-config';
@@ -183,15 +184,19 @@ export class LifecycleManager
       throw new TypeError('LifecycleManager options must be an options object');
     }
     // Read once: a getter could answer the check and the assignment differently.
-    const rootLogger = options.logger;
-    if (!rootLogger) {
-      throw new Error('LifecycleManager requires a root logger');
+    // Validated as it is read, before any other option: a promise refused with its
+    // rejection observed, rather than failing later at `service()`.
+    const requestedLogger: unknown = options.logger;
+    if (requestedLogger === undefined || requestedLogger === null) {
+      throw new TypeError('LifecycleManager requires a root logger');
     }
-    // A promise is refused as it is read, its rejection observed, rather than failing
-    // later at `service()` with that rejection left unhandled.
-    if (containStrayPromise(rootLogger)) {
+    if (!isObjectLike(requestedLogger)) {
+      throw new TypeError('logger must be a Logger');
+    }
+    if (containStrayPromise(requestedLogger)) {
       throw new TypeError('logger must be a Logger, not a promise');
     }
+    const rootLogger = requestedLogger as Logger;
 
     this.config = resolveManagerConfig(options);
     // Guarded once, here, rather than at the ~140 call sites that log: the logger is
@@ -247,7 +252,7 @@ export class LifecycleManager
    */
   public registerComponent(
     component: BaseComponent,
-    options?: RegisterOptions,
+    options?: RegisterOptions | null,
   ): Promise<RegisterComponentResult> {
     return this.core.registration.registerComponentSettled(
       component,
@@ -270,7 +275,7 @@ export class LifecycleManager
     component: BaseComponent,
     position: InsertPosition,
     targetComponentName?: string,
-    options?: RegisterOptions,
+    options?: RegisterOptions | null,
   ): Promise<InsertComponentAtResult> {
     return this.core.registration.registerComponentSettled(
       component,
@@ -299,7 +304,7 @@ export class LifecycleManager
    */
   public unregisterComponent(
     name: string,
-    options?: UnregisterOptions,
+    options?: UnregisterOptions | null,
   ): Promise<UnregisterComponentResult> {
     // What the operation got through before it crashed, so the failure result describes
     // the component as it actually is: stopped, even though unregistering then failed,
@@ -631,7 +636,9 @@ export class LifecycleManager
    * - Dependents still attempt to start if an optional dependency fails
    * - Handles shutdown during startup (aborts; shutdown owns cleanup)
    */
-  public startAllComponents(options?: StartupOptions): Promise<StartupResult> {
+  public startAllComponents(
+    options?: StartupOptions | null,
+  ): Promise<StartupResult> {
     return settleOperation(
       'startAllComponents',
       () => this.core.startup.startAllComponentsOperation(options),
@@ -671,7 +678,9 @@ export class LifecycleManager
    *
    * @param options - Optional shutdown options
    */
-  public stopAllComponents(options?: StopAllOptions): Promise<ShutdownResult> {
+  public stopAllComponents(
+    options?: StopAllOptions | null,
+  ): Promise<ShutdownResult> {
     return settleOperation(
       'stopAllComponents',
       () => this.core.shutdownPass.stopAllComponentsOperation(options),
@@ -696,7 +705,7 @@ export class LifecycleManager
    * not cancel the restart that owns the active shutdown.
    */
   public restartAllComponents(
-    options?: RestartAllOptions,
+    options?: RestartAllOptions | null,
   ): Promise<RestartResult> {
     // Filled in as each phase answers, so a crash after it still reports the shutdown
     // that actually happened - the same result `shutdown-completed` and
@@ -731,7 +740,7 @@ export class LifecycleManager
    */
   public startComponent(
     name: string,
-    options?: StartComponentOptions,
+    options?: StartComponentOptions | null,
   ): Promise<ComponentOperationResult> {
     return settleOperation(
       'startComponent',
@@ -747,7 +756,7 @@ export class LifecycleManager
    */
   public stopComponent(
     name: string,
-    options?: StopComponentOptions,
+    options?: StopComponentOptions | null,
   ): Promise<ComponentOperationResult> {
     return settleOperation(
       'stopComponent',
@@ -762,7 +771,7 @@ export class LifecycleManager
    */
   public restartComponent(
     name: string,
-    options?: RestartComponentOptions,
+    options?: RestartComponentOptions | null,
   ): Promise<ComponentOperationResult> {
     return settleOperation(
       'restartComponent',
@@ -894,7 +903,7 @@ export class LifecycleManager
   public sendMessageToComponent(
     componentName: string,
     payload: unknown,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions | null,
   ): Promise<MessageResult> {
     return this.core.messaging.sendMessageSettled(
       componentName,
@@ -916,7 +925,7 @@ export class LifecycleManager
    */
   public broadcastMessage(
     payload: unknown,
-    options?: BroadcastOptions,
+    options?: BroadcastOptions | null,
   ): Promise<BroadcastResult[]> {
     return this.core.messaging.broadcastMessageSettled(payload, null, options);
   }
@@ -975,7 +984,7 @@ export class LifecycleManager
   public getValue<T = unknown>(
     componentName: string,
     key: string,
-    options?: GetValueOptions,
+    options?: GetValueOptions | null,
   ): ValueResult<T> {
     return this.core.messaging.getValueSettled<T>(
       componentName,

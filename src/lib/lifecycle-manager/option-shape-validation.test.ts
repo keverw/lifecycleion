@@ -400,3 +400,212 @@ test('null selects the default for every option in the public types', async () =
     await logger.close();
   }
 });
+
+/** A thenable that counts reads of its `then`, read when its rejection is observed. */
+function countingThenable(): { value: object; thenReads: () => number } {
+  const getter = countingThenableGetter();
+  return { value: getter.get(), thenReads: getter.thenReads };
+}
+
+test.each([
+  ['a function', (): unknown => function named(): void {}],
+  ['an array', (): unknown => Object.assign([], { name: 'c' })],
+  ['a promise', (): unknown => countingThenable().value],
+] as const)('a component refuses %s as its options', async (_label, make) => {
+  const logger = newLogger();
+  try {
+    expect(
+      () => new Named(logger, make() as ConstructorParameters<typeof Named>[1]),
+    ).toThrow('Component options must be an options object');
+  } finally {
+    await logger.close();
+  }
+});
+
+test('a component refuses a promise as its rootLogger, observing it', () => {
+  const thenable = countingThenable();
+  expect(
+    () => new Named(thenable.value as unknown as Logger, { name: 'c' }),
+  ).toThrow('rootLogger must be a Logger, not a promise');
+  expect(thenable.thenReads()).toBe(1);
+});
+
+test('a component name whose Symbol.toStringTag throws is refused as an invalid name', async () => {
+  const logger = newLogger();
+  const name = {
+    get [Symbol.toStringTag](): string {
+      throw new Error('tag');
+    },
+  };
+  try {
+    expect(
+      () => new Named(logger, { name: name as unknown as string }),
+    ).toThrow(InvalidComponentNameError);
+  } finally {
+    await logger.close();
+  }
+});
+
+test.each([
+  [false, 'logger must be a Logger'],
+  ['invalid', 'logger must be a Logger'],
+] as const)(
+  'the manager refuses %p as its logger with a TypeError before reading other options',
+  (logger, message) => {
+    let nameReads = 0;
+    const options = {
+      logger,
+      get name(): string {
+        nameReads++;
+        throw new Error('name read');
+      },
+    };
+    expect(
+      () =>
+        new LifecycleManager(
+          options as unknown as LifecycleManagerOptions & { logger: Logger },
+        ),
+    ).toThrow(new TypeError(message));
+    expect(nameReads).toBe(0);
+  },
+);
+
+test('startComponent() during an active shutdown reads no options', async () => {
+  const { logger, manager } = setup();
+  const release = Promise.withResolvers<void>();
+  const slow = new Plain(logger, 'slow');
+  slow.stop = (): Promise<void> => release.promise;
+  await manager.registerComponent(slow);
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startComponent('slow');
+  let reads = 0;
+  try {
+    const shutdown = manager.stopAllComponents();
+    const result = await manager.startComponent('c', {
+      get forceStalled(): boolean {
+        reads++;
+        return false;
+      },
+    });
+    expect(result.code).toBe('shutdown_in_progress');
+    expect(reads).toBe(0);
+    release.resolve();
+    await shutdown;
+  } finally {
+    release.resolve();
+    await logger.close();
+  }
+});
+
+test.each(['startComponent', 'stopComponent'] as const)(
+  '%s() for a missing component answers component_not_found without reading options',
+  async (operation) => {
+    const { logger, manager } = setup();
+    let reads = 0;
+    const options = {
+      get forceStalled(): boolean {
+        reads++;
+        throw new Error('read');
+      },
+      get forceImmediate(): boolean {
+        reads++;
+        throw new Error('read');
+      },
+    };
+    try {
+      const result =
+        operation === 'startComponent'
+          ? await manager.startComponent('missing', options)
+          : await manager.stopComponent('missing', options);
+      expect(result.code).toBe('component_not_found');
+      expect(reads).toBe(0);
+    } finally {
+      await logger.close();
+    }
+  },
+);
+
+test('a promise among a component dependencies is observed when registration reads it', async () => {
+  const { logger, manager } = setup();
+  const thenable = countingThenable();
+  try {
+    const result = await manager.registerComponent(
+      new Named(logger, {
+        name: 'c',
+        dependencies: ['a', thenable.value] as unknown as string[],
+      }),
+    );
+    expect(result.success).toBe(true);
+    expect(thenable.thenReads()).toBeGreaterThanOrEqual(1);
+  } finally {
+    await logger.close();
+  }
+});
+
+test('a promise among broadcast componentNames, or as their length, is observed', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startComponent('c');
+  const entry = countingThenable();
+  const length = countingThenable();
+  try {
+    await manager.broadcastMessage('hi', {
+      componentNames: ['c', entry.value] as unknown as string[],
+    });
+    expect(entry.thenReads()).toBe(1);
+
+    const proxied = new Proxy(['c'], {
+      get: (target, key, receiver): unknown =>
+        key === 'length' ? length.value : Reflect.get(target, key, receiver),
+    });
+    const refused = await manager.broadcastMessage('hi', {
+      componentNames: proxied,
+    });
+    expect(refused).toEqual([]);
+    expect(length.thenReads()).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('restartAllComponents() observes a component setting it discards for a shutdown its getter began', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  const thenable = countingThenable();
+  await manager.registerComponent(c);
+  await manager.startAllComponents();
+  Object.defineProperty(c, 'startupTimeoutMS', {
+    configurable: true,
+    get: (): unknown => {
+      void manager.stopAllComponents();
+      return thenable.value;
+    },
+  });
+  try {
+    const result = await manager.restartAllComponents();
+    expect(result.shutdownResult.success).toBe(false);
+    expect(thenable.thenReads()).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('null is accepted as the whole options argument', async () => {
+  const { logger, manager } = setup();
+  try {
+    await manager.registerComponent(new Plain(logger, 'c'), null);
+    expect((await manager.startComponent('c', null)).success).toBe(true);
+    expect(manager.getValue('c', 'key', null).code).toBe('no_handler');
+    expect((await manager.restartComponent('c', null)).success).toBe(true);
+    expect((await manager.stopComponent('c', null)).success).toBe(true);
+    expect((await manager.startAllComponents(null)).success).toBe(true);
+    expect(
+      (await manager.restartAllComponents(null)).shutdownResult.success,
+    ).toBe(true);
+    expect((await manager.stopAllComponents(null)).success).toBe(true);
+  } finally {
+    await logger.close();
+  }
+});

@@ -76,7 +76,7 @@ export class UnregistrationOperations {
    */
   public async unregisterComponentOperation(
     name: string,
-    options: UnregisterOptions | undefined,
+    options: UnregisterOptions | null | undefined,
     progress: UnregisterProgress,
   ): Promise<UnregisterComponentResult> {
     // Block unregistration during bulk operations

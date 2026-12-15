@@ -1,4 +1,8 @@
-import { adoptOverrideResult, readComponentSetting } from './override-result';
+import {
+  adoptOverrideResult,
+  containStrayPromise,
+  readComponentSetting,
+} from './override-result';
 import {
   LIFECYCLE_MANAGER_MESSAGE_BULK_STARTUP_IN_PROGRESS,
   LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
@@ -126,7 +130,7 @@ export class RestartOperations {
   constructor(private readonly core: ManagerCore) {}
 
   public async restartAllComponentsOperation(
-    options: RestartAllOptions | undefined,
+    options: RestartAllOptions | null | undefined,
     phases: { shutdownResult?: ShutdownResult; startupResult?: StartupResult },
   ): Promise<RestartResult> {
     // A restart arriving during somebody else's shutdown has no stop pass to own, and
@@ -461,7 +465,7 @@ export class RestartOperations {
 
   public async restartComponentOperation(
     name: string,
-    options?: RestartComponentOptions,
+    options?: RestartComponentOptions | null,
   ): Promise<ComponentOperationResult> {
     const bulkRefusal =
       this.core.componentStop.checkIndividualBulkPreconditions(name, 'restart');
@@ -961,7 +965,7 @@ export class RestartOperations {
    * component getter another.
    */
   private prepareRestart(
-    options: RestartAllOptions | undefined,
+    options: RestartAllOptions | null | undefined,
   ): RestartPreparation {
     const restartOptions = this.readRestartInput(() =>
       snapshotRestartAllOptions(options),
@@ -1033,12 +1037,13 @@ export class RestartOperations {
    * getter - followed by the active-operation check it requires: the read can start a
    * shutdown or a startup, which must stop preparation before validation or the next
    * getter runs. Throws a {@link RestartPreparationRefusal} carrying the refusal when
-   * one did.
+   * one did, the value read discarded: a promise there has its rejection observed.
    */
   private readRestartInput<V>(read: () => V): V {
     const value = read();
     const refusal = this.refuseRestartDuringActiveBulkOperation();
     if (refusal) {
+      containStrayPromise(value);
       throw new RestartPreparationRefusal(refusal);
     }
     return value;

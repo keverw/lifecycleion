@@ -92,7 +92,7 @@ export async function sendMessageInternal(
   componentName: string,
   payload: unknown,
   from: string | null,
-  options?: SendMessageOptions,
+  options?: SendMessageOptions | null,
 ): Promise<MessageResult> {
   // Find component
   const component = context.getComponent(componentName);
@@ -400,7 +400,7 @@ export async function broadcastMessageInternal(
   context: ComponentAccessContext,
   payload: unknown,
   from: string | null,
-  options?: BroadcastOptions,
+  options?: BroadcastOptions | null,
 ): Promise<BroadcastResult[]> {
   const results: BroadcastResult[] = [];
 
@@ -637,7 +637,7 @@ export function getValueInternal<T = unknown>(
   componentName: string,
   key: string,
   from: string | null,
-  options?: GetValueOptions,
+  options?: GetValueOptions | null,
 ): ValueResult<T> {
   // Found first, so a missing component answers `not_found` without its options being
   // read - as every operation but `restartComponent()` refuses.

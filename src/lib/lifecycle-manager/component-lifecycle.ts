@@ -144,7 +144,9 @@ export class ComponentLifecycle implements ComponentLifecycleRef {
     return this.manager.validateDependencies();
   }
 
-  public startAllComponents(options?: StartupOptions): Promise<StartupResult> {
+  public startAllComponents(
+    options?: StartupOptions | null,
+  ): Promise<StartupResult> {
     return this.manager.startAllComponents(options);
   }
 
@@ -152,34 +154,36 @@ export class ComponentLifecycle implements ComponentLifecycleRef {
    * Requested as this component, so a shutdown it awaits from its own `start()` does
    * not wait on that start - even after the hook has already yielded.
    */
-  public stopAllComponents(options?: StopAllOptions): Promise<ShutdownResult> {
+  public stopAllComponents(
+    options?: StopAllOptions | null,
+  ): Promise<ShutdownResult> {
     return this.internalCallbacks.stopAllComponentsInternal(options);
   }
 
   /** Requested as this component, for the reason {@link stopAllComponents} gives. */
   public restartAllComponents(
-    options?: RestartAllOptions,
+    options?: RestartAllOptions | null,
   ): Promise<RestartResult> {
     return this.internalCallbacks.restartAllComponentsInternal(options);
   }
 
   public startComponent(
     name: string,
-    options?: StartComponentOptions,
+    options?: StartComponentOptions | null,
   ): Promise<ComponentOperationResult> {
     return this.manager.startComponent(name, options);
   }
 
   public stopComponent(
     name: string,
-    options?: StopComponentOptions,
+    options?: StopComponentOptions | null,
   ): Promise<ComponentOperationResult> {
     return this.manager.stopComponent(name, options);
   }
 
   public restartComponent(
     name: string,
-    options?: RestartComponentOptions,
+    options?: RestartComponentOptions | null,
   ): Promise<ComponentOperationResult> {
     return this.manager.restartComponent(name, options);
   }
@@ -236,7 +240,7 @@ export class ComponentLifecycle implements ComponentLifecycleRef {
   public sendMessageToComponent(
     componentName: string,
     payload: unknown,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions | null,
   ): Promise<MessageResult> {
     // Call internal callback with automatic 'from' tracking
     // Automatically passes this component's name as 'from'
@@ -260,7 +264,7 @@ export class ComponentLifecycle implements ComponentLifecycleRef {
    */
   public broadcastMessage(
     payload: unknown,
-    options?: BroadcastOptions,
+    options?: BroadcastOptions | null,
   ): Promise<BroadcastResult[]> {
     // Call internal callback with automatic 'from' tracking
     // Automatically passes this component's name as 'from'
@@ -311,7 +315,7 @@ export class ComponentLifecycle implements ComponentLifecycleRef {
   public getValue<T = unknown>(
     componentName: string,
     key: string,
-    options?: GetValueOptions,
+    options?: GetValueOptions | null,
   ): ValueResult<T> {
     // Call internal callback with automatic 'from' tracking
     // Automatically passes this component's name as 'from'

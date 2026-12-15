@@ -73,7 +73,7 @@ export class ShutdownPassRunner {
   }
 
   public async stopAllComponentsOperation(
-    options?: StopAllOptions,
+    options?: StopAllOptions | null,
   ): Promise<ShutdownResult> {
     // Always the manual method for the public API, as it is not from a signal. A direct
     // stop call made while a shutdown is running expresses the same intent a signal

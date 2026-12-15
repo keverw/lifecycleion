@@ -1,3 +1,5 @@
+import { containStrayPromise } from './override-result';
+
 /**
  * Copy a caller's array by index, reading its `length` once and bounding it before the
  * loop.
@@ -28,6 +30,8 @@ export function copyBoundedArray(
     length < 0 ||
     length > maxLength
   ) {
+    // A promise there, from an accidentally `async` getter, is observed before refusing.
+    containStrayPromise(length);
     throw refuse(describeLength(length));
   }
 

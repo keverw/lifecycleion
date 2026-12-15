@@ -1,3 +1,5 @@
+import { isOptionsObject } from './internal/options-object';
+import { containStrayPromise } from './internal/override-result';
 import { containDeferredResult } from '../internal/adopt-promise';
 import { isObjectLike } from '../internal/is-object-like';
 import type { Logger } from '../logger';
@@ -127,18 +129,25 @@ export abstract class BaseComponent {
    * @throws {InvalidComponentNameError} If name doesn't match kebab-case pattern
    */
   constructor(rootLogger: Logger, options: ComponentOptions) {
+    // The options must be an options object, and the logger no promise: either refused
+    // here, a promise's rejection observed, before anything else is read.
+    if (!isOptionsObject(options)) {
+      throw new TypeError('Component options must be an options object');
+    }
+    if (containStrayPromise(rootLogger)) {
+      throw new TypeError('rootLogger must be a Logger, not a promise');
+    }
+
     // Read once and validated as read: a kebab-case string. Anything else, a promise
-    // included, is refused without being converted to a string first, its rejection
-    // observed.
+    // included, is refused, its rejection observed, and named by its type alone: turning
+    // a caller's object into a string would run its code.
     const name: unknown = options.name;
     if (typeof name !== 'string') {
       if (isObjectLike(name)) {
         void containDeferredResult(name);
       }
       throw new InvalidComponentNameError({
-        name: isObjectLike(name)
-          ? Object.prototype.toString.call(name)
-          : String(name),
+        name: isObjectLike(name) ? `[${typeof name}]` : String(name),
       });
     }
     const kebabCaseRegex = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -540,11 +549,6 @@ export abstract class BaseComponent {
   }
 }
 
-/**
- * Refuse a component option. A promise or other thenable there - an accidentally `async`
- * getter's - has its rejection observed first, so refusing it does not leave that
- * rejection unhandled.
- */
 /** `Array.isArray`, answering `false` for a value it cannot classify (a revoked proxy). */
 function isArrayValue(value: unknown): boolean {
   try {
@@ -554,6 +558,11 @@ function isArrayValue(value: unknown): boolean {
   }
 }
 
+/**
+ * Refuse a component option. A promise or other thenable there - an accidentally `async`
+ * getter's - has its rejection observed first, so refusing it does not leave that
+ * rejection unhandled.
+ */
 function refuseComponentOption(value: unknown, message: string): never {
   if (isObjectLike(value)) {
     void containDeferredResult(value);

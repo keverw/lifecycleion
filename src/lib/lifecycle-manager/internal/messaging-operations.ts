@@ -36,7 +36,7 @@ export class MessagingOperations {
     componentName: string,
     payload: unknown,
     from: string | null,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions | null,
   ): Promise<MessageResult> {
     return settleOperation(
       'sendMessageToComponent',
@@ -72,7 +72,7 @@ export class MessagingOperations {
   public broadcastMessageSettled(
     payload: unknown,
     from: string | null,
-    options?: BroadcastOptions,
+    options?: BroadcastOptions | null,
   ): Promise<BroadcastResult[]> {
     return settleOperation(
       'broadcastMessage',
@@ -112,7 +112,7 @@ export class MessagingOperations {
     componentName: string,
     key: string,
     from: string | null,
-    options?: GetValueOptions,
+    options?: GetValueOptions | null,
   ): ValueResult<T> {
     try {
       return getValueInternal<T>(

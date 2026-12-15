@@ -55,7 +55,9 @@ export function tryReadDependencies(component: BaseComponent): DependencyRead {
           // Kept out of the copy, but not silently: the component's own start fails
           // on it, and validation lists it, so every caller hears about it.
           // Described by type, not `String()`: that throws for some values - a
-          // null-prototype object - and would discard the valid entries too.
+          // null-prototype object - and would discard the valid entries too. A
+          // promise there has its rejection observed.
+          containStrayPromise(dependency);
           invalidEntry ??= new TypeError(
             `getDependencies() returned a non-string entry (${dependency === null ? 'null' : typeof dependency})`,
           );

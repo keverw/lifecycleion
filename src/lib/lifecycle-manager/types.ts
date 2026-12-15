@@ -849,7 +849,7 @@ export interface LifecycleValueProvider {
   getValue<T = unknown>(
     componentName: string,
     key: string,
-    options?: GetValueOptions,
+    options?: GetValueOptions | null,
   ): ValueResult<T>;
 }
 
@@ -879,21 +879,23 @@ export interface LifecycleCommon
   getStartupOrder(): StartupOrderResult;
   validateDependencies(): DependencyValidationResult;
 
-  startAllComponents(options?: StartupOptions): Promise<StartupResult>;
-  stopAllComponents(options?: StopAllOptions): Promise<ShutdownResult>;
-  restartAllComponents(options?: RestartAllOptions): Promise<RestartResult>;
+  startAllComponents(options?: StartupOptions | null): Promise<StartupResult>;
+  stopAllComponents(options?: StopAllOptions | null): Promise<ShutdownResult>;
+  restartAllComponents(
+    options?: RestartAllOptions | null,
+  ): Promise<RestartResult>;
 
   startComponent(
     name: string,
-    options?: StartComponentOptions,
+    options?: StartComponentOptions | null,
   ): Promise<ComponentOperationResult>;
   stopComponent(
     name: string,
-    options?: StopComponentOptions,
+    options?: StopComponentOptions | null,
   ): Promise<ComponentOperationResult>;
   restartComponent(
     name: string,
-    options?: RestartComponentOptions,
+    options?: RestartComponentOptions | null,
   ): Promise<ComponentOperationResult>;
 
   attachSignals(): void;
@@ -908,11 +910,11 @@ export interface LifecycleCommon
   sendMessageToComponent(
     componentName: string,
     payload: unknown,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions | null,
   ): Promise<MessageResult>;
   broadcastMessage(
     payload: unknown,
-    options?: BroadcastOptions,
+    options?: BroadcastOptions | null,
   ): Promise<BroadcastResult[]>;
   checkComponentHealth(name: string): Promise<HealthCheckResult>;
   checkAllHealth(): Promise<HealthReport>;
@@ -927,26 +929,26 @@ export interface LifecycleInternalCallbacks {
     componentName: string,
     payload: unknown,
     from: string | null,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions | null,
   ) => Promise<MessageResult>;
   broadcastMessageInternal: (
     payload: unknown,
     from: string | null,
-    options?: BroadcastOptions,
+    options?: BroadcastOptions | null,
   ) => Promise<BroadcastResult[]>;
   getValueInternal: <T = unknown>(
     componentName: string,
     key: string,
     from: string | null,
-    options?: GetValueOptions,
+    options?: GetValueOptions | null,
   ) => ValueResult<T>;
   /** `stopAllComponents()` requested by this component, from its own handle. */
   stopAllComponentsInternal: (
-    options?: StopAllOptions,
+    options?: StopAllOptions | null,
   ) => Promise<ShutdownResult>;
   /** `restartAllComponents()` requested by this component, from its own handle. */
   restartAllComponentsInternal: (
-    options?: RestartAllOptions,
+    options?: RestartAllOptions | null,
   ) => Promise<RestartResult>;
 }
 
