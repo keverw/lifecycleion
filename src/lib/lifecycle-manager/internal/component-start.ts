@@ -2518,6 +2518,31 @@ function isTakenAsSettledBeforeCue(
   return answer === true || answer === 'unknown';
 }
 
+/** How many prototypes {@link lookUpDataProperty} walks before giving up. */
+const MAX_PROTOTYPE_DEPTH = 1000;
+
+/**
+ * The value of `key` on `value` or the nearest prototype that has it, when that is a
+ * data property: found by descriptor, so no getter runs. Undefined for an accessor, a
+ * property nowhere on the chain, or a chain deeper than any real one (a proxy can
+ * answer one without end). A proxy's traps that throw throw here.
+ */
+function lookUpDataProperty(value: object, key: string): unknown {
+  let current: object | null = value;
+  for (
+    let depth = 0;
+    current !== null && depth < MAX_PROTOTYPE_DEPTH;
+    depth++
+  ) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(current, key);
+    if (descriptor !== undefined) {
+      return 'value' in descriptor ? descriptor.value : undefined;
+    }
+    current = Reflect.getPrototypeOf(current);
+  }
+  return undefined;
+}
+
 /**
  * Whether what `start()` returned had already settled when a shutdown's cue landed, read
  * before that cue aborts the signal. A reaction attached to a promise that has settled is
@@ -2547,12 +2572,13 @@ function probeSettledBeforeCue(
   if (!run.isRawStartObservedNatively) {
     let isReadable: boolean;
     try {
-      // The `then` the adoption read, when it read one, rather than a second read: a
-      // getter there would run again, and a promise it answers would go unobserved.
+      // The `then` the adoption read, when it read one. Otherwise looked up without
+      // running a getter, which would run caller code a second time: one there is
+      // `'unknown'`.
       isReadable =
         (run.rawStartFollowedThen !== undefined
           ? run.rawStartFollowedThen.then
-          : (rawStart as { then?: unknown }).then) === Promise.prototype.then;
+          : lookUpDataProperty(rawStart, 'then')) === Promise.prototype.then;
     } catch {
       return Promise.resolve('unknown');
     }

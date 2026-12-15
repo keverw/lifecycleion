@@ -611,3 +611,100 @@ test('a logger whose endsProcessOnExit is a promise stays simulated, observing i
     Reflect.set(process, 'exit', realExit);
   }
 });
+
+test('an onMessage reply whose constructor is a rejected promise is delivered, and that promise is observed', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  const tracked = trackedRejection();
+  c.onMessage = (() => ({
+    get constructor(): unknown {
+      return tracked.promise;
+    },
+  })) as never;
+  try {
+    await manager.registerComponent(c);
+    await manager.startComponent('c');
+    expect((await manager.sendMessageToComponent('c', 'hi')).sent).toBe(true);
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test.each([
+  [
+    'a then getter that throws',
+    (): object => ({
+      get then(): never {
+        thenGetterReads++;
+        throw new Error('then getter');
+      },
+    }),
+  ],
+  [
+    'a promise subclass whose then getter answers the built-in then',
+    (): object => {
+      class Counted extends Promise<void> {}
+      void Object.defineProperty(Counted.prototype, 'then', {
+        get: (): unknown => {
+          thenGetterReads++;
+          // eslint-disable-next-line @typescript-eslint/unbound-method
+          return Promise.prototype.then;
+        },
+      });
+      return new Counted((resolve) => {
+        resolve();
+      });
+    },
+  ],
+] as const)('a shutdown cue does not run %s again', async (_label, make) => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  c.start = (() => {
+    const answer = make();
+    thenGetterReads = 0;
+    return answer;
+  }) as never;
+  try {
+    await manager.registerComponent(c);
+    const starting = manager.startComponent('c');
+    const stopping = manager.stopAllComponents({ abortPendingStarts: true });
+    await Promise.all([starting, stopping]);
+    expect(thenGetterReads).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+let thenGetterReads = 0;
+
+test.each([
+  ['the string false', 'false'],
+  ['0', 0],
+  ['null', null],
+  ['undefined', undefined],
+] as const)(
+  'a simulated logger exit whose endsProcessOnExit reads %s leaves later starts allowed',
+  async (_label, answer) => {
+    const logger = newLogger();
+    const seenByManager = new Proxy(logger, {
+      get: (target, key, receiver): unknown =>
+        key === 'endsProcessOnExit'
+          ? answer
+          : Reflect.get(target, key, receiver),
+    });
+    const manager = new LifecycleManager({
+      logger: seenByManager,
+      enableLoggerExitHook: true,
+      shutdownWarningTimeoutMS: -1,
+    });
+    await manager.registerComponent(new Plain(logger, 'c'));
+    await manager.startAllComponents();
+    logger.exit(0);
+    await waitUntil(() => logger.didExit);
+    await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+    expect((await manager.startComponent('c')).success).toBe(true);
+    await manager.stopAllComponents();
+  },
+);

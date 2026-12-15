@@ -312,7 +312,7 @@ function adoptByThen<T>(
       callbacks,
     );
   }
-  containPromiseValuedThen(then);
+  containPromiseValuedRead(then);
   return undefined;
 }
 
@@ -361,11 +361,19 @@ function adoptOnPromiseChain<T>(
  * decides, and a native promise's adoption rejects with that failure as `await` would.
  */
 function isConstructedAsPromise(value: object): boolean {
+  let constructor: unknown;
   try {
-    return Reflect.get(value, 'constructor', value) === Promise;
+    constructor = Reflect.get(value, 'constructor', value);
   } catch {
     return true;
   }
+  if (constructor === Promise) {
+    return true;
+  }
+  // A `constructor` that is itself a native promise - from a getter that is
+  // accidentally `async` - was read here, so its rejection is contained.
+  containPromiseValuedRead(constructor);
+  return false;
 }
 
 /** A value already settled: fulfilled, boxed, without reading anything of it. */
@@ -390,13 +398,14 @@ function fulfillWith<T>(
 }
 
 /**
- * A `then` that is no function but is itself a native promise - from a getter that is
- * accidentally `async` - makes its value no thenable, and is not followed. It was read,
- * though, so its rejection is contained rather than left unhandled.
+ * A property read during classification - a `then` that is no function, a `constructor`
+ * that is not `Promise` - whose answer is itself a native promise, from a getter that is
+ * accidentally `async`: the answer is not used, but it was read, so its rejection is
+ * contained rather than left unhandled. A function answer is left alone.
  */
-function containPromiseValuedThen(then: unknown): void {
-  if (then !== null && typeof then === 'object') {
-    containNativePromise(then);
+function containPromiseValuedRead(answer: unknown): void {
+  if (answer !== null && typeof answer === 'object') {
+    containNativePromise(answer);
   }
 }
 
@@ -422,8 +431,9 @@ export interface AdoptionCallbacks {
    */
   onNativeObservation?: () => void;
   /**
-   * The value is no thenable, so the result fulfills with it as it is. Called
-   * synchronously, before `adoptPromise()` returns.
+   * The value is an object that is no thenable, so the result fulfills with it as it
+   * is. Called synchronously, before `adoptPromise()` returns. A primitive, settled as
+   * it is too, is not reported: it is told apart without reading anything.
    */
   onPlainValue?: () => void;
   /**
@@ -720,7 +730,7 @@ export function containDeferredResult(
   if (typeof then === 'function') {
     return true;
   }
-  containPromiseValuedThen(then);
+  containPromiseValuedRead(then);
   return false;
 }
 
@@ -747,7 +757,6 @@ function notifyObservationFailure(
   }
 }
 
-/** Tell the caller the value is read through the native `then`; a throw changes nothing. */
 /** Tell the caller the value is no thenable; see {@link notifyNativeObservation}. */
 function notifyPlainValue(callbacks: AdoptionCallbacks | undefined): void {
   const onPlainValue = callbacks?.onPlainValue;
@@ -781,6 +790,7 @@ function notifyFollowedThen(
   }
 }
 
+/** Tell the caller the value is read through the native `then`; a throw changes nothing. */
 function notifyNativeObservation(
   callbacks: AdoptionCallbacks | undefined,
 ): void {

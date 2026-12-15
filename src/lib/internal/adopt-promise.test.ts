@@ -988,3 +988,23 @@ describe('a native promise given a prototype whose constructor is Promise', () =
     }
   });
 });
+
+test('a constructor that is a rejected promise is observed by both adoption helpers', async () => {
+  for (const adopt of [adoptPromise, adoptResult] as const) {
+    let constructorReads = 0;
+    const constructorValue = Promise.reject(new Error('constructor rejected'));
+    void Object.defineProperty(constructorValue, 'constructor', {
+      get: (): PromiseConstructor => {
+        constructorReads++;
+        return Promise;
+      },
+    });
+    const value = {
+      get constructor(): unknown {
+        return constructorValue;
+      },
+    };
+    await adopt(value);
+    expect(constructorReads).toBeGreaterThan(0);
+  }
+});

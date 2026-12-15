@@ -347,14 +347,14 @@ export class LoggerExitHook {
     let doesEndProcess = true;
 
     try {
-      // Anything but an explicit `false` - a logger copy without the getter, say - is
-      // treated as ending the process, the same assumption a throw gets below. A
-      // promise there, from an accidentally `async` getter, is the exception: the
-      // logger itself takes it for no decision and stays simulated, so the manager does
-      // too, its rejection observed.
+      // Read as the logger reads it for its own exit: only `true` ends the process, and
+      // anything else - a logger copy without the getter, a promise from an
+      // accidentally `async` getter (its rejection observed) - leaves it simulated.
       const endsProcess: unknown = this.core.rootLogger.endsProcessOnExit;
-      doesEndProcess =
-        endsProcess !== false && !containStrayPromise(endsProcess);
+      if (endsProcess !== true) {
+        containStrayPromise(endsProcess);
+      }
+      doesEndProcess = endsProcess === true;
     } catch {
       // Unreadable: the exit was told to proceed, so assume the process is ending.
     }
