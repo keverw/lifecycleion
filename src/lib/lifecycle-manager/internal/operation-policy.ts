@@ -2,6 +2,7 @@ import { containStrayPromise } from './override-result';
 import { describeError, isErrorValue, toError } from '../../to-error';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { readMember } from '../../internal/read-member';
+import { containPromiseValuedRead } from '../../internal/adopt-promise';
 import { observeRejection } from '../../internal/promise-reactions';
 import type { LoggerService } from '../../logger/logger-service';
 import {
@@ -129,13 +130,18 @@ export function isLinkedToAbort(thrown: unknown, reason: unknown): boolean {
       }
     }
     visited.push(current);
-    if (readMember(current, 'name') === 'AbortError') {
+    const name = readMember(current, 'name');
+    if (name === 'AbortError') {
       return true;
     }
+    // A member that is itself a native promise - from a getter that is accidentally
+    // `async` - was read here, so its rejection is contained.
+    containPromiseValuedRead(name);
     if (hop === ABORT_LINK_MAX_CAUSE_HOPS) {
       return false;
     }
     current = readMember(current, 'cause');
+    containPromiseValuedRead(current);
   }
 }
 

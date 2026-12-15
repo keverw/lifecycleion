@@ -709,15 +709,21 @@ interface LifecycleManagerOptions {
   enableLoggerExitHook?: boolean | null; // Auto-enable logger exit hook integration (default: false)
 
   // Custom signal handlers (optional)
-  onReloadRequested?: (
-    broadcastReload: () => Promise<SignalBroadcastResult>,
-  ) => void | Promise<void>;
-  onInfoRequested?: (
-    broadcastInfo: () => Promise<SignalBroadcastResult>,
-  ) => void | Promise<void>;
-  onDebugRequested?: (
-    broadcastDebug: () => Promise<SignalBroadcastResult>,
-  ) => void | Promise<void>;
+  onReloadRequested?:
+    | ((
+        broadcastReload: () => Promise<SignalBroadcastResult>,
+      ) => void | Promise<void>)
+    | null;
+  onInfoRequested?:
+    | ((
+        broadcastInfo: () => Promise<SignalBroadcastResult>,
+      ) => void | Promise<void>)
+    | null;
+  onDebugRequested?:
+    | ((
+        broadcastDebug: () => Promise<SignalBroadcastResult>,
+      ) => void | Promise<void>)
+    | null;
 
   // Escalation for repeated shutdown requests during a running shutdown (default: none)
   repeatedShutdownRequestPolicy?: RepeatedShutdownRequestPolicy | null; // null or omitted = no policy
@@ -1391,7 +1397,7 @@ interface MessageResult {
     | 'stalled'
     | 'no_handler'
     | 'timeout'
-    | 'invalid_options' // The per-call timeout was invalid; the handler was not called
+    | 'invalid_options' // An option was invalid (a timeout, a flag such as includeStopped); the handler was not called
     | 'error' // The component's handler threw or rejected
     | 'operation_crashed'; // A handler getter threw, or the call itself crashed - a bug to report
 }
@@ -1833,7 +1839,7 @@ const lifecycle = new LifecycleManager({
 - Escalation requests are counted inside a `withinMS` window
 - If a new escalation request arrives more than `withinMS` after the first escalation request in the current window, a new escalation window starts
 - `onForceShutdown()` fires once per escalation state when the count reaches `forceAfterCount`
-- Finite `forceAfterCount` values are clamped to at least `1`. Non-finite or non-number values use the default `3`. Fractions are accepted, with force firing when the integer request count reaches the threshold
+- Finite `forceAfterCount` values are clamped to at least `1`. A non-finite number, or a value left out or `null`, uses the default `3`. Anything that is not a number makes the constructor throw a `TypeError`. Fractions are accepted, with force firing when the integer request count reaches the threshold
 
 **Important reset behavior:**
 
@@ -2841,7 +2847,7 @@ Every async method answers with a result object, including when something goes w
 | `triggerReload()`, `triggerInfo()`, `triggerDebug()` | `code: 'operation_crashed'` with `error` |
 | `broadcastMessage()` | an empty array |
 
-Invalid timeout values, and a non-array (or invalid-length) `broadcastMessage()` `componentNames`, are expected refusals (`invalid_options`) and do not use the global callback-error channel. Inspect their `error` for the named option. The array-only `broadcastMessage()` result has no aggregate error field, so its refusal is logged as a warning instead. The table above describes unexpected failures, including ordinary exceptions thrown by getters.
+Invalid timeout values, option values of the wrong type (a flag that is not a boolean, say), and a non-array (or invalid-length) `broadcastMessage()` `componentNames`, are expected refusals (`invalid_options`) and do not use the global callback-error channel. Inspect their `error` for the named option. The array-only `broadcastMessage()` result has no aggregate error field, so its refusal is logged as a warning instead. The table above describes unexpected failures, including ordinary exceptions thrown by getters.
 
 Branch on `code` as usual. `operation_crashed` is never an expected outcome, so treat it as a bug to report rather than a condition to retry around. Every call uses the same pair of codes. `error` means a method you wrote ran and failed: a component's `start()`, `stop()`, `onShutdownForce()`, `healthCheck()`, `onMessage()` or `getValue()` threw, rejected, or (for `healthCheck()` and `getValue()`) returned a malformed result, or a custom `onReloadRequested` / `onInfoRequested` / `onDebugRequested` callback threw or rejected. That is an ordinary failure of that code, not of the manager. `operation_crashed` means something that should never throw did: the manager itself, or a property getter on a component - a handler such as `onMessage`, a timeout such as `healthCheckTimeoutMS`, or `getName()`. A `getDependencies()` that throws refuses its registration with `operation_crashed`, but once registered it fails only that component's own start, with `missing_dependency`. An array whose `length` is not a whole number from 0 to 10,000 is treated the same way, before any entry is read - the dependency-list counterpart of `broadcastMessage()`'s 100,000-name `componentNames` bound - and `validateDependencies()` lists it under `invalidDependencyLists`.
 
@@ -2944,7 +2950,7 @@ type RegistrationFailureCode =
   | 'target_not_found'
   | 'invalid_position'
   | 'dependency_cycle'
-  | 'invalid_options' // The component defines onStartupAborted(), onGracefulStopTimeout() or onShutdownForceAborted(), which are not supported; use the abort signals
+  | 'invalid_options' // An option was invalid (autoStart that is not a boolean, say), or the component defines onStartupAborted(), onGracefulStopTimeout() or onShutdownForceAborted(), which are not supported; use the abort signals
   | 'operation_crashed';
 
 // Unregister failure codes

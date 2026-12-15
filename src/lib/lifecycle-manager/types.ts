@@ -1070,9 +1070,10 @@ export type RegistrationFailureCode =
   | 'target_not_found'
   | 'invalid_position'
   | 'dependency_cycle'
-  // The component defines onStartupAborted(), onGracefulStopTimeout() or
-  // onShutdownForceAborted(), which are not supported. The reason names each one and the
-  // abort signal to use instead.
+  // An option was invalid - an `autoStart` that is not a boolean, say - or the component
+  // defines onStartupAborted(), onGracefulStopTimeout() or onShutdownForceAborted(), which
+  // are not supported. The reason names the option, or each hook and the abort signal to
+  // use instead.
   | 'invalid_options'
   | 'operation_crashed';
 
@@ -1418,7 +1419,8 @@ export interface RepeatedShutdownRequestPolicy {
    * Only escalation requests received after shutdown has already started count
    * toward this threshold. The initial request that starts graceful shutdown
    * does not count.
-   * Finite values are clamped to at least 1; non-finite or non-number values use 3.
+   * Finite values are clamped to at least 1; a non-finite number, or a value left out or
+   * `null`, uses 3. A value that is not a number makes the constructor throw a `TypeError`.
    * Fractions are accepted: force runs once the integer count reaches the threshold.
    * @default 3
    */

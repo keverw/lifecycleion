@@ -403,7 +403,7 @@ function fulfillWith<T>(
  * accidentally `async`: the answer is not used, but it was read, so its rejection is
  * contained rather than left unhandled. A function answer is left alone.
  */
-function containPromiseValuedRead(answer: unknown): void {
+export function containPromiseValuedRead(answer: unknown): void {
   if (answer !== null && typeof answer === 'object') {
     containNativePromise(answer);
   }

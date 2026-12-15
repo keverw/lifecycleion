@@ -356,8 +356,12 @@ export class LoggerExitHook {
         containStrayPromise(endsProcess);
       }
       doesEndProcess = endsProcess === true;
-    } catch {
-      // Unreadable: simulated, as the logger takes it.
+    } catch (error) {
+      // Unreadable: simulated, as the logger takes it, and said so.
+      this.core.logger.warn(
+        'Could not read the logger endsProcessOnExit; treating the exit as simulated: {{error.message}}',
+        { params: { error: toError(error) } },
+      );
     }
 
     if (doesEndProcess) {

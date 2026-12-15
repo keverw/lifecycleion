@@ -4,6 +4,7 @@ import { ArraySink } from '../logger/sinks/array';
 import type { LoggerService } from '../logger/logger-service';
 import { BaseComponent } from './base-component';
 import { createGuardedLoggerService } from './guarded-logger';
+import { isLinkedToAbort } from './internal/operation-policy';
 import { LifecycleManager } from './lifecycle-manager';
 import type { ComponentHealthResult } from './types';
 import { claimReports, Plain, setup } from './test-helpers';
@@ -710,7 +711,8 @@ test.each([
 );
 
 test('a simulated logger exit whose endsProcessOnExit throws for the manager leaves later starts allowed', async () => {
-  const logger = newLogger();
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
   const seenByManager = new Proxy(logger, {
     get: (target, key, receiver): unknown => {
       if (key === 'endsProcessOnExit') {
@@ -730,6 +732,9 @@ test('a simulated logger exit whose endsProcessOnExit throws for the manager lea
   await waitUntil(() => logger.didExit);
   await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
   expect((await manager.startComponent('c')).success).toBe(true);
+  expect(
+    sink.logs.some((entry) => entry.message.includes('endsProcessOnExit')),
+  ).toBe(true);
   await manager.stopAllComponents();
 });
 
@@ -751,7 +756,24 @@ test('a logger whose endsProcessOnExit throws exits simulated instead of throwin
     await waitUntil(() => logger.didExit);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(exits).toEqual([]);
+    expect(claimed.reports).toHaveLength(1);
   } finally {
     Reflect.set(process, 'exit', realExit);
   }
+});
+
+test('abort classification observes a thrown name and cause that are promises', () => {
+  const name = trackedRejection();
+  const cause = trackedRejection();
+  const thrown = {
+    get name(): unknown {
+      return name.promise;
+    },
+    get cause(): unknown {
+      return cause.promise;
+    },
+  };
+  expect(isLinkedToAbort(thrown, new Error('reason'))).toBe(false);
+  expect(name.isObserved()).toBe(true);
+  expect(cause.isObserved()).toBe(true);
 });

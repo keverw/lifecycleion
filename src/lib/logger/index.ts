@@ -2112,12 +2112,17 @@ export class Logger extends EventEmitter {
    * exit stays simulated rather than taking a truthy object for a real exit, and its
    * rejection is observed. A getter that throws is no decision either: the exit stays
    * simulated rather than throwing out of `exit()` or the log call that asked for it.
+   * The commit passes `shouldReport`, so that failure is reported once per exit, on the
+   * standard host path: a process that stays up says why.
    */
-  private readEndsProcessOnExit(): boolean {
+  private readEndsProcessOnExit(shouldReport = false): boolean {
     let endsProcess: unknown;
     try {
       endsProcess = this.endsProcessOnExit;
-    } catch {
+    } catch (error) {
+      if (shouldReport) {
+        reportCallbackError('endsProcessOnExit', error);
+      }
       return false;
     }
     if (endsProcess === true) {
@@ -2297,7 +2302,7 @@ export class Logger extends EventEmitter {
     // that starts a new pending exit.
     this._pendingExit = undefined;
     this._isFinishingExit = true;
-    this._hasScheduledProcessExit = this.readEndsProcessOnExit();
+    this._hasScheduledProcessExit = this.readEndsProcessOnExit(true);
     // Each request was normalized in the mode that held when it was made, but the mode
     // that counts is the one this commit runs in. A code kept by a simulated request -
     // `exit(256)` while `process.exit` was absent - would otherwise reach a real
