@@ -159,6 +159,16 @@ type AutoStartRoute =
   | { readonly kind: 'start' };
 
 /**
+ * The instance's `_isRegisteredWithManager()` answer, taken by its truthiness, with
+ * a promise an `async` override answered contained (`containStrayPromise()`).
+ */
+function isRegisteredWithAManager(component: BaseComponent): boolean {
+  const answer: unknown = component._isRegisteredWithManager();
+  containStrayPromise(answer);
+  return Boolean(answer);
+}
+
+/**
  * Registration: `registerComponent()` and `insertComponentAt()`'s bodies.
  *
  * A registration reads everything of the caller's code it needs first - its options,
@@ -175,16 +185,6 @@ type AutoStartRoute =
  * are `core.registry`'s; the per-component handle a registration builds
  * (`ComponentLifecycle`) calls back into the manager through the callbacks made here.
  */
-/**
- * The instance's `_isRegisteredWithManager()` answer, its truthiness counted as before,
- * with a promise an `async` override answered contained (`containStrayPromise()`).
- */
-function isRegisteredWithAManager(component: BaseComponent): boolean {
-  const answer: unknown = component._isRegisteredWithManager();
-  containStrayPromise(answer);
-  return Boolean(answer);
-}
-
 export class RegistrationOperations {
   constructor(private readonly core: ManagerCore) {}
 

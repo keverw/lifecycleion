@@ -1014,8 +1014,8 @@ export class LifecycleManager
       nameOf: (component) => manager.core.registry.nameOf(component),
       isComponentRunning: (name) => {
         const isRunning = manager.isComponentRunning(name);
-        // A promise an `async` override answered is contained and reported; its
-        // answer is used as before.
+        // A promise an `async` override answered is contained and reported, and the
+        // answer is still the one used.
         if (containStrayPromise(isRunning)) {
           reportCallbackError(
             'lifecycle-manager isComponentRunning',

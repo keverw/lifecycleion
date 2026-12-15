@@ -83,8 +83,8 @@ export type StopOptionsSnapshot = Snapshot<
 export function snapshotStopOptions(
   options: StopComponentOptions | undefined,
 ): StopOptionsSnapshot {
-  // Truthiness, as these flags have always been read - but never a promise's: one is
-  // refused (`truthyFlag()`), not taken as permission.
+  // Read by truthiness - but never a promise's: one is refused (`truthyFlag()`), not
+  // taken as permission.
   return freezeSnapshot<StopOptionsSnapshot>({
     allowStopWithRunningDependents: truthyFlag(
       options?.allowStopWithRunningDependents,

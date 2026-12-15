@@ -54,8 +54,8 @@ export function readComponentSetting<T>(value: T): T {
 
 /**
  * A flag only an exact `true` sets, with a promise there - an accidentally `async`
- * getter's - contained (`containStrayPromise()`): it reads as unset, as it always has,
- * without leaving its rejection unhandled.
+ * getter's - contained (`containStrayPromise()`): it reads as unset, without leaving
+ * its rejection unhandled.
  */
 export function isFlagSet(value: unknown): boolean {
   containStrayPromise(value);
