@@ -489,6 +489,9 @@ export function adoptResult(
   try {
     then = Reflect.get(result, 'then', result);
   } catch (error) {
+    // Told before the wrapper is built: building it reads the error, which is caller
+    // code too, and the failure happened when the read threw.
+    notifyObservationFailure(callbacks, error);
     return new UnreadableReturn(error);
   }
   return typeof then === 'function'

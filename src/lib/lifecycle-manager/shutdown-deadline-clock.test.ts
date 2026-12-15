@@ -796,7 +796,7 @@ async function warnOnce(
 test('a warning hook whose rejected promise has an own then of undefined is reported as failed', async () => {
   const { outcomes, errors } = await warnOnce(() => {
     const rejected = Promise.reject(new Error('warning failed'));
-    Object.defineProperty(rejected, 'then', { value: undefined });
+    void Object.defineProperty(rejected, 'then', { value: undefined });
     return rejected;
   });
   expect(outcomes).toEqual(['failed']);
@@ -806,7 +806,7 @@ test('a warning hook whose rejected promise has an own then of undefined is repo
 test('a warning hook whose rejected promise has a throwing then getter is reported as failed', async () => {
   const { outcomes, errors } = await warnOnce(() => {
     const rejected = Promise.reject(new Error('warning failed'));
-    Object.defineProperty(rejected, 'then', {
+    void Object.defineProperty(rejected, 'then', {
       get: () => {
         throw new Error('then exploded');
       },
@@ -830,7 +830,7 @@ test("a warning hook that returns in time is completed even when its value's the
 test('a warning hook whose promise cannot be observed is failed when a microtask blocks before the phase resumes', async () => {
   const { outcomes } = await warnOnce(() => {
     const fulfilled = Promise.resolve();
-    Object.defineProperty(fulfilled, 'constructor', {
+    void Object.defineProperty(fulfilled, 'constructor', {
       get: () => {
         throw new Error('constructor exploded');
       },
@@ -838,6 +838,22 @@ test('a warning hook whose promise cannot be observed is failed when a microtask
     queueMicrotask(() => spin(80));
     return fulfilled;
   });
+  expect(outcomes).toEqual(['failed']);
+});
+
+test("a warning hook whose value's then getter throws in time is failed even when the error is slow to describe", async () => {
+  const { outcomes } = await warnOnce(() => ({
+    get then(): never {
+      const error = new Error('then exploded');
+      Object.defineProperty(error, 'message', {
+        get: () => {
+          spin(40);
+          return 'then exploded';
+        },
+      });
+      throw error;
+    },
+  }));
   expect(outcomes).toEqual(['failed']);
 });
 
