@@ -1,4 +1,4 @@
-import { containStrayPromise } from './override-result';
+import { callComponentMethod, containStrayPromise } from './override-result';
 import type { BaseComponent } from '../base-component';
 import { reportCallbackError } from '../../safe-handle-callback';
 import {
@@ -108,7 +108,7 @@ export class ComponentMetadataReader {
    */
   public isComponentOptional(component: BaseComponent): boolean {
     try {
-      const isOptional: unknown = component.isOptional();
+      const isOptional: unknown = callComponentMethod(component, 'isOptional');
       if (containStrayPromise(isOptional)) {
         throw new TypeError(
           'isOptional() answered a promise; it must answer synchronously',

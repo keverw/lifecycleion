@@ -1,6 +1,10 @@
 import { isObjectLike } from '../internal/is-object-like';
 import { LoggerService } from '../logger/logger-service';
-import { adoptResult, UnreadableReturn } from '../internal/adopt-promise';
+import {
+  adoptResult,
+  containDeferredResult,
+  UnreadableReturn,
+} from '../internal/adopt-promise';
 import { observeRejection } from '../internal/promise-reactions';
 import {
   reportCallbackError,
@@ -272,6 +276,13 @@ export function createGuardedLoggerService(
         return property === 'entity'
           ? (): LoggerService => guarded
           : (): void => {};
+      }
+
+      // A method that is a promise - from a getter that is accidentally `async` - is no
+      // method, and calling the wrapper reports it. Its rejection is observed here, on
+      // the read, since each read can make a fresh one.
+      if (typeof method !== 'function' && isObjectLike(method)) {
+        void containDeferredResult(method);
       }
 
       if (property === 'entity') {

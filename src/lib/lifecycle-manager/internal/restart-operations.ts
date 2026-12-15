@@ -1095,8 +1095,9 @@ export class RestartOperations {
       );
     }
 
-    const onShutdownForce: unknown = this.readRestartInput(() =>
-      readComponentSetting(Reflect.get(component, 'onShutdownForce')),
+    // Inspected once: by the refusal if the read began a shutdown, otherwise here.
+    const onShutdownForce: unknown = readComponentSetting(
+      this.readRestartInput(() => Reflect.get(component, 'onShutdownForce')),
     );
     if (typeof onShutdownForce === 'function') {
       toOperationTimerDelayMS(

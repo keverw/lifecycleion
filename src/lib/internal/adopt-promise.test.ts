@@ -861,3 +861,38 @@ describe('onNativeObservation', () => {
     }
   });
 });
+
+describe('a then that is itself a rejected native promise', () => {
+  // A native reaction reads `constructor`: a read means the rejection was observed.
+  function promiseValuedThen(): { value: object; isObserved: () => boolean } {
+    let reads = 0;
+    const thenValue = Promise.reject(new Error('then rejected'));
+    void Object.defineProperty(thenValue, 'constructor', {
+      get: (): PromiseConstructor => {
+        reads++;
+        return Promise;
+      },
+    });
+    let thenReads = 0;
+    const value = {
+      get then(): unknown {
+        thenReads++;
+        return thenValue;
+      },
+    };
+    return { value, isObserved: () => reads > 0 && thenReads === 1 };
+  }
+
+  test('adoptPromise() fulfills with the value, reading then once and observing it', async () => {
+    const { value, isObserved } = promiseValuedThen();
+    const box = await adoptPromise(value);
+    expect(box.value).toBe(value);
+    expect(isObserved()).toBe(true);
+  });
+
+  test('adoptResult() answers no async work, observing it', () => {
+    const { value, isObserved } = promiseValuedThen();
+    expect(adoptResult(value)).toBeUndefined();
+    expect(isObserved()).toBe(true);
+  });
+});

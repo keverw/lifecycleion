@@ -1,5 +1,5 @@
 import { markRequestingComponent } from './requesting-component';
-import { containStrayPromise } from './override-result';
+import { callComponentMethod, containStrayPromise } from './override-result';
 import { ulid } from 'ulid';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { describeError, toError } from '../../to-error';
@@ -275,7 +275,7 @@ export class RegistrationOperations {
     // would leave the net reading one that never changes.
     progress: RegistrationProgress,
   ): Promise<RegistrationResult> {
-    const componentName: unknown = component.getName();
+    const componentName: unknown = callComponentMethod(component, 'getName');
     progress.nameRead = { value: componentName };
 
     // The name is recorded here and trusted from then on - see `nameOf()` - so a

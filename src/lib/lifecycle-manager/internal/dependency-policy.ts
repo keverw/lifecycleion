@@ -1,4 +1,4 @@
-import { containStrayPromise } from './override-result';
+import { callComponentMethod, containStrayPromise } from './override-result';
 import type { BaseComponent } from '../base-component';
 import { DependencyCycleError } from '../errors';
 import { copyBoundedArray } from './bounded-array-copy';
@@ -32,7 +32,10 @@ export function dependenciesOf(read: DependencyRead | undefined): string[] {
 /** Read a bounded dependency list without reporting caller failures. */
 export function tryReadDependencies(component: BaseComponent): DependencyRead {
   try {
-    const dependencies: unknown = component.getDependencies();
+    const dependencies: unknown = callComponentMethod(
+      component,
+      'getDependencies',
+    );
 
     if (Array.isArray(dependencies)) {
       // Bounded before any entry is read - see `copyBoundedArray()`. Far more
@@ -56,8 +59,7 @@ export function tryReadDependencies(component: BaseComponent): DependencyRead {
           // on it, and validation lists it, so every caller hears about it.
           // Described by type, not `String()`: that throws for some values - a
           // null-prototype object - and would discard the valid entries too. A
-          // promise there has its rejection observed.
-          containStrayPromise(dependency);
+          // promise there was observed as it was copied.
           invalidEntry ??= new TypeError(
             `getDependencies() returned a non-string entry (${dependency === null ? 'null' : typeof dependency})`,
           );

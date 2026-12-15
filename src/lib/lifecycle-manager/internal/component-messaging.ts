@@ -1,4 +1,4 @@
-import { readComponentSetting } from './override-result';
+import { containStrayPromise, readComponentSetting } from './override-result';
 import type { ComponentAccessContext } from './component-access-context';
 import type { BaseComponent } from '../base-component';
 import { reportCallbackError } from '../../safe-handle-callback';
@@ -847,6 +847,8 @@ function answerValueRequest<T>(
     // Read and validate the synchronous answer once.
     const wasFound: unknown = Reflect.get(rawResult, 'found');
     if (typeof wasFound !== 'boolean') {
+      // A promise there, from an accidentally `async` getter, is observed before refusing.
+      containStrayPromise(wasFound);
       throw new TypeError('getValue() result.found must be a boolean');
     }
     const value: unknown = Reflect.get(rawResult, 'value');

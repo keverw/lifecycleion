@@ -1,0 +1,369 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { Logger } from '../logger';
+import { ArraySink } from '../logger/sinks/array';
+import type { LoggerService } from '../logger/logger-service';
+import { BaseComponent } from './base-component';
+import { createGuardedLoggerService } from './guarded-logger';
+import { LifecycleManager } from './lifecycle-manager';
+import type { ComponentHealthResult } from './types';
+import { claimReports, Plain, setup } from './test-helpers';
+
+// A promise the manager reads where it wants something else - a list entry, a result
+// field, a logger, a component's metadata method, a `then` - is refused or ignored with
+// its rejection observed, not left unhandled.
+
+let claimed: ReturnType<typeof claimReports> = claimReports();
+
+beforeEach(() => {
+  claimed.release();
+  claimed = claimReports();
+});
+
+afterEach(() => {
+  claimed.release();
+});
+
+/**
+ * A rejected native promise that counts its `constructor` reads: any native reaction
+ * reads it, so a read means its rejection was observed.
+ */
+function trackedRejection(): {
+  promise: Promise<never>;
+  isObserved: () => boolean;
+} {
+  let reads = 0;
+  const promise = Promise.reject(new Error('tracked rejection'));
+  void Object.defineProperty(promise, 'constructor', {
+    get: (): PromiseConstructor => {
+      reads++;
+      return Promise;
+    },
+  });
+  return { promise, isObserved: () => reads > 0 };
+}
+
+/**
+ * The message `fn` throws. Caught here rather than with `toThrow`: in Bun that reports a
+ * rejection observed inside the callback as unhandled.
+ */
+function thrownMessage(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return 'did not throw';
+}
+
+function newLogger(): Logger {
+  return new Logger({ sinks: [new ArraySink()], callProcessExit: false });
+}
+
+class Named extends BaseComponent {
+  public async start(): Promise<void> {}
+  public async stop(): Promise<void> {}
+}
+
+test('a start() answer whose then is a rejected promise succeeds, and that promise is observed', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  const tracked = trackedRejection();
+  c.start = (() => ({
+    get then(): unknown {
+      return tracked.promise;
+    },
+  })) as never;
+  try {
+    await manager.registerComponent(c);
+    expect((await manager.startComponent('c')).success).toBe(true);
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('an onMessage answer whose then is a rejected promise is delivered, and that promise is observed', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  const tracked = trackedRejection();
+  c.onMessage = (() => ({
+    get then(): unknown {
+      return tracked.promise;
+    },
+  })) as never;
+  try {
+    await manager.registerComponent(c);
+    await manager.startComponent('c');
+    expect((await manager.sendMessageToComponent('c', 'hi')).sent).toBe(true);
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+/** An array whose entry 0 is `first` and whose entry 1 throws when read. */
+function arrayThrowingAfter(first: unknown): string[] {
+  return Object.defineProperties([] as string[], {
+    0: { get: (): unknown => first, enumerable: true },
+    1: {
+      get: (): never => {
+        throw new Error('second entry');
+      },
+      enumerable: true,
+    },
+  });
+}
+
+test('a promise among dependencies is observed even when a later entry throws', async () => {
+  const { logger, manager } = setup();
+  const tracked = trackedRejection();
+  try {
+    const c = new Named(logger, {
+      name: 'c',
+      dependencies: arrayThrowingAfter(tracked.promise),
+    });
+    const result = await manager.registerComponent(c);
+    expect(result.success).toBe(false);
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await logger.close();
+  }
+});
+
+test('a promise among broadcast componentNames is observed even when a later entry throws', async () => {
+  const { logger, manager } = setup();
+  const tracked = trackedRejection();
+  try {
+    await manager.registerComponent(new Plain(logger, 'c'));
+    await manager.startComponent('c');
+    await manager.broadcastMessage('hi', {
+      componentNames: arrayThrowingAfter(tracked.promise),
+    });
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('both constructors refuse a logger whose service() returns a promise, observing it', async () => {
+  const logger = newLogger();
+  const tracked = trackedRejection();
+  const otherTracked = trackedRejection();
+  void Object.defineProperty(logger, 'service', {
+    configurable: true,
+    value: (): unknown => tracked.promise,
+  });
+  try {
+    expect(thrownMessage(() => new LifecycleManager({ logger }))).toBe(
+      'logger.service() must return a logger, not a promise',
+    );
+    expect(tracked.isObserved()).toBe(true);
+    void Object.defineProperty(logger, 'service', {
+      configurable: true,
+      value: (): unknown => otherTracked.promise,
+    });
+    expect(thrownMessage(() => new Named(logger, { name: 'c' }))).toBe(
+      'rootLogger.service() must return a logger, not a promise',
+    );
+    expect(otherTracked.isObserved()).toBe(true);
+  } finally {
+    await logger.close();
+  }
+});
+
+test('both constructors refuse a logger whose service is a promise, observing it', () => {
+  const tracked = trackedRejection();
+  const otherTracked = trackedRejection();
+  expect(
+    thrownMessage(
+      () =>
+        new LifecycleManager({ logger: { service: tracked.promise } as never }),
+    ),
+  ).toBe('logger must be a Logger with a service() method');
+  expect(tracked.isObserved()).toBe(true);
+  expect(
+    thrownMessage(
+      () =>
+        new Named({ service: otherTracked.promise } as never, { name: 'c' }),
+    ),
+  ).toBe('rootLogger must be a Logger with a service() method');
+  expect(otherTracked.isObserved()).toBe(true);
+});
+
+test.each([
+  ['an empty object', (): unknown => ({})],
+  ['an array', (): unknown => []],
+  ['a function', (): unknown => () => {}],
+  ['an object whose service is a number', (): unknown => ({ service: 42 })],
+] as const)(
+  'the manager refuses %s as its logger before reading any other option',
+  (_label, make) => {
+    let wasNameRead = false;
+    expect(
+      () =>
+        new LifecycleManager({
+          logger: make() as never,
+          get name(): string {
+            wasNameRead = true;
+            throw new Error('name read first');
+          },
+        }),
+    ).toThrow('logger must be a Logger with a service() method');
+    expect(wasNameRead).toBe(false);
+  },
+);
+
+test.each([
+  [
+    'healthy',
+    (p: Promise<never>): ComponentHealthResult =>
+      ({ healthy: p }) as unknown as ComponentHealthResult,
+  ],
+  [
+    'message',
+    (p: Promise<never>): ComponentHealthResult =>
+      ({ healthy: true, message: p }) as unknown as ComponentHealthResult,
+  ],
+] as const)(
+  'a health result whose %s is a promise answers error, and that promise is observed',
+  async (_field, make) => {
+    const { logger, manager } = setup();
+    const c = new Plain(logger, 'c');
+    const tracked = trackedRejection();
+    c.healthCheck = (): ComponentHealthResult => make(tracked.promise);
+    try {
+      await manager.registerComponent(c);
+      await manager.startComponent('c');
+      const result = await manager.checkComponentHealth('c');
+      expect(result.code).toBe('error');
+      expect(tracked.isObserved()).toBe(true);
+    } finally {
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  },
+);
+
+test('a getValue result whose found is a promise answers error, and that promise is observed', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  const tracked = trackedRejection();
+  c.getValue = (() => ({ found: tracked.promise })) as never;
+  try {
+    await manager.registerComponent(c);
+    await manager.startComponent('c');
+    expect(manager.getValue('c', 'key').code).toBe('error');
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test.each(['getName', 'getDependencies'] as const)(
+  'registration refuses a component whose %s is a promise, observing it',
+  async (method) => {
+    const { logger, manager } = setup();
+    const c = new Plain(logger, 'c');
+    const tracked = trackedRejection();
+    void Object.defineProperty(c, method, {
+      get: (): unknown => tracked.promise,
+    });
+    try {
+      expect((await manager.registerComponent(c)).success).toBe(false);
+      expect(tracked.isObserved()).toBe(true);
+    } finally {
+      await logger.close();
+    }
+  },
+);
+
+test('validateDependencies() observes a component whose isOptional is a promise', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  const tracked = trackedRejection();
+  try {
+    await manager.registerComponent(c);
+    void Object.defineProperty(c, 'isOptional', {
+      get: (): unknown => tracked.promise,
+    });
+    expect(manager.validateDependencies().valid).toBe(true);
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    await logger.close();
+  }
+});
+
+test.each(['warn', 'entity'] as const)(
+  'the guarded logger observes a %s property that is a promise',
+  (property) => {
+    const tracked = trackedRejection();
+    const service = Object.defineProperty({}, property, {
+      get: (): unknown => tracked.promise,
+    }) as LoggerService;
+    const guarded = createGuardedLoggerService(service);
+    if (property === 'entity') {
+      guarded.entity('child').info('x');
+    } else {
+      guarded.warn('x');
+    }
+    expect(tracked.isObserved()).toBe(true);
+  },
+);
+
+test('a start observes a root logger whose isFinishingExit is a promise', async () => {
+  const { logger, manager } = setup();
+  const tracked = trackedRejection();
+  try {
+    await manager.registerComponent(new Plain(logger, 'c'));
+    void Object.defineProperty(logger, 'isFinishingExit', {
+      configurable: true,
+      get: (): unknown => tracked.promise,
+    });
+    expect((await manager.startComponent('c')).success).toBe(true);
+    expect(tracked.isObserved()).toBe(true);
+  } finally {
+    void Object.defineProperty(logger, 'isFinishingExit', {
+      configurable: true,
+      value: false,
+    });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('restartAllComponents() inspects a force hook it discards for a shutdown its getter began once', async () => {
+  const { logger, manager } = setup();
+  const c = new Plain(logger, 'c');
+  let thenReads = 0;
+  const thenable = {
+    get then(): () => void {
+      thenReads++;
+      return () => {};
+    },
+  };
+  await manager.registerComponent(c);
+  await manager.startAllComponents();
+  void Object.defineProperty(c, 'onShutdownForce', {
+    configurable: true,
+    get: (): unknown => {
+      void manager.stopAllComponents();
+      return thenable;
+    },
+  });
+  try {
+    const result = await manager.restartAllComponents();
+    expect(result.shutdownResult.success).toBe(false);
+    expect(thenReads).toBe(1);
+  } finally {
+    void Object.defineProperty(c, 'onShutdownForce', {
+      configurable: true,
+      value: (): void => {},
+    });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

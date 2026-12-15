@@ -15,7 +15,6 @@ import { containDeferredResult } from '../../internal/adopt-promise';
 import { isObjectLike } from '../../internal/is-object-like';
 import { copyBoundedArray } from './bounded-array-copy';
 import { isOptionsObject } from './options-object';
-import { containStrayPromise } from './override-result';
 import { invalidOperationOptionError } from './operation-policy';
 
 /*
@@ -442,11 +441,8 @@ function copyTargetNames(names: unknown): Set<unknown> | undefined {
       ),
   );
   const copy = new Set<unknown>();
+  // A non-string names no component; a promise there was observed as it was copied.
   for (const name of entries) {
-    // A non-string names no component; a promise there has its rejection observed.
-    if (typeof name !== 'string') {
-      containStrayPromise(name);
-    }
     copy.add(name);
   }
   return copy;

@@ -1,5 +1,8 @@
 import { isOptionsObject } from './internal/options-object';
-import { containStrayPromise } from './internal/override-result';
+import {
+  containStrayPromise,
+  readLoggerServiceFactory,
+} from './internal/override-result';
 import { containDeferredResult } from '../internal/adopt-promise';
 import { isObjectLike } from '../internal/is-object-like';
 import type { Logger } from '../logger';
@@ -129,14 +132,22 @@ export abstract class BaseComponent {
    * @throws {InvalidComponentNameError} If name doesn't match kebab-case pattern
    */
   constructor(rootLogger: Logger, options: ComponentOptions) {
-    // The options must be an options object, and the logger no promise: either refused
-    // here, a promise's rejection observed, before anything else is read.
+    // The options must be an options object, and the logger an object with a `service()`
+    // method that is no promise: refused here, a promise's rejection observed, before
+    // anything else is read.
     if (!isOptionsObject(options)) {
       throw new TypeError('Component options must be an options object');
+    }
+    if (!isObjectLike(rootLogger)) {
+      throw new TypeError('rootLogger must be a Logger');
     }
     if (containStrayPromise(rootLogger)) {
       throw new TypeError('rootLogger must be a Logger, not a promise');
     }
+    const createServiceLogger = readLoggerServiceFactory(
+      rootLogger,
+      'rootLogger',
+    );
 
     // Read once and validated as read: a kebab-case string. Anything else, a promise
     // included, is refused, its rejection observed, and named by its type alone: turning
@@ -158,7 +169,7 @@ export abstract class BaseComponent {
     this.name = name;
 
     // Create component logger (component logs as its own service)
-    this.logger = rootLogger.service(this.name);
+    this.logger = createServiceLogger(this.name);
 
     // Dependency configuration
     // Null or omitted declares none. Anything else must be an array, refused here, a

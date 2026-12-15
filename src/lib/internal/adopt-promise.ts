@@ -245,8 +245,54 @@ export function adoptPromise<T>(
 ): Promise<PromiseResultBox<Awaited<T>>> {
   return (
     adoptOwnPromise(value, undefined, callbacks) ??
+    adoptNonPromise(value, callbacks) ??
     adopt(value, undefined, callbacks)
   );
+}
+
+/**
+ * Adopt an object off this realm's promise chain from a single read of its `then`, as
+ * `Promise.resolve()` would: a thenable is followed through the `then` read, anything
+ * else fulfills with the value. Read here rather than inside `Promise.resolve()` so a
+ * `then` that is itself a native promise - from a getter that is accidentally `async` -
+ * has its rejection contained instead of discarded unseen. Undefined for a primitive or a
+ * value on the promise chain, which `adopt()` resolves natively.
+ */
+function adoptNonPromise<T>(
+  value: T | PromiseLike<T>,
+  callbacks: AdoptionCallbacks | undefined,
+): Promise<PromiseResultBox<Awaited<T>>> | undefined {
+  if (!isObjectLike(value) || inheritsFromPromise(value)) {
+    return undefined;
+  }
+  let then: unknown;
+  try {
+    then = Reflect.get(value, 'then', value);
+  } catch (error) {
+    // Rejected as `Promise.resolve()` rejects for a `then` that cannot be read.
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    return boxSettlement(Promise.reject(error), callbacks);
+  }
+  if (typeof then === 'function') {
+    return adopt(value, then as (...args: unknown[]) => unknown, callbacks);
+  }
+  containPromiseValuedThen(then);
+  // Fulfilled without resolving the value again, which would read its `then` twice.
+  return Promise.resolve().then(() => {
+    notifySettled(callbacks, true);
+    return boxPromiseValue(value as Awaited<T>);
+  });
+}
+
+/**
+ * A `then` that is no function but is itself a native promise - from a getter that is
+ * accidentally `async` - makes its value no thenable, and is not followed. It was read,
+ * though, so its rejection is contained rather than left unhandled.
+ */
+function containPromiseValuedThen(then: unknown): void {
+  if (then !== null && typeof then === 'object') {
+    containNativePromise(then);
+  }
 }
 
 /** Hooks into one adoption, for a caller that must act at its exact moments. */
@@ -496,9 +542,11 @@ export function adoptResult(
     notifyObservationFailure(callbacks, error);
     return new UnreadableReturn(error);
   }
-  return typeof then === 'function'
-    ? adopt(result, then as (...args: unknown[]) => unknown, callbacks)
-    : undefined;
+  if (typeof then === 'function') {
+    return adopt(result, then as (...args: unknown[]) => unknown, callbacks);
+  }
+  containPromiseValuedThen(then);
+  return undefined;
 }
 
 /**
@@ -550,11 +598,7 @@ export function containDeferredResult(
   if (typeof then === 'function') {
     return true;
   }
-  // Not a thenable, but a `then` that is itself a native promise - from a getter that
-  // is accidentally `async` - is read here, and its rejection must not go unhandled.
-  if (then !== null && typeof then === 'object') {
-    containNativePromise(then);
-  }
+  containPromiseValuedThen(then);
   return false;
 }
 

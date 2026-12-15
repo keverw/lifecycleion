@@ -10,7 +10,9 @@ import { containStrayPromise } from './override-result';
  * non-negative integer no greater than `maxLength` is refused with `refuse(length)`,
  * which the caller builds so the refusal travels on its own channel (a returned read
  * error, a branded option refusal). Entries are copied as they are; validating them is
- * the caller's.
+ * the caller's. Every caller wants strings, so a non-string entry that is a promise -
+ * from an accidentally `async` getter - has its rejection observed as it is copied,
+ * before the next entry is read: a later read that throws must not strand it.
  *
  * Only a `number` length is accepted: it is never coerced. Coercion is more caller code -
  * `Number()` throws for a symbol, and runs an object's `valueOf` - and a throw there
@@ -39,9 +41,13 @@ export function copyBoundedArray(
   for (let index = 0; index < length; index++) {
     // Its own entries only: a hole reads as `undefined`, not as an index inherited from
     // the array's prototype.
-    copy[index] = Object.hasOwn(array, index)
+    const entry: unknown = Object.hasOwn(array, index)
       ? Reflect.get(array, index)
       : undefined;
+    if (typeof entry !== 'string') {
+      containStrayPromise(entry);
+    }
+    copy[index] = entry;
   }
   return copy;
 }

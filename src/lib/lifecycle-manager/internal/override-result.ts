@@ -4,6 +4,7 @@ import {
   type PromiseResultBox,
 } from '../../internal/adopt-promise';
 import { isObjectLike } from '../../internal/is-object-like';
+import type { LoggerService } from '../../logger/logger-service';
 
 /**
  * Adopt what an overridable public method of the manager answered - `stopComponent()`,
@@ -50,4 +51,53 @@ export function readComponentSetting<T>(value: T): T {
     containStrayPromise(value);
   }
   return value;
+}
+
+/**
+ * Call one of a component's synchronous metadata methods - `getName()`,
+ * `getDependencies()`, `isOptional()` - reading the property once. One that is not a
+ * function throws a `TypeError`, as calling it would, but a promise there - from a getter
+ * that is accidentally `async` - has its rejection observed first.
+ */
+export function callComponentMethod(
+  component: object,
+  name: 'getName' | 'getDependencies' | 'isOptional',
+): unknown {
+  const method: unknown = Reflect.get(component, name);
+  if (typeof method !== 'function') {
+    containStrayPromise(method);
+    throw new TypeError(`Component ${name} is not a function`);
+  }
+  return Reflect.apply(method, component, []);
+}
+
+/**
+ * A root logger's `service()`, read once - before the constructor reads anything else -
+ * and checked to be a function, a promise there observed before refusing. Calling the
+ * answer calls that method, and refuses what it returns unless it is an object that is no
+ * promise: a promise has its rejection observed, rather than being kept as a logger.
+ */
+export function readLoggerServiceFactory(
+  logger: object,
+  subject: string,
+): (serviceName: string) => LoggerService {
+  const service: unknown = Reflect.get(logger, 'service');
+  if (typeof service !== 'function') {
+    containStrayPromise(service);
+    throw new TypeError(`${subject} must be a Logger with a service() method`);
+  }
+  return (serviceName) => {
+    const serviceLogger: unknown = Reflect.apply(service, logger, [
+      serviceName,
+    ]);
+    if (!isObjectLike(serviceLogger)) {
+      throw new TypeError(`${subject}.service() must return a logger`);
+    }
+    if (containStrayPromise(serviceLogger)) {
+      throw new TypeError(
+        `${subject}.service() must return a logger, not a promise`,
+      );
+    }
+    return serviceLogger as LoggerService;
+  };
 }

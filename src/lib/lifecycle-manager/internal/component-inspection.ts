@@ -325,12 +325,17 @@ export async function checkComponentHealthOperation(
           : isObjectLike(result)
             ? result.healthy
             : undefined;
-      if (typeof isHealthy === 'boolean' && typeof result !== 'boolean') {
+      // An invalid field is refused, a promise there (from an accidentally `async`
+      // getter) observed first. `details` is the caller's opaque payload, not inspected.
+      if (typeof isHealthy !== 'boolean') {
+        containStrayPromise(isHealthy);
+      } else if (typeof result !== 'boolean') {
         // Optional metadata from plain JavaScript and JSON often uses null for
         // absence. Normalize it before validation without re-reading any getter.
         message = result.message ?? undefined;
         details = result.details ?? undefined;
         if (message !== undefined && typeof message !== 'string') {
+          containStrayPromise(message);
           returnError = new TypeError(
             'healthCheck() result.message must be a string or undefined',
           );

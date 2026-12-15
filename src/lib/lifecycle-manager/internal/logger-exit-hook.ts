@@ -1,5 +1,5 @@
 import { observeVoidHookResult } from './void-hook-result';
-import { adoptOverrideResult } from './override-result';
+import { adoptOverrideResult, containStrayPromise } from './override-result';
 import { LIFECYCLE_MANAGER_LOG_LOGGER_EXIT_DURING_SHUTDOWN } from '../constants';
 import type { BeforeExitResult } from '../../logger';
 import type { ManagerCore } from './manager-core';
@@ -383,7 +383,12 @@ export class LoggerExitHook {
   ): boolean {
     try {
       const value: unknown = this.core.rootLogger[name];
-      return value === true;
+      if (value === true) {
+        return true;
+      }
+      // A promise there, from an accidentally `async` getter, has its rejection observed.
+      containStrayPromise(value);
+      return false;
     } catch {
       return false;
     }

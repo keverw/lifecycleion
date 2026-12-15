@@ -2391,7 +2391,7 @@ Components extend `BaseComponent` and can implement these methods:
 ### Constructor
 
 ```typescript
-constructor(logger: Logger, options?: ComponentOptions)
+constructor(logger: Logger, options: ComponentOptions)
 ```
 
 **Options:**
@@ -2416,7 +2416,7 @@ interface ComponentOptions {
 
 `name` must be a kebab-case string, and anything else makes the constructor throw an `InvalidComponentNameError`. `dependencies` must be an array, or `null` or omitted for none, and anything else makes it throw a `TypeError` (`dependencies must be an array`).
 
-Every flag and duration the manager reads follows the same rule, on the manager's constructor options and on each operation's options alike. A flag left out or `null` takes its default, and otherwise must be `true` or `false`. A duration left out or `null` takes its default, and otherwise must be a number. An options object, the one an operation or the constructor is given or one nested in it such as `shutdownOptions` or a restart's `stopOptions`, must be a plain object, or left out or `null` for the defaults. Anything else, a string, a number where a flag belongs, an array, a function or a promise, makes the constructor throw a `TypeError` and an operation answer `invalid_options`. A list option, such as a broadcast's `componentNames`, must be an array and is refused the same way. Each value is checked as it is read, before the next one is read. A promise refused this way, or passed as the constructor's `logger`, a component's `name` or its `dependencies`, has its rejection observed, so it is not left unhandled.
+Every flag and duration the manager reads follows the same rule, on the manager's constructor options and on each operation's options alike. A flag left out or `null` takes its default, and otherwise must be `true` or `false`. A duration left out or `null` takes its default, and otherwise must be a number. An operation's options object, or one nested in options such as `shutdownOptions` or a restart's `stopOptions`, must be a plain object, or left out or `null` for the defaults. A constructor's options object is required and must be a plain object, with `name` required for a component and `logger` for the manager. The logger must have a `service()` method, checked before any other option is read, and what `service()` returns must be an object that is not a promise. Anything else, a string, a number where a flag belongs, an array, a function or a promise, makes the constructor throw a `TypeError` and an operation answer `invalid_options`. A list option, such as a broadcast's `componentNames`, must be an array and is refused the same way. Each value is checked as it is read, before the next one is read. A promise refused this way, or passed as the constructor's `logger`, returned by its `service()`, or found as a component's `name`, its `dependencies` or one of their entries, has its rejection observed, so it is not left unhandled.
 
 ### Lifecycle Methods
 

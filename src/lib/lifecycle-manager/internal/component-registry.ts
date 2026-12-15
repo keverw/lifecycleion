@@ -2,6 +2,7 @@ import type { BaseComponent } from '../base-component';
 import type { ComponentStatus, InsertPosition } from '../types';
 import type { DependencyRead } from './dependency-policy';
 import type { ManagerCore } from './manager-core';
+import { callComponentMethod } from './override-result';
 
 /**
  * The registry and the per-component records it keys: looking a committed component up
@@ -75,7 +76,9 @@ export class ComponentRegistry {
   public nameOf(component: BaseComponent): string {
     const recordedName = this.core.state.registeredNames.get(component);
 
-    return recordedName !== undefined ? recordedName : component.getName();
+    return recordedName !== undefined
+      ? recordedName
+      : (callComponentMethod(component, 'getName') as string);
   }
 
   /**

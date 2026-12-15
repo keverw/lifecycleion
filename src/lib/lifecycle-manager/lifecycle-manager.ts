@@ -1,5 +1,8 @@
 import { isObjectLike } from '../internal/is-object-like';
-import { containStrayPromise } from './internal/override-result';
+import {
+  containStrayPromise,
+  readLoggerServiceFactory,
+} from './internal/override-result';
 import { isOptionsObject } from './internal/options-object';
 import { configFlag } from './internal/manager-config';
 import { ComponentMetadataReader } from './internal/component-metadata-reader';
@@ -184,8 +187,8 @@ export class LifecycleManager
       throw new TypeError('LifecycleManager options must be an options object');
     }
     // Read once: a getter could answer the check and the assignment differently.
-    // Validated as it is read, before any other option: a promise refused with its
-    // rejection observed, rather than failing later at `service()`.
+    // Validated as it is read, before any other option, `service()` included: a promise
+    // refused with its rejection observed, rather than failing later at `service()`.
     const requestedLogger: unknown = options.logger;
     if (requestedLogger === undefined || requestedLogger === null) {
       throw new TypeError('LifecycleManager requires a root logger');
@@ -197,6 +200,7 @@ export class LifecycleManager
       throw new TypeError('logger must be a Logger, not a promise');
     }
     const rootLogger = requestedLogger as Logger;
+    const createServiceLogger = readLoggerServiceFactory(rootLogger, 'logger');
 
     this.config = resolveManagerConfig(options);
     // Guarded once, here, rather than at the ~140 call sites that log: the logger is
@@ -205,7 +209,7 @@ export class LifecycleManager
     // Its `entity()` cache keeps room for every registered component, so a bulk pass
     // logging each in turn reuses their children.
     this.logger = createGuardedLoggerService(
-      rootLogger.service(this.config.name),
+      createServiceLogger(this.config.name),
       {
         entityCacheReserve: () => this.state.components.length,
       },
