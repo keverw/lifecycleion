@@ -40,7 +40,7 @@ test('a stop that spends the budget synchronously keeps the next stop from start
   // Stopped in reverse registration order: `second` first.
   second.stop = () => {
     stopped.push('second');
-    spin(4);
+    spin(150);
     return Promise.resolve();
   };
   first.stop = () => {
@@ -52,11 +52,11 @@ test('a stop that spends the budget synchronously keeps the next stop from start
   await manager.startComponent('first');
   await manager.startComponent('second');
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 1 });
+    // A budget that the pass's setup cannot spend, so `second` always starts, and that
+    // its synchronous `stop()` always spends.
+    const result = await manager.stopAllComponents({ timeoutMS: 100 });
     expect(result.code).toBe('shutdown_timeout');
-    // `second` may not even start if setup spent the 1 ms first: what matters is that
-    // nothing starts after the budget is gone.
-    expect(stopped).not.toContain('first');
+    expect(stopped).toEqual(['second']);
   } finally {
     await manager.stopAllComponents();
     await logger.close();

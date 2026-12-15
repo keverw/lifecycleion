@@ -2320,8 +2320,13 @@ export class Logger extends EventEmitter {
     // one, and `ignoreAfterCommit` judges that request against the code committed here.
     this._didExit = true;
     this._exitCode = exitCode;
+    // Reported outside a sink's `close()` that requested the exit, as the exit's events
+    // are: a listener that closes the logger joins the cleanup rather than re-entering.
     if (unreadableExitMode !== undefined) {
-      reportCallbackError('endsProcessOnExit', unreadableExitMode.error);
+      const { error } = unreadableExitMode;
+      this.withoutActiveSinkClose(() => {
+        reportCallbackError('endsProcessOnExit', error);
+      });
     }
     // Replacements past the first were counted rather than reported (see
     // `recordExitRequest`); say once what they settled on, so the bound costs no answer.

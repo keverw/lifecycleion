@@ -47,6 +47,9 @@ export class LoggerExitHook {
   // Held while a forced logger exit logs that it is exiting, so a sink that exits from
   // that line waits instead of re-entering the forced branch without bound.
   private isProceedingForcedExit = false;
+  // Held while a proceeding exit warns that its mode could not be read; see
+  // `isLoggerExitInProgress()`.
+  private isLoggingProceed = false;
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -298,7 +301,13 @@ export class LoggerExitHook {
    * reads throw; either counts as no exit in progress.
    */
   public isLoggerExitInProgress(): boolean {
-    if (this.isProcessExitCommitted) {
+    // An exit told to proceed is in progress while the hook logs that it is - a sink
+    // behind the line cannot start anything under it, whatever the logger reports.
+    if (
+      this.isProcessExitCommitted ||
+      this.isLoggingProceed ||
+      this.isProceedingForcedExit
+    ) {
       return true;
     }
 
@@ -374,9 +383,16 @@ export class LoggerExitHook {
     // component under the exit. The thrown value is not read: its members are caller
     // code, and the logger reports its own getter's failure itself.
     if (isUnreadable) {
-      this.core.logger.warn(
-        'Could not read the logger endsProcessOnExit; treating the exit as simulated',
-      );
+      // Held while the line is written: the simulated-exit guard above depends on the
+      // logger's `isPendingExit`, which can be unreadable too.
+      this.isLoggingProceed = true;
+      try {
+        this.core.logger.warn(
+          'Could not read the logger endsProcessOnExit; treating the exit as simulated',
+        );
+      } finally {
+        this.isLoggingProceed = false;
+      }
     }
 
     return { action: 'proceed' };

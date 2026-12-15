@@ -899,3 +899,78 @@ test('the logger reports an unreadable endsProcessOnExit after publishing the ex
     globalThis.removeEventListener('error', onError);
   }
 });
+
+test('a start from the exit-mode warning is refused when isPendingExit is unreadable too', async () => {
+  const holder: { manager?: LifecycleManager } = {};
+  let startFromWarning: Promise<{ success: boolean }> | undefined;
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message.includes('endsProcessOnExit')) {
+            startFromWarning ??= holder.manager?.startComponent('c');
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  const seenByManager = new Proxy(logger, {
+    get: (target, key, receiver): unknown => {
+      if (key === 'endsProcessOnExit' || key === 'isPendingExit') {
+        throw new Error(`${String(key)} unreadable`);
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  holder.manager = manager;
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  logger.exit(0);
+  await waitUntil(() => logger.didExit && startFromWarning !== undefined);
+  expect((await startFromWarning)?.success).toBe(false);
+  await waitUntil(() => !logger.isFinishingExit);
+  await manager.stopAllComponents();
+});
+
+test('an error listener closing the logger during an exit a sink close requested joins that close', async () => {
+  const holder: { logger?: Logger } = {};
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (): void => {},
+        close: (): void => {
+          holder.logger?.exit(0);
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  holder.logger = logger;
+  void Object.defineProperty(logger, 'endsProcessOnExit', {
+    configurable: true,
+    get: (): never => {
+      throw new Error('endsProcessOnExit unreadable');
+    },
+  });
+  let closeFromListener: Promise<string> | undefined;
+  const onError = (): void => {
+    closeFromListener ??= logger.close().then(
+      () => 'closed',
+      (error: unknown) => (error as Error).message,
+    );
+  };
+  globalThis.addEventListener('error', onError);
+  try {
+    await logger.close();
+    await waitUntil(() => closeFromListener !== undefined);
+    expect(await closeFromListener).toBe('closed');
+  } finally {
+    globalThis.removeEventListener('error', onError);
+  }
+});
