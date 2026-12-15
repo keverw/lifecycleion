@@ -2065,7 +2065,10 @@ export class ComponentStart {
     if (
       this.core.config.attachSignalsOnStart &&
       this.core.state.processSignalManager?.getStatus().isAttached !== true &&
-      this.core.registry.isComponentUp(name) &&
+      // Or stalled: a `started` listener's stop that failed leaves it the manager's to
+      // stop, which a shutdown signal retries.
+      (this.core.registry.isComponentUp(name) ||
+        this.core.state.stalledComponents.has(name)) &&
       !this.isAnotherComponentUp(name)
     ) {
       const signalAttach = this.core.signals.autoAttachSignals(

@@ -1,4 +1,4 @@
-import { adoptOverrideResult, readComponentSetting } from './override-result';
+import { containStrayPromise, adoptOverrideResult } from './override-result';
 import type { ComponentAccessContext } from './component-access-context';
 import type { BaseComponent } from '../base-component';
 import { reportCallbackError } from '../../safe-handle-callback';
@@ -151,9 +151,12 @@ export async function checkComponentHealthOperation(
   let readFailureMessage = 'Health check could not be read';
   const handlerRead = readHookThenRecheck(
     () => {
-      const handler: unknown = readComponentSetting(
-        Reflect.get(component, 'healthCheck'),
-      );
+      const handler: unknown = Reflect.get(component, 'healthCheck');
+      // A promise is not a missing handler: a getter that failed to answer must not
+      // make the component healthy. Contained, and failed as a read that threw.
+      if (containStrayPromise(handler)) {
+        throw new TypeError('healthCheck must be a function, not a promise');
+      }
       // Configuration getters are caller code too. Capture the timeout before
       // announcing the check, and distinguish its failure from the handler itself.
       // A component without a health handler does not need timeout configuration.

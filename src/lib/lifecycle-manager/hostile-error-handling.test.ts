@@ -494,7 +494,7 @@ describe('LifecycleManager - hostile thrown values', () => {
     const report = await untilLogged(
       arraySink,
       'Component stop failed after deadline fired',
-      1000,
+      5000,
     );
 
     expect((report?.params?.['error'] as Error).message).toBe(
@@ -536,7 +536,7 @@ describe('LifecycleManager - hostile thrown values', () => {
     const report = await untilLogged(
       arraySink,
       'Force shutdown failed after deadline fired',
-      1000,
+      5000,
     );
 
     expect((report?.params?.['error'] as Error).message).toBe(

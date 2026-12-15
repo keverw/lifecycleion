@@ -1,3 +1,5 @@
+import { containDeferredResult } from './adopt-promise';
+import { isObjectLike } from './is-object-like';
 /**
  * The longest delay a timer can be given and still fire when it was asked to.
  *
@@ -47,6 +49,11 @@ export function assertNumberOption(
   label: string,
 ): asserts requested is number {
   if (typeof requested !== 'number' || Number.isNaN(requested)) {
+    // Refused either way; a promise - an accidentally `async` getter's - also has its
+    // rejection contained, so refusing it does not leave that rejection unhandled.
+    if (isObjectLike(requested)) {
+      void containDeferredResult(requested);
+    }
     throw new TypeError(`${label} must be a number other than NaN`);
   }
 }

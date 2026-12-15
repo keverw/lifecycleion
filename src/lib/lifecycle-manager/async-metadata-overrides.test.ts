@@ -12,13 +12,18 @@ const onUnhandled = (reason: unknown): void => {
   unhandled.push(reason);
 };
 
+// Refusals are reported on the global channel; claimed so they do not print.
+let releaseReports: () => void = () => {};
+
 beforeEach(() => {
   unhandled.length = 0;
   process.on('unhandledRejection', onUnhandled);
+  releaseReports = claimReports().release;
 });
 
 afterEach(() => {
   process.off('unhandledRejection', onUnhandled);
+  releaseReports();
 });
 
 async function settle(): Promise<void> {
@@ -170,6 +175,144 @@ test('an async isOptional() is reported, and the component counts as required', 
   } finally {
     release();
     await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test.each(['healthCheckTimeoutMS', 'signalTimeoutMS'] as const)(
+  'a %s getter answering a rejected promise is refused without an unhandled rejection',
+  async (setting) => {
+    const { logger, manager } = setup();
+    const a = new Plain(logger, 'a');
+    Object.assign(a, {
+      healthCheck: () => ({ healthy: true }),
+      onReload: () => {},
+    });
+    Object.defineProperty(a, setting, { get: rejected });
+    await manager.registerComponent(a);
+    await manager.startComponent('a');
+
+    try {
+      if (setting === 'healthCheckTimeoutMS') {
+        expect((await manager.checkComponentHealth('a')).code).toBe(
+          'invalid_options',
+        );
+      } else {
+        await manager.triggerReload();
+      }
+      await settle();
+      expect(unhandled).toEqual([]);
+    } finally {
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  },
+);
+
+test('a healthCheck getter answering a rejected promise does not make the component healthy', async () => {
+  const { logger, manager } = setup();
+  const a = new Plain(logger, 'a');
+  Object.defineProperty(a, 'healthCheck', { get: rejected });
+  await manager.registerComponent(a);
+  await manager.startComponent('a');
+  const { release } = claimReports();
+
+  try {
+    expect((await manager.checkComponentHealth('a')).healthy).toBe(false);
+    expect((await manager.checkAllHealth()).healthy).toBe(false);
+    await settle();
+    expect(unhandled).toEqual([]);
+  } finally {
+    release();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('an allowStopWithRunningDependents getter answering a rejected promise grants nothing', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(new Plain(logger, 'api', ['db']));
+  await manager.startAllComponents();
+  const options = {};
+  Object.defineProperty(options, 'allowStopWithRunningDependents', {
+    get: rejected,
+  });
+
+  try {
+    const result = await manager.stopComponent('db', options);
+    expect(result.success).toBe(false);
+    expect(result.code).toBe('invalid_options');
+    expect(manager.isComponentRunning('db')).toBe(true);
+    await settle();
+    expect(unhandled).toEqual([]);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('an unregister forceStop getter answering a rejected promise grants nothing', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(new Plain(logger, 'api', ['db']));
+  await manager.startAllComponents();
+  const options = {};
+  Object.defineProperty(options, 'forceStop', { get: rejected });
+
+  try {
+    const result = await manager.unregisterComponent('db', options);
+    expect(result.success).toBe(false);
+    expect(manager.isComponentRunning('db')).toBe(true);
+    await settle();
+    expect(unhandled).toEqual([]);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a stopAllComponents timeoutMS getter answering a rejected promise is refused without an unhandled rejection', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'a'));
+  await manager.startComponent('a');
+  const options = {};
+  Object.defineProperty(options, 'timeoutMS', { get: rejected });
+
+  try {
+    expect((await manager.stopAllComponents(options)).code).toBe(
+      'invalid_options',
+    );
+    await settle();
+    expect(unhandled).toEqual([]);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a component started by a started listener that stalls it attaches signals', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  let attachCalls = 0;
+  manager.attachSignals = (): void => {
+    attachCalls++;
+  };
+  const stuck = new Plain(logger, 'stuck');
+  Object.assign(stuck, { onShutdownForce: undefined });
+  await manager.registerComponent(stuck);
+  let stop: Promise<unknown> | undefined;
+  manager.once('component:started', () => {
+    stop = manager.stopComponent('stuck', { forceImmediate: true });
+  });
+
+  try {
+    await manager.startComponent('stuck');
+    await stop;
+    expect(manager.getStalledComponents().map(({ name }) => name)).toEqual([
+      'stuck',
+    ]);
+    expect(attachCalls).toBe(1);
+  } finally {
     await logger.close();
   }
 });

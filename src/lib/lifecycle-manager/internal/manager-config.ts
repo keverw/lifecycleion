@@ -1,3 +1,4 @@
+import { isFlagSet } from './override-result';
 import { isNullish } from '../../internal/is-nullish';
 import { isFunction } from '../../is-function';
 import { finiteClampMin } from '../../clamp';
@@ -110,9 +111,9 @@ export function resolveManagerConfig(
   const shutdownOptions: ShutdownPassOptions = Object.freeze({
     retryStalled: shouldRetryStalled !== false,
     haltOnStall: shouldHaltOnStall !== false,
-    allowStopWithPendingStarts: allowStopWithPendingStarts === true,
-    waitForAbandonedStarts: shouldWaitForAbandonedStarts === true,
-    abortPendingStarts: shouldAbortPendingStarts === true,
+    allowStopWithPendingStarts: isFlagSet(allowStopWithPendingStarts),
+    waitForAbandonedStarts: isFlagSet(shouldWaitForAbandonedStarts),
+    abortPendingStarts: isFlagSet(shouldAbortPendingStarts),
     timeoutMS: resolveTimeoutMS(
       shutdownTimeoutMS,
       30000,
@@ -127,9 +128,9 @@ export function resolveManagerConfig(
     messageTimeoutMS,
     startupTimeoutMS,
     shutdownOptions,
-    attachSignalsBeforeStartup: options.attachSignalsBeforeStartup === true,
-    attachSignalsOnStart: options.attachSignalsOnStart === true,
-    detachSignalsOnStop: options.detachSignalsOnStop === true,
+    attachSignalsBeforeStartup: isFlagSet(options.attachSignalsBeforeStartup),
+    attachSignalsOnStart: isFlagSet(options.attachSignalsOnStart),
+    detachSignalsOnStop: isFlagSet(options.detachSignalsOnStop),
     repeatedShutdownRequestPolicy: resolveRepeatedShutdownPolicy(
       options.repeatedShutdownRequestPolicy,
     ),
@@ -222,8 +223,9 @@ function resolveRepeatedShutdownPolicy(
     forceAfterCount,
     withinMS,
     armedAfterFailureMS,
-    countManualRetriesTowardEscalation:
-      policy.countManualRetriesTowardEscalation === true,
+    countManualRetriesTowardEscalation: isFlagSet(
+      policy.countManualRetriesTowardEscalation,
+    ),
     hasExplicitArmedAfterFailureMS: !isNullish(requestedArmedAfterFailureMS),
     onForceShutdown: requireForceShutdownCallback(policy.onForceShutdown),
   });

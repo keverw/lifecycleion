@@ -4683,8 +4683,15 @@ describe('LifecycleManager - Bulk Operations', () => {
         },
       );
 
+      // Gated on events, not fixed sleeps: a slow runner shifts every timer.
+      const stalled = new Promise<void>((resolve) => {
+        lifecycle.once('component:stalled', () => resolve());
+      });
+      const stallResolved = new Promise<void>((resolve) => {
+        lifecycle.once('component:stalled-resolved', () => resolve());
+      });
       const stopPromise = lifecycle.stopComponent('restartable');
-      await sleep(1100);
+      await stalled;
 
       expect(lifecycle.getComponentStatus('restartable')?.state).toBe(
         'stalled',
@@ -4694,7 +4701,7 @@ describe('LifecycleManager - Bulk Operations', () => {
         forceStalled: true,
       });
 
-      await sleep(500);
+      await stallResolved;
 
       // The old stop finishing ends its stall, and says so, but owns no state: the
       // forced start keeps `starting`, and nothing reports the component stopped.

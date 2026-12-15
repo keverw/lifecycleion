@@ -1,3 +1,4 @@
+import { containStrayPromise, isFlagSet } from './override-result';
 import type {
   BroadcastOptions,
   GetValueOptions,
@@ -61,9 +62,11 @@ export function snapshotStartOptions(
   options: StartComponentOptions | undefined,
 ): StartOptionsSnapshot {
   return freezeSnapshot<StartOptionsSnapshot>({
-    allowDuringBulkStartup: options?.allowDuringBulkStartup === true,
-    forceStalled: options?.forceStalled === true,
-    allowNonRunningDependencies: options?.allowNonRunningDependencies === true,
+    allowDuringBulkStartup: isFlagSet(options?.allowDuringBulkStartup),
+    forceStalled: isFlagSet(options?.forceStalled),
+    allowNonRunningDependencies: isFlagSet(
+      options?.allowNonRunningDependencies,
+    ),
   });
 }
 
@@ -80,12 +83,14 @@ export type StopOptionsSnapshot = Snapshot<
 export function snapshotStopOptions(
   options: StopComponentOptions | undefined,
 ): StopOptionsSnapshot {
-  // Truthiness, as these flags have always been read. `Boolean()` runs no caller code.
+  // Truthiness, as these flags have always been read - but never a promise's: one is
+  // refused (`truthyFlag()`), not taken as permission.
   return freezeSnapshot<StopOptionsSnapshot>({
-    allowStopWithRunningDependents: Boolean(
+    allowStopWithRunningDependents: truthyFlag(
       options?.allowStopWithRunningDependents,
+      'allowStopWithRunningDependents',
     ),
-    forceImmediate: Boolean(options?.forceImmediate),
+    forceImmediate: truthyFlag(options?.forceImmediate, 'forceImmediate'),
     timeout: options?.timeout,
   });
 }
@@ -122,7 +127,7 @@ export function snapshotStartupOptions(
   options: StartupOptions | undefined,
 ): StartupOptionsSnapshot {
   return freezeSnapshot<StartupOptionsSnapshot>({
-    ignoreStalledComponents: options?.ignoreStalledComponents === true,
+    ignoreStalledComponents: isFlagSet(options?.ignoreStalledComponents),
     timeoutMS: options?.timeoutMS,
   });
 }
@@ -173,8 +178,9 @@ export function snapshotRestartAllOptions(
   // always has, and both ahead of the shutdown timeout.
   const startupOptions = options?.startupOptions;
   const startupTimeoutMS = startupOptions?.timeoutMS;
-  const shouldIgnoreStalledComponents =
-    startupOptions?.ignoreStalledComponents === true;
+  const shouldIgnoreStalledComponents = isFlagSet(
+    startupOptions?.ignoreStalledComponents,
+  );
   return freezeSnapshot<RestartAllOptionsSnapshot>({
     startupOptions: freezeSnapshot<StartupOptionsSnapshot>({
       ignoreStalledComponents: shouldIgnoreStalledComponents,
@@ -193,7 +199,7 @@ export function snapshotRegisterOptions(
   options: RegisterOptions | undefined,
 ): RegisterOptionsSnapshot {
   return freezeSnapshot<RegisterOptionsSnapshot>({
-    autoStart: options?.autoStart === true,
+    autoStart: isFlagSet(options?.autoStart),
   });
 }
 
@@ -208,7 +214,7 @@ export function snapshotUnregisterOptions(
   return freezeSnapshot<UnregisterOptionsSnapshot>({
     // Defaults to true: only an explicit `false` opts out.
     stopIfRunning: options?.stopIfRunning !== false,
-    forceStop: Boolean(options?.forceStop),
+    forceStop: truthyFlag(options?.forceStop, 'forceStop'),
   });
 }
 
@@ -226,8 +232,8 @@ export function snapshotSendMessageOptions(
   options: SendMessageOptions | undefined,
 ): SendMessageOptionsSnapshot {
   return freezeSnapshot<SendMessageOptionsSnapshot>({
-    includeStopped: options?.includeStopped === true,
-    includeStalled: options?.includeStalled === true,
+    includeStopped: isFlagSet(options?.includeStopped),
+    includeStalled: isFlagSet(options?.includeStalled),
     timeout: options?.timeout,
   });
 }
@@ -241,8 +247,8 @@ export function snapshotGetValueOptions(
   options: GetValueOptions | undefined,
 ): GetValueOptionsSnapshot {
   return freezeSnapshot<GetValueOptionsSnapshot>({
-    includeStopped: options?.includeStopped === true,
-    includeStalled: options?.includeStalled === true,
+    includeStopped: isFlagSet(options?.includeStopped),
+    includeStalled: isFlagSet(options?.includeStalled),
   });
 }
 
@@ -265,8 +271,8 @@ export function snapshotBroadcastOptions(
 ): BroadcastOptionsSnapshot {
   return freezeSnapshot<BroadcastOptionsSnapshot>({
     componentNames: copyTargetNames(options?.componentNames ?? undefined),
-    includeStopped: options?.includeStopped === true,
-    includeStalled: options?.includeStalled === true,
+    includeStopped: isFlagSet(options?.includeStopped),
+    includeStalled: isFlagSet(options?.includeStalled),
     timeout: options?.timeout,
   });
 }
@@ -317,4 +323,17 @@ function copyTargetNames(names: unknown): Set<unknown> | undefined {
     copy.add(name);
   }
   return copy;
+}
+
+/**
+ * A flag read by truthiness. A promise - an accidentally `async` getter's - is contained
+ * (`containStrayPromise()`) and refused as invalid options rather than taken as `true`:
+ * a getter that failed to answer must not grant the permission it was asked for.
+ * `Boolean()` runs no caller code.
+ */
+function truthyFlag(value: unknown, name: string): boolean {
+  if (containStrayPromise(value)) {
+    throw invalidOperationOptionError(`${name} must not be a promise`);
+  }
+  return Boolean(value);
 }

@@ -1,3 +1,4 @@
+import { containStrayPromise } from './override-result';
 import { describeError, isErrorValue, toError } from '../../to-error';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { readMember } from '../../internal/read-member';
@@ -190,6 +191,8 @@ export function toOperationTimerDelayMS(
  */
 export function toOperationFlag(requested: unknown, label: string): boolean {
   if (typeof requested !== 'boolean') {
+    // A promise there is refused too, its rejection contained.
+    containStrayPromise(requested);
     throw invalidOperationOptionError(`${label} must be a boolean`);
   }
   return requested;
