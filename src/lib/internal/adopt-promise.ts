@@ -253,7 +253,9 @@ export function adoptPromise<T>(
 export interface AdoptionCallbacks {
   /**
    * The value could not be observed at all. Called synchronously, before the result
-   * rejects with `error`; the value's own outcome is never seen.
+   * rejects with `error`, or - from `adoptResult()`, for a `then` getter that threw -
+   * before it returns its `UnreadableReturn`. Either way the value's own outcome is
+   * never seen.
    */
   onObservationFailure?: (error: unknown) => void;
   /**
