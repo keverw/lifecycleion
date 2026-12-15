@@ -705,8 +705,9 @@ test.each([['a plain object', (): unknown => new Map().set('key', 'value')]])(
       await manager.stopAllComponents({ timeoutMS: 500 });
       expect(calls).toBe(2);
       const blocking = calledFirst[0] === 'first' ? 'second' : 'first';
-      expect(outcomes).toContain(`timeout:${blocking}`);
-      expect(outcomes).not.toContain(`timeout:${calledFirst[0]}`);
+      expect([...outcomes].sort()).toEqual(
+        [`completed:${calledFirst[0]}`, `timeout:${blocking}`].sort(),
+      );
     } finally {
       await manager.stopAllComponents();
       await logger.close();
@@ -759,6 +760,86 @@ test.each([
     }
   },
 );
+
+/** The terminal warning events of a single-component pass. */
+async function warnOnce(
+  hookReturn: () => unknown,
+): Promise<{ outcomes: string[]; errors: string[] }> {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const only = new Plain(logger, 'only');
+  Object.assign(only, { onShutdownWarning: hookReturn });
+  await manager.registerComponent(only);
+  await manager.startComponent('only');
+  const outcomes: string[] = [];
+  const errors: string[] = [];
+  for (const event of [
+    'component:shutdown-warning-completed',
+    'component:shutdown-warning-failed',
+    'component:shutdown-warning-timeout',
+  ] as const) {
+    manager.on(event, (data: { error?: Error }) => {
+      outcomes.push(event.slice('component:shutdown-warning-'.length));
+      if (data.error) {
+        errors.push(data.error.message);
+      }
+    });
+  }
+  try {
+    await manager.stopAllComponents({ timeoutMS: 500 });
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+  return { outcomes, errors };
+}
+
+test('a warning hook whose rejected promise has an own then of undefined is reported as failed', async () => {
+  const { outcomes, errors } = await warnOnce(() => {
+    const rejected = Promise.reject(new Error('warning failed'));
+    Object.defineProperty(rejected, 'then', { value: undefined });
+    return rejected;
+  });
+  expect(outcomes).toEqual(['failed']);
+  expect(errors).toEqual(['warning failed']);
+});
+
+test('a warning hook whose rejected promise has a throwing then getter is reported as failed', async () => {
+  const { outcomes, errors } = await warnOnce(() => {
+    const rejected = Promise.reject(new Error('warning failed'));
+    Object.defineProperty(rejected, 'then', {
+      get: () => {
+        throw new Error('then exploded');
+      },
+    });
+    return rejected;
+  });
+  expect(outcomes).toEqual(['failed']);
+  expect(errors).toEqual(['warning failed']);
+});
+
+test("a warning hook that returns in time is completed even when its value's then getter runs past the timeout", async () => {
+  const { outcomes } = await warnOnce(() => ({
+    get then(): undefined {
+      spin(40);
+      return undefined;
+    },
+  }));
+  expect(outcomes).toEqual(['completed']);
+});
+
+test('a warning hook whose promise cannot be observed is failed when a microtask blocks before the phase resumes', async () => {
+  const { outcomes } = await warnOnce(() => {
+    const fulfilled = Promise.resolve();
+    Object.defineProperty(fulfilled, 'constructor', {
+      get: () => {
+        throw new Error('constructor exploded');
+      },
+    });
+    queueMicrotask(() => spin(80));
+    return fulfilled;
+  });
+  expect(outcomes).toEqual(['failed']);
+});
 
 function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;

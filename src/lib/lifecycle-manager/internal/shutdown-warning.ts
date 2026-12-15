@@ -1,7 +1,6 @@
 import type { BaseComponent } from '../base-component';
 import type { ComponentAccessContext } from './component-access-context';
-import { adoptPromise } from '../../internal/adopt-promise';
-import { isObjectLike } from '../../internal/is-object-like';
+import { adoptResult, UnreadableReturn } from '../../internal/adopt-promise';
 import { raceDeadline } from '../../internal/race-deadline';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { toError } from '../../to-error';
@@ -155,10 +154,16 @@ export async function runShutdownWarningPhase(
   }: (typeof warningTargets)[number]): Promise<void> => {
     context.lifecycleEvents.componentShutdownWarning(name);
     return (async () => {
-      // Whether the hook's returned promise settled past the deadline, read by the
-      // reaction that observed the settlement: the continuation after the `await` below
-      // can come later, once a sibling hook's turn has run.
+      // Whether the hook returned past the deadline, read as it returns, before its
+      // return value is inspected: that runs the value's own code.
+      let didReturnLate = false;
+      // Whether a returned promise settled - or failed to be observed - past the
+      // deadline, read by the adoption's own callback: the continuation after the
+      // `await` below can come later, once a sibling hook or another microtask has run.
       let didSettleLate: boolean | undefined;
+      const noteSettled = (): void => {
+        didSettleLate ??= isPastWarningDeadline();
+      };
       try {
         await Promise.resolve(undefined);
         // Reported as timed out by the phase: no hook is called past the deadline.
@@ -200,25 +205,22 @@ export async function runShutdownWarningPhase(
           return;
         }
         const returned: unknown = Reflect.apply(hook, component, []);
-        // A hook that returned no thenable - nothing, or a plain object such as a
-        // `Map.set()` result - completed as it returned: judged now, since a sibling
-        // hook's turn can run before any reaction to it. A thenable's `then` is read
-        // again when it is adopted, as a consistent getter answers the same both times.
-        if (
-          !isObjectLike(returned) ||
-          typeof Reflect.get(returned, 'then') !== 'function'
-        ) {
-          if (!isPastWarningDeadline() && settle(name, 'completed')) {
-            context.lifecycleEvents.componentShutdownWarningCompleted(name);
-          }
-          return;
-        }
-        await adoptPromise(returned, {
-          onSettled: () => {
-            didSettleLate = isPastWarningDeadline();
-          },
+        didReturnLate = isPastWarningDeadline();
+        // Classified once, as every caller-supplied return is: a value with no async
+        // work completed as it returned, so a sibling hook's turn cannot make it late.
+        const pending = adoptResult(returned, {
+          onSettled: noteSettled,
+          onObservationFailure: noteSettled,
         });
-        if (didSettleLate ?? isPastWarningDeadline()) {
+        if (pending instanceof UnreadableReturn) {
+          throw pending;
+        }
+        if (pending === undefined) {
+          didSettleLate = didReturnLate;
+        } else {
+          await pending;
+        }
+        if (didReturnLate || (didSettleLate ?? isPastWarningDeadline())) {
           return;
         }
         if (settle(name, 'completed')) {
@@ -229,7 +231,9 @@ export async function runShutdownWarningPhase(
         // Past the deadline the failure is only logged: the component's terminal event
         // is its timeout.
         const isFirstOutcome =
-          !(didSettleLate ?? isPastWarningDeadline()) && settle(name, 'failed');
+          !didReturnLate &&
+          !(didSettleLate ?? isPastWarningDeadline()) &&
+          settle(name, 'failed');
         let failure: Error | undefined;
         try {
           failure = toError(error);

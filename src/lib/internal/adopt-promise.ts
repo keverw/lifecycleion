@@ -465,24 +465,25 @@ export class UnreadableReturn extends Error {
  * success creates no reporting closure or wrapper. Only a malformed return allocates
  * a failure, which callers route through their configured channel or terminal console.
  * A promise is a fresh one of our own, as {@link adoptPromise} returns; undefined means
- * no async work.
+ * no async work. `callbacks` are {@link adoptPromise}'s, for an adopted promise.
  * Native promises are detected before reading then so hostile own properties cannot
  * hide a rejection. Other thenables are classified and adopted from a single read;
  * do not reintroduce a separate predicate followed by adoption.
  */
 export function adoptResult(
   result: unknown,
+  callbacks?: AdoptionCallbacks,
 ): Promise<PromiseResultBox<unknown>> | UnreadableReturn | undefined {
   if (!isObjectLike(result)) {
     return undefined;
   }
   const isPromise = inheritsFromPromise(result);
-  const ownPromise = adoptOwnPromise(result, isPromise);
+  const ownPromise = adoptOwnPromise(result, isPromise, callbacks);
   if (ownPromise !== undefined) {
     return ownPromise;
   }
   if (isPromise) {
-    return adopt(result);
+    return adopt(result, undefined, callbacks);
   }
   let then: unknown;
   try {
@@ -491,7 +492,7 @@ export function adoptResult(
     return new UnreadableReturn(error);
   }
   return typeof then === 'function'
-    ? adopt(result, then as (...args: unknown[]) => unknown)
+    ? adopt(result, then as (...args: unknown[]) => unknown, callbacks)
     : undefined;
 }
 
