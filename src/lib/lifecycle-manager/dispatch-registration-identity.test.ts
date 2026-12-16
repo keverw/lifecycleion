@@ -423,3 +423,48 @@ test('a start whose option getter replaces the component is refused as component
   expect(result.code).toBe('component_not_found');
   expect(starts).toBe(0);
 });
+
+test("a start whose logger's isFinishingExit getter replaces the component is refused as component_not_found", async () => {
+  let onRead: (() => void) | undefined;
+  class ReplacingLogger extends Logger {
+    public override get isFinishingExit(): boolean {
+      const run = onRead;
+      onRead = undefined;
+      run?.();
+      return false;
+    }
+  }
+
+  const logger = new ReplacingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const original = new Plain(logger, 'a');
+  const replacement = new Plain(logger, 'a');
+  let starts = 0;
+  replacement.start = (): Promise<void> => {
+    starts++;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(original);
+
+  let replaced: Promise<unknown> | undefined;
+  onRead = (): void => {
+    replaced = Promise.all([
+      manager.unregisterComponent('a'),
+      manager.registerComponent(replacement),
+    ]);
+  };
+  const result = await manager.startComponent('a');
+  await replaced;
+
+  expect(replaced).toBeDefined();
+  expect(result.success).toBe(false);
+  expect(result.code).toBe('component_not_found');
+  expect(starts).toBe(0);
+  expect(manager.getComponentInstance('a')).toBe(replacement);
+});

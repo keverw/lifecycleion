@@ -1040,8 +1040,9 @@ test('a joined failure recorded past the deadline before its timer runs answers 
   const cache = new Plain(logger, 'cache');
   const cacheStop = deferred();
   cache.stop = () => cacheStop.promise;
-  Object.defineProperty(cache, 'shutdownGracefulTimeoutMS', { value: 10 });
+  let forceCalls = 0;
   cache.onShutdownForce = () => {
+    forceCalls++;
     busyWait(80);
     throw new Error('force failed');
   };
@@ -1049,10 +1050,17 @@ test('a joined failure recorded past the deadline before its timer runs answers 
   await manager.startComponent('cache');
   const cacheStopping = manager.stopComponent('cache');
   try {
-    const result = await manager.stopAllComponents({
+    const passing = manager.stopAllComponents({
       timeoutMS: 40,
       haltOnStall: true,
     });
+    // Once the pass has joined the stop: its graceful phase fails, and the force it
+    // escalates to runs past the pass's deadline, ahead of the deadline's timer. Driven
+    // by the failure rather than a graceful timer racing the deadline's.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    cacheStop.reject(new Error('stop failed'));
+    const result = await passing;
+    expect(forceCalls).toBe(1);
     expect(manager.getStalledComponentNames()).toEqual(['cache']);
     expect(result.code).toBe('shutdown_timeout');
   } finally {

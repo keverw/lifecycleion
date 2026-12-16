@@ -1381,3 +1381,105 @@ test('a log entry with a failing exit code keeps its code over a success a sink 
   await waitFor(() => logger.didExit && !logger.isFinishingExit);
   expect(logger.exitCode).toBe(3);
 });
+
+test("a sink's exit(0) that commits at once while a failing log entry is written exits with the entry's failure", async () => {
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'fatal') {
+            logger.exit(0);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+
+  logger.error('fatal', { exitCode: 3 });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(3);
+});
+
+test('a failure a template value getter requests while a failing log entry is rendered counts after that entry', async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  proceedOnNextTick(logger);
+  let hasRequested = false;
+  logger.error('failed {{detail}}', {
+    exitCode: 3,
+    params: {
+      get detail(): string {
+        if (!hasRequested) {
+          hasRequested = true;
+          logger.exit(5);
+        }
+        return 'x';
+      },
+    },
+  });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(5);
+});
+
+test('a failure a sink requests while an entry the endsProcessOnExit getter logs is written counts after that entry', async () => {
+  let hasLogged = false;
+  class LoggingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (!hasLogged) {
+        hasLogged = true;
+        this.error('nested', { exitCode: 3 });
+      }
+      return false;
+    }
+  }
+
+  const logger = new LoggingLogger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'nested') {
+            logger.exit(5);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  logger.exit(7);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(5);
+});
+
+test('a failure a sink requests while a failing log entry is written reports replacing that entry code', async () => {
+  const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const logger = new Logger({
+      sinks: [
+        {
+          write: (entry): void => {
+            if (entry.message === 'failed') {
+              logger.exit(5);
+            }
+          },
+        },
+      ],
+      callProcessExit: false,
+    });
+    proceedOnNextTick(logger);
+    logger.error('failed', { exitCode: 3 });
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(logger.exitCode).toBe(5);
+    expect(
+      consoleSpy.mock.calls.some((call) =>
+        String(call[0]).includes(
+          'Logger exit(5) replaces the pending exit code 3',
+        ),
+      ),
+    ).toBe(true);
+  } finally {
+    consoleSpy.mockRestore();
+  }
+});
