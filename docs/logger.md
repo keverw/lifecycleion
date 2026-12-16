@@ -1026,6 +1026,16 @@ Repeats must answer `{ action: 'wait' }` while the first exit is still in progre
 - `exitState` is a read-only `LoggerExitState` for the exit the request belongs to. Every request folded into the same pending exit is passed the same object, and a later exit gets a new one, so comparing them tells a repeat from a new exit. Its `phase` follows that one exit: `'pending'` until it commits its code, `'finishing'` from `exit-process` while the sinks close, and `'completed'` once that cleanup has settled, set before `exit-completed` is published. Its `code` is the code that exit exits with: while it is pending, the code its requests have settled on so far (`pendingExitCode`), which a later failure can still replace, and from `'finishing'` on, the code it committed (`exitCode`), already in place when the phase turns `'finishing'`. Unlike `isPendingExit` and `isFinishingExit`, which describe whichever exit the logger is on now, it keeps describing its own exit after a later one begins. A wrapper that calls the callback itself should pass `exitState` along: `LifecycleManager`'s exit hook follows the exit through it, and falls back to the logger's `isPendingExit` and `isFinishingExit` when it is missing.
 - This method overwrites any existing `beforeExitCallback` (including one set in the Logger constructor).
 
+For example, three requests that overlap in one exit, such as a SIGTERM's `exit(0)`, a component that fails while stopping and logs `exitCode: 1`, then another `exit(0)`:
+
+| Request   | `isFirstExit` | `requestedCode` | `exitState.code` After It |
+| --------- | ------------- | --------------- | ------------------------- |
+| `exit(0)` | `true`        | `0`             | `0`                       |
+| `exit(1)` | `false`       | `1`             | `1`                       |
+| `exit(0)` | `false`       | `0`             | `1`                       |
+
+All three are passed the same `exitState`, and the process exits with 1. With a single request, `requestedCode` and `exitState.code` are the same.
+
 ## Built-In Sinks
 
 ### ConsoleSink
