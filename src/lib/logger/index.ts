@@ -383,7 +383,7 @@ export class Logger extends EventEmitter {
    * The code the pending exit will commit, while {@link isPendingExit} is true; otherwise
    * `undefined`. Every request made for that exit settles it - the last non-zero code
    * wins - so it can differ from the code of the request that started the exit, and from
-   * the `exitCode` a `beforeExitCallback` is called with. Normalized as `exit()`
+   * the `requestedCode` a `beforeExitCallback` request carries. Normalized as `exit()`
    * normalizes it (an invalid code reads `1` for a real exit).
    */
   public get pendingExitCode(): number | undefined {
@@ -463,8 +463,8 @@ export class Logger extends EventEmitter {
     // Neither these listeners nor `beforeExit` is the sink close hook that may have
     // called this; see `withoutActiveSinkClose`.
     const beforeExit = this.withoutActiveSinkClose(() => {
-      // Only the emit is guarded, not `beforeExit`: that callback is told `isFirstExit`
-      // and decides repeats itself (`LifecycleManager` relies on seeing them).
+      // Only the emit is guarded, not `beforeExit`: its request carries `isFirstExit`,
+      // and the callback decides repeats itself (`LifecycleManager` relies on seeing them).
       //
       // The event names this request's code: it fires before its listeners run, so it
       // cannot describe what they go on to request. `beforeExit` runs after them and is

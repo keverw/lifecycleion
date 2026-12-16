@@ -435,7 +435,9 @@ export async function broadcastMessageInternal(
   // component that is mid-stop is still selected and answered `stopped` in the results
   // by `sendMessageInternal()`, which applies the shared rule to every send. Only a
   // late start's cleanup is excluded here - it marks its component running only to
-  // stop it, so it is not a running member the caller asked about.
+  // stop it, so it is not a running member the caller asked about. Read from the
+  // manager's own state, so no caller code runs here: an `isComponentRunning()` override
+  // is asked only by each send's own check.
   const skipCodeFor = (name: string): 'stalled' | 'stopped' | undefined => {
     if (isComponentSelectedRunningMember(context, name)) {
       return undefined;
@@ -459,31 +461,9 @@ export async function broadcastMessageInternal(
     );
   }
 
-  // `skipCodeFor()` runs caller code (an `isComponentRunning()` override). A throw
-  // there fails that recipient alone: reported, answered `operation_crashed`, and the
-  // broadcast goes on to the rest.
-  const crashedEligibility = new Map<BaseComponent, unknown>();
-  const guardedSkipCodeFor = (
-    component: BaseComponent,
-    name: string,
-  ): ReturnType<typeof skipCodeFor> | 'crashed' => {
-    try {
-      return skipCodeFor(name);
-    } catch (error) {
-      crashedEligibility.set(component, error);
-      reportCallbackError(
-        'lifecycle-manager broadcastMessage eligibility',
-        error,
-      );
-      return 'crashed';
-    }
-  };
-
-  // Explicit targets are all reported, eligible or not; otherwise only eligible ones,
-  // and any whose check failed, so the failure is answered.
-  // Each candidate's name and registration as selected, read before any eligibility
-  // check: a handler, or an `isComponentRunning()` override checking a later
-  // candidate, can unregister a target and register the same instance again - under
+  // Explicit targets are all reported, eligible or not; otherwise only eligible ones.
+  // Each candidate's name and registration as selected, read before any send: a
+  // handler can unregister a later target and register the same instance again - under
   // its name or another - and that registration was never selected.
   let targets = targetComponents.map((component) => ({
     component,
@@ -492,10 +472,7 @@ export async function broadcastMessageInternal(
   }));
 
   if (!hasExplicitTargets) {
-    targets = targets.filter(({ component, name }) => {
-      const code = guardedSkipCodeFor(component, name);
-      return code === undefined || code === 'crashed';
-    });
+    targets = targets.filter(({ name }) => skipCodeFor(name) === undefined);
   }
 
   context.lifecycleEvents.componentBroadcastStarted(from, payload);
@@ -512,24 +489,7 @@ export async function broadcastMessageInternal(
       // replacement under the same name - with `includeStopped`, even one that never
       // started - which was never selected. The selected target is gone: reported as a
       // target unregistered mid-broadcast is, and the replacement is not sent to.
-      // Checked after the eligibility read: an `isComponentRunning()` override can
-      // make that replacement too, and nothing runs between this check and the send's
-      // own lookup by name.
-      const eligibilitySkipCode = crashedEligibility.has(component)
-        ? 'crashed'
-        : guardedSkipCodeFor(component, name);
-      if (eligibilitySkipCode === 'crashed') {
-        results.push({
-          name,
-          sent: false,
-          running: false,
-          data: undefined,
-          error: toError(crashedEligibility.get(component)),
-          timedOut: false,
-          code: 'operation_crashed',
-        });
-        continue;
-      }
+      const eligibilitySkipCode = skipCodeFor(name);
       const skipCode =
         context.getComponent(name) === component &&
         context.registrationGenerationOf(component) === generation

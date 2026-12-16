@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import type { LoggerService } from '../logger/logger-service';
-import type { LogSink } from '../logger/types';
+import type { LoggerExitRequest, LogSink } from '../logger/types';
 import { isObjectLike } from '../internal/is-object-like';
 import { BaseComponent } from './base-component';
 import { createGuardedLoggerService } from './guarded-logger';
@@ -1287,3 +1287,49 @@ test('an exit made after a forced exit finished its leading exit is not left pen
   expect((await manager.startComponent('a')).success).toBe(true);
   await manager.stopAllComponents();
 });
+
+test.each(['exitState', 'request'] as const)(
+  'the exit hook observes a promise passed as the logger exit %s',
+  async (where) => {
+    const tracked = trackedRejection();
+
+    class RebuildingLogger extends Logger {
+      public override setBeforeExitCallback(
+        callback: Parameters<Logger['setBeforeExitCallback']>[0],
+      ): void {
+        if (callback === undefined) {
+          super.setBeforeExitCallback(undefined);
+          return;
+        }
+        super.setBeforeExitCallback((request) =>
+          callback(
+            (where === 'request'
+              ? tracked.promise
+              : {
+                  requestedCode: request.requestedCode,
+                  isFirstExit: request.isFirstExit,
+                  exitState: tracked.promise,
+                }) as unknown as LoggerExitRequest,
+          ),
+        );
+      }
+    }
+
+    const logger = new RebuildingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    const manager = new LifecycleManager({
+      logger,
+      enableLoggerExitHook: true,
+      shutdownWarningTimeoutMS: -1,
+    });
+    await manager.registerComponent(new Named(logger, { name: 'a' }));
+    await manager.startAllComponents();
+
+    logger.exit(0);
+    await waitUntil(() => logger.didExit && !logger.isFinishingExit);
+    expect(tracked.isObserved()).toBe(true);
+    expect(manager.isComponentRunning('a')).toBe(false);
+  },
+);

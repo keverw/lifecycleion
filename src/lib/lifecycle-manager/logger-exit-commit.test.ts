@@ -643,6 +643,28 @@ describe('LifecycleManager - logger exit commits the process to ending', () => {
     }
   });
 
+  test('a request made from shutdown-completed after a real exit is told to proceed waits for that exit', async () => {
+    await withStubbedExit(async (exits, release, sink) => {
+      const { logger, manager } = realExitManager(sink);
+      await manager.registerComponent(new Plain(logger, 'a'));
+      await manager.startAllComponents();
+      manager.on('lifecycle-manager:shutdown-completed', () => {
+        logger.exit(2);
+      });
+
+      logger.exit(0);
+      await waitFor(() => logger.didExit);
+      release();
+      await waitFor(() => exits.length > 0);
+      await sleep(20);
+      expect(exits).toEqual([2]);
+
+      const single = await manager.startComponent('a');
+      expect(single.success).toBe(false);
+      expect(single.reason).toBe(LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING);
+    });
+  });
+
   test('an exit made after a real exit whose process.exit() returned completes with its own code', async () => {
     await withStubbedExit(async (exits, release, sink) => {
       release();
@@ -709,11 +731,10 @@ class StatelessRequestLogger extends Logger {
   }
 }
 
-describe('LifecycleManager - logger exit with a request that carries no exitState', () => {
-  test('a start queued from shutdown-completed is refused until the exit completes', async () => {
-    const { sink, release } = gatedSink();
+describe('LifecycleManager - logger exit with a wrapped beforeExitCallback', () => {
+  test('a request that carries no exitState still stops the components and completes the exit', async () => {
     const logger = new StatelessRequestLogger({
-      sinks: [sink],
+      sinks: [new ArraySink()],
       callProcessExit: false,
     });
     const manager = new LifecycleManager({
@@ -723,58 +744,59 @@ describe('LifecycleManager - logger exit with a request that carries no exitStat
     });
     await manager.registerComponent(new Plain(logger, 'a'));
     await manager.startAllComponents();
-    let queuedStart: Promise<{ success: boolean }> | undefined;
-    manager.on('lifecycle-manager:shutdown-completed', () => {
-      queueMicrotask(() => {
-        queuedStart ??= manager.startComponent('a');
-      });
-    });
+    const completed = recordExitCompleted(logger);
 
-    logger.exit(0);
-    await waitFor(() => queuedStart !== undefined);
-    expect((await queuedStart)?.success).toBe(false);
-    await waitFor(() => logger.isFinishingExit);
-    expect((await manager.startComponent('a')).success).toBe(false);
-    release();
-    await waitFor(() => !logger.isFinishingExit);
-    expect((await manager.startComponent('a')).success).toBe(true);
-    await manager.stopAllComponents();
+    logger.exit(3);
+    await waitFor(() => completed.length === 1);
+    expect(completed).toEqual([3]);
+    expect(manager.isComponentRunning('a')).toBe(false);
   });
 
-  test('an exit made after a forced exit finished its leading exit is not left pending', async () => {
-    const logger = new StatelessRequestLogger({
-      sinks: [],
+  test('a request a wrapper passes on after its exit completed stops nothing started since', async () => {
+    const gate = deferred();
+    let heldRequests = 0;
+
+    // Holds back the first request it is given, and passes it on unchanged once released.
+    class DelayingLogger extends Logger {
+      public override setBeforeExitCallback(
+        callback: Parameters<Logger['setBeforeExitCallback']>[0],
+      ): void {
+        if (callback === undefined) {
+          super.setBeforeExitCallback(undefined);
+          return;
+        }
+        super.setBeforeExitCallback(async (request) => {
+          if (heldRequests++ === 0) {
+            await gate.promise;
+          }
+          return await callback(request);
+        });
+      }
+    }
+
+    const logger = new DelayingLogger({
+      sinks: [new ArraySink()],
       callProcessExit: false,
     });
-    const stopGate = deferred();
     const manager = new LifecycleManager({
       logger,
       enableLoggerExitHook: true,
       shutdownWarningTimeoutMS: -1,
-      repeatedShutdownRequestPolicy: {
-        forceAfterCount: 1,
-        onForceShutdown: (): void => {
-          logger.exit(1);
-        },
-      },
     });
-    const a = new Plain(logger, 'a');
-    a.stop = (): Promise<void> => stopGate.promise;
-    await manager.registerComponent(a);
+    await manager.registerComponent(new Plain(logger, 'a'));
     await manager.startAllComponents();
+    const completed = recordExitCompleted(logger);
 
     logger.exit(0);
-    await waitFor(() => manager.getSystemState() === 'shutting-down');
-    sendSignal(manager, 'SIGINT');
-    await waitFor(() => logger.didExit && !logger.isFinishingExit);
-    expect(logger.exitCode).toBe(1);
-
-    logger.exit(4);
-    expect(logger.isPendingExit).toBe(true);
-    stopGate.resolve();
-    await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
-    expect(logger.exitCode).toBe(4);
+    logger.exit(1);
+    await waitFor(() => completed.length === 1);
+    expect(manager.isComponentRunning('a')).toBe(false);
     expect((await manager.startComponent('a')).success).toBe(true);
+
+    gate.resolve();
+    await sleep(20);
+    expect(manager.isComponentRunning('a')).toBe(true);
+    expect(manager.getSystemState()).not.toBe('shutting-down');
     await manager.stopAllComponents();
   });
 });

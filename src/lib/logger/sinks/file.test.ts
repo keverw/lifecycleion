@@ -2351,7 +2351,12 @@ describe('FileSink - async self-logging onError', () => {
         message: UNRENDERABLE_MESSAGE,
       });
 
-      // Long enough for several rounds of the loop this used to be.
+      // Waits for the chain to reach its end - the third loss - rather than for a fixed
+      // time a loaded runner can outlast, then long enough for several rounds of the loop
+      // this used to be.
+      for (let i = 0; i < 400 && sink.getHealth().droppedEntries < 3; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
       await sink.flush();
 
