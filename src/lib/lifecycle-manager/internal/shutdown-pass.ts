@@ -814,7 +814,7 @@ export class ShutdownPassRunner {
       const hasSettled = (owner: string): boolean =>
         !this.core.state.runningComponents.has(owner) &&
         !isStartStillInProgress(owner);
-      // Each registered instance's dependencies, read once for this pass's protection
+      // Each registered instance's dependencies, read once for this pass's concurrent-owner
       // checks. The owners and their settling are judged fresh on every check, but what a
       // component depends on is not re-read: a `getDependencies()` that answers
       // differently on a later read is outside the library's guarantees (the README's
@@ -958,8 +958,9 @@ export class ShutdownPassRunner {
         );
       };
 
-      // Dependency getters are live caller code. Re-read at each stop boundary,
-      // including after logging; a stable startup state does not imply stable dependencies.
+      // Re-read at each stop boundary, including after logging: a stable startup state
+      // does not imply stable dependencies. Only the concurrent-owner check keeps one read
+      // for the pass (`readProtectionDependencies()`), since it runs for every candidate.
       // Recomputed from the current state rather than accumulated: a start whose
       // cleanup or stall has since settled no longer holds its dependencies, and the
       // loop goes on to stop them. Before the join only the override protects them -

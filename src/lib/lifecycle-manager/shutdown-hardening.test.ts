@@ -587,7 +587,7 @@ describe('LifecycleManager - shutdown hardening', () => {
     expect(manager.getShutdownEscalationStatus().isArmed).toBe(true);
 
     // Lapse the window without letting the timer fire, as on a delayed event loop, so
-    // the request path is what expires it - through the `warn` that used to be bare.
+    // the request path is what expires it - through its guarded `warn`.
     (
       manager as unknown as {
         state: { repeatedShutdownRequestState: { remainsArmedUntil: number } };

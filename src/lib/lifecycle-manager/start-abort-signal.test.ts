@@ -257,9 +257,9 @@ class ThrowsOnAbort extends BaseComponent {
   }
 }
 
-// A listener error used to be the runtime's: an uncaught exception, fatal to a process
-// with no handler (and to this test, which fails on any uncaught error). It is now
-// reported on the manager's failure channel, and nothing else about the timeout changes.
+// A listener error is reported on the manager's failure channel rather than left to the
+// runtime as an uncaught exception, fatal to a process with no handler (and to this
+// test, which fails on any uncaught error). Nothing else about the timeout changes.
 test.each(THROWING_LISTENERS)(
   'a throwing %s is reported, and the timeout result and late cleanup are unaffected',
   async (_, attach) => {

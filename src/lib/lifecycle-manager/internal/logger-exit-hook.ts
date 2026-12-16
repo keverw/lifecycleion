@@ -27,19 +27,23 @@ interface LoggerExitLead {
 
 /**
  * What the exit hook reads from the `LoggerExitRequest` its callback is passed: the
- * request's code, for its log lines, and the `LoggerExitState` of the exit it belongs to.
- * The hook needs the request as the logger passes it. One a wrapper of the callback
- * rebuilt without its `exitState` still stops the components and proceeds, but the hook
- * cannot tell its repeats from a new exit or follow it to its end (see the Security
- * Scope). A member missing, or whose read throws, reads `undefined`, and a promise found
- * in place of the request or its members has its rejection observed.
+ * request's code, for its log lines, the `LoggerExitState` of the exit it belongs to, and
+ * that exit's phase as of this call. The hook needs the request as the logger passes it,
+ * forwarded synchronously. One a wrapper of the callback rebuilt without its `exitState`
+ * still stops the components and proceeds, but the hook cannot tell its repeats from a
+ * new exit (see the README's Security Scope). A member missing, or whose read throws,
+ * reads `undefined`, and a promise found in place of the request or its members has its
+ * rejection observed.
  */
 function readExitRequest(request: unknown): {
   exitCode: number | undefined;
   exit: unknown;
+  phase: LoggerExitPhase | undefined;
 } {
+  containStrayPromise(request);
+
   if (!isObjectLike(request)) {
-    return { exitCode: undefined, exit: undefined };
+    return { exitCode: undefined, exit: undefined, phase: undefined };
   }
 
   const read = (key: string): unknown => {
@@ -56,14 +60,12 @@ function readExitRequest(request: unknown): {
     containStrayPromise(code);
   }
 
-  if (readExitPhase(exit) === undefined) {
-    containStrayPromise(exit);
-    containStrayPromise(request);
-  }
+  containStrayPromise(exit);
 
   return {
     exitCode: typeof code === 'number' ? code : undefined,
     exit,
+    phase: readExitPhase(exit),
   };
 }
 
@@ -141,13 +143,12 @@ export class LoggerExitHook {
       'setBeforeExitCallback',
       'logger',
       async (request: unknown) => {
-        const { exitCode, exit } = readExitRequest(request);
+        const { exitCode, exit, phase } = readExitRequest(request);
 
         // A request for an exit the logger has already committed - one a wrapper of the
         // callback held back and passes on late - has nothing left to stop for: the
         // logger ignores its answer, and a shutdown run for it now would stop components
         // started since that exit ended.
-        const phase = readExitPhase(exit);
         if (phase === 'finishing' || phase === 'completed') {
           return { action: 'proceed' as const };
         }
@@ -237,10 +238,7 @@ export class LoggerExitHook {
         // `shutdown-completed` listener makes before the logger commits it - proceeds
         // too: that exit's shutdown is over, and running another would stop components
         // again for an exit already on its way.
-        if (
-          exit === this.proceededSimulatedExit &&
-          readExitPhase(exit) === 'pending'
-        ) {
+        if (exit === this.proceededSimulatedExit && phase === 'pending') {
           return { action: 'proceed' as const };
         }
 
@@ -447,7 +445,7 @@ export class LoggerExitHook {
       this.proceededSimulatedExit = null;
     }
 
-    return this.readLoggerExitFlag('isFinishingExit');
+    return this.readIsFinishingExit();
   }
 
   /**
@@ -565,10 +563,10 @@ export class LoggerExitHook {
     return { action: 'proceed' };
   }
 
-  /** A guarded read of one of the root logger's exit getters; anything but `true` is false. */
-  private readLoggerExitFlag(name: 'isFinishingExit'): boolean {
+  /** A guarded read of the root logger's `isFinishingExit`; anything but `true` is false. */
+  private readIsFinishingExit(): boolean {
     try {
-      const value: unknown = this.core.rootLogger[name];
+      const value: unknown = this.core.rootLogger.isFinishingExit;
       if (value === true) {
         return true;
       }

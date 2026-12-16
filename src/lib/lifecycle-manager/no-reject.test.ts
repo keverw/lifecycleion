@@ -174,7 +174,7 @@ describe('LifecycleManager - public methods never reject', () => {
     expect(manager.getComponentStatus('a')?.state).toBe('registered');
   });
 
-  test('a getName() that throws after registration no longer reaches the manager', async () => {
+  test('a getName() that throws after registration does not reach the manager', async () => {
     const { logger, manager } = setup();
     const component = new Plain(logger, 'a');
     await manager.registerComponent(component);

@@ -2322,12 +2322,27 @@ export class Logger extends EventEmitter {
     // request). No special case is needed to keep it out of a later exit: it is cleared
     // here, a request made while this exit closes the sinks is ignored, and one made after
     // that starts a new pending exit.
+    //
+    // The mode is read first, while the exit is still pending: `endsProcessOnExit` can be
+    // an overridden getter, and a request it makes belongs to this exit, so it is folded
+    // in as one an `exit-called` listener makes is - its code counts, and it runs no
+    // callback or commit of its own.
+    let unreadableExitMode: { error: unknown } | undefined;
+    const wasAbsorbing = this._isAbsorbingExitRequests;
+    const absorbedExitCode = this._absorbedExitCode;
+    let doesEndProcess: boolean;
+    this._isAbsorbingExitRequests = true;
+    try {
+      doesEndProcess = this.readEndsProcessOnExit((error) => {
+        unreadableExitMode = { error };
+      });
+    } finally {
+      this._isAbsorbingExitRequests = wasAbsorbing;
+      this._absorbedExitCode = absorbedExitCode;
+    }
     this._pendingExit = undefined;
     this._isFinishingExit = true;
-    let unreadableExitMode: { error: unknown } | undefined;
-    this._hasScheduledProcessExit = this.readEndsProcessOnExit((error) => {
-      unreadableExitMode = { error };
-    });
+    this._hasScheduledProcessExit = doesEndProcess;
     // Each request was normalized in the mode that held when it was made, but the mode
     // that counts is the one this commit runs in. A code kept by a simulated request -
     // `exit(256)` while `process.exit` was absent - would otherwise reach a real

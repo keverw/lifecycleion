@@ -863,3 +863,41 @@ test('a LoggerExitState turns finishing only once its committed code is publishe
   expect(seen.at(-1)).toEqual({ phase: 'finishing', exitCode: 17 });
   expect(state?.code).toBe(17);
 });
+
+test('a request an endsProcessOnExit getter makes while the exit commits counts toward it', async () => {
+  let state: LoggerExitState | undefined;
+  const seenPhases: Array<string | undefined> = [];
+  let hasRequested = false;
+
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      // Acts on the read the commit makes, after the callback has run.
+      if (state !== undefined && !hasRequested) {
+        seenPhases.push(state.phase);
+        hasRequested = true;
+        this.exit(19);
+      }
+      return false;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  let callbacks = 0;
+  logger.setBeforeExitCallback(({ exitState }) => {
+    callbacks++;
+    state = exitState;
+    return { action: 'proceed' };
+  });
+
+  logger.exit(0);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
+
+  expect(seenPhases[0]).toBe('pending');
+  expect(logger.exitCode).toBe(19);
+  expect(state?.code).toBe(19);
+  // Folded into the exit, with no callback of its own.
+  expect(callbacks).toBe(1);
+});

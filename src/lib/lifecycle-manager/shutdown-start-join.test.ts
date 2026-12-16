@@ -88,7 +88,9 @@ test('an expired shutdown does not resume stopping dependencies after startup se
   }
 });
 
-for (const timeoutMS of [0, 10]) {
+// A budget a slow runner cannot spend before the pass answers, so the test pins the
+// dependency it keeps up rather than the clock.
+for (const timeoutMS of [0, 1000]) {
   test(`shutdown preserves dependencies of an already timed-out start (budget: ${timeoutMS})`, async () => {
     const { logger, manager } = setup();
     const database = new Plain(logger, 'database');

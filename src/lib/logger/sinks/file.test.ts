@@ -2352,8 +2352,8 @@ describe('FileSink - async self-logging onError', () => {
       });
 
       // Waits for the chain to reach its end - the third loss - rather than for a fixed
-      // time a loaded runner can outlast, then long enough for several rounds of the loop
-      // this used to be.
+      // time a loaded runner can outlast, then long enough for a re-entrant loop to show
+      // itself.
       for (let i = 0; i < 400 && sink.getHealth().droppedEntries < 3; i++) {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }

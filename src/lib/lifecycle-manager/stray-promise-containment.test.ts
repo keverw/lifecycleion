@@ -2,7 +2,11 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import type { LoggerService } from '../logger/logger-service';
-import type { LoggerExitRequest, LogSink } from '../logger/types';
+import type {
+  LoggerExitRequest,
+  LoggerExitState,
+  LogSink,
+} from '../logger/types';
 import { isObjectLike } from '../internal/is-object-like';
 import { BaseComponent } from './base-component';
 import { createGuardedLoggerService } from './guarded-logger';
@@ -1289,7 +1293,7 @@ test('an exit made after a forced exit finished its leading exit is not left pen
 });
 
 test.each(['exitState', 'request'] as const)(
-  'the exit hook observes a promise passed as the logger exit %s',
+  'the exit hook observes a promise passed as the logger exit %s, even one carrying its members',
   async (where) => {
     const tracked = trackedRejection();
 
@@ -1301,17 +1305,26 @@ test.each(['exitState', 'request'] as const)(
           super.setBeforeExitCallback(undefined);
           return;
         }
-        super.setBeforeExitCallback((request) =>
-          callback(
-            (where === 'request'
-              ? tracked.promise
-              : {
-                  requestedCode: request.requestedCode,
-                  isFirstExit: request.isFirstExit,
-                  exitState: tracked.promise,
-                }) as unknown as LoggerExitRequest,
-          ),
-        );
+        // The promise carries the members the hook reads, so it looks valid.
+        super.setBeforeExitCallback((request) => {
+          if (where === 'request') {
+            const carrier: unknown = Object.assign(tracked.promise, {
+              requestedCode: request.requestedCode,
+              isFirstExit: request.isFirstExit,
+              exitState: request.exitState,
+            });
+            return callback(carrier as LoggerExitRequest);
+          }
+          void Object.defineProperties(tracked.promise, {
+            phase: { get: () => request.exitState.phase },
+            code: { get: () => request.exitState.code },
+          });
+          return callback({
+            requestedCode: request.requestedCode,
+            isFirstExit: request.isFirstExit,
+            exitState: tracked.promise as unknown as LoggerExitState,
+          });
+        });
       }
     }
 
