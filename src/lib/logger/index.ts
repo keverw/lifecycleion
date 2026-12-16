@@ -345,7 +345,7 @@ export class Logger extends EventEmitter {
   /**
    * The code of the last exit to commit (0 before any has). It changes when an exit
    * commits, not while one is pending: during a later simulated exit it still reads the
-   * previous exit's code until that exit publishes `exit-process`.
+   * previous exit's code until that exit commits, just before it publishes `exit-process`.
    */
   public get exitCode(): number {
     return this._exitCode;
@@ -353,7 +353,7 @@ export class Logger extends EventEmitter {
 
   /**
    * Whether an exit has been requested and has not yet committed its code - true from its
-   * first `exit()` until `exit-process`, for every exit, including a simulated exit made
+   * first `exit()` until that commit, just before `exit-process`, for every exit, including a simulated exit made
    * after an earlier one completed. A request ignored because an exit has already
    * committed - real, or simulated and still closing its sinks - starts nothing, so it
    * leaves this false.

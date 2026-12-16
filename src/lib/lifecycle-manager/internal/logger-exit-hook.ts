@@ -37,19 +37,19 @@ export class LoggerExitHook {
   // staying down is the safer failure than restarting. See `proceedWithLoggerExit()`.
   private isProcessExitCommitted = false;
   // Set once a simulated logger exit (`callProcessExit: false`) has been told to proceed,
-  // covering the window before the logger publishes `exit-process` - from then on its
-  // `isFinishingExit` answers until `exit-completed`. Cleared when that `exit-process` is
-  // published, so it cannot outlive its exit and refuse starts while a later one is
-  // pending; failing that (a logger that cannot be subscribed to, or whose `emit` is
-  // overridden), by the first read that finds the logger neither pending nor finishing an
-  // exit. See `markSimulatedExitProceeding()` and `isLoggerExitInProgress()`.
-  private isSimulatedLoggerExitProceeding = false;
+  // and held until the logger publishes that exit's `exit-completed`, so starts stay
+  // refused from 'proceed' through its sink cleanup whatever the logger's exit getters
+  // answer. Failing that event (a logger that cannot be subscribed to, or whose `emit`
+  // fails), cleared by the first read that finds the logger readably neither pending nor
+  // finishing an exit. An object, not a flag, so a subscription left from an earlier exit
+  // cannot clear a later one. See `markSimulatedExitProceeding()`.
+  private simulatedExitWatch: object | null = null;
+  // The unsubscribe of the `exit-completed` subscription that clears `simulatedExitWatch`,
+  // called when the watch ends however it ends, so no exit leaves a listener behind.
+  private releaseSimulatedExitWatch: (() => void) | null = null;
   // Held while a forced logger exit logs that it is exiting, so a sink that exits from
   // that line waits instead of re-entering the forced branch without bound.
   private isProceedingForcedExit = false;
-  // Held while a proceeding exit warns that its mode could not be read; see
-  // `isLoggerExitInProgress()`.
-  private isLoggingProceed = false;
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -72,7 +72,7 @@ export class LoggerExitHook {
         // exit - one a sink makes from its own `close()` or from the forced exit's log line
         // - must not run a second shutdown, proceed on its own, or re-enter here from a log
         // line without bound. Its code is the logger's to settle: a failure still replaces
-        // the pending code until the logger publishes it in `exit-process`.
+        // the pending code until the logger commits it, just before `exit-process`.
         if (this.isProcessExitCommitted || this.isProceedingForcedExit) {
           return { action: 'wait' as const };
         }
@@ -293,39 +293,37 @@ export class LoggerExitHook {
 
   /**
    * Whether a logger exit keeps starts refused: one that ends the process has proceeded,
-   * or a simulated one has proceeded and not yet finished closing the sinks. The logger
-   * publishes `exit-process` only after this manager answers 'proceed', so a flag covers
-   * that gap; `isFinishingExit` covers the rest, until `exit-completed`.
-   *
-   * The root logger may be a caller-supplied copy without these getters, or one whose
-   * reads throw; either counts as no exit in progress.
+   * or a simulated one has proceeded and not yet finished closing the sinks - tracked by
+   * this hook from 'proceed' until `exit-completed` (see `simulatedExitWatch`). An exit
+   * this hook did not proceed, one an application's own callback handles, is refused
+   * while the logger reports it finishing.
    */
   public isLoggerExitInProgress(): boolean {
-    // An exit told to proceed is in progress while the hook logs that it is - a sink
-    // behind the line cannot start anything under it, whatever the logger reports.
-    if (
-      this.isProcessExitCommitted ||
-      this.isLoggingProceed ||
-      this.isProceedingForcedExit
-    ) {
+    if (this.isProcessExitCommitted) {
       return true;
     }
 
-    if (this.readLoggerExitFlag('isFinishingExit')) {
+    const isFinishing = this.readLoggerExitState('isFinishingExit');
+
+    if (isFinishing === true) {
       return true;
     }
 
-    if (!this.isSimulatedLoggerExitProceeding) {
+    if (this.simulatedExitWatch === null) {
       return false;
     }
 
-    // Still between 'proceed' and `exit-process`: the exit is pending until it commits.
-    if (this.readLoggerExitFlag('isPendingExit')) {
-      return true;
+    // Kept unless the logger answers, readably, that no exit is pending or finishing: an
+    // exit whose progress cannot be read stays in progress until its `exit-completed`.
+    if (
+      isFinishing === false &&
+      this.readLoggerExitState('isPendingExit') === false
+    ) {
+      this.endSimulatedExitWatch();
+      return false;
     }
 
-    this.isSimulatedLoggerExitProceeding = false;
-    return false;
+    return true;
   }
 
   /**
@@ -383,76 +381,110 @@ export class LoggerExitHook {
     // component under the exit. The thrown value is not read: its members are caller
     // code, and the logger reports its own getter's failure itself.
     if (isUnreadable) {
-      // Held while the line is written: the simulated-exit guard above depends on the
-      // logger's `isPendingExit`, which can be unreadable too.
-      this.isLoggingProceed = true;
-      try {
-        this.core.logger.warn(
-          'Could not read the logger endsProcessOnExit; treating the exit as simulated',
-        );
-      } finally {
-        this.isLoggingProceed = false;
-      }
+      this.core.logger.warn(
+        'Could not read the logger endsProcessOnExit; treating the exit as simulated',
+      );
     }
 
     return { action: 'proceed' };
   }
 
   /**
-   * Refuse starts until the proceeding simulated exit publishes `exit-process`, and no
-   * longer. A request that proceeds after its exit was already published - one folded
-   * into it - finds nothing pending, and has no `exit-process` of its own to wait for.
+   * Refuse starts until the proceeding simulated exit publishes `exit-completed`, and no
+   * longer. A request that proceeds after its exit already finished - one folded into it -
+   * finds the logger readably neither pending nor finishing, and has no `exit-completed`
+   * of its own to wait for.
    */
   private markSimulatedExitProceeding(): void {
-    if (!this.readLoggerExitFlag('isPendingExit')) {
+    if (
+      this.readLoggerExitState('isPendingExit') === false &&
+      this.readLoggerExitState('isFinishingExit') === false
+    ) {
       return;
     }
 
-    this.isSimulatedLoggerExitProceeding = true;
+    // One watch at a time: a later exit's replaces an earlier one left open.
+    this.endSimulatedExitWatch();
+    const watch = {};
+    this.simulatedExitWatch = watch;
 
     try {
       // Read once, a promise as the method or as its answer observed: one answer that is
-      // no function leaves the flag to `isLoggerExitInProgress()` as well.
+      // no function leaves the watch to `isLoggerExitInProgress()` as well.
       const unsubscribe: unknown = callMethodOnce(
         this.core.rootLogger,
         'on',
         'logger',
         'logger',
         (event: { eventType?: unknown } | undefined) => {
-          if (event?.eventType === 'exit-process') {
-            this.isSimulatedLoggerExitProceeding = false;
-            if (typeof unsubscribe === 'function') {
-              // An `async` one's rejection is reported rather than left unhandled.
-              observeVoidHookResult(
-                Reflect.apply(unsubscribe, undefined, []),
-                'logger on() unsubscribe',
-              );
-            }
+          if (
+            event?.eventType === 'exit-completed' &&
+            this.simulatedExitWatch === watch
+          ) {
+            this.endSimulatedExitWatch();
           }
         },
       );
-      if (typeof unsubscribe !== 'function') {
+      if (typeof unsubscribe === 'function') {
+        // Kept only while this watch is current; `endSimulatedExitWatch()` calls it once.
+        if (this.simulatedExitWatch === watch) {
+          this.releaseSimulatedExitWatch = () => {
+            // An `async` one's rejection is reported rather than left unhandled.
+            observeVoidHookResult(
+              Reflect.apply(unsubscribe, undefined, []),
+              'logger on() unsubscribe',
+            );
+          };
+        } else {
+          observeVoidHookResult(
+            Reflect.apply(unsubscribe, undefined, []),
+            'logger on() unsubscribe',
+          );
+        }
+      } else {
         containStrayPromise(unsubscribe);
       }
     } catch {
-      // Not subscribable: `isLoggerExitInProgress()` clears the flag lazily instead.
+      // Not subscribable: `isLoggerExitInProgress()` ends the watch lazily instead.
     }
   }
 
-  /** A guarded read of one of the root logger's exit getters; anything but `true` is false. */
-  private readLoggerExitFlag(
+  /** End the simulated exit's watch, unsubscribing from the logger's events once. */
+  private endSimulatedExitWatch(): void {
+    this.simulatedExitWatch = null;
+    const release = this.releaseSimulatedExitWatch;
+    this.releaseSimulatedExitWatch = null;
+
+    if (release !== null) {
+      try {
+        release();
+      } catch {
+        // An unsubscribe that throws leaves its listener; the watch it served is over.
+      }
+    }
+  }
+
+  /**
+   * A guarded read of one of the root logger's exit getters: `true` or `false` as it
+   * answers, `false` for a logger copy without the getter, which has no exit progress to
+   * report, and `undefined` when it cannot say - a getter that throws, or an answer of
+   * another type (a promise from an accidentally `async` getter, its rejection observed).
+   */
+  private readLoggerExitState(
     name: 'isFinishingExit' | 'isPendingExit',
-  ): boolean {
+  ): boolean | undefined {
     try {
       const value: unknown = this.core.rootLogger[name];
-      if (value === true) {
-        return true;
+      if (typeof value === 'boolean') {
+        return value;
       }
-      // A promise there, from an accidentally `async` getter, has its rejection observed.
+      if (value === undefined) {
+        return false;
+      }
       containStrayPromise(value);
-      return false;
+      return undefined;
     } catch {
-      return false;
+      return undefined;
     }
   }
 }

@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import type { LoggerService } from '../logger/logger-service';
+import type { LogSink } from '../logger/types';
+import { isObjectLike } from '../internal/is-object-like';
 import { BaseComponent } from './base-component';
 import { createGuardedLoggerService } from './guarded-logger';
 import { isLinkedToAbort } from './internal/operation-policy';
@@ -974,3 +976,152 @@ test('an error listener closing the logger during an exit a sink close requested
     globalThis.removeEventListener('error', onError);
   }
 });
+
+/** A simulated-exit logger the manager sees with the named getters throwing. */
+function loggerWithUnreadable(
+  keys: string[],
+  sink?: LogSink,
+): { logger: Logger; seenByManager: Logger } {
+  const logger = new Logger({
+    sinks: sink === undefined ? [] : [sink],
+    callProcessExit: false,
+  });
+  const seenByManager = new Proxy(logger, {
+    get: (target, key, receiver): unknown => {
+      if (typeof key === 'string' && keys.includes(key)) {
+        throw new Error(`${key} unreadable`);
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  return { logger, seenByManager };
+}
+
+test('a start an async warning sink makes after a yield is refused when isPendingExit is unreadable', async () => {
+  const holder: { manager?: LifecycleManager } = {};
+  let startFromWarning: Promise<{ success: boolean }> | undefined;
+  const { logger, seenByManager } = loggerWithUnreadable(
+    ['endsProcessOnExit', 'isPendingExit'],
+    {
+      write: async (entry): Promise<void> => {
+        if (entry.message.includes('endsProcessOnExit')) {
+          await Promise.resolve();
+          startFromWarning ??= holder.manager?.startComponent('c');
+        }
+      },
+    },
+  );
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  holder.manager = manager;
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  logger.exit(0);
+  await waitUntil(() => logger.didExit && startFromWarning !== undefined);
+  expect((await startFromWarning)?.success).toBe(false);
+  await waitUntil(() => !logger.isFinishingExit);
+  expect(manager.isComponentRunning('c')).toBe(false);
+});
+
+test('a start queued from shutdown-completed is refused when isPendingExit is unreadable', async () => {
+  const { logger, seenByManager } = loggerWithUnreadable(['isPendingExit']);
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  let queuedStart: Promise<{ success: boolean }> | undefined;
+  manager.on('lifecycle-manager:shutdown-completed', () => {
+    queueMicrotask(() => {
+      queuedStart ??= manager.startComponent('c');
+    });
+  });
+  logger.exit(0);
+  await waitUntil(() => logger.didExit && queuedStart !== undefined);
+  expect((await queuedStart)?.success).toBe(false);
+  await waitUntil(() => !logger.isFinishingExit);
+  expect(manager.isComponentRunning('c')).toBe(false);
+  expect((await manager.startComponent('c')).success).toBe(true);
+  await manager.stopAllComponents();
+});
+
+test('starts stay refused through sink cleanup when isFinishingExit is unreadable', async () => {
+  const gate = deferred();
+  const { logger, seenByManager } = loggerWithUnreadable(['isFinishingExit'], {
+    write: (): void => {},
+    close: (): Promise<void> => gate.promise,
+  });
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  logger.exit(0);
+  await waitUntil(() => logger.didExit);
+  expect(logger.isFinishingExit).toBe(true);
+  expect((await manager.startComponent('c')).success).toBe(false);
+  gate.resolve();
+  await waitUntil(() => !logger.isFinishingExit);
+  expect((await manager.startComponent('c')).success).toBe(true);
+  await manager.stopAllComponents();
+});
+
+test('simulated exits whose exit-process emit fails leave no listener or guard behind', async () => {
+  // The logger reports each failed emit on the console.
+  const consoleError = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await runFailedExitProcessEmits();
+  } finally {
+    consoleError.mockRestore();
+  }
+});
+
+async function runFailedExitProcessEmits(): Promise<void> {
+  const logger = new Logger({ sinks: [], callProcessExit: false });
+  const emit: unknown = Reflect.get(logger, 'emit');
+  Reflect.set(logger, 'emit', (event: string, data?: unknown): void => {
+    if (
+      isObjectLike(data) &&
+      Reflect.get(data, 'eventType') === 'exit-process'
+    ) {
+      throw new Error('emit failed');
+    }
+    Reflect.apply(emit as typeof logger.emit, logger, [event, data]);
+  });
+  const manager = new LifecycleManager({
+    logger,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  await manager.registerComponent(new Plain(logger, 'c'));
+  const listeners = logger.listenerCount('logger');
+
+  for (let exit = 0; exit < 4; exit++) {
+    await manager.startAllComponents();
+    logger.exit(0);
+    await waitUntil(() => logger.didExit && !logger.isFinishingExit);
+    await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  }
+
+  expect(logger.listenerCount('logger')).toBe(listeners);
+
+  // A later exit the application's own callback holds pending does not refuse starts.
+  const hold = deferred();
+  logger.setBeforeExitCallback(async () => {
+    await hold.promise;
+    return { action: 'proceed' };
+  });
+  logger.exit(0);
+  expect(logger.isPendingExit).toBe(true);
+  expect((await manager.startComponent('c')).success).toBe(true);
+  hold.resolve();
+  await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  await manager.stopAllComponents();
+}
