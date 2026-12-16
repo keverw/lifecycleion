@@ -299,6 +299,10 @@ export class Logger extends EventEmitter {
   // Whether a request is writing its console reports or running its `exit-called`
   // listeners: an `exit()` made then is absorbed into it (see `exit`).
   private _isAbsorbingExitRequests = false;
+  // Held while `endsProcessOnExit` is read (`readEndsProcessOnExit`). A request that
+  // getter makes joins the exit in hand without reading the mode again, which would call
+  // the getter again without bound.
+  private _isReadingExitMode = false;
   // The last failure code a request absorbed during that emit stood for, so the
   // `beforeExit` that follows is told it (see `exit`). Undefined otherwise.
   private _absorbedExitCode: number | undefined;
@@ -424,6 +428,16 @@ export class Logger extends EventEmitter {
     // absorbed request included - judge the code the request stands for.
     const requestedCode = code;
     if (this.ignoreAfterCommit(requestedCode)) {
+      return;
+    }
+    // Made by an `endsProcessOnExit` getter while the mode is read - an override that
+    // calls back into the logger. It joins the pending exit, its code counting under the
+    // last-non-zero rule, with no notification or callback of its own. Not normalized
+    // here, since that reads the mode again: a real exit normalizes the code it commits.
+    if (this._isReadingExitMode) {
+      const getterReports: string[] = [];
+      this.recordExitRequest(requestedCode, code, getterReports);
+      flushReports(getterReports);
       return;
     }
     // Console reports wait until this request's state is recorded: a console shim may
@@ -2130,11 +2144,15 @@ export class Logger extends EventEmitter {
     onUnreadable?: (error: unknown) => void,
   ): boolean {
     let endsProcess: unknown;
+    const wasReadingExitMode = this._isReadingExitMode;
+    this._isReadingExitMode = true;
     try {
       endsProcess = this.endsProcessOnExit;
     } catch (error) {
       onUnreadable?.(error);
       return false;
+    } finally {
+      this._isReadingExitMode = wasReadingExitMode;
     }
     if (endsProcess === true) {
       return true;
@@ -2149,10 +2167,12 @@ export class Logger extends EventEmitter {
    * Whether a real exit must replace `code` with 1. Kept in the portable 0–255 range:
    * larger codes can wrap to success at the OS boundary. Simulated exits keep any code.
    */
-  private isInvalidExitCode(code: number): boolean {
+  private isInvalidExitCode(
+    code: number,
+    doesEndProcess: boolean = this.readEndsProcessOnExit(),
+  ): boolean {
     return (
-      this.readEndsProcessOnExit() &&
-      (!Number.isInteger(code) || code < 0 || code > 255)
+      doesEndProcess && (!Number.isInteger(code) || code < 0 || code > 255)
     );
   }
 
@@ -2323,23 +2343,13 @@ export class Logger extends EventEmitter {
     // here, a request made while this exit closes the sinks is ignored, and one made after
     // that starts a new pending exit.
     //
-    // The mode is read first, while the exit is still pending: `endsProcessOnExit` can be
-    // an overridden getter, and a request it makes belongs to this exit, so it is folded
-    // in as one an `exit-called` listener makes is - its code counts, and it runs no
-    // callback or commit of its own.
+    // The mode is read once, first, while the exit is still pending: `endsProcessOnExit`
+    // can be an overridden getter, and a request it makes joins this exit (see `exit()`).
+    // Everything below uses this one read.
     let unreadableExitMode: { error: unknown } | undefined;
-    const wasAbsorbing = this._isAbsorbingExitRequests;
-    const absorbedExitCode = this._absorbedExitCode;
-    let doesEndProcess: boolean;
-    this._isAbsorbingExitRequests = true;
-    try {
-      doesEndProcess = this.readEndsProcessOnExit((error) => {
-        unreadableExitMode = { error };
-      });
-    } finally {
-      this._isAbsorbingExitRequests = wasAbsorbing;
-      this._absorbedExitCode = absorbedExitCode;
-    }
+    const doesEndProcess = this.readEndsProcessOnExit((error) => {
+      unreadableExitMode = { error };
+    });
     this._pendingExit = undefined;
     this._isFinishingExit = true;
     this._hasScheduledProcessExit = doesEndProcess;
@@ -2350,7 +2360,8 @@ export class Logger extends EventEmitter {
     // success. A real commit happens once per exit, so its report below is bounded as the
     // exit's other reports are.
     const isInvalidForRealExit =
-      this._hasScheduledProcessExit && this.isInvalidExitCode(pendingExit.code);
+      doesEndProcess &&
+      this.isInvalidExitCode(pendingExit.code, doesEndProcess);
     const exitCode = isInvalidForRealExit ? 1 : pendingExit.code;
     // Published before any console report below: a console shim may call `exit()` from
     // one, and `ignoreAfterCommit` judges that request against the code committed here.

@@ -170,8 +170,8 @@ export class LoggerExitHook {
         }
 
         if (this.isProcessExitCommitted) {
-          return this.isAfterCommittedExit(exit)
-            ? this.proceedWithLoggerExit(exit)
+          return this.isAfterCommittedExit(exit, phase)
+            ? this.proceedWithLoggerExit(exit, phase)
             : { action: 'wait' as const };
         }
 
@@ -191,7 +191,7 @@ export class LoggerExitHook {
           let result: BeforeExitResult;
 
           try {
-            result = this.proceedWithLoggerExit(exit);
+            result = this.proceedWithLoggerExit(exit, phase);
             this.core.logger.info(
               'Logger exit during forced shutdown, exiting now',
               {
@@ -245,7 +245,7 @@ export class LoggerExitHook {
         const current = this.lead;
 
         if (current !== null) {
-          if (!this.isLaterExit(exit, current)) {
+          if (!this.isLaterExit(exit, phase, current)) {
             return { action: 'wait' as const };
           }
 
@@ -342,8 +342,8 @@ export class LoggerExitHook {
           // first, should a sink have begun one ahead of this call.
           lead.resolve = releaseExit;
 
-          // Stop all components with the manager's `shutdownOptions` defaults, through the
-          // public method so an override of it runs. Guarded as `autoAttachSignals()`
+          // Stop all components with a copy of the manager's `shutdownOptions`, through
+          // the public method so an override of it runs and is handed those options. Guarded as `autoAttachSignals()`
           // guards `attachSignals()`: an override that throws, rejects or answers with
           // something other than a result must not keep this exit from proceeding.
           let shutdownCode: unknown;
@@ -351,7 +351,11 @@ export class LoggerExitHook {
 
           try {
             const shutdownResult = (
-              await adoptOverrideResult(this.core.manager.stopAllComponents())
+              await adoptOverrideResult(
+                this.core.manager.stopAllComponents({
+                  ...this.core.config.shutdownOptions,
+                }),
+              )
             ).value;
             shutdownCode = isObjectLike(shutdownResult)
               ? Reflect.get(shutdownResult, 'code')
@@ -451,12 +455,16 @@ export class LoggerExitHook {
   /**
    * Whether `exit` belongs to a later exit of the logger than the one that committed the
    * process to ending: a different `LoggerExitState`, pending, while the committed one has
-   * completed - its replaced `process.exit()` returned.
+   * completed - its replaced `process.exit()` returned. `phase` is the request's, as read
+   * for this call.
    */
-  private isAfterCommittedExit(exit: unknown): boolean {
+  private isAfterCommittedExit(
+    exit: unknown,
+    phase: LoggerExitPhase | undefined,
+  ): boolean {
     return (
       exit !== this.committedExit &&
-      readExitPhase(exit) === 'pending' &&
+      phase === 'pending' &&
       readExitPhase(this.committedExit) === 'completed'
     );
   }
@@ -464,10 +472,15 @@ export class LoggerExitHook {
   /**
    * Whether `exit` is a later exit of the logger than the lead's: a different
    * `LoggerExitState`, pending, while the lead's own has left 'pending' - the logger
-   * committed it, and starts a new exit only once that one has finished.
+   * committed it, and starts a new exit only once that one has finished. `phase` is the
+   * request's, as read for this call.
    */
-  private isLaterExit(exit: unknown, lead: LoggerExitLead): boolean {
-    if (exit === lead.exit || readExitPhase(exit) !== 'pending') {
+  private isLaterExit(
+    exit: unknown,
+    phase: LoggerExitPhase | undefined,
+    lead: LoggerExitLead,
+  ): boolean {
+    if (exit === lead.exit || phase !== 'pending') {
       return false;
     }
 
@@ -517,10 +530,13 @@ export class LoggerExitHook {
    * @param exit The `LoggerExitState` the logger passed with the request that proceeds. One
    *             already 'completed' - an exit a forced exit committed and finished while
    *             this one waited - has nothing left to guard, and sets nothing.
+   * @param phase Its phase, when the caller read it in the same synchronous step. Read
+   *              here otherwise: an exit settled after a shutdown has moved on since.
    */
-  private proceedWithLoggerExit(exit: unknown): BeforeExitResult {
-    const phase = readExitPhase(exit);
-
+  private proceedWithLoggerExit(
+    exit: unknown,
+    phase: LoggerExitPhase | undefined = readExitPhase(exit),
+  ): BeforeExitResult {
     if (phase === 'completed') {
       return { action: 'proceed' };
     }

@@ -884,3 +884,36 @@ describe('LifecycleManager - logger exit with a wrapped beforeExitCallback', () 
     await manager.stopAllComponents();
   });
 });
+
+test('the logger exit hook hands a stopAllComponents() override a copy of shutdownOptions', async () => {
+  const seen: unknown[] = [];
+
+  class Overriding extends LifecycleManager {
+    public override stopAllComponents(
+      ...args: Parameters<LifecycleManager['stopAllComponents']>
+    ): ReturnType<LifecycleManager['stopAllComponents']> {
+      seen.push(args[0]);
+      return super.stopAllComponents(...args);
+    }
+  }
+
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new Overriding({
+    logger,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+    shutdownOptions: { timeoutMS: 1234, haltOnStall: false },
+  });
+  await manager.registerComponent(new Plain(logger, 'a'));
+  await manager.startAllComponents();
+  const completed = recordExitCompleted(logger);
+
+  logger.exit(0);
+  await waitFor(() => completed.length === 1);
+
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toMatchObject({ timeoutMS: 1234, haltOnStall: false });
+});

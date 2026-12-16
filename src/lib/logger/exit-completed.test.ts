@@ -867,14 +867,14 @@ test('a LoggerExitState turns finishing only once its committed code is publishe
 test('a request an endsProcessOnExit getter makes while the exit commits counts toward it', async () => {
   let state: LoggerExitState | undefined;
   const seenPhases: Array<string | undefined> = [];
-  let hasRequested = false;
 
+  // Asks for a failure whenever it is read while a successful exit is pending.
   class RequestingLogger extends Logger {
     public override get endsProcessOnExit(): boolean {
-      // Acts on the read the commit makes, after the callback has run.
-      if (state !== undefined && !hasRequested) {
+      if (state !== undefined) {
         seenPhases.push(state.phase);
-        hasRequested = true;
+      }
+      if (this.isPendingExit && this.pendingExitCode === 0) {
         this.exit(19);
       }
       return false;
@@ -900,4 +900,72 @@ test('a request an endsProcessOnExit getter makes while the exit commits counts 
   expect(state?.code).toBe(19);
   // Folded into the exit, with no callback of its own.
   expect(callbacks).toBe(1);
+});
+
+test('an endsProcessOnExit getter that requests an exit on every read neither recurses nor loses its code', async () => {
+  let reads = 0;
+  const called: Array<number | undefined> = [];
+
+  class AlwaysRequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      reads++;
+      this.exit(1);
+      return false;
+    }
+  }
+
+  const logger = new AlwaysRequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-called') {
+      called.push(event.code);
+    }
+  });
+
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+
+  expect(called).toEqual([0]);
+  expect(logger.exitCode).toBe(1);
+  expect(reads).toBeLessThan(10);
+});
+
+test('a real exit commits a failure its endsProcessOnExit getter requests while it commits', async () => {
+  const exits: unknown[] = [];
+  const exitSpy = spyOn(process, 'exit').mockImplementation(((
+    code?: number,
+  ) => {
+    exits.push(code);
+  }) as typeof process.exit);
+
+  try {
+    let readsAfterPending = 0;
+
+    class RequestingLogger extends Logger {
+      public override get endsProcessOnExit(): boolean {
+        if (this.isPendingExit && this.pendingExitCode === 0) {
+          this.exit(19);
+        }
+        // A read once the exit stopped taking requests would leave a request made from it
+        // ignored. The commit reads the mode once, while the exit is still pending.
+        if (this.isFinishingExit && !this.didExit) {
+          readsAfterPending++;
+        }
+        return true;
+      }
+    }
+
+    const logger = new RequestingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: true,
+    });
+    logger.exit(0);
+    await waitFor(() => exits.length > 0);
+    expect(exits).toEqual([19]);
+    expect(readsAfterPending).toBe(0);
+  } finally {
+    exitSpy.mockRestore();
+  }
 });
