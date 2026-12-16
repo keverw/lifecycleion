@@ -107,7 +107,8 @@ export interface LogEntry {
   error?: unknown; // Original error object from errorObject() calls
   /**
    * Exit code this log requested, normalized as `exit()` normalizes it: an invalid code
-   * for a real exit reads 1. This is the request, not the outcome. Overlapping exits,
+   * for a real exit reads 1. One an overridden `endsProcessOnExit` getter logs while it is
+   * read is recorded as written, since the mode is not known yet. This is the request, not the outcome. Overlapping exits,
    * real or simulated, settle on one code while an exit is pending: the last non-zero
    * request wins, a request with code 0 never downgrades a pending failure, and nothing
    * changes the code once `exit-process` has fired. That holds for an absorbed request

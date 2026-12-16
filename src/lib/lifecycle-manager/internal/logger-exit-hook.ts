@@ -553,17 +553,18 @@ export class LoggerExitHook {
       // anything else - a logger copy without the getter, a promise from an
       // accidentally `async` getter (its rejection observed), a getter that throws -
       // leaves it simulated.
-      let endsProcess: unknown;
+      // Held through the inspection of a non-`true` answer too: reading its `then`
+      // runs caller code as well.
       this.isReadingExitMode = true;
       try {
-        endsProcess = this.core.rootLogger.endsProcessOnExit;
+        const endsProcess: unknown = this.core.rootLogger.endsProcessOnExit;
+        if (endsProcess !== true) {
+          containStrayPromise(endsProcess);
+        }
+        doesEndProcess = endsProcess === true;
       } finally {
         this.isReadingExitMode = false;
       }
-      if (endsProcess !== true) {
-        containStrayPromise(endsProcess);
-      }
-      doesEndProcess = endsProcess === true;
     } catch {
       // Unreadable: simulated, as the logger takes it.
       isUnreadable = true;

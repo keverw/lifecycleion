@@ -433,10 +433,11 @@ export class Logger extends EventEmitter {
       return;
     }
     // Made by an `endsProcessOnExit` getter while the mode is read - an override that
-    // calls back into the logger. Queued, and folded into the exit once that read is
-    // done and this request's caller has recorded its own (`recordModeReadRequests`):
-    // its code counts after the request whose read made it, under the last-non-zero
-    // rule, with no notification or callback of its own.
+    // calls back into the logger. Queued, and folded into the exit once the read that
+    // made it is done (`recordModeReadRequests`): after the request whose read it was,
+    // when `exit()` read the mode, and before the sinks run, when a log entry's exit code
+    // was being normalized. It counts under the last-non-zero rule, with no notification
+    // or callback of its own.
     if (this._isReadingExitMode) {
       this._modeReadRequests.push(requestedCode);
       return;
@@ -1550,6 +1551,21 @@ export class Logger extends EventEmitter {
         })
       : template;
 
+    // The mode this entry's exit code is normalized in, read once. A request an
+    // `endsProcessOnExit` getter makes during this read is folded into the exit right
+    // here, before the sinks run, so one a sink makes while the entry is written counts
+    // after it, as the later request.
+    let entryExitCode: number | undefined;
+    if (isExitCodeRequest(exitCode)) {
+      const doesEndProcess = this.readEndsProcessOnExit();
+      const modeReadReports: string[] = [];
+      this.recordModeReadRequests(doesEndProcess, modeReadReports);
+      flushReports(modeReadReports);
+      entryExitCode = this.isInvalidExitCode(exitCode, doesEndProcess)
+        ? 1
+        : exitCode;
+    }
+
     // Create log entry
     const entry: LogEntry = {
       timestamp,
@@ -1568,15 +1584,12 @@ export class Logger extends EventEmitter {
       redactedKeys: didRequestRedaction ? inertKeys : undefined,
       error: options?.error,
       // The code this entry's exit request stands for, normalized as `exit()` normalizes
-      // it, so a sink never records `300` for a request that means 1. `exit()` gets the
-      // requested value and reports the fix. A request, not an outcome: when other exits
-      // overlap it, the process uses the code `exit()` settles on (see
-      // `recordExitRequest`).
-      exitCode: isExitCodeRequest(exitCode)
-        ? this.isInvalidExitCode(exitCode)
-          ? 1
-          : exitCode
-        : undefined,
+      // it, so a sink never records `300` for a request that means 1 - unless an
+      // `endsProcessOnExit` getter logs it while it is read, when the mode is not known
+      // yet. `exit()` gets the requested value and reports the fix. A request, not an
+      // outcome: when other exits overlap it, the process uses the code `exit()` settles
+      // on (see `recordExitRequest`).
+      exitCode: entryExitCode,
       tags: tags !== null && tags.length > 0 ? tags : undefined,
     };
 
@@ -2153,29 +2166,26 @@ export class Logger extends EventEmitter {
     if (this._isReadingExitMode) {
       return false;
     }
-    let endsProcess: unknown;
+    // Held through the inspection of a non-boolean answer too: reading its `then` runs
+    // caller code as well.
     this._isReadingExitMode = true;
     try {
-      endsProcess = this.endsProcessOnExit;
+      const endsProcess: unknown = this.endsProcessOnExit;
+      if (endsProcess === true) {
+        return true;
+      }
+      if (isObjectLike(endsProcess)) {
+        void containDeferredResult(endsProcess);
+      }
+      return false;
     } catch (error) {
       onUnreadable?.(error);
       return false;
     } finally {
       this._isReadingExitMode = false;
     }
-    if (endsProcess === true) {
-      return true;
-    }
-    if (isObjectLike(endsProcess)) {
-      void containDeferredResult(endsProcess);
-    }
-    return false;
   }
 
-  /**
-   * Whether a real exit must replace `code` with 1. Kept in the portable 0–255 range:
-   * larger codes can wrap to success at the OS boundary. Simulated exits keep any code.
-   */
   /**
    * Fold the requests an `endsProcessOnExit` getter made during the last mode read into
    * the pending exit, after the request whose read it was: normalized in `doesEndProcess`,
@@ -2185,11 +2195,9 @@ export class Logger extends EventEmitter {
     doesEndProcess: boolean,
     reports: string[],
   ): void {
-    for (
-      let requested = this._modeReadRequests.shift();
-      requested !== undefined;
-      requested = this._modeReadRequests.shift()
-    ) {
+    // By count, not by the value taken: `exit()` with no argument queues `undefined`.
+    while (this._modeReadRequests.length > 0) {
+      const requested = this._modeReadRequests.shift() as number;
       let code = requested;
       if (this.isInvalidExitCode(code, doesEndProcess)) {
         if (this._invalidExitCodeReport.claim()) {
@@ -2203,6 +2211,10 @@ export class Logger extends EventEmitter {
     }
   }
 
+  /**
+   * Whether a real exit must replace `code` with 1. Kept in the portable 0–255 range:
+   * larger codes can wrap to success at the OS boundary. Simulated exits keep any code.
+   */
   private isInvalidExitCode(
     code: number,
     doesEndProcess: boolean = this.readEndsProcessOnExit(),

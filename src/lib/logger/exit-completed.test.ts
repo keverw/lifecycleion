@@ -6,6 +6,7 @@ import {
   type LoggerExitState,
   type LogSink,
 } from './index';
+import { sleep } from '../sleep';
 
 interface ExitEvent {
   eventType: string;
@@ -1057,4 +1058,89 @@ test('an invalid code an endsProcessOnExit getter requests for a real exit reads
   } finally {
     exitSpy.mockRestore();
   }
+});
+
+test('an exit() with no argument from an endsProcessOnExit getter does not strand the requests after it', async () => {
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (this.pendingExitCode === 0) {
+        (this.exit as (code?: number) => void)();
+        this.exit(19);
+      }
+      return false;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(19);
+});
+
+test('a then accessor on an endsProcessOnExit answer that exits commits the exit once', async () => {
+  let thenReads = 0;
+  const answer = {
+    get then(): undefined {
+      // Capped, so a regression stays finite.
+      if (thenReads++ < 20) {
+        logger.exit(1);
+      }
+      return undefined;
+    },
+  };
+
+  class AnsweringLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      return answer as unknown as boolean;
+    }
+  }
+
+  const logger = new AnsweringLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const processed: Array<number | undefined> = [];
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-process') {
+      processed.push(event.code);
+    }
+  });
+
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  await sleep(20);
+  expect(processed).toEqual([1]);
+});
+
+test('a request a sink makes after an endsProcessOnExit getter requested one counts later', async () => {
+  let hasRequested = false;
+  const logger = new (class extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (!hasRequested) {
+        hasRequested = true;
+        this.exit(19);
+      }
+      return false;
+    }
+  })({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'stopping') {
+            logger.exit(2);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+
+  // The entry's mode read makes the getter request 19, then a sink requests 2 while
+  // the entry is written, then the entry's own request of 0 never downgrades.
+  logger.info('stopping', { exitCode: 0 });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(2);
 });
