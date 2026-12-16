@@ -210,14 +210,21 @@ export interface BeforeExitResult {
 export type LoggerExitPhase = 'pending' | 'finishing' | 'completed';
 
 /**
- * The exit a `beforeExitCallback` call belongs to, passed as its third argument. Every
- * request of the same exit - each one folded into it while it is pending - is passed the
- * same object, and a later exit gets a new one, so a callback can tell whether two calls
- * belong to the same exit and follow that one exit to its end.
+ * The state of the exit a `beforeExitCallback` call belongs to, passed as its third
+ * argument. Every request of the same exit - each one folded into it while it is pending -
+ * is passed the same object, and a later exit gets a new one, so a callback can tell
+ * whether two calls belong to the same exit and follow that one exit to its end. Its
+ * members are live: read them when needed, as they change while the exit advances.
  */
-export interface LoggerExit {
-  /** Where this exit stands now. Read it when needed: it changes as the exit advances. */
+export interface LoggerExitState {
+  /** Where this exit stands now. */
   readonly phase: LoggerExitPhase;
+  /**
+   * The code this exit exits with: while 'pending', the code its requests have settled on
+   * so far (`pendingExitCode`), which a later failure can still replace; from 'finishing',
+   * the code it committed (`exitCode`).
+   */
+  readonly code: number;
 }
 
 /**
@@ -284,7 +291,7 @@ export interface LoggerOptions {
   beforeExitCallback?: (
     exitCode: number,
     isFirstExit: boolean,
-    exit: LoggerExit,
+    exitState: LoggerExitState,
   ) => BeforeExitResult | Promise<BeforeExitResult>;
 }
 

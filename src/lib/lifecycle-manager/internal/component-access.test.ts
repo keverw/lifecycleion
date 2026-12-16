@@ -51,6 +51,7 @@ function fixture() {
     }),
     nameOf: (component) => component.getName(),
     isComponentRunning: (name) => runningComponents.has(name),
+    isRunningMember: (name) => runningComponents.has(name),
     getComponent: (name) =>
       state.components.find((component) => component.getName() === name),
     registrationGenerationOf: () => 0,

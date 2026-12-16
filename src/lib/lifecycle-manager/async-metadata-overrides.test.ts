@@ -535,3 +535,29 @@ test.each([
     }
   },
 );
+
+test('an async isComponentRunning() override selects no stopped component for a broadcast or a health report', async () => {
+  class Overriding extends LifecycleManager {
+    // An accidentally `async` override, answering a promise of `false`.
+    public override isComponentRunning(_name: string): boolean {
+      return Promise.resolve(false) as unknown as boolean;
+    }
+  }
+  const { logger } = setup();
+  const manager = new Overriding({ logger, shutdownWarningTimeoutMS: -1 });
+  await manager.registerComponent(new Plain(logger, 'a'));
+  await manager.registerComponent(new Plain(logger, 'b'));
+  await manager.startComponent('a');
+  const { release } = claimReports();
+
+  try {
+    const broadcast = await manager.broadcastMessage('hello');
+    expect(broadcast.map((entry) => entry.name)).not.toContain('b');
+    const health = await manager.checkAllHealth();
+    expect(health.components.map((entry) => entry.name)).not.toContain('b');
+  } finally {
+    release();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

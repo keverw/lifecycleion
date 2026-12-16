@@ -1051,6 +1051,7 @@ export class LifecycleManager
         }
         return isRunning;
       },
+      isRunningMember: (name) => manager.state.runningComponents.has(name),
       getComponent: (name) => manager.core.registry.getComponent(name),
       registrationGenerationOf: (component) =>
         manager.core.registryReads.currentGeneration(component),

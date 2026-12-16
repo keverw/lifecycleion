@@ -11,21 +11,11 @@ import { isObjectLike } from '../../internal/is-object-like';
 import { toError } from '../../to-error';
 
 /**
- * The logger exit hook: `logger.exit()` stops the components before the process exits,
- * and a logger exit that has proceeded keeps starts refused until it finishes.
- *
- * Owns the exit's own bookkeeping - which exit leads, whether it is in hand, whether the
- * process is committed to ending - and nothing else. The shutdown it runs is the
- * manager's public `stopAllComponents()`, called on the manager at call time, and the
- * shutdown pass settles a pending exit through `finalizePendingLoggerExit()` when its
- * latch comes down.
- */
-/**
  * The leading logger exit: the exit its `logger.exit()` belongs to, and how it is settled
  * once the shutdown pass it depends on ends. See `LoggerExitHook.enable()`.
  */
 interface LoggerExitLead {
-  // The `LoggerExit` the logger passed with the leading request, `undefined` if none.
+  // The `LoggerExitState` the logger passed with the leading request, `undefined` if none.
   readonly exit: unknown;
   // Settles the lead when its pass ends: resolves one deferred behind a running shutdown,
   // and releases the lead for either kind.
@@ -33,11 +23,15 @@ interface LoggerExitLead {
   // Set when a later exit of the logger took the lead from this one, whose own exit the
   // logger had already committed: nothing this one answers can reach the logger again.
   isSuperseded: boolean;
+  // Set when a forced exit proceeded this lead's exit while the lead was deferred, for a
+  // logger that passes no `LoggerExitState` to tell a later exit from a repeat by. See
+  // `isLaterExit()`.
+  isCommittedElsewhere: boolean;
 }
 
 /**
- * The phase of a `LoggerExit` the logger passed to the exit hook, `undefined` for
- * anything else - a logger that passed none, or a value that is no `LoggerExit`.
+ * The phase of a `LoggerExitState` the logger passed to the exit hook, `undefined` for
+ * anything else - a logger that passed none, or a value that is no `LoggerExitState`.
  */
 function readExitPhase(exit: unknown): LoggerExitPhase | undefined {
   if (!isObjectLike(exit)) {
@@ -59,6 +53,16 @@ function readExitPhase(exit: unknown): LoggerExitPhase | undefined {
   }
 }
 
+/**
+ * The logger exit hook: `logger.exit()` stops the components before the process exits,
+ * and a logger exit that has proceeded keeps starts refused until it finishes.
+ *
+ * Owns the exit's own bookkeeping - which exit leads, whether it is in hand, whether the
+ * process is committed to ending - and nothing else. The shutdown it runs is the
+ * manager's public `stopAllComponents()`, called on the manager at call time, and the
+ * shutdown pass settles a pending exit through `finalizePendingLoggerExit()` when its
+ * latch comes down.
+ */
 export class LoggerExitHook {
   // The logger exit being handled - stopping components, or deferred behind a running
   // shutdown - or `null`. See `enable()`.
@@ -70,11 +74,19 @@ export class LoggerExitHook {
   // this is set and the logger ends the exit as simulated: the app asked to exit, so
   // staying down is the safer failure than restarting. See `proceedWithLoggerExit()`.
   private isProcessExitCommitted = false;
-  // The `LoggerExit` of the simulated exit (`callProcessExit: false`) last told to
+  // The `LoggerExitState` of the exit that committed the process to ending, or `null` when
+  // none has or the logger passed none. A later exit of the logger - one made after a
+  // replaced `process.exit()` returned - proceeds rather than waiting on it for good.
+  private committedExit: unknown = null;
+  // The `LoggerExitState` of the simulated exit (`callProcessExit: false`) last told to
   // proceed. Starts stay refused while its phase is 'pending' or 'finishing' - from
   // 'proceed' until its sink cleanup settles - read from that exit itself, so neither the
   // logger's shared getters nor its events decide it. See `isLoggerExitInProgress()`.
   private proceededSimulatedExit: unknown = null;
+  // Set when a simulated exit proceeded without a `LoggerExitState` - from a logger, or a
+  // wrapper of its callback, that passes only two arguments. Starts are then refused while
+  // the logger reports an exit pending or finishing, until both read false.
+  private isUnidentifiedExitProceeding = false;
   // Held while a forced logger exit logs that it is exiting, so a sink that exits from
   // that line waits instead of re-entering the forced branch without bound.
   private isProceedingForcedExit = false;
@@ -97,12 +109,24 @@ export class LoggerExitHook {
       async (exitCode: number, _isFirstExit: boolean, exit?: unknown) => {
         // An exit that ends the process has already proceeded, or a forced one is logging
         // that it is about to, and the logger is on its way to `process.exit()`. A later
-        // exit - one a sink makes from its own `close()` or from the forced exit's log line
-        // - must not run a second shutdown, proceed on its own, or re-enter here from a log
-        // line without bound. Its code is the logger's to settle: a failure still replaces
-        // the pending code until the logger commits it, just before `exit-process`.
-        if (this.isProcessExitCommitted || this.isProceedingForcedExit) {
+        // request - one a sink makes from its own `close()` or from the forced exit's log
+        // line - must not run a second shutdown, proceed on its own, or re-enter here from
+        // a log line without bound. Its code is the logger's to settle: a failure still
+        // replaces the pending code until the logger commits it, just before
+        // `exit-process`.
+        //
+        // A later exit of the logger, though - one made after a replaced `process.exit()`
+        // returned and the committed exit completed - proceeds, with no shutdown of its
+        // own: the components were stopped for the committed exit, and starts stay
+        // refused for good. Waiting on an exit that is over would leave it pending.
+        if (this.isProceedingForcedExit) {
           return { action: 'wait' as const };
+        }
+
+        if (this.isProcessExitCommitted) {
+          return this.isAfterCommittedExit(exit)
+            ? this.proceedWithLoggerExit(exit)
+            : { action: 'wait' as const };
         }
 
         // Called from inside escalation handling - `onForceShutdown` calling
@@ -122,6 +146,13 @@ export class LoggerExitHook {
 
           try {
             result = this.proceedWithLoggerExit(exit);
+
+            // A logger that passes no `LoggerExitState` folded this request into the
+            // exit a deferred lead is handling: that exit is committed now, and the next
+            // request reaching here belongs to a later one.
+            if (this.lead !== null && readExitPhase(exit) === undefined) {
+              this.lead.isCommittedElsewhere = true;
+            }
             this.core.logger.info(
               'Logger exit during forced shutdown, exiting now',
               {
@@ -163,6 +194,18 @@ export class LoggerExitHook {
         // exit's own exit was committed for it - by a forced exit, say - and has finished,
         // so nothing the leading exit answers can reach the logger again, and waiting on
         // it would leave this exit pending for good. It takes the lead instead.
+        //
+        // A repeat of a simulated exit this hook already told to proceed - one a
+        // `shutdown-completed` listener makes before the logger commits it - proceeds
+        // too: that exit's shutdown is over, and running another would stop components
+        // again for an exit already on its way.
+        if (
+          exit === this.proceededSimulatedExit &&
+          readExitPhase(exit) === 'pending'
+        ) {
+          return { action: 'proceed' as const };
+        }
+
         const current = this.lead;
 
         if (current !== null) {
@@ -183,6 +226,7 @@ export class LoggerExitHook {
           exit,
           resolve: null,
           isSuperseded: false,
+          isCommittedElsewhere: false,
         };
         const isInHand = (): boolean => this.lead === lead;
         const releaseExit = (): void => {
@@ -343,9 +387,11 @@ export class LoggerExitHook {
   /**
    * Whether a logger exit keeps starts refused: one that ends the process has proceeded,
    * or a simulated one has proceeded and not yet finished closing the sinks - read from
-   * that exit's own `LoggerExit`, 'pending' until it commits, 'finishing' until its
-   * cleanup settles. An exit this hook did not proceed, one an application's own callback
-   * handles, is refused while the logger reports it finishing (`isFinishingExit`).
+   * that exit's own `LoggerExitState`, 'pending' until it commits, 'finishing' until its
+   * cleanup settles. One the logger passed no `LoggerExitState` for is followed through
+   * the logger's `isPendingExit` and `isFinishingExit` instead. An exit this hook did not
+   * proceed, one an application's own callback handles, is refused while the logger
+   * reports it finishing (`isFinishingExit`).
    *
    * The root logger may be a caller-supplied copy without that getter, or one whose read
    * throws; either counts as no such exit in progress.
@@ -365,17 +411,50 @@ export class LoggerExitHook {
       this.proceededSimulatedExit = null;
     }
 
+    if (this.isUnidentifiedExitProceeding) {
+      if (
+        this.readLoggerExitFlag('isPendingExit') ||
+        this.readLoggerExitFlag('isFinishingExit')
+      ) {
+        return true;
+      }
+
+      this.isUnidentifiedExitProceeding = false;
+    }
+
     return this.readLoggerExitFlag('isFinishingExit');
   }
 
   /**
-   * Whether `exit` is a later exit of the logger than the lead's: a different `LoggerExit`,
-   * pending, while the lead's own has left 'pending' - the logger committed it, and starts
-   * a new exit only once that one has finished. A logger that passes no `LoggerExit`
-   * leaves every request a repeat of the lead.
+   * Whether `exit` belongs to a later exit of the logger than the one that committed the
+   * process to ending: a different `LoggerExitState`, pending, while the committed one has
+   * completed - its replaced `process.exit()` returned. A logger that passes no
+   * `LoggerExitState` leaves every such request waiting.
+   */
+  private isAfterCommittedExit(exit: unknown): boolean {
+    return (
+      exit !== this.committedExit &&
+      readExitPhase(exit) === 'pending' &&
+      readExitPhase(this.committedExit) === 'completed'
+    );
+  }
+
+  /**
+   * Whether `exit` is a later exit of the logger than the lead's: a different
+   * `LoggerExitState`, pending, while the lead's own has left 'pending' - the logger
+   * committed it, and starts a new exit only once that one has finished. With no
+   * `LoggerExitState` on either, a request is a later exit once a forced exit has proceeded
+   * the lead's (`isCommittedElsewhere`): the logger ignores requests while that exit
+   * finishes, so the next one to arrive starts a new exit.
    */
   private isLaterExit(exit: unknown, lead: LoggerExitLead): boolean {
-    if (exit === lead.exit || readExitPhase(exit) !== 'pending') {
+    const phase = readExitPhase(exit);
+
+    if (phase === undefined && readExitPhase(lead.exit) === undefined) {
+      return lead.isCommittedElsewhere;
+    }
+
+    if (exit === lead.exit || phase !== 'pending') {
       return false;
     }
 
@@ -422,7 +501,7 @@ export class LoggerExitHook {
    * (`callProcessExit: false`) leaves the process running, so starts are refused only
    * until its sink cleanup settles (see `isLoggerExitInProgress()`).
    *
-   * @param exit The `LoggerExit` the logger passed with the request that proceeds. One
+   * @param exit The `LoggerExitState` the logger passed with the request that proceeds. One
    *             already 'completed' - an exit a forced exit committed and finished while
    *             this one waited - has nothing left to guard, and sets nothing.
    */
@@ -453,10 +532,13 @@ export class LoggerExitHook {
 
     if (doesEndProcess) {
       this.isProcessExitCommitted = true;
+      this.committedExit = phase === undefined ? null : exit;
     } else if (phase !== undefined) {
-      // Followed through its own phase. A logger that passes no `LoggerExit` leaves the
-      // refusal to its `isFinishingExit`, from `exit-process` on.
+      // Followed through its own phase.
       this.proceededSimulatedExit = exit;
+    } else {
+      // A logger that passes no `LoggerExitState`: followed through its getters.
+      this.isUnidentifiedExitProceeding = true;
     }
 
     // Said only once the guards above are set, so a sink behind the line cannot start a
@@ -472,7 +554,9 @@ export class LoggerExitHook {
   }
 
   /** A guarded read of one of the root logger's exit getters; anything but `true` is false. */
-  private readLoggerExitFlag(name: 'isFinishingExit'): boolean {
+  private readLoggerExitFlag(
+    name: 'isPendingExit' | 'isFinishingExit',
+  ): boolean {
     try {
       const value: unknown = this.core.rootLogger[name];
       if (value === true) {

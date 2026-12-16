@@ -1022,7 +1022,7 @@ Repeats must answer `{ action: 'wait' }` while the first exit is still in progre
 - The callback's `exitCode` is the code of the request that called it (normalized as `exit()` normalizes it), not the code the exit will use. Requests an `exit-called` listener makes during that request are absorbed into it and run no callback of their own, so they count here: if one of them requested a failure, the callback is told the last such code (an `exit(0)` whose listener calls `exit(1)` calls it with 1). The `exit-called` event itself still carries the request's own code, since it fires before those listeners run. Overlapping requests settle on the last non-zero code while the exit is pending. Read `logger.pendingExitCode` for the code the exit will actually use (or the `exit-process` event once it commits).
 - `isFirstExit` means the first exit request observed by the logger, not necessarily the first exit that has fully completed.
 - `isFirstExit` stays `false` for every exit after the first, even once that first exit has finished. With `callProcessExit: false` the process keeps running, so a callback gated on `isFirstExit` skips the shutdown on every later exit. `enableLoggerExitHook()` is not gated that way: like the example above, it treats an exit as new whenever no earlier one is still in progress, so it stops the components again for an exit made after an earlier one has finished.
-- The third argument, `exit`, is a read-only `LoggerExit` for the exit the request belongs to. Every request folded into the same pending exit is passed the same object, and a later exit gets a new one, so comparing them tells a repeat from a new exit. Its `phase` follows that one exit: `'pending'` until it commits its code, `'finishing'` from `exit-process` while the sinks close, and `'completed'` once that cleanup has settled, set before `exit-completed` is published. Unlike `isPendingExit` and `isFinishingExit`, which describe whichever exit the logger is on now, it keeps describing its own exit after a later one begins.
+- The third argument, `exitState`, is a read-only `LoggerExitState` for the exit the request belongs to. Every request folded into the same pending exit is passed the same object, and a later exit gets a new one, so comparing them tells a repeat from a new exit. Its `phase` follows that one exit: `'pending'` until it commits its code, `'finishing'` from `exit-process` while the sinks close, and `'completed'` once that cleanup has settled, set before `exit-completed` is published. Its `code` is the code that exit exits with: while it is pending, the code its requests have settled on so far (`pendingExitCode`), which a later failure can still replace, and from `'finishing'` on, the code it committed (`exitCode`), already in place when the phase turns `'finishing'`. Unlike `isPendingExit` and `isFinishingExit`, which describe whichever exit the logger is on now, it keeps describing its own exit after a later one begins. A wrapper that calls the callback itself should forward all three arguments: `LifecycleManager`'s exit hook follows the exit through `exitState`, and falls back to the logger's `isPendingExit` and `isFinishingExit` when it is missing.
 - This method overwrites any existing `beforeExitCallback` (including one set in the Logger constructor).
 
 ## Built-In Sinks
@@ -1618,7 +1618,7 @@ interface LoggerOptions {
   beforeExitCallback?: (
     code,
     isFirst,
-    exit: LoggerExit,
+    exitState: LoggerExitState,
   ) => BeforeExitResult | Promise<BeforeExitResult>; // Hook called before exit, returns { action: 'proceed' | 'wait' }
 }
 
@@ -1626,8 +1626,9 @@ interface BeforeExitResult {
   action: 'proceed' | 'wait'; // 'proceed' to continue exit, 'wait' to prevent exit (e.g., shutdown in progress)
 }
 
-interface LoggerExit {
+interface LoggerExitState {
   readonly phase: 'pending' | 'finishing' | 'completed'; // Where the exit this request belongs to stands now
+  readonly code: number; // The code that exit exits with: settled so far while pending, committed from 'finishing'
 }
 ```
 

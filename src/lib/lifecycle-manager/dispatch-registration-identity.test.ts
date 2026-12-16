@@ -368,7 +368,7 @@ class ReRegistersAOnCheckingB extends LifecycleManager {
   }
 }
 
-test('an implicit broadcast does not deliver to a candidate registered again by a later eligibility check', async () => {
+test('an implicit broadcast delivers once to a candidate a later eligibility check registers again', async () => {
   const logger = new Logger({
     sinks: [new ArraySink()],
     callProcessExit: false,
@@ -383,8 +383,11 @@ test('an implicit broadcast does not deliver to a candidate registered again by 
   await manager.registerComponent(b);
   manager.recipient = a;
   try {
+    // Recipients are selected from the manager's own state, so the override first runs
+    // at `a`'s own recheck - delivered as registered then - and `b`'s re-registers `a`
+    // only after that delivery.
     await manager.broadcastMessage('hi', { includeStopped: true });
-    expect(a.received).toBe(0);
+    expect(a.received).toBe(1);
     expect(b.received).toBe(1);
   } finally {
     await logger.close();

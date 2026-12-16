@@ -708,12 +708,13 @@ export class ShutdownPassRunner {
       // The one walk of `root`'s dependencies, depth-first in getter order without
       // consuming the call stack for each link. `visit` answers for each dependency
       // reached: `enter` reads and walks its own, `skip` passes it by, and `found` ends
-      // the walk, which then answers true.
+      // the walk, which then answers true. `read` reads a component's dependencies.
       const walkDependencies = (
         root: string,
         visit: (dependency: string) => 'enter' | 'skip' | 'found',
+        read: (name: string) => string[] = readDependencies,
       ): boolean => {
-        const frames = [{ dependencies: readDependencies(root), index: 0 }];
+        const frames = [{ dependencies: read(root), index: 0 }];
         while (frames.length > 0) {
           const frame = frames[frames.length - 1];
           if (frame.index === frame.dependencies.length) {
@@ -727,7 +728,7 @@ export class ShutdownPassRunner {
           }
           if (step === 'enter') {
             frames.push({
-              dependencies: readDependencies(dependency),
+              dependencies: read(dependency),
               index: 0,
             });
           }
@@ -813,16 +814,32 @@ export class ShutdownPassRunner {
       const hasSettled = (owner: string): boolean =>
         !this.core.state.runningComponents.has(owner) &&
         !isStartStillInProgress(owner);
-      // Walked fresh on every check, not cached for the loop: dependency getters are live
-      // caller code, and a stop or a logger sink between two checks can change what an
-      // owner - or anything down its chain - depends on (see
-      // `refreshProtectedDependencies()`). One walk is shared by every owner within a
-      // check: a component's dependencies are read at most once per check, whether it is
-      // reached as an owner, as a skip, or down another owner's chain, and the walk ends
-      // as soon as it reaches `name`.
-      // Repeated checks can be quadratic for a long protected chain. Even consecutive
-      // skips run caller-owned dependency getters, so caching across them would change
-      // live dependency semantics; the checks around logging also bracket caller code.
+      // Each registered instance's dependencies, read once for this pass's protection
+      // checks. The owners and their settling are judged fresh on every check, but what a
+      // component depends on is not re-read: a `getDependencies()` that answers
+      // differently on a later read is outside the library's guarantees (the README's
+      // Security Scope), and re-reading every link on every check made a long protected
+      // chain cost a read per link per candidate. Keyed by instance, looked up by name at
+      // each read, so a component a stop or a sink replaced under the same name is read
+      // as the new instance.
+      const protectionDependencyReads = new Map<BaseComponent, string[]>();
+      const readProtectionDependencies = (name: string): string[] => {
+        const component = this.core.registry.getComponent(name);
+        if (component === undefined) {
+          return [];
+        }
+        let dependencies = protectionDependencyReads.get(component);
+        if (dependencies === undefined) {
+          dependencies = this.core.componentMetadata.readDependencies(
+            component,
+            'shutdown',
+          );
+          protectionDependencyReads.set(component, dependencies);
+        }
+        return dependencies;
+      };
+      // One walk is shared by every owner within a check, and it ends as soon as it
+      // reaches `name`.
       const isProtectedByConcurrentOwner = (name: string): boolean => {
         const walked = new Set<string>();
         const reaches = (from: string): boolean => {
@@ -830,16 +847,20 @@ export class ShutdownPassRunner {
             return false;
           }
           walked.add(from);
-          return walkDependencies(from, (dependency) => {
-            if (dependency === name) {
-              return 'found';
-            }
-            if (walked.has(dependency)) {
-              return 'skip';
-            }
-            walked.add(dependency);
-            return 'enter';
-          });
+          return walkDependencies(
+            from,
+            (dependency) => {
+              if (dependency === name) {
+                return 'found';
+              }
+              if (walked.has(dependency)) {
+                return 'skip';
+              }
+              walked.add(dependency);
+              return 'enter';
+            },
+            readProtectionDependencies,
+          );
         };
         for (const owner of concurrentOwners) {
           if (!hasSettled(owner) && reaches(owner)) {

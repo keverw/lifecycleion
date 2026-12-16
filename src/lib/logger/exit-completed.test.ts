@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { ArraySink, Logger, type LoggerExit, type LogSink } from './index';
+import { ArraySink, Logger, type LoggerExitState, type LogSink } from './index';
 
 interface ExitEvent {
   eventType: string;
@@ -765,37 +765,80 @@ test('a console shim that exits on every failed process.exit report does not loo
   }
 });
 
-test('beforeExitCallback is passed one LoggerExit per exit, following its phase', async () => {
+test('beforeExitCallback is passed one LoggerExitState per exit, following its phase and code', async () => {
   const { sink, release } = gatedSink();
   const logger = new Logger({ sinks: [sink], callProcessExit: false });
-  const exits: LoggerExit[] = [];
+  const states: LoggerExitState[] = [];
   let phaseAtCompleted: string | undefined;
   logger.on('logger', (event: ExitEvent) => {
     if (event.eventType === 'exit-completed') {
-      phaseAtCompleted = exits[0]?.phase;
+      phaseAtCompleted = states[0]?.phase;
     }
   });
-  logger.setBeforeExitCallback((_code, _isFirstExit, exit) => {
-    exits.push(exit);
-    return exits.length === 1 ? { action: 'wait' } : { action: 'proceed' };
+  logger.setBeforeExitCallback((_code, _isFirstExit, exitState) => {
+    states.push(exitState);
+    return states.length === 1 ? { action: 'wait' } : { action: 'proceed' };
   });
 
   logger.exit(0);
+  expect(states[0]?.code).toBe(0);
   logger.exit(1);
-  expect(exits).toHaveLength(2);
-  expect(exits[0]).toBe(exits[1]);
-  expect(exits[0]?.phase).toBe('pending');
+  expect(states).toHaveLength(2);
+  expect(states[0]).toBe(states[1]);
+  expect(states[0]?.phase).toBe('pending');
+  expect(states[0]?.code).toBe(1);
   await waitFor(() => logger.isFinishingExit);
-  expect(exits[0]?.phase).toBe('finishing');
+  expect(states[0]?.phase).toBe('finishing');
+  expect(states[0]?.code).toBe(1);
   release();
   await waitFor(() => !logger.isFinishingExit);
   expect(phaseAtCompleted).toBe('completed');
-  expect(Object.isFrozen(exits[0])).toBe(true);
+  expect(Object.isFrozen(states[0])).toBe(true);
 
   logger.exit(0);
-  expect(exits).toHaveLength(3);
-  expect(exits[2]).not.toBe(exits[0]);
-  expect(exits[2]?.phase).toBe('pending');
+  expect(states).toHaveLength(3);
+  expect(states[2]).not.toBe(states[0]);
+  expect(states[2]?.phase).toBe('pending');
+  expect(states[2]?.code).toBe(0);
+  expect(states[0]?.code).toBe(1);
   logger.exit(0);
   await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
+});
+
+test('a LoggerExitState turns finishing only once its committed code is published', async () => {
+  const seen: Array<{ phase: string | undefined; exitCode: number }> = [];
+  let state: LoggerExitState | undefined;
+
+  class ObservedLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      seen.push({ phase: state?.phase, exitCode: this.exitCode });
+      return false;
+    }
+  }
+
+  const logger = new ObservedLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-process') {
+      seen.push({ phase: state?.phase, exitCode: logger.exitCode });
+    }
+  });
+  logger.setBeforeExitCallback((_code, _isFirstExit, exitState) => {
+    state = exitState;
+    return { action: 'proceed' };
+  });
+
+  logger.exit(17);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
+
+  // Every 'finishing' read sees the committed code.
+  for (const entry of seen) {
+    if (entry.phase === 'finishing') {
+      expect(entry.exitCode).toBe(17);
+    }
+  }
+  expect(seen.at(-1)).toEqual({ phase: 'finishing', exitCode: 17 });
+  expect(state?.code).toBe(17);
 });

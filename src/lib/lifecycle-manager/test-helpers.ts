@@ -37,6 +37,40 @@ export function coreOf(manager: LifecycleManager): ManagerCore {
   return (manager as unknown as { core: ManagerCore }).core;
 }
 
+/**
+ * Seed `manager` with `components` as a committed registry, every one running unless
+ * `states` and `running` say otherwise - for deep graphs, where registering them one by
+ * one would sort the growing graph on each registration. Writes every field
+ * `publishRegistry()` and registration maintain for a committed component: the entries,
+ * the published snapshot, its by-name index, each instance's recorded name, and the
+ * state and running membership. Registration generations are left unset, as for a
+ * component no operation has read yet. Keep this in step with `manager-state.ts`.
+ */
+export function seedRegistry(
+  manager: LifecycleManager,
+  components: BaseComponent[],
+  options: {
+    states?: Map<string, string>;
+    running?: Set<string>;
+  } = {},
+): void {
+  const names = new Map(
+    components.map((component) => [component.getName(), component]),
+  );
+  Object.assign((manager as unknown as { state: object }).state, {
+    componentEntries: components,
+    components,
+    componentsByName: names,
+    registeredNames: new WeakMap(
+      components.map((component) => [component, component.getName()]),
+    ),
+    componentStates:
+      options.states ??
+      new Map([...names.keys()].map((name) => [name, 'running'])),
+    runningComponents: options.running ?? new Set(names.keys()),
+  });
+}
+
 export function deferred<T = void>(): {
   promise: Promise<T>;
   resolve: (value: T) => void;

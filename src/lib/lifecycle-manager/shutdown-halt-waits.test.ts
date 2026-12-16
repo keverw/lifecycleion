@@ -1190,49 +1190,50 @@ test('final accounting that reads dependencies past the deadline answers shutdow
   }
 });
 
-test('no stop starts once protection walks have spent the budget', async () => {
+test('no stop starts once dependency reads have spent the budget', async () => {
   const { logger, manager } = setup();
   const dbx = new Plain(logger, 'dbx');
   const unrelated = new Plain(logger, 'unrelated');
   const first = new Plain(logger, 'first');
   const owner = new Plain(logger, 'owner', ['dbx']);
   const ownerStop = deferred();
-  let isWalkSlow = false;
-  let isUnrelatedStopCalled = false;
+  let isReadSlow = false;
+  let stopsCalled = 0;
   owner.stop = () => ownerStop.promise;
   Object.defineProperty(owner, 'shutdownGracefulTimeoutMS', { value: 5000 });
   Object.defineProperty(owner, 'getDependencies', {
     configurable: true,
     value: (): string[] => {
-      if (isWalkSlow) {
+      if (isReadSlow) {
         busyWait(60);
       }
       return ['dbx'];
     },
   });
-  // Stopped in this order: `owner` (another caller's stop), `first`, whose stop makes
-  // the next protection walk slow, then `unrelated`, whose walk reads `owner`.
-  first.stop = () => {
-    isWalkSlow = true;
-    return Promise.resolve();
-  };
-  unrelated.stop = () => {
-    isUnrelatedStopCalled = true;
-    return Promise.resolve();
-  };
+  for (const component of [first, unrelated, dbx]) {
+    component.stop = () => {
+      stopsCalled++;
+      return Promise.resolve();
+    };
+  }
   await manager.registerComponent(dbx);
   await manager.registerComponent(unrelated);
   await manager.registerComponent(first);
   await manager.registerComponent(owner);
   await manager.startAllComponents();
   const ownerStopping = manager.stopComponent('owner');
+  // Reads of `owner`'s dependencies made by the pass - ordering it and checking each
+  // candidate against `owner`, another caller's stop - spend the whole budget.
+  manager.on('lifecycle-manager:shutdown-initiated', () => {
+    isReadSlow = true;
+  });
   try {
     const result = await manager.stopAllComponents({ timeoutMS: 40 });
-    expect(isWalkSlow).toBe(true);
+    expect(isReadSlow).toBe(true);
     expect(result.code).toBe('shutdown_timeout');
-    expect(isUnrelatedStopCalled).toBe(false);
+    expect(stopsCalled).toBe(0);
   } finally {
-    isWalkSlow = false;
+    isReadSlow = false;
     ownerStop.resolve();
     await ownerStopping;
     await manager.stopAllComponents();

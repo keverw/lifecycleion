@@ -357,63 +357,13 @@ async function countOwnerDependencyReads(count: number): Promise<number> {
   return passReads;
 }
 
-test('final accounting reads the dependencies of an owner still in progress once, not once per skipped dependency', async () => {
-  // Only the stop loop's own check of each skip still scales with the dependency count:
-  // one read per extra dependency, since each check re-reads the live getters. Final
-  // accounting adds none.
+test('the dependencies of an owner still in progress are read the same number of times however many it has', async () => {
+  // The stop loop's checks of each skip read them once for the pass, and final
+  // accounting reads them once, not once per skipped dependency.
   const oneDependency = await countOwnerDependencyReads(1);
   const threeDependencies = await countOwnerDependencyReads(3);
 
-  expect(threeDependencies - oneDependency).toBe(2);
-});
-
-test("a failed owner's dependencies are re-read at each check, not cached for the stop loop", async () => {
-  const logger = new Logger({
-    sinks: [new ArraySink()],
-    callProcessExit: false,
-  });
-  const manager = new LifecycleManager({
-    logger,
-    shutdownWarningTimeoutMS: -1,
-  });
-  const database = new Plain(logger, 'database');
-  const cache = new Plain(logger, 'cache');
-  const worker = new Plain(logger, 'worker');
-  const api = new Plain(logger, 'api', ['database']);
-  await manager.registerComponent(database);
-  await manager.registerComponent(cache);
-  await manager.registerComponent(worker);
-  await manager.registerComponent(api);
-  await manager.startAllComponents();
-
-  let cacheStops = 0;
-  cache.stop = (): Promise<void> => {
-    cacheStops++;
-    return Promise.resolve();
-  };
-  // Checked for `worker` first, which walks `api`'s dependencies; `worker`'s stop then
-  // makes `api` depend on `cache` too, before `cache` is checked.
-  worker.stop = (): Promise<void> => {
-    api.dependencies.push('cache');
-    return Promise.resolve();
-  };
-  // Read before the stop claims `api`, so it fails and leaves `api` running.
-  Object.defineProperty(api, 'shutdownGracefulTimeoutMS', {
-    get: (): never => {
-      throw new Error('getter exploded');
-    },
-  });
-
-  const { release } = claimReports();
-  try {
-    await manager.stopAllComponents({ haltOnStall: false });
-  } finally {
-    release();
-  }
-
-  expect(manager.getComponentStatus('api')?.state).toBe('running');
-  expect(cacheStops).toBe(0);
-  expect(manager.getComponentStatus('cache')?.state).toBe('running');
+  expect(threeDependencies).toBe(oneDependency);
 });
 
 // Stops everything while a concurrent stop of `cache` is still running, so `database` is
@@ -462,14 +412,14 @@ async function countSharedDependencyReads(count: number): Promise<number> {
   return passReads;
 }
 
-test('a check reads a skip reached through its owner once, not again as an owner of its own', async () => {
+test('protection checks read a skip once for the pass, however many components are checked', async () => {
   // Each unrelated component is checked twice - before and after its log line - and
-  // each check walks `cache` down to `database` and then `database` as a skip. Shared
-  // across both, `database`'s dependencies are read once per check.
+  // each check walks `cache` down to `database` and then `database` as a skip, reading
+  // `database`'s dependencies from the pass's one read.
   const oneExtra = await countSharedDependencyReads(1);
   const threeExtras = await countSharedDependencyReads(3);
 
-  expect(threeExtras - oneExtra).toBe(4);
+  expect(threeExtras).toBe(oneExtra);
 });
 
 test('dependencies skipped for a concurrent stop that succeeds are stopped once it has', async () => {

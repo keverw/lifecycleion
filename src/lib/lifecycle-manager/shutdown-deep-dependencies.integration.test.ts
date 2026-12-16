@@ -16,7 +16,7 @@ test('Node and Bun shut down deep startup and concurrent-stop dependency graphs'
       import { Logger } from ${JSON.stringify(fileURLToPath(new URL('../logger/index.ts', import.meta.url)))};
       import { LifecycleManager } from ${JSON.stringify(fileURLToPath(new URL('./lifecycle-manager.ts', import.meta.url)))};
       import { BaseComponent } from ${JSON.stringify(fileURLToPath(new URL('./base-component.ts', import.meta.url)))};
-      import { claimReports, deferred } from ${JSON.stringify(fileURLToPath(new URL('./test-helpers.ts', import.meta.url)))};
+      import { claimReports, deferred, seedRegistry } from ${JSON.stringify(fileURLToPath(new URL('./test-helpers.ts', import.meta.url)))};
 
       const mode = process.argv[2];
       const logger = new Logger({ sinks: [], callProcessExit: false });
@@ -57,14 +57,7 @@ test('Node and Bun shut down deep startup and concurrent-stop dependency graphs'
         states.set(top.getName(), 'registered');
         running.delete(top.getName());
       }
-      Object.assign(manager.state, {
-        componentEntries: components,
-        components,
-        componentsByName: names,
-        registeredNames: new WeakMap(components.map(component => [component, component.getName()])),
-        componentStates: states,
-        runningComponents: running,
-      });
+      seedRegistry(manager, components, { states, running });
 
       const gate = deferred();
       if (mode === 'concurrent') {

@@ -51,16 +51,21 @@ export function isHookEntryBlocked(
   );
 }
 
-/** Select a running member for aggregate operations, excluding late-start cleanup. */
+/**
+ * Select a running member for aggregate operations, excluding late-start cleanup. Read
+ * from the manager's own running set rather than the overridable `isComponentRunning()`,
+ * so an override - one that answers a promise, say - cannot widen the selection. Each
+ * entry is still rechecked through the override before its hook is entered.
+ */
 export function isComponentSelectedRunningMember(
   context: Pick<
     ComponentAccessContext,
-    'isComponentRunning' | 'isLateStartCleanupPending'
+    'isRunningMember' | 'isLateStartCleanupPending'
   >,
   name: string,
 ): boolean {
   return (
-    context.isComponentRunning(name) && !context.isLateStartCleanupPending(name)
+    context.isRunningMember(name) && !context.isLateStartCleanupPending(name)
   );
 }
 

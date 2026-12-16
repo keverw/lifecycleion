@@ -20,6 +20,11 @@ export interface ComponentAccessContext {
   readonly lifecycleEvents: LifecycleManagerEvents;
   readonly nameOf: (component: BaseComponent) => string;
   readonly isComponentRunning: (name: string) => boolean;
+  /**
+   * Whether the component is in the manager's own running set, never asked of the
+   * overridable `isComponentRunning()`: what aggregate operations select their members by.
+   */
+  readonly isRunningMember: (name: string) => boolean;
   readonly getComponent: (name: string) => BaseComponent | undefined;
   /**
    * The registration generation of `component`: a new one each time it is registered,

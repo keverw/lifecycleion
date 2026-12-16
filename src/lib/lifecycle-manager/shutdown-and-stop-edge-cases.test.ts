@@ -11,6 +11,7 @@ import {
   hasReport,
   Plain,
   sendSignal,
+  seedRegistry,
   setup,
   Stalls,
   failStatusReadOnce,
@@ -2081,23 +2082,20 @@ test.each([0, 10])(
       (_, index) =>
         new Plain(logger, `c${index}`, index === 0 ? [] : [`c${index - 1}`]),
     );
-    const names = new Map(
-      components.map((component) => [component.getName(), component]),
-    );
-    // As in shutdown-deep-dependencies.integration.test.ts, seed a committed registry
+    // Seeded rather than registered, as in shutdown-deep-dependencies.integration.test.ts,
     // to measure shutdown rather than repeatedly sorting a growing registration graph.
-    Object.assign((manager as unknown as { state: object }).state, {
-      componentEntries: components,
-      components,
-      componentsByName: names,
-      registeredNames: new WeakMap(
-        components.map((component) => [component, component.getName()]),
-      ),
-      componentStates: new Map(
-        [...names.keys()].map((name) => [name, 'running']),
-      ),
-      runningComponents: new Set(names.keys()),
-    });
+    seedRegistry(manager, components);
+    // Each dependency read the passes make. Protection checks read each component's
+    // once per pass, so a deep chain behind a concurrent stop costs reads in proportion
+    // to its depth, not to its depth squared.
+    let reads = 0;
+    for (const component of components) {
+      const read = component.getDependencies.bind(component);
+      component.getDependencies = (): string[] => {
+        reads++;
+        return read();
+      };
+    }
     const gate = deferred();
     const top = components[depth - 1];
     Object.defineProperty(top, 'shutdownGracefulTimeoutMS', { value: 0 });
@@ -2118,6 +2116,7 @@ test.each([0, 10])(
         gate.resolve();
         expect((await shutdown).success).toBe(true);
         expect(manager.isComponentRunning('c0')).toBe(false);
+        expect(reads).toBeLessThan(10 * depth);
       } else {
         // The deadline ends the pass, whether its timer fires during the protected walk
         // or the pass finds the budget already spent by the clock - a slow runner can

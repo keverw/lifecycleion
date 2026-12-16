@@ -463,31 +463,15 @@ export async function checkAllHealthOperation(
   // start's cleanup marks its component running only to stop it, so it is not one the
   // report is about. Checked, it would answer `stopped` and flip the aggregate to
   // `degraded`. A running member that is mid-stop is still selected and answers
-  // `stopped`, as a broadcast reports it.
-  // A selection check that throws (an `isComponentRunning()` override) is that
-  // component's entry - reported, `operation_crashed` - not the whole report's.
-  const crashedSelections = new Map<BaseComponent, Error>();
-  const runningComponents = context.components.filter((c) => {
-    const name = context.nameOf(c);
-    try {
-      return isComponentSelectedRunningMember(context, name);
-    } catch (error) {
-      const err = toError(error);
-      reportCallbackError('lifecycle-manager checkAllHealth selection', err);
-      crashedSelections.set(c, err);
-      return true;
-    }
-  });
+  // `stopped`, as a broadcast reports it. Selected from the manager's own running set,
+  // so no caller code runs here.
+  const runningComponents = context.components.filter((c) =>
+    isComponentSelectedRunningMember(context, context.nameOf(c)),
+  );
 
   // Check health of all running components in parallel
   const healthChecks = runningComponents.map((component) => {
     const name = context.nameOf(component);
-    const selectionError = crashedSelections.get(component);
-    if (selectionError !== undefined) {
-      return Promise.resolve(
-        crashedHealthCheckResult(name, selectionError, 'operation_crashed'),
-      );
-    }
     // Earlier hook getters can replace a later selected instance before this dispatch.
     // Keep the report about its original selection, never the replacement by name.
     if (context.getComponent(name) !== component) {

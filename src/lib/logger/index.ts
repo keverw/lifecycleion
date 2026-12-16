@@ -50,8 +50,8 @@ import type {
   LogOptions,
   BeforeExitResult,
   LoggerDiagnostic,
-  LoggerExit,
   LoggerExitPhase,
+  LoggerExitState,
 } from './types';
 import {
   snapshotLogOptions,
@@ -81,9 +81,11 @@ interface PendingExit {
   code: number;
   replacementReport: ConsoleReportOnce;
   suppressedReplacements: number;
-  // Where the exit stands, and the read-only view of it `beforeExitCallback` is passed.
+  // Where the exit stands, the code it committed once it has, and the read-only
+  // `LoggerExitState` over them that `beforeExitCallback` is passed.
   phase: LoggerExitPhase;
-  view: LoggerExit;
+  committedCode: number | undefined;
+  state: LoggerExitState;
 }
 
 /**
@@ -280,7 +282,7 @@ export class Logger extends EventEmitter {
   private beforeExitCallback?: (
     exitCode: number,
     isFirstExit: boolean,
-    exit: LoggerExit,
+    exitState: LoggerExitState,
   ) => BeforeExitResult | Promise<BeforeExitResult>;
   private _didExit = false;
   private _exitCode: number = 0;
@@ -488,7 +490,7 @@ export class Logger extends EventEmitter {
             this.beforeExitCallback,
             beforeExitCode,
             isFirstExit,
-            pendingExit.view,
+            pendingExit.state,
           )
         : undefined;
     });
@@ -556,7 +558,7 @@ export class Logger extends EventEmitter {
    * reported on the standard global `'error'` channel.
    *
    * @param callback - Function to call before process exit (receives exitCode, isFirstExit,
-   *                   and the `LoggerExit` the request belongs to).
+   *                   and the `LoggerExitState` of the exit the request belongs to).
    *                   `exitCode` is this request's code (normalized as `exit()` normalizes
    *                   it), or the last failure code an `exit-called` listener requested
    *                   during it, since those requests run no callback of their own. It is
@@ -604,7 +606,7 @@ export class Logger extends EventEmitter {
       | ((
           exitCode: number,
           isFirstExit: boolean,
-          exit: LoggerExit,
+          exitState: LoggerExitState,
         ) => BeforeExitResult | Promise<BeforeExitResult>)
       | undefined,
   ): void {
@@ -2202,9 +2204,13 @@ export class Logger extends EventEmitter {
         replacementReport: new ConsoleReportOnce(),
         suppressedReplacements: 0,
         phase: 'pending',
-        view: Object.freeze({
+        committedCode: undefined,
+        state: Object.freeze({
           get phase(): LoggerExitPhase {
             return created.phase;
+          },
+          get code(): number {
+            return created.committedCode ?? created.code;
           },
         }),
       };
@@ -2319,7 +2325,6 @@ export class Logger extends EventEmitter {
     // that starts a new pending exit.
     this._pendingExit = undefined;
     this._isFinishingExit = true;
-    pendingExit.phase = 'finishing';
     let unreadableExitMode: { error: unknown } | undefined;
     this._hasScheduledProcessExit = this.readEndsProcessOnExit((error) => {
       unreadableExitMode = { error };
@@ -2337,6 +2342,10 @@ export class Logger extends EventEmitter {
     // one, and `ignoreAfterCommit` judges that request against the code committed here.
     this._didExit = true;
     this._exitCode = exitCode;
+    // Its `LoggerExitState` turns 'finishing' with the committed code in place, not
+    // before: a caller reading it then sees the code `exit-process` publishes.
+    pendingExit.committedCode = exitCode;
+    pendingExit.phase = 'finishing';
     // Reported outside a sink's `close()` that requested the exit, as the exit's events
     // are: a listener that closes the logger joins the cleanup rather than re-entering.
     if (unreadableExitMode !== undefined) {
