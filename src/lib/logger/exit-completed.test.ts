@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { ArraySink, Logger, type LogSink } from './index';
+import { ArraySink, Logger, type LoggerExit, type LogSink } from './index';
 
 interface ExitEvent {
   eventType: string;
@@ -763,4 +763,39 @@ test('a console shim that exits on every failed process.exit report does not loo
     exit.mockRestore();
     output.mockRestore();
   }
+});
+
+test('beforeExitCallback is passed one LoggerExit per exit, following its phase', async () => {
+  const { sink, release } = gatedSink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const exits: LoggerExit[] = [];
+  let phaseAtCompleted: string | undefined;
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-completed') {
+      phaseAtCompleted = exits[0]?.phase;
+    }
+  });
+  logger.setBeforeExitCallback((_code, _isFirstExit, exit) => {
+    exits.push(exit);
+    return exits.length === 1 ? { action: 'wait' } : { action: 'proceed' };
+  });
+
+  logger.exit(0);
+  logger.exit(1);
+  expect(exits).toHaveLength(2);
+  expect(exits[0]).toBe(exits[1]);
+  expect(exits[0]?.phase).toBe('pending');
+  await waitFor(() => logger.isFinishingExit);
+  expect(exits[0]?.phase).toBe('finishing');
+  release();
+  await waitFor(() => !logger.isFinishingExit);
+  expect(phaseAtCompleted).toBe('completed');
+  expect(Object.isFrozen(exits[0])).toBe(true);
+
+  logger.exit(0);
+  expect(exits).toHaveLength(3);
+  expect(exits[2]).not.toBe(exits[0]);
+  expect(exits[2]?.phase).toBe('pending');
+  logger.exit(0);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
 });

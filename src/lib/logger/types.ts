@@ -194,9 +194,30 @@ export interface BeforeExitResult {
    * - 'proceed': Continue with process exit
    * - 'wait': Shutdown is already in progress, wait for it to complete. The request's
    *   code still counts: a non-zero code replaces the pending exit's code until that
-   *   exit publishes `exit-process`.
+   *   exit commits, just before it publishes `exit-process`.
    */
   action: 'proceed' | 'wait';
+}
+
+/**
+ * Where one exit of a logger stands:
+ * - 'pending': requested, its code not yet committed (`isPendingExit`).
+ * - 'finishing': committed, closing the sinks - from `exit-process` until
+ *   `exit-completed` (`isFinishingExit`).
+ * - 'completed': its sink cleanup has settled, as `isFinishingExit` turns false: set
+ *   before `exit-completed` is published, and before a real exit calls `process.exit()`.
+ */
+export type LoggerExitPhase = 'pending' | 'finishing' | 'completed';
+
+/**
+ * The exit a `beforeExitCallback` call belongs to, passed as its third argument. Every
+ * request of the same exit - each one folded into it while it is pending - is passed the
+ * same object, and a later exit gets a new one, so a callback can tell whether two calls
+ * belong to the same exit and follow that one exit to its end.
+ */
+export interface LoggerExit {
+  /** Where this exit stands now. Read it when needed: it changes as the exit advances. */
+  readonly phase: LoggerExitPhase;
 }
 
 /**
@@ -263,6 +284,7 @@ export interface LoggerOptions {
   beforeExitCallback?: (
     exitCode: number,
     isFirstExit: boolean,
+    exit: LoggerExit,
   ) => BeforeExitResult | Promise<BeforeExitResult>;
 }
 

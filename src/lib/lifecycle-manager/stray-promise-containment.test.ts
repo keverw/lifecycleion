@@ -406,14 +406,9 @@ async function waitUntil(condition: () => boolean): Promise<void> {
   }
 }
 
-test.each([
-  ['pendingExitCode', 'value'],
-  ['endsProcessOnExit', 'value'],
-  ['on', 'value'],
-  ['on', 'returns'],
-] as const)(
-  'a logger exit observes a root logger %s that is a promise (%s)',
-  async (property, shape) => {
+test.each(['pendingExitCode', 'endsProcessOnExit'] as const)(
+  'a logger exit observes a root logger %s that is a promise',
+  async (property) => {
     const logger = newLogger();
     const tracked = trackedRejection();
     // Only the manager sees the change: the logger's own exit reads the real getters.
@@ -422,9 +417,7 @@ test.each([
         if (key !== property) {
           return Reflect.get(target, key, receiver);
         }
-        return shape === 'returns'
-          ? (): unknown => tracked.promise
-          : tracked.promise;
+        return tracked.promise;
       },
     });
     const manager = new LifecycleManager({
@@ -566,36 +559,6 @@ test('a shutdown cue does not abort a synchronous start that returned a non-then
     await manager.stopAllComponents();
     await logger.close();
   }
-});
-
-test('a logger exit observes an unsubscribe function that rejects', async () => {
-  const logger = newLogger();
-  let tracked: ReturnType<typeof trackedRejection> | undefined;
-  const seenByManager = new Proxy(logger, {
-    get: (target, key, receiver): unknown => {
-      if (key !== 'on') {
-        return Reflect.get(target, key, receiver);
-      }
-      return (event: string, listener: (data: unknown) => void): unknown => {
-        const unsubscribe = target.on(event, listener);
-        return () => {
-          unsubscribe();
-          tracked = trackedRejection();
-          return tracked.promise;
-        };
-      };
-    },
-  });
-  const manager = new LifecycleManager({
-    logger: seenByManager,
-    enableLoggerExitHook: true,
-    shutdownWarningTimeoutMS: -1,
-  });
-  await manager.registerComponent(new Plain(logger, 'c'));
-  await manager.startAllComponents();
-  logger.exit(0);
-  await waitUntil(() => logger.didExit && tracked !== undefined);
-  expect(tracked?.isObserved()).toBe(true);
 });
 
 test('a logger whose endsProcessOnExit is a promise stays simulated, observing it', async () => {
@@ -1125,3 +1088,202 @@ async function runFailedExitProcessEmits(): Promise<void> {
   await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
   await manager.stopAllComponents();
 }
+
+/** A simulated-exit logger the manager sees with an exit getter answering `value`. */
+function loggerWithExitGetter(
+  key: string,
+  value: unknown,
+  sink?: LogSink,
+): { logger: Logger; seenByManager: Logger } {
+  const logger = new Logger({
+    sinks: sink === undefined ? [] : [sink],
+    callProcessExit: false,
+  });
+  const seenByManager = new Proxy(logger, {
+    get: (target, property, receiver): unknown =>
+      property === key ? value : Reflect.get(target, property, receiver),
+  });
+  return { logger, seenByManager };
+}
+
+test.each([
+  ['isPendingExit', 'false'],
+  ['isPendingExit', 'undefined'],
+  ['isFinishingExit', 'false'],
+  ['isFinishingExit', 'undefined'],
+] as const)(
+  'starts stay refused from proceed through sink cleanup when %s answers %s',
+  async (key, answer) => {
+    const gate = deferred();
+    const { logger, seenByManager } = loggerWithExitGetter(
+      key,
+      answer === 'false' ? false : undefined,
+      {
+        write: (): void => {},
+        close: (): Promise<void> => gate.promise,
+      },
+    );
+    const manager = new LifecycleManager({
+      logger: seenByManager,
+      enableLoggerExitHook: true,
+      shutdownWarningTimeoutMS: -1,
+    });
+    await manager.registerComponent(new Plain(logger, 'c'));
+    await manager.startAllComponents();
+    let queuedStart: Promise<{ success: boolean }> | undefined;
+    manager.on('lifecycle-manager:shutdown-completed', () => {
+      queueMicrotask(() => {
+        queuedStart ??= manager.startComponent('c');
+      });
+    });
+    logger.exit(0);
+    await waitUntil(() => logger.didExit && queuedStart !== undefined);
+    expect((await queuedStart)?.success).toBe(false);
+    expect((await manager.startComponent('c')).success).toBe(false);
+    gate.resolve();
+    await waitUntil(() => !logger.isFinishingExit);
+    expect((await manager.startComponent('c')).success).toBe(true);
+    await manager.stopAllComponents();
+  },
+);
+
+test('a start from the exit-mode warning is refused when isPendingExit answers false', async () => {
+  const holder: { manager?: LifecycleManager } = {};
+  let startFromWarning: Promise<{ success: boolean }> | undefined;
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message.includes('endsProcessOnExit')) {
+            startFromWarning ??= holder.manager?.startComponent('c');
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  const seenByManager = new Proxy(logger, {
+    get: (target, key, receiver): unknown => {
+      if (key === 'endsProcessOnExit') {
+        throw new Error('endsProcessOnExit unreadable');
+      }
+      return key === 'isPendingExit'
+        ? false
+        : Reflect.get(target, key, receiver);
+    },
+  });
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  holder.manager = manager;
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  logger.exit(0);
+  await waitUntil(() => logger.didExit && startFromWarning !== undefined);
+  expect((await startFromWarning)?.success).toBe(false);
+  await waitUntil(() => !logger.isFinishingExit);
+  expect(manager.isComponentRunning('c')).toBe(false);
+});
+
+test('an exit-completed listener registered before the manager can start, getters unreadable', async () => {
+  const { logger, seenByManager } = loggerWithUnreadable([
+    'isPendingExit',
+    'isFinishingExit',
+  ]);
+  const holder: { manager?: LifecycleManager } = {};
+  let startFromListener: Promise<{ success: boolean }> | undefined;
+  logger.on('logger', (event: { eventType?: string }) => {
+    if (event.eventType === 'exit-completed') {
+      startFromListener ??= holder.manager?.startComponent('c');
+    }
+  });
+  const manager = new LifecycleManager({
+    logger: seenByManager,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+  });
+  holder.manager = manager;
+  await manager.registerComponent(new Plain(logger, 'c'));
+  await manager.startAllComponents();
+  logger.exit(0);
+  await waitUntil(() => startFromListener !== undefined);
+  expect((await startFromListener)?.success).toBe(true);
+  await manager.stopAllComponents();
+});
+
+test('an exit whose exit-completed is not delivered leaves no guard on a later application-held exit', async () => {
+  const logger = new Logger({ sinks: [], callProcessExit: false });
+  const emit: unknown = Reflect.get(logger, 'emit');
+  Reflect.set(logger, 'emit', (event: string, data?: unknown): void => {
+    if (
+      isObjectLike(data) &&
+      Reflect.get(data, 'eventType') === 'exit-completed'
+    ) {
+      throw new Error('emit failed');
+    }
+    Reflect.apply(emit as typeof logger.emit, logger, [event, data]);
+  });
+  const consoleError = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const manager = new LifecycleManager({
+      logger,
+      enableLoggerExitHook: true,
+      shutdownWarningTimeoutMS: -1,
+    });
+    await manager.registerComponent(new Plain(logger, 'c'));
+    await manager.startAllComponents();
+    logger.exit(0);
+    await waitUntil(() => logger.didExit && !logger.isFinishingExit);
+
+    const hold = deferred();
+    logger.setBeforeExitCallback(async () => {
+      await hold.promise;
+      return { action: 'proceed' };
+    });
+    logger.exit(0);
+    expect(logger.isPendingExit).toBe(true);
+    expect((await manager.startComponent('c')).success).toBe(true);
+    hold.resolve();
+    await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+    await manager.stopAllComponents();
+  } finally {
+    consoleError.mockRestore();
+  }
+});
+
+test('an exit made after a forced exit finished its leading exit is not left pending', async () => {
+  const logger = new Logger({ sinks: [], callProcessExit: false });
+  const stopGate = deferred();
+  const manager = new LifecycleManager({
+    logger,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+    repeatedShutdownRequestPolicy: {
+      forceAfterCount: 1,
+      onForceShutdown: (): void => {
+        logger.exit(1);
+      },
+    },
+  });
+  const a = new Plain(logger, 'a');
+  a.stop = (): Promise<void> => stopGate.promise;
+  await manager.registerComponent(a);
+  await manager.startAllComponents();
+
+  logger.exit(0);
+  await waitUntil(() => manager.getSystemState() === 'shutting-down');
+  sendSignal(manager, 'SIGINT');
+  await waitUntil(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(1);
+
+  logger.exit(4);
+  expect(logger.isPendingExit).toBe(true);
+  stopGate.resolve();
+  await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  expect(logger.isPendingExit).toBe(false);
+  expect(logger.exitCode).toBe(4);
+  expect((await manager.startComponent('a')).success).toBe(true);
+  await manager.stopAllComponents();
+});

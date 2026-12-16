@@ -50,6 +50,8 @@ import type {
   LogOptions,
   BeforeExitResult,
   LoggerDiagnostic,
+  LoggerExit,
+  LoggerExitPhase,
 } from './types';
 import {
   snapshotLogOptions,
@@ -79,6 +81,9 @@ interface PendingExit {
   code: number;
   replacementReport: ConsoleReportOnce;
   suppressedReplacements: number;
+  // Where the exit stands, and the read-only view of it `beforeExitCallback` is passed.
+  phase: LoggerExitPhase;
+  view: LoggerExit;
 }
 
 /**
@@ -275,6 +280,7 @@ export class Logger extends EventEmitter {
   private beforeExitCallback?: (
     exitCode: number,
     isFirstExit: boolean,
+    exit: LoggerExit,
   ) => BeforeExitResult | Promise<BeforeExitResult>;
   private _didExit = false;
   private _exitCode: number = 0;
@@ -482,6 +488,7 @@ export class Logger extends EventEmitter {
             this.beforeExitCallback,
             beforeExitCode,
             isFirstExit,
+            pendingExit.view,
           )
         : undefined;
     });
@@ -548,7 +555,8 @@ export class Logger extends EventEmitter {
    * proceed with exit anyway to prevent the process from hanging. The error will be
    * reported on the standard global `'error'` channel.
    *
-   * @param callback - Function to call before process exit (receives exitCode and isFirstExit).
+   * @param callback - Function to call before process exit (receives exitCode, isFirstExit,
+   *                   and the `LoggerExit` the request belongs to).
    *                   `exitCode` is this request's code (normalized as `exit()` normalizes
    *                   it), or the last failure code an `exit-called` listener requested
    *                   during it, since those requests run no callback of their own. It is
@@ -596,6 +604,7 @@ export class Logger extends EventEmitter {
       | ((
           exitCode: number,
           isFirstExit: boolean,
+          exit: LoggerExit,
         ) => BeforeExitResult | Promise<BeforeExitResult>)
       | undefined,
   ): void {
@@ -2188,12 +2197,19 @@ export class Logger extends EventEmitter {
   ): PendingExit {
     const pendingExit = this._pendingExit;
     if (pendingExit === undefined) {
-      this._pendingExit = {
+      const created: PendingExit = {
         code,
         replacementReport: new ConsoleReportOnce(),
         suppressedReplacements: 0,
+        phase: 'pending',
+        view: Object.freeze({
+          get phase(): LoggerExitPhase {
+            return created.phase;
+          },
+        }),
       };
-      return this._pendingExit;
+      this._pendingExit = created;
+      return created;
     }
     const pendingCode = pendingExit.code;
     // `Object.is`, so a repeated simulated `exit(NaN)` is a repeat, not a replacement.
@@ -2303,6 +2319,7 @@ export class Logger extends EventEmitter {
     // that starts a new pending exit.
     this._pendingExit = undefined;
     this._isFinishingExit = true;
+    pendingExit.phase = 'finishing';
     let unreadableExitMode: { error: unknown } | undefined;
     this._hasScheduledProcessExit = this.readEndsProcessOnExit((error) => {
       unreadableExitMode = { error };
@@ -2434,6 +2451,7 @@ export class Logger extends EventEmitter {
         this._hasScheduledProcessExit = false;
       }
       this._isFinishingExit = false;
+      pendingExit.phase = 'completed';
       // Once per exit, on the close-failure path too. A listener that exits from here
       // starts the next exit when this one is simulated - it has settled - and is ignored
       // behind a real one, already committed. `emit` contains a listener's throw; an
