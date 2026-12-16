@@ -347,8 +347,8 @@ export class LoggerExitHook {
           lead.resolve = releaseExit;
 
           // Stop all components with a copy of the manager's `shutdownOptions`, through
-          // the public method so an override of it runs and is handed those options. Guarded as `autoAttachSignals()`
-          // guards `attachSignals()`: an override that throws, rejects or answers with
+          // the public method so an override of it runs and is handed those options.
+          // Guarded as `autoAttachSignals()` guards `attachSignals()`: an override that throws, rejects or answers with
           // something other than a result must not keep this exit from proceeding.
           let shutdownCode: unknown;
           let didStopFail = false;

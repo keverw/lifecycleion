@@ -108,13 +108,13 @@ export interface LogEntry {
   /**
    * Exit code this log requested, normalized as `exit()` normalizes it: an invalid code
    * for a real exit reads 1. One an overridden `endsProcessOnExit` getter logs while it is
-   * read is recorded as written, since the mode is not known yet. This is the request, not the outcome. Overlapping exits,
-   * real or simulated, settle on one code while an exit is pending: the last non-zero
-   * request wins, a request with code 0 never downgrades a pending failure, and nothing
-   * changes the code once `exit-process` has fired. That holds for an absorbed request
-   * too (an `exit-called` listener's exit, or one `beforeExitCallback` answers
-   * `{ action: 'wait' }` for). Read `logger.exitCode` or the `exit-process` event for the
-   * code the exit uses.
+   * read is recorded as written, since the mode is not known yet. This is the request, not
+   * the outcome. Overlapping exits, real or simulated, settle on one code while an exit is
+   * pending: the last non-zero request wins, a request with code 0 never downgrades a
+   * pending failure, and nothing changes the code once `exit-process` has fired. That
+   * holds for an absorbed request too (an `exit-called` listener's exit, or one
+   * `beforeExitCallback` answers `{ action: 'wait' }` for). Read `logger.exitCode` or the
+   * `exit-process` event for the code the exit uses.
    */
   exitCode?: number;
   tags?: string[]; // Optional tags for categorizing/filtering logs (e.g., ['auth', 'security'])

@@ -68,7 +68,10 @@ import { diagnosticEntry } from './internal/diagnostic-entry';
 import { registerSinkFailureReporter } from './internal/sink-failure-routing';
 import { resolveTimeoutMS } from '../internal/timer-limits';
 import { readCopiedIndex } from '../internal/array-indices';
-import { describeValue } from '../internal/describe-value';
+import {
+  describeNumberOrType,
+  describeValue,
+} from '../internal/describe-value';
 import { raceDeadline } from '../internal/race-deadline';
 
 const DEFAULT_LOGGER_CLOSE_TIMEOUT_MS = 60_000;
@@ -366,8 +369,8 @@ export class Logger extends EventEmitter {
 
   /**
    * Whether an exit has been requested and has not yet committed its code - true from its
-   * first `exit()` until that commit, just before `exit-process`, for every exit, including a simulated exit made
-   * after an earlier one completed. A request ignored because an exit has already
+   * first `exit()` until that commit, just before `exit-process`, for every exit,
+   * including a simulated exit made after an earlier one completed. A request ignored because an exit has already
    * committed - real, or simulated and still closing its sinks - starts nothing, so it
    * leaves this false.
    */
@@ -416,9 +419,10 @@ export class Logger extends EventEmitter {
   }
 
   /**
-   * Exit the process with the specified code
+   * Exit the process with the specified code: 0 when none is given, as `process.exit()`
+   * exits. So an `exit()` with no code overlapping a pending failure never downgrades it.
    */
-  public exit(code: number): void {
+  public exit(code: number = 0): void {
     // Keep real exits in the portable 0–255 range; larger codes can wrap to
     // success at the OS boundary. Decide before closing sinks so a bad caller
     // value cannot strand a live process with a closed logger. Simulated exits
@@ -451,7 +455,7 @@ export class Logger extends EventEmitter {
     if (this.isInvalidExitCode(code, doesEndProcess)) {
       if (this._invalidExitCodeReport.claim()) {
         reports.push(
-          `Logger exit code ${String(code)} is invalid; treating it as code 1`,
+          `Logger exit code ${describeNumberOrType(code)} is invalid; treating it as code 1`,
         );
       }
       code = 1;
@@ -1555,12 +1559,19 @@ export class Logger extends EventEmitter {
     // `endsProcessOnExit` getter makes during this read is folded into the exit right
     // here, before the sinks run, so one a sink makes while the entry is written counts
     // after it, as the later request.
+    //
+    // Unless this entry is itself written by the getter during another read: that read's
+    // answer is not known yet, and the request that started it has not been recorded, so
+    // the queue is left for that read's caller to fold, in the mode it answers.
     let entryExitCode: number | undefined;
     if (isExitCodeRequest(exitCode)) {
+      const isNestedModeRead = this._isReadingExitMode;
       const doesEndProcess = this.readEndsProcessOnExit();
-      const modeReadReports: string[] = [];
-      this.recordModeReadRequests(doesEndProcess, modeReadReports);
-      flushReports(modeReadReports);
+      if (!isNestedModeRead) {
+        const modeReadReports: string[] = [];
+        this.recordModeReadRequests(doesEndProcess, modeReadReports);
+        this.flushReportsAbsorbingExits(modeReadReports);
+      }
       entryExitCode = this.isInvalidExitCode(exitCode, doesEndProcess)
         ? 1
         : exitCode;
@@ -2202,7 +2213,7 @@ export class Logger extends EventEmitter {
       if (this.isInvalidExitCode(code, doesEndProcess)) {
         if (this._invalidExitCodeReport.claim()) {
           reports.push(
-            `Logger exit code ${String(code)} is invalid; treating it as code 1`,
+            `Logger exit code ${describeNumberOrType(code)} is invalid; treating it as code 1`,
           );
         }
         code = 1;
@@ -2212,13 +2223,30 @@ export class Logger extends EventEmitter {
   }
 
   /**
+   * Write reports from folding getter requests in the log path, where no `exit()` is in
+   * flight yet. A console shim's `exit()` from one is absorbed, as it is from an
+   * `exit()`'s own reports: the entry's own exit request follows once the sinks run and
+   * announces the exit, so the shim's request counts toward its code with no
+   * `exit-called` or `beforeExit` of its own.
+   */
+  private flushReportsAbsorbingExits(reports: string[]): void {
+    if (reports.length === 0) {
+      return;
+    }
+    const wasAbsorbing = this._isAbsorbingExitRequests;
+    this._isAbsorbingExitRequests = true;
+    try {
+      flushReports(reports);
+    } finally {
+      this._isAbsorbingExitRequests = wasAbsorbing;
+    }
+  }
+
+  /**
    * Whether a real exit must replace `code` with 1. Kept in the portable 0–255 range:
    * larger codes can wrap to success at the OS boundary. Simulated exits keep any code.
    */
-  private isInvalidExitCode(
-    code: number,
-    doesEndProcess: boolean = this.readEndsProcessOnExit(),
-  ): boolean {
+  private isInvalidExitCode(code: number, doesEndProcess: boolean): boolean {
     return (
       doesEndProcess && (!Number.isInteger(code) || code < 0 || code > 255)
     );
@@ -2304,8 +2332,8 @@ export class Logger extends EventEmitter {
       return pendingExit;
     }
     reports.push(
-      `Logger exit(${String(requested)}) replaces the pending exit code ${String(pendingCode)}${
-        Object.is(requested, code) ? '' : ` with ${String(code)}`
+      `Logger exit(${describeNumberOrType(requested)}) replaces the pending exit code ${describeNumberOrType(pendingCode)}${
+        Object.is(requested, code) ? '' : ` with ${describeNumberOrType(code)}`
       }`,
     );
     return pendingExit;
@@ -2342,7 +2370,7 @@ export class Logger extends EventEmitter {
       return true;
     }
     reportToConsole(
-      `Logger exit(${String(requested)}) ignored: the logger is already exiting with code 0`,
+      `Logger exit(${describeNumberOrType(requested)}) ignored: the logger is already exiting with code 0`,
     );
     return true;
   }
@@ -2438,12 +2466,12 @@ export class Logger extends EventEmitter {
     // `recordExitRequest`); say once what they settled on, so the bound costs no answer.
     if (pendingExit.suppressedReplacements > 0) {
       reportToConsole(
-        `Logger exit code settled on ${String(pendingExit.code)} after ${String(pendingExit.suppressedReplacements)} replacement${pendingExit.suppressedReplacements === 1 ? '' : 's'} not reported`,
+        `Logger exit code settled on ${describeNumberOrType(pendingExit.code)} after ${String(pendingExit.suppressedReplacements)} replacement${pendingExit.suppressedReplacements === 1 ? '' : 's'} not reported`,
       );
     }
     if (isInvalidForRealExit) {
       reportToConsole(
-        `Logger exit code ${String(pendingExit.code)} is invalid for a real exit; exiting with code 1`,
+        `Logger exit code ${describeNumberOrType(pendingExit.code)} is invalid for a real exit; exiting with code 1`,
       );
     }
 

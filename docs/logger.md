@@ -289,7 +289,7 @@ logger.error('Non-fatal error'); // Process continues
 **Notes:**
 
 - The exit code is included in the `LogEntry` that sinks receive, so custom sinks can see when a log will trigger an exit
-- The `exitCode` must be a number. Non-numeric values (including numeric strings) are ignored and won't trigger exit. `NaN` is a number, so it is not ignored: the entry exits exactly as `logger.exit(NaN)` does - code 1 for a real exit (recorded as `entry.exitCode: 1`), or a simulated exit that keeps `NaN` as a failure code
+- The `exitCode` must be a number. Non-numeric values (including numeric strings) are ignored and won't trigger exit. `NaN` is a number, so it is not ignored: the entry exits exactly as `logger.exit(NaN)` does - code 1 for a real exit (recorded as `entry.exitCode: 1`, with one exception described in [Exit Behavior](#exit-behavior)), or a simulated exit that keeps `NaN` as a failure code
 - When several exits overlap, the last non-zero code wins until the exit is committed, as described in [Exit Behavior](#exit-behavior)
 - An `exitCode` still counts after the logger has closed. That includes an exit that is committing, which closes the logger. The entry itself is not written, but the request reaches `exit()` exactly as a direct call would. So it can replace a pending code, be reported as ignored behind a committed real exit, or start the next simulated exit
 
@@ -979,7 +979,7 @@ logger.error('Fatal error', { exitCode: 1 });
 // Automatically calls lifecycle.stopAllComponents() before exit
 ```
 
-If `logger.exit()` is called while LifecycleManager shutdown is already in progress, it does not exit immediately. Only the leading exit request, one made while no earlier exit is still being handled, is deferred: if it arrives during a shutdown, its `beforeExitCallback` stays pending and answers `{ action: 'proceed' }` once that shutdown finishes (or reaches its global timeout), so that request is the one that exits. A synchronous `logger.exit()` from `onForceShutdown()` or a `lifecycle-manager:shutdown-escalation-forced` listener is the exception: it is the force itself, so it proceeds at once. Every other exit call during a shutdown has its callback answer `{ action: 'wait' }` (`logger.exit()` itself returns nothing), so it runs no second shutdown, but its code still counts: a failure replaces the pending exit code (last non-zero wins), and a success never downgrades a pending failure. See [Exit Behavior](#exit-behavior).
+If `logger.exit()` is called while LifecycleManager shutdown is already in progress, it does not exit immediately. Only the leading exit request, one made while no earlier exit is still being handled, is deferred: if it arrives during a shutdown, its `beforeExitCallback` stays pending and answers `{ action: 'proceed' }` once that shutdown finishes (or reaches its global timeout), so that request is the one that exits. A synchronous `logger.exit()` from `onForceShutdown()` or a `lifecycle-manager:shutdown-escalation-forced` listener is the exception: it is the force itself, so it proceeds at once. Every other exit call during a shutdown, until an exit commits its code, has its callback answer `{ action: 'wait' }` (`logger.exit()` itself returns nothing), so it runs no second shutdown, but its code still counts: a failure replaces the pending exit code (last non-zero wins), and a success never downgrades a pending failure. Once an exit has committed its code, as a forced exit can while the shutdown is still running, further calls are ignored without calling the callback, and their codes do not count. See [Exit Behavior](#exit-behavior).
 
 **Manual Integration:** For custom exit logic or when not using LifecycleManager, use `setBeforeExitCallback()` directly:
 
@@ -1587,7 +1587,7 @@ logger.removeDiagnosticSink(sink: DiagnosticSink): boolean
 logger.getDiagnosticSinks(): readonly DiagnosticSink[]
 
 // Lifecycle
-logger.exit(code: number)
+logger.exit(code?: number) // 0 when omitted
 logger.close(): Promise<void>
 
 // State getters
@@ -1705,6 +1705,8 @@ Do not call ordinary logger methods from a `'diagnostic'` listener or `writeDiag
 That console fallback is the diagnostic _delivery_ failing. It bypasses owner routing and custom error handlers so two failing sinks cannot report each other's diagnostics forever. For ordinary sink failures, an explicit `FileSink` / `NamedPipeSink` `onError` remains the destination: if it logs through _this_ logger during `Logger.close()`, `handleLog` already writes nothing and nothing else runs, because the handler returned successfully. Use `console.error` (or a destination this logger is not closing) inside `onError` for close-time `'lost'` / `'no_entry'`. See [Where Failures Go](#where-failures-go).
 
 #### Exit Behavior
+
+`logger.exit()` with no code requests code 0, as `process.exit()` does, so it never replaces a pending failure.
 
 When a log includes an `exitCode`, the logger will:
 
@@ -2046,7 +2048,7 @@ interface LogEntry {
   redactedParams?: Record<string, unknown>; // Present when redaction is configured: { userID: 456, password: '***' }
   redactedKeys?: string[]; // List of keys that were redacted: ['password', 'user.apiKey']
   error?: unknown; // Original error object from errorObject() calls
-  exitCode?: number; // Exit code this log requested (an invalid real code reads 1); the process may use another exit's code - see Exit Behavior
+  exitCode?: number; // Exit code this log requested (an invalid real code reads 1, with one exception in Exit Behavior); the process may use another exit's code - see Exit Behavior
   tags?: string[]; // Optional tags for categorizing/filtering logs: ['auth', 'security']
 }
 ```

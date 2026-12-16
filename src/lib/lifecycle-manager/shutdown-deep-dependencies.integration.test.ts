@@ -70,9 +70,10 @@ test('Node and Bun shut down deep startup and concurrent-stop dependency graphs'
         : manager.startComponent(top.getName());
       const { reports, release } = claimReports();
       try {
-        // A pass waits for a pending start, or a concurrent stop, until its deadline.
+        // A pass waits for a pending start, or a concurrent stop, until its deadline. The
+        // budget leaves a slow runner room to analyze the deep graph before that.
         const result = await manager.stopAllComponents({
-          timeoutMS: mode === 'override' ? 0 : 100,
+          timeoutMS: mode === 'override' ? 0 : 1000,
           allowStopWithPendingStarts: mode === 'override',
         });
         assert.equal(result.code, mode === 'override' ? 'cleanup_incomplete' : 'shutdown_timeout');
