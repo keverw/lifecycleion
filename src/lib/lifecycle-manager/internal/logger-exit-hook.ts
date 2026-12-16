@@ -30,6 +30,41 @@ interface LoggerExitLead {
 }
 
 /**
+ * What the exit hook reads from the `LoggerExitRequest` its callback is passed: the
+ * request's code, for its log lines, and the `LoggerExitState` of the exit it belongs to.
+ * Either is `undefined` when the request does not carry it - a wrapper of the callback
+ * that rebuilt the request, or a logger copy that passes something else - and a member
+ * whose read throws counts as missing.
+ */
+function readExitRequest(request: unknown): {
+  exitCode: number | undefined;
+  exit: unknown;
+} {
+  if (!isObjectLike(request)) {
+    return { exitCode: undefined, exit: undefined };
+  }
+
+  const read = (key: string): unknown => {
+    try {
+      return Reflect.get(request, key);
+    } catch {
+      return undefined;
+    }
+  };
+  const code = read('requestedCode');
+
+  if (typeof code !== 'number') {
+    // A promise there has its rejection observed.
+    containStrayPromise(code);
+  }
+
+  return {
+    exitCode: typeof code === 'number' ? code : undefined,
+    exit: read('exitState'),
+  };
+}
+
+/**
  * The phase of a `LoggerExitState` the logger passed to the exit hook, `undefined` for
  * anything else - a logger that passed none, or a value that is no `LoggerExitState`.
  */
@@ -83,9 +118,9 @@ export class LoggerExitHook {
   // 'proceed' until its sink cleanup settles - read from that exit itself, so neither the
   // logger's shared getters nor its events decide it. See `isLoggerExitInProgress()`.
   private proceededSimulatedExit: unknown = null;
-  // Set when a simulated exit proceeded without a `LoggerExitState` - from a logger, or a
-  // wrapper of its callback, that passes only two arguments. Starts are then refused while
-  // the logger reports an exit pending or finishing, until both read false.
+  // Set when a simulated exit proceeded without a `LoggerExitState` - its request carried
+  // no `exitState`, as from a wrapper of the callback that rebuilt it. Starts are then
+  // refused while the logger reports an exit pending or finishing, until both read false.
   private isUnidentifiedExitProceeding = false;
   // Held while a forced logger exit logs that it is exiting, so a sink that exits from
   // that line waits instead of re-entering the forced branch without bound.
@@ -106,7 +141,9 @@ export class LoggerExitHook {
       this.core.rootLogger,
       'setBeforeExitCallback',
       'logger',
-      async (exitCode: number, _isFirstExit: boolean, exit?: unknown) => {
+      async (request: unknown) => {
+        const { exitCode, exit } = readExitRequest(request);
+
         // An exit that ends the process has already proceeded, or a forced one is logging
         // that it is about to, and the logger is on its way to `process.exit()`. A later
         // request - one a sink makes from its own `close()` or from the forced exit's log

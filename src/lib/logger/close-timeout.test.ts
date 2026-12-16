@@ -394,7 +394,7 @@ test('a later simulated exit proceeds when beforeExit action throws', async () =
         },
       },
     ],
-    beforeExitCallback: (code, isFirstExit) => {
+    beforeExitCallback: ({ requestedCode: code, isFirstExit }) => {
       callbacks.push({ code, isFirstExit });
       return isFirstExit
         ? { action: 'proceed' }

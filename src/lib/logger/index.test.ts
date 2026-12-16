@@ -1096,10 +1096,12 @@ describe('Logger', () => {
       const callbackCalls: Array<{ exitCode: number; isFirstExit: boolean }> =
         [];
 
-      logger.setBeforeExitCallback((exitCode, isFirstExit) => {
-        callbackCalls.push({ exitCode, isFirstExit });
-        return { action: 'proceed' };
-      });
+      logger.setBeforeExitCallback(
+        ({ requestedCode: exitCode, isFirstExit }) => {
+          callbackCalls.push({ exitCode, isFirstExit });
+          return { action: 'proceed' };
+        },
+      );
 
       logger.exit(0);
 
@@ -1117,14 +1119,14 @@ describe('Logger', () => {
 
       const firstLogger = new Logger({
         callProcessExit: false,
-        beforeExitCallback: (exitCode) => {
+        beforeExitCallback: ({ requestedCode: exitCode }) => {
           firstCalls.push(exitCode);
           return { action: 'proceed' };
         },
       });
 
       // Overwrite with new callback
-      firstLogger.setBeforeExitCallback((exitCode) => {
+      firstLogger.setBeforeExitCallback(({ requestedCode: exitCode }) => {
         secondCalls.push(exitCode);
         return { action: 'proceed' };
       });
@@ -1143,7 +1145,7 @@ describe('Logger', () => {
 
       const testLogger = new Logger({
         callProcessExit: false,
-        beforeExitCallback: (exitCode) => {
+        beforeExitCallback: ({ requestedCode: exitCode }) => {
           callbackCalls.push(exitCode);
           return { action: 'proceed' };
         },
@@ -1163,7 +1165,7 @@ describe('Logger', () => {
     test('should work with async callback', async () => {
       const callbackCalls: number[] = [];
 
-      logger.setBeforeExitCallback(async (exitCode) => {
+      logger.setBeforeExitCallback(async ({ requestedCode: exitCode }) => {
         await sleep(5);
         callbackCalls.push(exitCode);
         return { action: 'proceed' };

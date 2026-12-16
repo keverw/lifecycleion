@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
-import type { BeforeExitResult, LogSink } from '../logger/types';
+import type { LoggerExitRequest, LogSink } from '../logger/types';
 import { LifecycleManager } from './lifecycle-manager';
 import { LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING } from './constants';
 import { deferred, Plain, sendSignal } from './test-helpers';
@@ -691,11 +691,11 @@ describe('LifecycleManager - logger exit commits the process to ending', () => {
 });
 
 /**
- * A logger that forwards only the first two arguments of its `beforeExitCallback`, as a
- * wrapper written against a two-argument callback would: the manager receives no
+ * A logger whose callback wrapper rebuilds the request with only its code and
+ * `isFirstExit`, as a wrapper written before `exitState` would: the manager receives no
  * `LoggerExitState` and follows the exit through the logger's getters.
  */
-class TwoArgumentLogger extends Logger {
+class StatelessRequestLogger extends Logger {
   public override setBeforeExitCallback(
     callback: Parameters<Logger['setBeforeExitCallback']>[0],
   ): void {
@@ -703,20 +703,16 @@ class TwoArgumentLogger extends Logger {
       super.setBeforeExitCallback(undefined);
       return;
     }
-    const twoArguments = callback as unknown as (
-      exitCode: number,
-      isFirstExit: boolean,
-    ) => BeforeExitResult | Promise<BeforeExitResult>;
-    super.setBeforeExitCallback((exitCode, isFirstExit) =>
-      twoArguments(exitCode, isFirstExit),
+    super.setBeforeExitCallback(({ requestedCode, isFirstExit }) =>
+      callback({ requestedCode, isFirstExit } as LoggerExitRequest),
     );
   }
 }
 
-describe('LifecycleManager - logger exit with a two-argument beforeExitCallback', () => {
+describe('LifecycleManager - logger exit with a request that carries no exitState', () => {
   test('a start queued from shutdown-completed is refused until the exit completes', async () => {
     const { sink, release } = gatedSink();
-    const logger = new TwoArgumentLogger({
+    const logger = new StatelessRequestLogger({
       sinks: [sink],
       callProcessExit: false,
     });
@@ -746,7 +742,10 @@ describe('LifecycleManager - logger exit with a two-argument beforeExitCallback'
   });
 
   test('an exit made after a forced exit finished its leading exit is not left pending', async () => {
-    const logger = new TwoArgumentLogger({ sinks: [], callProcessExit: false });
+    const logger = new StatelessRequestLogger({
+      sinks: [],
+      callProcessExit: false,
+    });
     const stopGate = deferred();
     const manager = new LifecycleManager({
       logger,

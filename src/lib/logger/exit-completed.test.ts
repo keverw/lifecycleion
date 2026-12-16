@@ -1,5 +1,11 @@
 import { expect, spyOn, test } from 'bun:test';
-import { ArraySink, Logger, type LoggerExitState, type LogSink } from './index';
+import {
+  ArraySink,
+  Logger,
+  type LoggerExitRequest,
+  type LoggerExitState,
+  type LogSink,
+} from './index';
 
 interface ExitEvent {
   eventType: string;
@@ -64,7 +70,7 @@ test('a simulated exit emits exit-completed once, after its sink cleanup settles
   const logger = new Logger({
     sinks: [new ArraySink(), sink],
     callProcessExit: false,
-    beforeExitCallback: async (_code, isFirstExit) => {
+    beforeExitCallback: async ({ isFirstExit }) => {
       if (!isFirstExit) {
         return { action: 'wait' };
       }
@@ -775,15 +781,30 @@ test('beforeExitCallback is passed one LoggerExitState per exit, following its p
       phaseAtCompleted = states[0]?.phase;
     }
   });
-  logger.setBeforeExitCallback((_code, _isFirstExit, exitState) => {
-    states.push(exitState);
+  const requests: LoggerExitRequest[] = [];
+  logger.setBeforeExitCallback((request) => {
+    requests.push(request);
+    states.push(request.exitState);
     return states.length === 1 ? { action: 'wait' } : { action: 'proceed' };
   });
 
   logger.exit(0);
   expect(states[0]?.code).toBe(0);
   logger.exit(1);
-  expect(states).toHaveLength(2);
+  logger.exit(0);
+  expect(states).toHaveLength(3);
+  // One request object per call, frozen, each with its own code and isFirstExit.
+  expect(requests[0]).not.toBe(requests[1]);
+  expect(Object.isFrozen(requests[0])).toBe(true);
+  expect(requests.map((r) => [r.requestedCode, r.isFirstExit])).toEqual([
+    [0, true],
+    [1, false],
+    [0, false],
+  ]);
+  // The exit settled on the last failure, whatever the last request asked for.
+  expect(states[2]).toBe(states[0]);
+  expect(states[2]?.code).toBe(1);
+  states.splice(2);
   expect(states[0]).toBe(states[1]);
   expect(states[0]?.phase).toBe('pending');
   expect(states[0]?.code).toBe(1);
@@ -825,7 +846,7 @@ test('a LoggerExitState turns finishing only once its committed code is publishe
       seen.push({ phase: state?.phase, exitCode: logger.exitCode });
     }
   });
-  logger.setBeforeExitCallback((_code, _isFirstExit, exitState) => {
+  logger.setBeforeExitCallback(({ exitState }) => {
     state = exitState;
     return { action: 'proceed' };
   });

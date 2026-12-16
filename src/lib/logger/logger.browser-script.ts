@@ -256,8 +256,8 @@ async function runTests(): Promise<void> {
       const seen: number[] = [];
       const logger = new Logger({
         sinks: [],
-        beforeExitCallback(code) {
-          seen.push(code);
+        beforeExitCallback({ requestedCode }) {
+          seen.push(requestedCode);
           return { action: 'proceed' };
         },
       });

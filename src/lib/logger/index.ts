@@ -51,6 +51,7 @@ import type {
   BeforeExitResult,
   LoggerDiagnostic,
   LoggerExitPhase,
+  LoggerExitRequest,
   LoggerExitState,
 } from './types';
 import {
@@ -280,9 +281,7 @@ export class Logger extends EventEmitter {
   private callProcessExit: boolean;
   private closeTimeoutMS: number;
   private beforeExitCallback?: (
-    exitCode: number,
-    isFirstExit: boolean,
-    exitState: LoggerExitState,
+    request: LoggerExitRequest,
   ) => BeforeExitResult | Promise<BeforeExitResult>;
   private _didExit = false;
   private _exitCode: number = 0;
@@ -488,9 +487,11 @@ export class Logger extends EventEmitter {
         ? safeHandleCallbackAndWait<BeforeExitResult>(
             'beforeExit',
             this.beforeExitCallback,
-            beforeExitCode,
-            isFirstExit,
-            pendingExit.state,
+            Object.freeze({
+              requestedCode: beforeExitCode,
+              isFirstExit,
+              exitState: pendingExit.state,
+            }) satisfies LoggerExitRequest,
           )
         : undefined;
     });
@@ -557,15 +558,15 @@ export class Logger extends EventEmitter {
    * proceed with exit anyway to prevent the process from hanging. The error will be
    * reported on the standard global `'error'` channel.
    *
-   * @param callback - Function to call before process exit (receives exitCode, isFirstExit,
-   *                   and the `LoggerExitState` of the exit the request belongs to).
-   *                   `exitCode` is this request's code (normalized as `exit()` normalizes
-   *                   it), or the last failure code an `exit-called` listener requested
-   *                   during it, since those requests run no callback of their own. It is
-   *                   not the code the exit will settle on: overlapping requests settle
-   *                   on the last non-zero one, so read `logger.pendingExitCode` for
-   *                   the code the exit will use (or the `exit-process` event once it
-   *                   commits).
+   * @param callback - Function to call before process exit. It receives one
+   *                   `LoggerExitRequest`: `requestedCode`, `isFirstExit`, and the
+   *                   `exitState` of the exit the request belongs to.
+   *                   `requestedCode` is this request's code (normalized as `exit()`
+   *                   normalizes it), or the last failure code an `exit-called` listener
+   *                   requested during it, since those requests run no callback of their
+   *                   own. It is not the code the exit will settle on: overlapping
+   *                   requests settle on the last non-zero one, which `exitState.code`
+   *                   reports.
    *                   Must return BeforeExitResult indicating whether to proceed with exit or wait.
    *                   Return `{ action: 'proceed' }` to continue with exit.
    *                   Return `{ action: 'wait' }` to prevent exit (e.g., shutdown already in progress).
@@ -604,9 +605,7 @@ export class Logger extends EventEmitter {
   public setBeforeExitCallback(
     callback:
       | ((
-          exitCode: number,
-          isFirstExit: boolean,
-          exitState: LoggerExitState,
+          request: LoggerExitRequest,
         ) => BeforeExitResult | Promise<BeforeExitResult>)
       | undefined,
   ): void {

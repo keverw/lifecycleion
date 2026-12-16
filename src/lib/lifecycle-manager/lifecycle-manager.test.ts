@@ -10477,7 +10477,7 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const customLogger = new Logger({
         callProcessExit: false,
-        beforeExitCallback: (exitCode) => {
+        beforeExitCallback: ({ requestedCode: exitCode }) => {
           customCallbackCalls.push(exitCode);
           return { action: 'proceed' };
         },

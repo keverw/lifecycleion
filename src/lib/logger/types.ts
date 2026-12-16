@@ -210,10 +210,10 @@ export interface BeforeExitResult {
 export type LoggerExitPhase = 'pending' | 'finishing' | 'completed';
 
 /**
- * The state of the exit a `beforeExitCallback` call belongs to, passed as its third
- * argument. Every request of the same exit - each one folded into it while it is pending -
- * is passed the same object, and a later exit gets a new one, so a callback can tell
- * whether two calls belong to the same exit and follow that one exit to its end. Its
+ * The state of the exit a `beforeExitCallback` call belongs to, its request's
+ * `exitState`. Every request of the same exit - each one folded into it while it is
+ * pending - is passed the same object, and a later exit gets a new one, so a callback can
+ * tell whether two calls belong to the same exit and follow that one exit to its end. Its
  * members are live: read them when needed, as they change while the exit advances.
  */
 export interface LoggerExitState {
@@ -225,6 +225,28 @@ export interface LoggerExitState {
    * the code it committed (`exitCode`).
    */
   readonly code: number;
+}
+
+/**
+ * One `exit()` request, as `beforeExitCallback` is passed it: a new, frozen object for
+ * each call.
+ */
+export interface LoggerExitRequest {
+  /**
+   * The code this request asked for (normalized as `exit()` normalizes it), or the last
+   * failure code an `exit-called` listener requested during it, since those requests run
+   * no callback of their own. Not necessarily the code the exit uses: overlapping
+   * requests settle on the last non-zero one, which `exitState.code` reports.
+   */
+  readonly requestedCode: number;
+  /**
+   * Whether this is the first exit request the logger has seen, not necessarily the first
+   * exit that has fully completed. It stays `false` for every later request, even once
+   * that first exit has finished.
+   */
+  readonly isFirstExit: boolean;
+  /** The state of the exit this request belongs to, shared by all of its requests. */
+  readonly exitState: LoggerExitState;
 }
 
 /**
@@ -289,9 +311,7 @@ export interface LoggerOptions {
    */
   closeTimeoutMS?: number | null;
   beforeExitCallback?: (
-    exitCode: number,
-    isFirstExit: boolean,
-    exitState: LoggerExitState,
+    request: LoggerExitRequest,
   ) => BeforeExitResult | Promise<BeforeExitResult>;
 }
 
