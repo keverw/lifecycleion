@@ -5,7 +5,7 @@ import { ArraySink } from '../logger/sinks/array';
 import type { LoggerExitRequest, LogSink } from '../logger/types';
 import { LifecycleManager } from './lifecycle-manager';
 import { LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING } from './constants';
-import { deferred, Plain, sendSignal } from './test-helpers';
+import { coreOf, deferred, Plain, sendSignal } from './test-helpers';
 
 // A sink whose close is held open, so the window between a logger exit proceeding and
 // `process.exit()` - the logger closes its sinks in between - stays open for the test.
@@ -916,4 +916,63 @@ test('the logger exit hook hands a stopAllComponents() override a copy of shutdo
 
   expect(seen).toHaveLength(1);
   expect(seen[0]).toMatchObject({ timeoutMS: 1234, haltOnStall: false });
+  // A copy: an override may change it, where the manager's own options are frozen.
+  expect(seen[0]).not.toBe(coreOf(manager).config.shutdownOptions);
+  expect(Object.isFrozen(seen[0])).toBe(false);
+});
+
+test('an endsProcessOnExit getter that exits while the hook reads it does not re-enter the hook', async () => {
+  const exits: unknown[] = [];
+  const exitSpy = spyOn(process, 'exit').mockImplementation(((
+    code?: number,
+  ) => {
+    exits.push(code);
+  }) as typeof process.exit);
+
+  try {
+    let isArmed = false;
+    let getterRequests = 0;
+
+    class RequestingLogger extends Logger {
+      public override get endsProcessOnExit(): boolean {
+        // Requests on every read, up to a cap that keeps a regression finite.
+        if (isArmed && getterRequests < 50) {
+          getterRequests++;
+          this.exit(19);
+        }
+        return true;
+      }
+    }
+
+    const logger = new RequestingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: true,
+    });
+    const manager = new LifecycleManager({
+      logger,
+      enableLoggerExitHook: true,
+      shutdownWarningTimeoutMS: -1,
+    });
+    await manager.registerComponent(new Plain(logger, 'a'));
+    await manager.startAllComponents();
+
+    logger.exit(0);
+    await waitFor(() => exits.length === 1 && !logger.isFinishingExit);
+
+    // A later exit, after the stubbed process.exit() returned.
+    const called: unknown[] = [];
+    logger.on<{ eventType: string; code: number }>('logger', (event) => {
+      if (event.eventType === 'exit-called') {
+        called.push(event.code);
+      }
+    });
+    isArmed = true;
+    logger.exit(0);
+    await waitFor(() => exits.length === 2);
+
+    expect(called.length).toBeLessThanOrEqual(3);
+    expect(exits).toEqual([0, 19]);
+  } finally {
+    exitSpy.mockRestore();
+  }
 });

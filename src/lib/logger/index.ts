@@ -300,9 +300,11 @@ export class Logger extends EventEmitter {
   // listeners: an `exit()` made then is absorbed into it (see `exit`).
   private _isAbsorbingExitRequests = false;
   // Held while `endsProcessOnExit` is read (`readEndsProcessOnExit`). A request that
-  // getter makes joins the exit in hand without reading the mode again, which would call
-  // the getter again without bound.
+  // getter makes, directly or through a log entry's exit code, is queued in
+  // `_modeReadRequests` rather than read the mode again, which would call the getter
+  // again without bound, and joins the exit once the read that made it is done.
   private _isReadingExitMode = false;
+  private readonly _modeReadRequests: number[] = [];
   // The last failure code a request absorbed during that emit stood for, so the
   // `beforeExit` that follows is told it (see `exit`). Undefined otherwise.
   private _absorbedExitCode: number | undefined;
@@ -431,13 +433,12 @@ export class Logger extends EventEmitter {
       return;
     }
     // Made by an `endsProcessOnExit` getter while the mode is read - an override that
-    // calls back into the logger. It joins the pending exit, its code counting under the
-    // last-non-zero rule, with no notification or callback of its own. Not normalized
-    // here, since that reads the mode again: a real exit normalizes the code it commits.
+    // calls back into the logger. Queued, and folded into the exit once that read is
+    // done and this request's caller has recorded its own (`recordModeReadRequests`):
+    // its code counts after the request whose read made it, under the last-non-zero
+    // rule, with no notification or callback of its own.
     if (this._isReadingExitMode) {
-      const getterReports: string[] = [];
-      this.recordExitRequest(requestedCode, code, getterReports);
-      flushReports(getterReports);
+      this._modeReadRequests.push(requestedCode);
       return;
     }
     // Console reports wait until this request's state is recorded: a console shim may
@@ -445,7 +446,8 @@ export class Logger extends EventEmitter {
     // half-made. They are written where `exit-called` listeners run, so such a request is
     // absorbed as a listener's is. See `flushReports`.
     const reports: string[] = [];
-    if (this.isInvalidExitCode(code)) {
+    const doesEndProcess = this.readEndsProcessOnExit();
+    if (this.isInvalidExitCode(code, doesEndProcess)) {
       if (this._invalidExitCodeReport.claim()) {
         reports.push(
           `Logger exit code ${String(code)} is invalid; treating it as code 1`,
@@ -464,12 +466,14 @@ export class Logger extends EventEmitter {
       if (code !== 0) {
         this._absorbedExitCode = code;
       }
+      this.recordModeReadRequests(doesEndProcess, reports);
       flushReports(reports);
       return;
     }
     // Recorded before `exit-called` and `beforeExit` run, so a request either of them
     // makes - and one `beforeExit` answers 'wait' for - is judged against this one.
     const pendingExit = this.recordExitRequest(requestedCode, code, reports);
+    this.recordModeReadRequests(doesEndProcess, reports);
     const isFirstExit = !this._exitRequested;
 
     this._exitRequested = true;
@@ -2143,8 +2147,13 @@ export class Logger extends EventEmitter {
   private readEndsProcessOnExit(
     onUnreadable?: (error: unknown) => void,
   ): boolean {
+    // A read the getter itself causes - a log entry's exit code it writes, say - does
+    // not call it again. Its answer is not known yet, so the entry is judged simulated,
+    // and the request it makes is queued (see `exit()`).
+    if (this._isReadingExitMode) {
+      return false;
+    }
     let endsProcess: unknown;
-    const wasReadingExitMode = this._isReadingExitMode;
     this._isReadingExitMode = true;
     try {
       endsProcess = this.endsProcessOnExit;
@@ -2152,7 +2161,7 @@ export class Logger extends EventEmitter {
       onUnreadable?.(error);
       return false;
     } finally {
-      this._isReadingExitMode = wasReadingExitMode;
+      this._isReadingExitMode = false;
     }
     if (endsProcess === true) {
       return true;
@@ -2167,6 +2176,33 @@ export class Logger extends EventEmitter {
    * Whether a real exit must replace `code` with 1. Kept in the portable 0–255 range:
    * larger codes can wrap to success at the OS boundary. Simulated exits keep any code.
    */
+  /**
+   * Fold the requests an `endsProcessOnExit` getter made during the last mode read into
+   * the pending exit, after the request whose read it was: normalized in `doesEndProcess`,
+   * the mode that read answered, and reported as `exit()` reports an invalid code.
+   */
+  private recordModeReadRequests(
+    doesEndProcess: boolean,
+    reports: string[],
+  ): void {
+    for (
+      let requested = this._modeReadRequests.shift();
+      requested !== undefined;
+      requested = this._modeReadRequests.shift()
+    ) {
+      let code = requested;
+      if (this.isInvalidExitCode(code, doesEndProcess)) {
+        if (this._invalidExitCodeReport.claim()) {
+          reports.push(
+            `Logger exit code ${String(code)} is invalid; treating it as code 1`,
+          );
+        }
+        code = 1;
+      }
+      this.recordExitRequest(requested, code, reports);
+    }
+  }
+
   private isInvalidExitCode(
     code: number,
     doesEndProcess: boolean = this.readEndsProcessOnExit(),
@@ -2350,6 +2386,10 @@ export class Logger extends EventEmitter {
     const doesEndProcess = this.readEndsProcessOnExit((error) => {
       unreadableExitMode = { error };
     });
+    // Written once the code is published, with the commit's other reports: a console
+    // shim that exits from one is then ignored behind this exit.
+    const modeReadReports: string[] = [];
+    this.recordModeReadRequests(doesEndProcess, modeReadReports);
     this._pendingExit = undefined;
     this._isFinishingExit = true;
     this._hasScheduledProcessExit = doesEndProcess;
@@ -2378,6 +2418,9 @@ export class Logger extends EventEmitter {
       this.withoutActiveSinkClose(() => {
         reportCallbackError('endsProcessOnExit', error);
       });
+    }
+    for (const report of modeReadReports) {
+      reportToConsole(report);
     }
     // Replacements past the first were counted rather than reported (see
     // `recordExitRequest`); say once what they settled on, so the bound costs no answer.

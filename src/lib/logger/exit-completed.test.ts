@@ -969,3 +969,92 @@ test('a real exit commits a failure its endsProcessOnExit getter requests while 
     exitSpy.mockRestore();
   }
 });
+
+test('a failure an endsProcessOnExit getter requests counts after the request whose read made it', async () => {
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (this.pendingExitCode === 0) {
+        this.exit(19);
+      }
+      return false;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  let calls = 0;
+  const pendingCodes: Array<number | undefined> = [];
+  logger.setBeforeExitCallback(() => {
+    calls++;
+    pendingCodes.push(logger.pendingExitCode);
+    return calls === 1 ? { action: 'wait' } : { action: 'proceed' };
+  });
+
+  logger.exit(0);
+  logger.exit(2);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+
+  expect(pendingCodes).toEqual([0, 19]);
+  expect(logger.exitCode).toBe(19);
+});
+
+test('an endsProcessOnExit getter that logs an exit code does not recurse', async () => {
+  const sink = new ArraySink();
+
+  class LoggingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (this.pendingExitCode === 0) {
+        this.error('failed', { exitCode: 19 });
+      }
+      return false;
+    }
+  }
+
+  const logger = new LoggingLogger({ sinks: [sink], callProcessExit: false });
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+
+  expect(logger.exitCode).toBe(19);
+  expect(
+    sink.logs.filter((entry) => entry.message === 'failed').length,
+  ).toBeLessThan(5);
+});
+
+test('an invalid code an endsProcessOnExit getter requests for a real exit reads normalized', async () => {
+  const exits: unknown[] = [];
+  const exitSpy = spyOn(process, 'exit').mockImplementation(((
+    code?: number,
+  ) => {
+    exits.push(code);
+  }) as typeof process.exit);
+
+  try {
+    class RequestingLogger extends Logger {
+      public override get endsProcessOnExit(): boolean {
+        if (!this.isPendingExit && !this.didExit) {
+          this.exit(300);
+        }
+        return true;
+      }
+    }
+
+    const logger = new RequestingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: true,
+    });
+    const seen: Array<number | undefined> = [];
+    logger.setBeforeExitCallback(({ exitState }) => {
+      seen.push(logger.pendingExitCode, exitState.code);
+      return { action: 'proceed' };
+    });
+
+    logger.exit(0);
+    await waitFor(() => exits.length > 0);
+    expect(seen).toEqual([1, 1]);
+    expect(exits).toEqual([1]);
+  } finally {
+    exitSpy.mockRestore();
+  }
+});

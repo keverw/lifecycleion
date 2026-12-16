@@ -126,6 +126,10 @@ export class LoggerExitHook {
   // Held while a forced logger exit logs that it is exiting, so a sink that exits from
   // that line waits instead of re-entering the forced branch without bound.
   private isProceedingForcedExit = false;
+  // Held while this hook reads the logger's `endsProcessOnExit`. An overridden getter
+  // that calls `logger.exit()` makes a request of the exit this hook is proceeding, which
+  // waits rather than proceeding it again from inside that read.
+  private isReadingExitMode = false;
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -165,7 +169,7 @@ export class LoggerExitHook {
         // returned and the committed exit completed - proceeds, with no shutdown of its
         // own: the components were stopped for the committed exit, and starts stay
         // refused for good. Waiting on an exit that is over would leave it pending.
-        if (this.isProceedingForcedExit) {
+        if (this.isProceedingForcedExit || this.isReadingExitMode) {
           return { action: 'wait' as const };
         }
 
@@ -549,7 +553,13 @@ export class LoggerExitHook {
       // anything else - a logger copy without the getter, a promise from an
       // accidentally `async` getter (its rejection observed), a getter that throws -
       // leaves it simulated.
-      const endsProcess: unknown = this.core.rootLogger.endsProcessOnExit;
+      let endsProcess: unknown;
+      this.isReadingExitMode = true;
+      try {
+        endsProcess = this.core.rootLogger.endsProcessOnExit;
+      } finally {
+        this.isReadingExitMode = false;
+      }
       if (endsProcess !== true) {
         containStrayPromise(endsProcess);
       }
