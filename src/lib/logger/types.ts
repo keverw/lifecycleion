@@ -102,7 +102,8 @@ export interface LogEntry {
    *
    * The masked values themselves are fresh strings and are never affected by either.
    */
-  redactedParams?: Record<string, unknown>; // Present when redaction is configured: { userID: 456, password: '***' }
+  // Present when redaction is configured: { userID: 456, password: '***' }
+  redactedParams?: Record<string, unknown>;
   redactedKeys?: string[]; // List of keys that were redacted (e.g., ['password', 'user.apiKey'])
   error?: unknown; // Original error object from errorObject() calls
   /**

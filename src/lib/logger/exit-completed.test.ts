@@ -1320,3 +1320,64 @@ test('an exit() with no code requests 0, so it keeps a pending failure', async (
   await waitFor(() => direct.didExit && !direct.isFinishingExit);
   expect(direct.exitCode).toBe(0);
 });
+
+// A `beforeExitCallback` that proceeds a tick after the first request and has repeats wait,
+// so requests made while that first one is handled join it rather than commit at once.
+function proceedOnNextTick(logger: Logger): void {
+  logger.setBeforeExitCallback(({ isFirstExit }) =>
+    isFirstExit
+      ? sleep(0).then(() => ({ action: 'proceed' as const }))
+      : { action: 'wait' },
+  );
+}
+
+test('a failure a sink requests while a log entry with a failing exit code is written counts after that entry', async () => {
+  let hasRequested = false;
+  const logger = new (class extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (!hasRequested) {
+        hasRequested = true;
+        this.exit(19);
+      }
+      return false;
+    }
+  })({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'failed') {
+            logger.exit(5);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+
+  proceedOnNextTick(logger);
+  // The entry's 3 is requested with the log call, then the getter's 19 while its code is
+  // read, then the sink's 5 while it is written: 5 is the last failure.
+  logger.error('failed', { exitCode: 3 });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(5);
+});
+
+test('a log entry with a failing exit code keeps its code over a success a sink requests while it is written', async () => {
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'failed') {
+            logger.exit(0);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+
+  proceedOnNextTick(logger);
+  logger.error('failed', { exitCode: 3 });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(3);
+});

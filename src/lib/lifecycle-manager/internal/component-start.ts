@@ -877,10 +877,33 @@ export class ComponentStart {
         code: 'component_not_found',
       };
     }
+    // The registration the options are read for: a getter among them can unregister the
+    // component and register another under its name, or the same instance again, and
+    // the start this call published belongs to the registration it replaced.
+    const registrationBeforeOptions = this.core.registry.getComponent(name);
+    const generationBeforeOptions =
+      registrationBeforeOptions === undefined
+        ? undefined
+        : this.core.registryReads.currentGeneration(registrationBeforeOptions);
     const flags =
       typeof options === 'function'
         ? options()
         : (options ?? DEFAULT_START_OPTIONS);
+    if (registrationBeforeOptions !== undefined) {
+      const registrationAfterOptions = this.core.registry.getComponent(name);
+      if (
+        registrationAfterOptions !== registrationBeforeOptions ||
+        this.core.registryReads.currentGeneration(registrationAfterOptions) !==
+          generationBeforeOptions
+      ) {
+        return {
+          success: false,
+          componentName: name,
+          reason: `Component "${name}" was re-registered while its start options were read`,
+          code: 'component_not_found',
+        };
+      }
+    }
 
     // A refusal is a result; anything else is the component, clear to proceed.
     const preconditions = this.checkStartPreconditions(

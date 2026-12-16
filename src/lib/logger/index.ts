@@ -311,6 +311,14 @@ export class Logger extends EventEmitter {
   // The last failure code a request absorbed during that emit stood for, so the
   // `beforeExit` that follows is told it (see `exit`). Undefined otherwise.
   private _absorbedExitCode: number | undefined;
+  // How many failure requests have been recorded, so a log entry's own request, which
+  // `exit()` records only once the entry is written, can tell whether a failure was
+  // requested after the log call - by the getter its exit code's read ran or by a sink -
+  // and count before it rather than replace it (see `_entryFailuresBefore`).
+  private _exitFailureCount = 0;
+  // Set by the log path around the `exit()` its entry requests: the failure count when
+  // the log call began. Taken and cleared as that `exit()` starts.
+  private _entryFailuresBefore: number | undefined;
   private _hasScheduledProcessExit = false;
   // Whether a committed exit is still closing the sinks: from `processExit` committing its
   // code until the close it joined settles, real or simulated. A request made then belongs
@@ -370,8 +378,9 @@ export class Logger extends EventEmitter {
   /**
    * Whether an exit has been requested and has not yet committed its code - true from its
    * first `exit()` until that commit, just before `exit-process`, for every exit,
-   * including a simulated exit made after an earlier one completed. A request ignored because an exit has already
-   * committed - real, or simulated and still closing its sinks - starts nothing, so it
+   * including a simulated exit made after an earlier one completed. A request ignored
+   * because an exit has already committed - real, or simulated and still closing its
+   * sinks - starts nothing, so it
    * leaves this false.
    */
   public get isPendingExit(): boolean {
@@ -419,8 +428,9 @@ export class Logger extends EventEmitter {
   }
 
   /**
-   * Exit the process with the specified code: 0 when none is given, as `process.exit()`
-   * exits. So an `exit()` with no code overlapping a pending failure never downgrades it.
+   * Exit the process with the specified code, or 0 when none is given. Unlike
+   * `process.exit()`, an omitted code does not read `process.exitCode`. An `exit()` with
+   * no code overlapping a pending failure never downgrades it.
    */
   public exit(code: number = 0): void {
     // Keep real exits in the portable 0–255 range; larger codes can wrap to
@@ -431,8 +441,18 @@ export class Logger extends EventEmitter {
     // Only a request that runs is normalized and reported: one ignored behind an exit
     // that has already committed its code leaves the invalid-code report for a request
     // that would use it. Normalized before every other early return, so those paths - an
-    // absorbed request included - judge the code the request stands for.
+    // absorbed request included - judge the code the request stands for. A request queued
+    // during a mode read is the exception: it is normalized when it is folded in, in the
+    // mode that read answers.
     const requestedCode = code;
+    // A log entry's request is made when the log call is, so a failure requested since -
+    // while the entry's exit code was read or the entry was written - is the later one,
+    // and the entry's code does not replace it.
+    const entryFailuresBefore = this._entryFailuresBefore;
+    this._entryFailuresBefore = undefined;
+    const isSuperseded =
+      entryFailuresBefore !== undefined &&
+      this._exitFailureCount !== entryFailuresBefore;
     if (this.ignoreAfterCommit(requestedCode)) {
       return;
     }
@@ -467,8 +487,8 @@ export class Logger extends EventEmitter {
     // exit is already in flight and carries this request: its code still counts toward
     // the pending one, but it runs no listeners or `beforeExit` of its own.
     if (this._isAbsorbingExitRequests) {
-      this.recordExitRequest(requestedCode, code, reports);
-      if (code !== 0) {
+      this.recordExitRequest(requestedCode, code, reports, isSuperseded);
+      if (code !== 0 && !isSuperseded) {
         this._absorbedExitCode = code;
       }
       this.recordModeReadRequests(doesEndProcess, reports);
@@ -477,7 +497,12 @@ export class Logger extends EventEmitter {
     }
     // Recorded before `exit-called` and `beforeExit` run, so a request either of them
     // makes - and one `beforeExit` answers 'wait' for - is judged against this one.
-    const pendingExit = this.recordExitRequest(requestedCode, code, reports);
+    const pendingExit = this.recordExitRequest(
+      requestedCode,
+      code,
+      reports,
+      isSuperseded,
+    );
     this.recordModeReadRequests(doesEndProcess, reports);
     const isFirstExit = !this._exitRequested;
 
@@ -1564,6 +1589,7 @@ export class Logger extends EventEmitter {
     // answer is not known yet, and the request that started it has not been recorded, so
     // the queue is left for that read's caller to fold, in the mode it answers.
     let entryExitCode: number | undefined;
+    const failuresBefore = this._exitFailureCount;
     if (isExitCodeRequest(exitCode)) {
       const isNestedModeRead = this._isReadingExitMode;
       const doesEndProcess = this.readEndsProcessOnExit();
@@ -1652,7 +1678,12 @@ export class Logger extends EventEmitter {
 
     // Handle exit if requested (any number, `NaN` included; see `isExitCodeRequest`)
     if (isExitCodeRequest(exitCode)) {
-      this.exit(exitCode);
+      this._entryFailuresBefore = failuresBefore;
+      try {
+        this.exit(exitCode);
+      } finally {
+        this._entryFailuresBefore = undefined;
+      }
     }
   }
 
@@ -2206,7 +2237,7 @@ export class Logger extends EventEmitter {
     doesEndProcess: boolean,
     reports: string[],
   ): void {
-    // By count, not by the value taken: `exit()` with no argument queues `undefined`.
+    // By count, not by the value taken, so no queued value can end the drain early.
     while (this._modeReadRequests.length > 0) {
       const requested = this._modeReadRequests.shift() as number;
       let code = requested;
@@ -2291,8 +2322,12 @@ export class Logger extends EventEmitter {
     requested: number,
     code: number,
     reports: string[],
+    isSuperseded = false,
   ): PendingExit {
     const pendingExit = this._pendingExit;
+    if (code !== 0 && !isSuperseded) {
+      this._exitFailureCount++;
+    }
     if (pendingExit === undefined) {
       const created: PendingExit = {
         code,
@@ -2311,6 +2346,10 @@ export class Logger extends EventEmitter {
       };
       this._pendingExit = created;
       return created;
+    }
+    // A log entry's request a later failure has already replaced joins without changing it.
+    if (isSuperseded) {
+      return pendingExit;
     }
     const pendingCode = pendingExit.code;
     // `Object.is`, so a repeated simulated `exit(NaN)` is a repeat, not a replacement.

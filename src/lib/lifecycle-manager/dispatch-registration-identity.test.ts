@@ -393,3 +393,33 @@ test('an implicit broadcast delivers once to a candidate a later eligibility che
     await logger.close();
   }
 });
+
+test('a start whose option getter replaces the component is refused as component_not_found', async () => {
+  const { logger, manager } = setup();
+  const original = new Plain(logger, 'a');
+  const replacement = new Plain(logger, 'a');
+  let starts = 0;
+  replacement.start = (): Promise<void> => {
+    starts++;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(original);
+
+  let replaced: Promise<unknown> | undefined;
+  const result = await manager.startComponent('a', {
+    get forceStalled(): boolean {
+      // Both take effect before they first await, so the start reads on after the swap.
+      replaced ??= Promise.all([
+        manager.unregisterComponent('a'),
+        manager.registerComponent(replacement),
+      ]);
+      return false;
+    },
+  });
+  await replaced;
+  expect(manager.getComponentInstance('a')).toBe(replacement);
+
+  expect(result.success).toBe(false);
+  expect(result.code).toBe('component_not_found');
+  expect(starts).toBe(0);
+});

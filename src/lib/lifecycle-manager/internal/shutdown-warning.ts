@@ -73,9 +73,13 @@ export async function runShutdownWarningPhase(
     }
 
     // Each read runs the component's code: once one has spent the pass's budget, no
-    // further hook is read, and the component is reported as timed out below.
+    // further hook is read, and the component is reported as timed out below - if it
+    // may have one. Its descriptors are looked up without running a getter, so a
+    // component with no hook is not named as one that timed out.
     if (isPastPassDeadline()) {
-      warningTargets.push({ name, component, hook: undefined, state });
+      if (mayHaveWarningHook(component)) {
+        warningTargets.push({ name, component, hook: undefined, state });
+      }
       continue;
     }
 
@@ -370,4 +374,39 @@ export async function runShutdownWarningPhase(
   }
 
   context.lifecycleEvents.lifecycleManagerShutdownWarningCompleted(timeoutMS);
+}
+
+/** How many prototypes {@link mayHaveWarningHook} walks before giving up. */
+const MAX_PROTOTYPE_DEPTH = 1000;
+
+/**
+ * Whether `component` may have an `onShutdownWarning()` hook, judged from descriptors
+ * alone so no getter runs: a data property holding a function, or an accessor, whose
+ * answer is not known without calling it. False when the nearest property holds
+ * anything else or no property is found. A chain too deep to walk, or a proxy trap that
+ * throws, is taken as one that may.
+ */
+function mayHaveWarningHook(component: BaseComponent): boolean {
+  try {
+    let current: object | null = component;
+    for (
+      let depth = 0;
+      current !== null && depth < MAX_PROTOTYPE_DEPTH;
+      depth++
+    ) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(
+        current,
+        'onShutdownWarning',
+      );
+      if (descriptor !== undefined) {
+        return 'value' in descriptor
+          ? typeof descriptor.value === 'function'
+          : true;
+      }
+      current = Reflect.getPrototypeOf(current);
+    }
+    return current !== null;
+  } catch {
+    return true;
+  }
 }
