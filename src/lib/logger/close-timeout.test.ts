@@ -716,3 +716,36 @@ test('the close budget still bounds a sink that never settles after a slow hook'
   expect(diagnostics[0].sink).toBe(stuckSink);
   expect(diagnostics[0].message).toContain('Log sink #2 close timed out');
 });
+
+test('a log entry whose exit() override rejects reports it instead of leaving it unhandled', async () => {
+  const failure = new Error('async exit override failed');
+  class AsyncExitLogger extends Logger {
+    // An `async` override of the `void` method, which the log call cannot await.
+    // eslint-disable-next-line @typescript-eslint/require-await, @typescript-eslint/no-misused-promises
+    public override async exit(): Promise<void> {
+      throw failure;
+    }
+  }
+  const logger = new AsyncExitLogger({ sinks: [], callProcessExit: false });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  const reported: unknown[] = [];
+  const onError = (event: Event): void => {
+    event.preventDefault();
+    reported.push((event as ErrorEvent).error);
+  };
+  process.on('unhandledRejection', onUnhandled);
+  globalThis.addEventListener('error', onError);
+  try {
+    logger.error('fatal', { exitCode: 1 });
+    await sleep(10);
+    expect(unhandled).toEqual([]);
+    expect(reported).toHaveLength(1);
+    expect((reported[0] as Error).cause).toBe(failure);
+  } finally {
+    globalThis.removeEventListener('error', onError);
+    process.off('unhandledRejection', onUnhandled);
+  }
+});

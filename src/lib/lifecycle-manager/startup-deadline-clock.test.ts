@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { Logger } from '../logger';
+import { ArraySink } from '../logger/sinks/array';
+import { LifecycleManager } from './lifecycle-manager';
 import { Plain, setup } from './test-helpers';
 
 // A bulk startup's budget is a point in time: synchronous caller code can spend it
@@ -337,6 +340,74 @@ test('a bulk timeout reports the whole budget, however much of it was left at th
     const result = await manager.startAllComponents({ timeoutMS: 150 });
     expect(result.code).toBe('startup_timeout');
     expect(reported).toEqual([150]);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a start a starting listener skips for the deadline is closed by component:start-skipped', async () => {
+  const { logger, manager } = setup();
+  const late = new Plain(logger, 'late');
+  await manager.registerComponent(late);
+  const events: string[] = [];
+  for (const event of [
+    'component:starting',
+    'component:started',
+    'component:start-failed',
+    'component:start-timeout',
+    'component:start-skipped',
+  ] as const) {
+    manager.on(event, () => {
+      events.push(event);
+    });
+  }
+  manager.on('component:starting', () => spin(300));
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
+    expect(result.code).toBe('startup_timeout');
+    expect(events).toEqual(['component:starting', 'component:start-skipped']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a deferred auto-start a starting listener skips for the deadline is reported as not attempted', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const root = new Plain(logger, 'root');
+  const deferredStart = new Plain(logger, 'deferred');
+  let starts = 0;
+  deferredStart.start = () => {
+    starts++;
+    return Promise.resolve();
+  };
+  root.start = async () => {
+    expect(
+      await manager.registerComponent(deferredStart, { autoStart: true }),
+    ).toMatchObject({ autoStartDeferred: true });
+  };
+  await manager.registerComponent(root);
+  manager.on('component:starting', (event: unknown) => {
+    if ((event as { name: string }).name === 'deferred') {
+      spin(300);
+    }
+  });
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
+    expect(result.code).toBe('startup_timeout');
+    expect(starts).toBe(0);
+    const warning = sink.logs.find((entry) =>
+      entry.message.includes('deferred auto-starts were not attempted'),
+    );
+    expect(warning?.params).toMatchObject({ components: ['deferred'] });
   } finally {
     await manager.stopAllComponents();
     await logger.close();

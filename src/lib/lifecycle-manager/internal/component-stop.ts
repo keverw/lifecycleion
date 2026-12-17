@@ -361,13 +361,15 @@ export class ComponentStop {
   /**
    * A start of `name` is claimed but has not reached `start()` yet: asked from a
    * `component:starting` listener, say. A stop or restart then answers as it does once
-   * `start()` is running, not `component_not_running`.
+   * `start()` is running, not `component_not_running`. A forced start of a stalled
+   * component keeps the stall's own refusal.
    */
   public isStartClaimedBeforeHook(name: string): boolean {
     return (
       this.core.state.componentStates.get(name) === 'starting' &&
       this.core.claims.isInFlight(name) &&
-      !this.core.state.runningComponents.has(name)
+      !this.core.state.runningComponents.has(name) &&
+      !this.core.state.stalledComponents.has(name)
     );
   }
 

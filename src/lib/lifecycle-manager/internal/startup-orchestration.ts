@@ -478,7 +478,8 @@ export class StartupOrchestration {
           const { component, dependencyRead } = prepared;
 
           // Start the component (allow during bulk startup since we ARE the bulk operation)
-          run.bulkStartup.frozenAutoStarts.delete(name);
+          const wasFrozenAutoStart =
+            run.bulkStartup.frozenAutoStarts.delete(name);
           // Whether this start's timeout was the bulk deadline's, as opposed to the
           // component's own `startupTimeoutMS`: the bulk timer can also fire after the
           // component's own timer and before this loop resumes, and that timeout is
@@ -496,6 +497,14 @@ export class StartupOrchestration {
                   },
                   hasExpired: () => run.hasTimedOut,
                   budgetMS: run.effectiveTimeout,
+                  // A deferred auto-start whose `start()` the deadline kept from being
+                  // called was never attempted: reported as abandoned, as the rest of
+                  // its batch is.
+                  onSkipped: (): void => {
+                    if (wasFrozenAutoStart) {
+                      run.bulkStartup.frozenAutoStarts.add(name);
+                    }
+                  },
                 };
           const result = await this.core.componentStart.startComponentInternal(
             name,

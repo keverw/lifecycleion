@@ -1295,7 +1295,7 @@ export class Logger extends EventEmitter {
     if (this._closed) {
       const closedExitCode = readUnknownMember(callerOptions, 'exitCode');
       if (isExitCodeRequest(closedExitCode)) {
-        this.exit(closedExitCode);
+        this.exitForEntry(closedExitCode);
       }
       return;
     }
@@ -1666,7 +1666,7 @@ export class Logger extends EventEmitter {
       if (isExitCodeRequest(exitCode)) {
         this._isEntryExitReserved = entryExit?.isReserved === true;
         try {
-          this.exit(exitCode);
+          this.exitForEntry(exitCode);
         } finally {
           this._isEntryExitReserved = false;
         }
@@ -1730,6 +1730,24 @@ export class Logger extends EventEmitter {
       message: failure.message,
       event: eventName,
     });
+  }
+
+  /**
+   * `exit()` for a log entry's `exitCode`. It is declared `void`, but an override may be
+   * `async`: the log call cannot wait for it, so a rejection it answers with is reported
+   * on the global `'error'` channel rather than left unhandled. A throw still reaches the
+   * log call, as it does a direct `exit()`.
+   */
+  private exitForEntry(code: number): void {
+    const answer: unknown = this.exit(code);
+    const adopted = adoptResult(answer);
+    if (adopted instanceof UnreadableReturn) {
+      reportCallbackError('logger exit', adopted);
+    } else if (adopted !== undefined) {
+      adopted.then(noop, (error: unknown) => {
+        reportCallbackError('logger exit', error);
+      });
+    }
   }
 
   /** Adapt the formatter callback shape to the logger's diagnostic channel. */

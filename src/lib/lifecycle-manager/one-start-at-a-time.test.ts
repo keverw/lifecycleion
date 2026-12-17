@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { deferred, Plain, setup } from './test-helpers';
+import { deferred, Plain, setup, Stalls } from './test-helpers';
 
 // One `start()` at a time per instance: while an earlier call is still running - one the
 // manager gave up on at its deadline, or one that reported an unexpected stop from
@@ -1652,6 +1652,42 @@ test('a stop or restart asked from a component:starting listener answers compone
     expect(manager.isComponentRunning('worker')).toBe(true);
   } finally {
     await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a stop or restart asked from the starting listener of a forced start still answers component_stalled', async () => {
+  const { logger, manager } = setup();
+  const stuck = new Stalls(logger, 'stuck');
+  await manager.registerComponent(stuck);
+  await manager.startComponent('stuck');
+  await manager.stopComponent('stuck');
+  expect(manager.getStalledComponents().map(({ name }) => name)).toEqual([
+    'stuck',
+  ]);
+  const codes: Array<string | undefined> = [];
+  let isAsking = true;
+  manager.on('component:starting', () => {
+    if (!isAsking) {
+      return;
+    }
+    isAsking = false;
+    void manager.stopComponent('stuck').then((result) => {
+      codes.push(`stop ${result.code}`);
+    });
+    void manager.restartComponent('stuck').then((result) => {
+      codes.push(`restart ${result.code}`);
+    });
+  });
+
+  try {
+    await manager.startComponent('stuck', { forceStalled: true });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(codes.sort()).toEqual([
+      'restart component_stalled',
+      'stop component_stalled',
+    ]);
+  } finally {
     await logger.close();
   }
 });

@@ -707,12 +707,14 @@ export class ShutdownPassRunner {
       // unknown and go unprotected - the same as a component that declares none.
       // Nothing is read once the budget is spent: the pass stops nothing after its
       // deadline, so what a component depends on no longer decides anything.
+      // Whether the budget is spent, read before the deadline is armed as well.
+      const isBudgetSpent = (): boolean =>
+        hasTimedOut ||
+        (effectiveTimeout > 0 && Date.now() - startTime >= effectiveTimeout);
       const readDependencies = (name: string): string[] => {
         const component = this.core.registry.getComponent(name);
 
-        return component === undefined ||
-          hasTimedOut ||
-          (effectiveTimeout > 0 && Date.now() - startTime >= effectiveTimeout)
+        return component === undefined || isBudgetSpent()
           ? []
           : this.core.componentMetadata.readDependencies(component, 'shutdown');
       };
@@ -793,9 +795,13 @@ export class ShutdownPassRunner {
       // still be using them.
       const heldStalls = new Set<string>();
       if (shouldHaltOnStall) {
+        // A force handler is caller code, its getter included: none is read once the
+        // budget is spent, and a stall whose handler was not read is held, since this
+        // pass will retry nothing after its deadline.
         for (const name of stalledComponentNames) {
           if (
             !shouldRetryStalled ||
+            isBudgetSpent() ||
             !this.core.componentStop.hasStalledRetryHandler(name)
           ) {
             heldStalls.add(name);

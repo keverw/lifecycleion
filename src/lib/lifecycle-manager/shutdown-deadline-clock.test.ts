@@ -1000,3 +1000,38 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
     await logger.close();
   }
 });
+
+test('a pass whose budget is spent before it classifies stalls reads no force handlers', async () => {
+  const { logger, manager } = setup();
+  const names = ['one', 'two', 'three'];
+  let reads = 0;
+  for (const name of names) {
+    const stuck = new Stalls(logger, name);
+    const onShutdownForce = stuck.onShutdownForce.bind(stuck);
+    Object.defineProperty(stuck, 'onShutdownForce', {
+      get: () => {
+        reads++;
+        return onShutdownForce;
+      },
+      configurable: true,
+    });
+    await manager.registerComponent(stuck);
+    await manager.startComponent(name);
+    await manager.stopComponent(name);
+  }
+  expect(manager.getStalledComponents()).toHaveLength(names.length);
+  manager.once('lifecycle-manager:shutdown-initiated', () => spin(60));
+  const readsBefore = reads;
+
+  try {
+    const result = await manager.stopAllComponents({
+      timeoutMS: 20,
+      retryStalled: true,
+      haltOnStall: true,
+    });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(reads).toBe(readsBefore);
+  } finally {
+    await logger.close();
+  }
+});

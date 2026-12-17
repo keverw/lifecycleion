@@ -80,9 +80,10 @@ interface BulkStartDeadline {
   deadline: number;
   onTimeout: () => void;
   hasExpired: () => boolean;
-  // The whole bulk budget, reported for a start the deadline ended before `start()`
-  // was called.
+  // The whole bulk budget, reported for a start the deadline ended.
   budgetMS: number;
+  // Told when the deadline keeps `start()` from being called at all.
+  onSkipped: () => void;
 }
 
 /** A dependency list that was read whole: every entry a name. */
@@ -705,6 +706,7 @@ export class ComponentStart {
     // that never reached this component.
     if (bulkStartup !== undefined && Date.now() >= bulkStartup.deadline) {
       bulkStartup.onTimeout();
+      bulkStartup.onSkipped();
       return {
         success: false,
         componentName: name,
@@ -733,6 +735,7 @@ export class ComponentStart {
         (bulkStartup.hasExpired() || Date.now() >= bulkStartup.deadline)
       ) {
         bulkStartup.onTimeout();
+        bulkStartup.onSkipped();
         run.wasStartHookSkipped = true;
         throw this.recordStartupTimeout(run, bulkStartup.budgetMS);
       }
@@ -2500,6 +2503,7 @@ export class ComponentStart {
    * no late start is left for cleanup, and nothing about the component changed. It goes
    * back to exactly the state it had, a timed-out start's included, keeps its last error,
    * and gets no `component:start-timeout`: answered as the skip before the claim is.
+   * Its `component:starting` is closed by a `component:start-skipped`.
    */
   private recordSkippedStart(
     run: StartRun,
@@ -2518,6 +2522,10 @@ export class ComponentStart {
         .warn(
           'Component start skipped: the startup deadline passed before start() was called',
         );
+      this.core.lifecycleEvents.componentStartSkipped(
+        name,
+        LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
+      );
       return {
         success: false,
         componentName: name,
