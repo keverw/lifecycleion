@@ -2873,7 +2873,7 @@ pending.then((result) => {
 });
 ```
 
-If you don't need the result, `void lifecycle.stopAllComponents()` is safe too - there is no rejection to go unhandled. That holds when a manager override rejects as well: the rejection is kept from the unhandled channel, but nothing else reports it, so await the request to see an override's failure. Events and state getters still report the outcome: `lifecycle-manager:shutdown-completed`, `getLastShutdownResult()`, and `getSystemState()`.
+If you don't need the result, `void lifecycle.stopAllComponents()` is safe too - there is no rejection to go unhandled. The manager's own methods never reject. When a subclass overrides one and its override can reject, only a request made through a component's `this.lifecycle` handle (`stopAllComponents()` or `restartAllComponents()`) keeps that rejection from the unhandled channel, and nothing else reports it, so await the request to see an override's failure. Calling the overridden method on the manager directly returns the override's own promise, so handle its rejection there. Events and state getters still report the outcome: `lifecycle-manager:shutdown-completed`, `getLastShutdownResult()`, and `getSystemState()`.
 
 A call that is refused - `already_in_progress`, `shutdown_in_progress`, and so on - resolves almost immediately, so you still find out quickly whether what you asked for was accepted.
 

@@ -1071,19 +1071,20 @@ describe('LifecycleManager timeouts that a timer cannot keep', () => {
                     forceImmediate: true,
                   })
                 : await lifecycle.triggerReload();
-          // A bulk startup's timer is armed with what its budget has left once its own
-          // setup has run, so just under the ceiling. The others get the ceiling itself.
-          const armedDelay = timeoutSpy.mock.calls.find(
-            (call) =>
-              call[1] !== undefined &&
-              call[1] > MAX_TIMER_MS - 60_000 &&
-              call[1] <= MAX_TIMER_MS,
-          )?.[1];
+          // A bulk startup's own timer is the first it arms, with what its budget has
+          // left once its setup has run, so just under the ceiling. Its component's timer,
+          // the remaining budget, follows below it. The others get the ceiling itself.
+          const delays = timeoutSpy.mock.calls.map((call) => call[1]);
+          const isJustUnderCeiling = (delay: number | undefined): boolean =>
+            delay !== undefined &&
+            delay > MAX_TIMER_MS - 60_000 &&
+            delay <= MAX_TIMER_MS;
           if (operation === 'bulk startup') {
-            expect(armedDelay).toBeGreaterThan(MAX_TIMER_MS - 60_000);
-            expect(armedDelay).toBeLessThanOrEqual(MAX_TIMER_MS);
+            expect(isJustUnderCeiling(delays[0])).toBe(true);
+            expect(isJustUnderCeiling(delays[1])).toBe(true);
+            expect(delays[1]).toBeLessThanOrEqual(delays[0] ?? 0);
           } else {
-            expect(armedDelay).toBe(MAX_TIMER_MS);
+            expect(delays).toContain(MAX_TIMER_MS);
           }
           const report = sink.logs.find(
             (entry) =>
