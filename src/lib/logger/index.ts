@@ -625,21 +625,17 @@ export class Logger extends EventEmitter {
    * const lifecycle = new LifecycleManager({ logger });
    *
    * // Set callback after both are constructed
-   * let isExitInProgress = false;
-   * logger.setBeforeExitCallback(async () => {
-   *   // A repeat while the first exit is still stopping components - a component that
-   *   // fails while stopping and logs `exitCode: 1` - must wait: 'proceed' would commit
-   *   // the exit there, closing the sinks and calling process.exit() mid-shutdown. Its
-   *   // code still counts toward the exit the first request proceeds with.
-   *   if (isExitInProgress) {
+   * let handledExit: LoggerExitState | undefined;
+   * logger.setBeforeExitCallback(async ({ exitState }) => {
+   *   // A repeat of the exit being handled - a component that fails while stopping and
+   *   // logs `exitCode: 1` - shares its `exitState` and must wait until the logger
+   *   // commits it: 'proceed' would commit the exit there, closing the sinks and calling
+   *   // process.exit() mid-shutdown. Its code still counts toward that exit.
+   *   if (exitState === handledExit) {
    *     return { action: 'wait' };
    *   }
-   *   isExitInProgress = true;
-   *   try {
-   *     await lifecycle.stopAllComponents();
-   *   } finally {
-   *     isExitInProgress = false;
-   *   }
+   *   handledExit = exitState;
+   *   await lifecycle.stopAllComponents();
    *   return { action: 'proceed' };
    * });
    *

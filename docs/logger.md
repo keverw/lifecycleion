@@ -984,6 +984,9 @@ If `logger.exit()` is called while LifecycleManager shutdown is already in progr
 **Manual Integration:** For custom exit logic or when not using LifecycleManager, use `setBeforeExitCallback()` directly:
 
 ```typescript
+import { Logger, type LoggerExitState } from 'lifecycleion/logger';
+import { LifecycleManager } from 'lifecycleion/lifecycle-manager';
+
 const logger = new Logger();
 const lifecycle = new LifecycleManager({ logger });
 
@@ -998,17 +1001,23 @@ logger.setBeforeExitCallback(async ({ requestedCode, exitState }) => {
 
   handledExit = exitState;
 
-  // Custom logic before shutdown
-  await saveState({ requestedCode });
-
-  // Graceful shutdown
-  await lifecycle.stopAllComponents();
-
-  // Read after the shutdown: a component that fails while stopping can still change
-  // the code the exit uses.
-  await recordExitCode(exitState.code);
+  try {
+    // Custom logic before shutdown
+    await saveState({ requestedCode });
+  } finally {
+    // Graceful shutdown, even when saving the state failed
+    await lifecycle.stopAllComponents();
+  }
 
   return { action: 'proceed' };
+});
+
+// The code the exit uses is final once `exit-process` fires: until then, a later
+// failure can still replace it.
+logger.on('logger', (event: { eventType: string; code?: number }) => {
+  if (event.eventType === 'exit-process') {
+    void recordExitCode(event.code);
+  }
 });
 
 // Later, remove the callback if needed
@@ -1016,6 +1025,8 @@ logger.setBeforeExitCallback(undefined);
 ```
 
 This approach avoids constructor ordering issues and allows components to reference each other without creating circular dependency problems.
+
+A manual callback does not wait for a shutdown it did not start. If one is already running, `stopAllComponents()` answers `already_in_progress` at once and the callback goes on to proceed, so the exit can commit while components are still stopping. `enableLoggerExitHook()` waits for that shutdown to finish instead.
 
 Repeats must answer `{ action: 'wait' }` while the first exit is still in progress. A component that fails while `stopAllComponents()` runs and logs `{ exitCode: 1 }` calls this callback again from inside that shutdown. Answering `'proceed'` there commits the exit on the spot - closing the sinks and calling `process.exit(1)` with the shutdown half done. Waiting loses nothing: the logger has already recorded the repeat's code, so the first exit proceeds with the failure once the shutdown finishes (see [Exit Behavior](#exit-behavior)). This is what `enableLoggerExitHook()` does.
 

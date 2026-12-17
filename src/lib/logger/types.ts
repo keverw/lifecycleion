@@ -245,8 +245,9 @@ export interface LoggerExitRequest {
    * Whether this is the first exit request the logger has announced - with `exit-called`
    * and this callback - not necessarily the first exit that has fully completed. A log
    * entry's request is recorded before its sinks run but announced after them, so a
-   * request a sink makes meanwhile is announced first. It stays `false` for every later
-   * request, even once that first exit has finished.
+   * request a sink makes meanwhile can be announced before it, and is the first only when
+   * no earlier exit was announced. It stays `false` for every later request, even once
+   * that first exit has finished.
    */
   readonly isFirstExit: boolean;
   /** The state of the exit this request belongs to, shared by all of its requests. */
