@@ -764,3 +764,38 @@ for (const mode of ['throws', 'rejects'] as const) {
     }
   });
 }
+
+test('an exit() rejection for an entry logged from inside its console report is not reported again', async () => {
+  let exits = 0;
+  class RejectingExitLogger extends Logger {
+    // An `async` override of the `void` method, which the log call cannot await.
+    // eslint-disable-next-line @typescript-eslint/no-misused-promises
+    public override exit(): Promise<void> {
+      exits++;
+      return Promise.reject(new Error('exit override rejects'));
+    }
+  }
+  const logger = new RejectingExitLogger({ sinks: [], callProcessExit: false });
+  const output = muteConsoleError();
+  // A console subscriber that logs every report as a fatal entry, capped so a cycle
+  // ends the test rather than hanging it.
+  // eslint-disable-next-line no-console -- the subscriber wraps the muted console
+  const muted = console.error;
+  let forwarded = 0;
+  // eslint-disable-next-line no-console -- installing the subscriber is the point
+  console.error = (...args: unknown[]): void => {
+    muted(...args);
+    if (forwarded < 5) {
+      forwarded++;
+      logger.error('forwarded', { exitCode: 1 });
+    }
+  };
+  try {
+    logger.error('fatal', { exitCode: 1 });
+    await sleep(20);
+    expect(output).toEqual(['Logger exit(1) failed: exit override rejects']);
+    expect(exits).toBe(2);
+  } finally {
+    restoreConsoleError();
+  }
+});

@@ -1737,10 +1737,17 @@ export class Logger extends EventEmitter {
    * sink's: a throw, or - from an `async` override of the `void` method, which it cannot
    * wait for - a rejection. Reported on the console, as a failed `process.exit()` is: an
    * error listener that logs with `exitCode` would otherwise feed each report into the
-   * same failing `exit()`.
+   * same failing `exit()`. Not reported at all for an entry logged from inside a console
+   * report - a `console.error` subscriber that logs with `exitCode`, say - whose
+   * rejection lands after that report's guard has cleared: it is still observed, but a
+   * report of it would start the same cycle again.
    */
   private exitForEntry(code: number): void {
+    const shouldSuppressFailureReport = isConsoleReportActive();
     const report = (error: unknown): void => {
+      if (shouldSuppressFailureReport) {
+        return;
+      }
       reportToConsole(`Logger exit(${code}) failed: ${describeError(error)}`);
     };
     let answer: unknown;
