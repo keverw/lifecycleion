@@ -988,27 +988,25 @@ const logger = new Logger();
 const lifecycle = new LifecycleManager({ logger });
 
 // Set custom callback after both are constructed
-let isExitInProgress = false;
+let handledExit: LoggerExitState | undefined;
 logger.setBeforeExitCallback(async ({ requestedCode, exitState }) => {
-  // A repeat that arrives while the first exit is still shutting down waits for it.
-  if (isExitInProgress) {
+  // A repeat of the exit already being handled shares its `exitState`, and waits for it.
+  // That holds until the logger commits the exit, not only while this callback runs.
+  if (exitState === handledExit) {
     return { action: 'wait' };
   }
 
-  isExitInProgress = true;
-  try {
-    // Custom logic before shutdown
-    await saveState({ requestedCode });
+  handledExit = exitState;
 
-    // Graceful shutdown
-    await lifecycle.stopAllComponents();
+  // Custom logic before shutdown
+  await saveState({ requestedCode });
 
-    // Read after the shutdown: a component that fails while stopping can still change
-    // the code the exit uses.
-    await recordExitCode(exitState.code);
-  } finally {
-    isExitInProgress = false;
-  }
+  // Graceful shutdown
+  await lifecycle.stopAllComponents();
+
+  // Read after the shutdown: a component that fails while stopping can still change
+  // the code the exit uses.
+  await recordExitCode(exitState.code);
 
   return { action: 'proceed' };
 });
@@ -1025,8 +1023,8 @@ Repeats must answer `{ action: 'wait' }` while the first exit is still in progre
 
 - The callback is passed one object, a frozen `LoggerExitRequest`, new for each call: `requestedCode`, `isFirstExit` and `exitState`.
 - `requestedCode` is the code of the request that called it (normalized as `exit()` normalizes it), not the code the exit will use. Requests an `exit-called` listener makes during that request are absorbed into it and run no callback of their own, so they count here: if one of them requested a failure, the callback is told the last such code (an `exit(0)` whose listener calls `exit(1)` calls it with 1). The `exit-called` event itself still carries the request's own code, since it fires before those listeners run. Overlapping requests settle on the last non-zero code while the exit is pending, which `exitState.code` reports.
-- `isFirstExit` means the first exit request the logger announced, with `exit-called` and this callback, not necessarily the first exit that has fully completed. A log entry's request is recorded before its sinks run but announced after them, so an `exit()` a sink calls while the entry is written is announced first and gets `isFirstExit: true`.
-- `isFirstExit` stays `false` for every exit after the first, even once that first exit has finished. With `callProcessExit: false` the process keeps running, so a callback gated on `isFirstExit` skips the shutdown on every later exit. `enableLoggerExitHook()` is not gated that way: like the example above, it treats an exit as new whenever no earlier one is still in progress, so it stops the components again for an exit made after an earlier one has finished.
+- `isFirstExit` means the first exit request the logger announced, with `exit-called` and this callback, not necessarily the first exit that has fully completed. A log entry's request is recorded before its sinks run but announced after them, so an `exit()` a sink calls while the entry is written is announced before the entry's. When no earlier exit has been announced, the sink's request is the one with `isFirstExit: true`.
+- `isFirstExit` stays `false` for every exit after the first, even once that first exit has finished. With `callProcessExit: false` the process keeps running, so a callback gated on `isFirstExit` skips the shutdown on every later exit. `enableLoggerExitHook()` is not gated that way: like the example above, it treats an exit as new when its `exitState` is not the one it is already handling, so it stops the components again for an exit made after an earlier one has finished.
 - `exitState` is a read-only `LoggerExitState` for the exit the request belongs to. Every request folded into the same pending exit is passed the same object, and a later exit gets a new one, so comparing them tells a repeat from a new exit. Its `phase` follows that one exit: `'pending'` until it commits its code, `'finishing'` from `exit-process` while the sinks close, and `'completed'` once that cleanup has settled, set before `exit-completed` is published. Its `code` is the code that exit exits with: while it is pending, the code its requests have settled on so far (`pendingExitCode`), which a later failure can still replace, and from `'finishing'` on, the code it committed (`exitCode`), already in place when the phase turns `'finishing'`. Unlike `isPendingExit` and `isFinishingExit`, which describe whichever exit the logger is on now, it keeps describing its own exit after a later one begins. A wrapper that calls the callback itself should pass the request on unchanged and synchronously: `LifecycleManager`'s exit hook follows the exit through its `exitState`, and recognizes a forced exit only while it runs synchronously inside escalation handling: `onForceShutdown()` or a `lifecycle-manager:shutdown-escalation-forced` listener. A wrapper that rebuilds it without its `exitState` leaves the hook unable to tell one exit from another: a later exit made while an earlier one is still being handled is answered `{ action: 'wait' }` and can be left pending, and a simulated exit (`callProcessExit: false`) does not refuse starts between the hook's `proceed` and `exit-process`. A wrapper that forwards it after an `await` loses the forced exit: a `logger.exit()` from escalation handling is then handled like any other exit and waits for the running shutdown.
 - This method overwrites any existing `beforeExitCallback` (including one set in the Logger constructor).
 
@@ -1641,7 +1639,7 @@ interface BeforeExitResult {
 
 interface LoggerExitRequest {
   readonly requestedCode: number; // This request's code, normalized, or a failure an exit-called listener requested during it, not necessarily the code the exit uses
-  readonly isFirstExit: boolean; // The first exit request the logger has seen
+  readonly isFirstExit: boolean; // The first exit request the logger announced
   readonly exitState: LoggerExitState; // Shared by every request of the same exit
 }
 

@@ -140,13 +140,13 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
   Object.assign(first, {
     onShutdownWarning: () => {
       warned.push('first');
-      spin(60);
+      spin(250);
     },
   });
   Object.assign(second, {
     onShutdownWarning: () => {
       warned.push('second');
-      spin(60);
+      spin(250);
     },
   });
   await manager.registerComponent(first);
@@ -169,7 +169,7 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
   );
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: 100 });
     expect(result.code).toBe('shutdown_timeout');
     expect(warned).toHaveLength(1);
     // The hook called returned past the deadline: late, so timed out as well.
@@ -177,7 +177,7 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
     expect([...phaseTimeouts[0]].sort()).toEqual(['first', 'second']);
     // The budget the phase had, not the configured warning timeout.
     expect(timeouts).toHaveLength(2);
-    expect(timeouts[0].timeoutMS).toBeLessThanOrEqual(30);
+    expect(timeouts[0].timeoutMS).toBeLessThanOrEqual(100);
   } finally {
     await manager.stopAllComponents();
     await logger.close();
@@ -268,7 +268,7 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
     Object.assign(component, {
       onShutdownWarning: () => {
         called.push(component.getName());
-        spin(60);
+        spin(250);
         return settleHook.promise;
       },
     });
@@ -302,7 +302,7 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
   );
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: 100 });
     expect(result.code).toBe('shutdown_timeout');
     expect(called).toHaveLength(1);
     const skipped = called[0] === 'first' ? 'second' : 'first';
@@ -310,7 +310,7 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
     expect(phaseTimeouts).toEqual([[skipped]]);
     // The pass's budget that ran out, not the disabled warning timeout.
     expect(reportedBudgets[0]).toBeGreaterThan(0);
-    expect(reportedBudgets[0]).toBeLessThanOrEqual(30);
+    expect(reportedBudgets[0]).toBeLessThanOrEqual(100);
     settleHook.resolve();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(completed).toEqual([called[0]]);
@@ -524,7 +524,7 @@ test('a warning hook whose own timer is due after the warning timeout is reporte
 });
 
 test('a warning hook whose turn comes after the warning timeout is not called', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
   const first = new Plain(logger, 'first');
   const second = new Plain(logger, 'second');
   // Whichever is warned first spends the warning timeout.
@@ -533,7 +533,7 @@ test('a warning hook whose turn comes after the warning timeout is not called', 
     Object.assign(component, {
       onShutdownWarning: () => {
         warned.push(component.getName());
-        spin(80);
+        spin(300);
       },
     });
   }
@@ -550,7 +550,7 @@ test('a warning hook whose turn comes after the warning timeout is not called', 
   );
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 500 });
+    const result = await manager.stopAllComponents({ timeoutMS: 2000 });
     expect(result.success).toBe(true);
     expect(warned).toHaveLength(1);
     // The one called returned past the deadline, so both are timed out.
