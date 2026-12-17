@@ -9,6 +9,8 @@ The lifecycle manager measures its deadlines with `Date.now()`, which is wall-cl
 - A very small budget can expire early. A review of PR #35 found a 1 ms shutdown pass returning `shutdown_timeout` after 0.77 ms without calling `stop()`, because two `Date.now()` readings a fraction of a millisecond apart can differ by a whole millisecond.
 - A wall-clock change while an operation runs, such as an NTP correction or a manual clock change, can cut a timeout short or stretch it.
 
+A related timing gap is not about the clock. A warning hook that returns a non-native thenable is judged on time or late when the library's adoption of it settles (`followThen()` in `src/lib/internal/adopt-promise.ts`), a few microtasks after the thenable calls back. If other work blocks the event loop in between and the deadline passes, a hook that called back on time is reported as timed out. A review saw a hook that called back 2 ms into a 50 ms budget get a timeout event. Note the settlement where the thenable calls back instead, for a rejection and for a fulfilled value that is not itself a thenable. Do it in the same pass, since it changes how the same deadlines are judged, and add a test with a sibling hook that blocks past the deadline.
+
 The HTTP client already measures its timing with the monotonic clock (`performance.now()`, see `src/lib/unix-time-helpers.ts` and `src/lib/http-client/http-client.ts`).
 
 ## Scope

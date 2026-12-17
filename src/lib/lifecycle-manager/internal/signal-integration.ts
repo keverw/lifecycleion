@@ -432,6 +432,16 @@ export class SignalIntegration {
       }
     }
 
+    // A `start()` still running that the manager has not given up on - one that
+    // reported an unexpected stop and is still finishing, say - can still come up: its
+    // state alone no longer says `starting`. The attempt runs the detach again as it
+    // ends.
+    for (const settlement of this.core.state.runningStarts) {
+      if (settlement.wasAbandoned !== true) {
+        return true;
+      }
+    }
+
     return false;
   }
 

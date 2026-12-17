@@ -92,8 +92,10 @@ class StartupRun {
       ComponentStallInfo
     >,
   ) {
+    // Counted from when the startup was called: its option reads, signal attach and
+    // `signals-attached` listeners are caller code that spends the budget too.
     this.deadline =
-      effectiveTimeout > 0 ? Date.now() + effectiveTimeout : undefined;
+      effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined;
   }
 }
 
@@ -426,11 +428,15 @@ export class StartupOrchestration {
       hasShutdownBegun,
       new Map(this.core.state.stalledComponents),
     );
-    // The startup deadline bounds starts. Rollback has its own stop timeouts.
-    if (effectiveTimeout > 0) {
-      run.timeoutHandle = setTimeout(() => {
-        this.expireStartup(run);
-      }, effectiveTimeout);
+    // The startup deadline bounds starts. Rollback has its own stop timeouts. Armed
+    // with what the budget has left, as it counts from when the startup was called.
+    if (run.deadline !== undefined) {
+      run.timeoutHandle = setTimeout(
+        () => {
+          this.expireStartup(run);
+        },
+        Math.max(0, run.deadline - Date.now()),
+      );
     }
 
     return run;

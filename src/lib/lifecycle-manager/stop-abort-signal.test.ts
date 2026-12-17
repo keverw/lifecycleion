@@ -804,6 +804,40 @@ test('an unrelated rejection after the deadline fired is still the graceful fail
   expect(result.status?.stallInfo?.reason).toBe('error');
 });
 
+test('a late graceful completion aborts the force signal it supersedes before component:stopped is announced', async () => {
+  const { logger, manager } = setup();
+  const a = await started(
+    manager,
+    new Records(logger, 'a', { graceful: 20, force: 5_000 }),
+  );
+  const stopGate = deferred();
+  const forceGate = deferred();
+  a.onStop = () => stopGate.promise;
+  a.onForce = () => forceGate.promise;
+  // A listener that restarts the component from here must not have the old force
+  // hook's abort land on the new run.
+  let wasForceAbortedWhenStopped: boolean | undefined;
+  manager.on('component:stopped', () => {
+    wasForceAbortedWhenStopped = a.forceSignals[0]?.aborted;
+  });
+
+  try {
+    const stopping = manager.stopComponent('a');
+    while (a.forceSignals.length === 0) {
+      await sleep(5);
+    }
+    stopGate.resolve();
+    expect((await stopping).success).toBe(true);
+    expect(wasForceAbortedWhenStopped).toBe(true);
+    expect(a.forceSignals[0].reason).toBeInstanceOf(
+      ForceShutdownSupersededError,
+    );
+  } finally {
+    forceGate.resolve();
+    await logger.close();
+  }
+});
+
 test.each(HONORS_BY_REJECTING)(
   'a force handler that rejects with %s when a late graceful completion supersedes it is not reported',
   async (_, honor) => {

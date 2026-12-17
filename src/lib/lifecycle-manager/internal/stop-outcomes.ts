@@ -39,7 +39,15 @@ export class StopOutcomes {
 
   constructor(private readonly core: ManagerCore) {}
 
-  public createPendingForceStopWaiter(name: string): PendingForceStopWaiter {
+  /**
+   * `onStoppedElsewhere` runs once another path marks the component stopped, queued
+   * ahead of that path's own notifications, so it happens before `component:stopped`
+   * is announced.
+   */
+  public createPendingForceStopWaiter(
+    name: string,
+    onStoppedElsewhere?: () => void,
+  ): PendingForceStopWaiter {
     let isResolved = false;
     let waiters = this.core.state.pendingForceStopWaiters.get(name);
 
@@ -57,6 +65,9 @@ export class StopOutcomes {
 
         isResolved = true;
         resolve();
+        if (onStoppedElsewhere !== undefined) {
+          this.core.dispatcher.afterNotifications(onStoppedElsewhere);
+        }
       };
     });
 

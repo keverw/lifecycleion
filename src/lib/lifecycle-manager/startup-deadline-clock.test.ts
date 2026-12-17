@@ -110,3 +110,33 @@ test('a startup whose final reconciliation spends the budget answers startup_tim
     await logger.close();
   }
 });
+
+test('a startup whose own option reads spend the budget does not call start()', async () => {
+  const { logger, manager } = setup();
+  const only = new Plain(logger, 'only');
+  let starts = 0;
+  only.start = () => {
+    starts++;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(only);
+  // Read as the startup is accepted, before its timer is armed.
+  const options = { timeoutMS: 30 };
+  Object.defineProperty(options, 'ignoreStalledComponents', {
+    enumerable: true,
+    get: () => {
+      spin(60);
+      return false;
+    },
+  });
+
+  try {
+    const result = await manager.startAllComponents(options);
+    expect(result.code).toBe('startup_timeout');
+    expect(result.timedOut).toBe(true);
+    expect(starts).toBe(0);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

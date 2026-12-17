@@ -225,6 +225,9 @@ class ForceStopRun implements StopDeadlineRun<ComponentForceTimeoutError> {
   // finished is not aborted, even when a late graceful completion ends the phase in the
   // same moment.
   public didForceHookSettle = false;
+  // Set once a pending `onShutdownForce()` has been told its work is no longer needed,
+  // because another path stopped the component first (`abortSupersededForce()`).
+  public supersededReason: ForceShutdownSupersededError | undefined;
   public timeoutHandle: NodeJS.Timeout | undefined;
 
   constructor(
@@ -1614,7 +1617,15 @@ export class ComponentStop {
       return this.stallWithoutForceHandler(name, context);
     }
 
-    const waiter = this.core.stopOutcomes.createPendingForceStopWaiter(name);
+    // Told as soon as another path stops the component, before `component:stopped` is
+    // announced: a listener that starts the component again from there must not have
+    // this attempt's abort land on the new run.
+    const waiter = this.core.stopOutcomes.createPendingForceStopWaiter(
+      name,
+      () => {
+        this.abortSupersededForce(run);
+      },
+    );
     const outcomeObserver = this.createStopPhaseObserver(name);
     // One controller per force attempt - an escalation, a `forceImmediate` stop, or a
     // stalled retry - its signal handed to `onShutdownForce()`. Aborted where the manager
@@ -1652,13 +1663,17 @@ export class ComponentStop {
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
         forceReturn = Promise.reject(hookError);
       }
-      // Adopted, for the reason `startComponentAttempt()` adopts `start()`'s.
-      const forcePromise = adoptPromise(forceReturn);
-      // Attached before the races below, so it runs before their continuation does.
+      // Adopted, for the reason `startComponentAttempt()` adopts `start()`'s. Its
+      // settlement is noted by the reaction that settles the adoption, before anything
+      // reacts to it: a late graceful completion in the same moment then sees a hook
+      // that finished, and does not abort it.
       const markForceHookSettled = (): void => {
         run.didForceHookSettle = true;
       };
-      void forcePromise.then(markForceHookSettled, markForceHookSettled);
+      const forcePromise = adoptPromise(forceReturn, {
+        onSettled: markForceHookSettled,
+        onObservationFailure: markForceHookSettled,
+      });
 
       // Both races attach rejection handlers in this turn, including when the
       // timeout is disabled or graceful completion wins. No separate no-op catch
@@ -1990,12 +2005,12 @@ export class ComponentStop {
     // changing this or a subsequent run's state.
     // The phase ended before its deadline with `onShutdownForce()` still pending:
     // the manager no longer needs that call's work, so it hears so through its
-    // signal below, as it would at the deadline. A deadline that fired already
+    // signal, as it would at the deadline. Usually it heard as the other path marked
+    // the component stopped. If not, it hears below. A deadline that fired already
     // aborted it.
-    const supersededReason =
-      !run.didForceHookSettle && run.timeoutError === undefined
-        ? new ForceShutdownSupersededError({ componentName: name })
-        : undefined;
+    const wasAbortedEarly = run.supersededReason !== undefined;
+    this.abortSupersededForce(run, false);
+    const { supersededReason } = run;
     // A fired deadline already installed the late-outcome reporter. Keeping
     // both would report the same subsequent hook rejection twice. A rejection
     // linked to the abort below is the hook honoring it, not a failure.
@@ -2014,9 +2029,35 @@ export class ComponentStop {
     } finally {
       // Snapshot first because abort listeners run caller code, but always abort
       // the abandoned force work even if building or reporting that snapshot fails.
-      if (supersededReason !== undefined) {
+      if (supersededReason !== undefined && !wasAbortedEarly) {
         abortHookSignal(forceAbort, supersededReason, name, 'onShutdownForce');
       }
+    }
+  }
+
+  /**
+   * Note that another path stopped the component first, so a still-pending
+   * `onShutdownForce()` is no longer needed, and abort its signal unless `shouldAbort`
+   * is false. Nothing for a hook that has settled or whose deadline already aborted it.
+   */
+  private abortSupersededForce(run: ForceStopRun, shouldAbort = true): void {
+    if (
+      run.supersededReason !== undefined ||
+      run.didForceHookSettle ||
+      run.timeoutError !== undefined
+    ) {
+      return;
+    }
+    run.supersededReason = new ForceShutdownSupersededError({
+      componentName: run.name,
+    });
+    if (shouldAbort) {
+      abortHookSignal(
+        run.forceAbort,
+        run.supersededReason,
+        run.name,
+        'onShutdownForce',
+      );
     }
   }
 
