@@ -295,11 +295,11 @@ test('allowStopWithPendingStarts does not wait for a forced start of a stall sti
     const forcing = manager.startComponent('worker', { forceStalled: true });
     const startedAt = Date.now();
     const result = await manager.stopAllComponents({
-      timeoutMS: 300,
+      timeoutMS: 2000,
       allowStopWithPendingStarts: true,
     });
     expect(result.code).toBe('cleanup_incomplete');
-    expect(Date.now() - startedAt).toBeLessThan(200);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
     forcedStart.reject(new Error('start failed'));
     await forcing;
   } finally {

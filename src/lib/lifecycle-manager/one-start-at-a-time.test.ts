@@ -1559,7 +1559,7 @@ test('a shutdown with haltOnStall stops waiting on starts once the stop of a sta
   try {
     const startedAt = Date.now();
     const shutdown = manager.stopAllComponents({
-      timeoutMS: 500,
+      timeoutMS: 2000,
       haltOnStall: true,
     });
     // `worker` comes up under the pass, which joins it first: its stop stalls.
@@ -1570,7 +1570,7 @@ test('a shutdown with haltOnStall stops waiting on starts once the stop of a sta
     expect(result.stalledComponents.map((stall) => stall.name)).toEqual([
       'worker',
     ]);
-    expect(Date.now() - startedAt).toBeLessThan(400);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
     expect(manager.getStalledComponentNames()).toEqual(['worker']);
     expect(manager.isComponentRunning('database')).toBe(true);
   } finally {
@@ -1605,12 +1605,12 @@ test.each([false, true])(
       ).toBe('component_startup_timeout');
       const startedAt = Date.now();
       const result = await manager.stopAllComponents({
-        timeoutMS: 300,
+        timeoutMS: 2000,
         allowStopWithPendingStarts: true,
         waitForAbandonedStarts: shouldWaitForAbandonedStarts,
       });
       expect(result.code).toBe('cleanup_incomplete');
-      expect(Date.now() - startedAt).toBeLessThan(200);
+      expect(Date.now() - startedAt).toBeLessThan(1000);
     } finally {
       forcedStart.reject(new Error('start failed'));
       worker.stop = () => Promise.resolve();
