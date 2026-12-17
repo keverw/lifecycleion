@@ -10,7 +10,7 @@ import {
 export class LoggerService {
   private handleLog: (
     type: LogType,
-    template: string,
+    template: string | (() => string),
     options?: SnapshotLogOptions,
   ) => void;
   /**
@@ -29,7 +29,7 @@ export class LoggerService {
   constructor(
     handleLog: (
       type: LogType,
-      template: string,
+      template: string | (() => string),
       options?: SnapshotLogOptions,
     ) => void,
     renderErrorObject: (prefix: string, error: unknown) => string,
@@ -73,9 +73,8 @@ export class LoggerService {
     error: unknown,
     options?: LogOptions,
   ): void {
-    const message = this.renderErrorObject(prefix, error);
-
-    this.handleLog('error', message, {
+    // Rendered by the log path once the entry's exit request is recorded.
+    this.handleLog('error', () => this.renderErrorObject(prefix, error), {
       ...snapshotLogOptions(options),
       serviceName: this.serviceName,
       entityName: this.entityName,

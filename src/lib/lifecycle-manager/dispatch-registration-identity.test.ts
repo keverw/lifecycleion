@@ -468,3 +468,26 @@ test("a start whose logger's isFinishingExit getter replaces the component is re
   expect(starts).toBe(0);
   expect(manager.getComponentInstance('a')).toBe(replacement);
 });
+
+test("a start whose option getter replaces the component is refused before the replacement's settings are read", async () => {
+  const { logger, manager } = setup();
+  const original = new Plain(logger, 'a');
+  // Read before the refusal, this missing dependency would answer missing_dependency.
+  const replacement = new Plain(logger, 'a', ['missing']);
+  await manager.registerComponent(original);
+
+  let replaced: Promise<unknown> | undefined;
+  const result = await manager.startComponent('a', {
+    get forceStalled(): boolean {
+      replaced ??= Promise.all([
+        manager.unregisterComponent('a'),
+        manager.registerComponent(replacement),
+      ]);
+      return false;
+    },
+  });
+  await replaced;
+
+  expect(result.code).toBe('component_not_found');
+  expect(manager.getComponentInstance('a')).toBe(replacement);
+});

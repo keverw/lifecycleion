@@ -482,11 +482,13 @@ export class Logger extends EventEmitter {
     // exit is already in flight and carries this request: its code still counts toward
     // the pending one, but it runs no listeners or `beforeExit` of its own.
     if (this._isAbsorbingExitRequests) {
+      // A reserved entry's code was noted as absorbed when it was recorded, so a failure
+      // requested while the entry was written stays the later one.
       if (!isReserved) {
         this.recordExitRequest(requestedCode, code, reports);
-      }
-      if (code !== 0) {
-        this._absorbedExitCode = code;
+        if (code !== 0) {
+          this._absorbedExitCode = code;
+        }
       }
       this.recordModeReadRequests(doesEndProcess, reports);
       flushReports(reports);
@@ -670,9 +672,11 @@ export class Logger extends EventEmitter {
     error: unknown,
     options?: LogOptions,
   ): void {
-    const message = this.renderErrorObject(prefix, error);
-
-    this.handleLog('error', message, { ...snapshotLogOptions(options), error });
+    // Rendered by the log path once the entry's exit request is recorded.
+    this.handleLog('error', () => this.renderErrorObject(prefix, error), {
+      ...snapshotLogOptions(options),
+      error,
+    });
   }
 
   /**
@@ -1278,7 +1282,7 @@ export class Logger extends EventEmitter {
    */
   protected handleLog(
     type: LogType,
-    template: string,
+    templateInput: string | (() => string),
     callerOptions?: SnapshotLogOptions,
   ): void {
     const shouldSuppressFailureReport = isConsoleReportActive();
@@ -1317,9 +1321,17 @@ export class Logger extends EventEmitter {
     // its options are read: before the entry is rendered, its exit mode is read or it
     // reaches the sinks. A request any of those make is then the later one, and a sink's
     // `exit(0)` that commits on the spot exits with the entry's failure.
+    //
+    // Unless `exit()` is replaced - a test's mock, or a subclass that maps or suppresses
+    // codes: the request then goes through that `exit()` alone, when the entry has been
+    // written, so what it does with the code is what counts.
     const entryExit = isExitCodeRequest(exitCode)
-      ? this.reserveEntryExit(exitCode)
+      ? this.reserveEntryExit(exitCode, this.exit === Logger.prototype.exit)
       : undefined;
+    // Rendered once the request is recorded: an `errorObject()` message reads the
+    // caller's error, and what that runs is later than the request too.
+    const template =
+      typeof templateInput === 'function' ? templateInput() : templateInput;
     // Control characters are stripped as well as the ends trimmed. The text sinks frame
     // these as `[service] [entity]` prefixes with nothing escaped, so a name carrying a
     // line break - one built from request data, say - ended the line early and started
@@ -1649,21 +1661,25 @@ export class Logger extends EventEmitter {
       }
     }
 
-    // Emit log event
-    this.emit('logger', {
-      eventType: 'log',
-      logType: type,
-      message,
-      timestamp,
-    });
-
-    // Handle exit if requested (any number, `NaN` included; see `isExitCodeRequest`)
-    if (isExitCodeRequest(exitCode)) {
-      this._isEntryExitReserved = entryExit?.isReserved === true;
-      try {
-        this.exit(exitCode);
-      } finally {
-        this._isEntryExitReserved = false;
+    try {
+      // Emit log event
+      this.emit('logger', {
+        eventType: 'log',
+        logType: type,
+        message,
+        timestamp,
+      });
+    } finally {
+      // Handle exit if requested (any number, `NaN` included; see
+      // `isExitCodeRequest`). Run even when the event's emit throws - an overridden
+      // `emit` - so a recorded request is never left pending without its `exit()`.
+      if (isExitCodeRequest(exitCode)) {
+        this._isEntryExitReserved = entryExit?.isReserved === true;
+        try {
+          this.exit(exitCode);
+        } finally {
+          this._isEntryExitReserved = false;
+        }
       }
     }
   }
@@ -2241,44 +2257,69 @@ export class Logger extends EventEmitter {
    * logs it while it is read - and whether the request was recorded, so that `exit()`
    * only announces it.
    *
-   * The mode is read here, and a request the getter makes during that read folds in
-   * after the entry's. One the getter logs during another read is queued, in its place
-   * ahead of what its sinks request, for that read's caller to fold. Nothing is recorded
-   * once an exit has committed its code: the entry's `exit()` is ignored then, and
-   * reports a failure it ignores, as a direct call does.
+   * A code that is valid for a real exit means the same in either mode, so it is recorded
+   * before the mode is read, and the getter sees it pending. Any other code waits for
+   * that read, which decides whether it stands for 1. A request the getter makes during
+   * the read folds in after the entry's. One the getter logs during another read is
+   * queued, in its place ahead of what its sinks request, for that read's caller to fold.
+   *
+   * Nothing is recorded once an exit has committed its code: the entry's `exit()` is
+   * ignored then, and reports a failure it ignores, as a direct call does. Nor when
+   * `shouldRecord` is false, for a replaced `exit()`: the mode is still read, to
+   * normalize the entry's code and fold in the getter's requests.
    */
-  private reserveEntryExit(requested: number): {
-    code: number;
-    isReserved: boolean;
-  } {
-    const isNestedModeRead = this._isReadingExitMode;
+  private reserveEntryExit(
+    requested: number,
+    shouldRecord: boolean,
+  ): { code: number; isReserved: boolean } {
+    const isCommitted = this._hasScheduledProcessExit || this._isFinishingExit;
+    const shouldReserve = shouldRecord && !isCommitted;
+    if (this._isReadingExitMode) {
+      if (shouldReserve) {
+        this._modeReadRequests.push(requested);
+      }
+      return { code: requested, isReserved: shouldReserve };
+    }
+    const reports: string[] = [];
+    const isPortable = !this.isInvalidExitCode(requested, true);
+    if (shouldReserve && isPortable) {
+      this.recordEntryRequest(requested, requested, reports);
+    }
     const doesEndProcess = this.readEndsProcessOnExit();
     const isInvalid = this.isInvalidExitCode(requested, doesEndProcess);
     const code = isInvalid ? 1 : requested;
-    if (isNestedModeRead) {
-      this._modeReadRequests.push(requested);
-      return { code, isReserved: true };
-    }
-    const reports: string[] = [];
-    let isReserved = false;
-    if (!this._hasScheduledProcessExit && !this._isFinishingExit) {
+    if (shouldReserve && !isPortable) {
       if (isInvalid && this._invalidExitCodeReport.claim()) {
         reports.push(
           `Logger exit code ${describeNumberOrType(requested)} is invalid; treating it as code 1`,
         );
       }
-      this.recordExitRequest(requested, code, reports);
-      isReserved = true;
+      this.recordEntryRequest(requested, code, reports);
     }
     this.recordModeReadRequests(doesEndProcess, reports);
     this.flushReportsAbsorbingExits(reports);
-    return { code, isReserved };
+    return { code, isReserved: shouldReserve };
+  }
+
+  /**
+   * Record a log entry's request, noting it as absorbed when it is made where a request
+   * is absorbed - from an `exit-called` listener - as `exit()` notes one.
+   */
+  private recordEntryRequest(
+    requested: number,
+    code: number,
+    reports: string[],
+  ): void {
+    this.recordExitRequest(requested, code, reports);
+    if (this._isAbsorbingExitRequests && code !== 0) {
+      this._absorbedExitCode = code;
+    }
   }
 
   /**
    * Write reports from the log path's entry request and the getter requests folded after
-   * it, where no `exit()` is in flight yet. A console shim's `exit()` from one is absorbed, as it is from an
-   * `exit()`'s own reports: the entry's own exit request follows once the sinks run and
+   * it, where no `exit()` is in flight yet. A console shim's `exit()` from one is
+   * absorbed, as it is from an `exit()`'s own reports: the entry's own exit request follows once the sinks run and
    * announces the exit, so the shim's request counts toward its code with no
    * `exit-called` or `beforeExit` of its own.
    */

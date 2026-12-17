@@ -683,6 +683,7 @@ export class ComponentStart {
   ): Promise<ComponentOperationResult> {
     const preparation = this.prepareStart(
       name,
+      claim,
       options,
       preReadDependencies,
       startupDependencyReads,
@@ -847,6 +848,7 @@ export class ComponentStart {
    */
   private prepareStart(
     name: string,
+    claim: symbol,
     options: StartOptionsInput | undefined,
     preReadDependencies: DependencyRead | undefined,
     startupDependencyReads: Map<BaseComponent, DependencyRead> | undefined,
@@ -900,6 +902,13 @@ export class ComponentStart {
     );
     if (staleBeforeReads !== undefined) {
       return staleBeforeReads;
+    }
+    // Before any of the component's own code is read: the caller's code read so far - the
+    // options' getters, the logger's `isFinishingExit` - can have replaced the
+    // registration, and reading the replacement's settings would answer for it instead.
+    const withdrawnBeforeReads = this.refuseWithdrawnStart(name, claim);
+    if (withdrawnBeforeReads !== undefined) {
+      return withdrawnBeforeReads;
     }
 
     // Everything of the component's own code this start needs is read first - its
@@ -1006,6 +1015,26 @@ export class ComponentStart {
   }
 
   /**
+   * A refusal when the start this call published has been withdrawn: it goes with the
+   * registration it was made for, so caller code that unregistered the component - and
+   * perhaps registered another under its name - while the start was prepared ends it.
+   */
+  private refuseWithdrawnStart(
+    name: string,
+    claim: symbol,
+  ): ComponentOperationResult | undefined {
+    if (this.core.state.startSettlements.has(claim)) {
+      return undefined;
+    }
+    return {
+      success: false,
+      componentName: name,
+      reason: `Component "${name}" was unregistered or replaced while its start was being prepared`,
+      code: 'component_not_found',
+    };
+  }
+
+  /**
    * The checks that decide a start, made again now that its reads are done, and its
    * claim: a refusal, or the `StartRun` once this attempt holds the component as
    * `starting`, has attached signals ahead of it where configured, has announced it,
@@ -1066,19 +1095,12 @@ export class ComponentStart {
     // start attempt attached.
     const stateBeforeStart = recheck.currentState;
 
-    // The start this call published is withdrawn with the registration it was made for.
-    // Caller code ran while the start was prepared - its options' getters, the logger's
-    // `isFinishingExit`, the component's own reads - and any of it can unregister the
-    // component and register another under its name, which the rechecks above accept as
-    // the component. Nothing runs between here and the claim, and once claimed
-    // `starting` the component cannot be unregistered.
-    if (!this.core.state.startSettlements.has(claim)) {
-      return {
-        success: false,
-        componentName: name,
-        reason: `Component "${name}" was unregistered or replaced while its start was being prepared`,
-        code: 'component_not_found',
-      };
+    // Checked again after the component's own reads, which can replace the registration
+    // too and which the rechecks above accept as the component. Nothing runs between here
+    // and the claim, and once claimed `starting` the component cannot be unregistered.
+    const withdrawnBeforeClaim = this.refuseWithdrawnStart(name, claim);
+    if (withdrawnBeforeClaim !== undefined) {
+      return withdrawnBeforeClaim;
     }
 
     this.core.claims.take(name, 'starting', claim);
