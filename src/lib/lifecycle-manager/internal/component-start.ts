@@ -20,6 +20,7 @@ import {
   LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING,
   LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
   LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
+  LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
   LIFECYCLE_MANAGER_MESSAGE_TIMED_OUT_STARTUP_CLEANUP,
 } from '../constants';
 import {
@@ -202,7 +203,8 @@ class StartRun {
     // Both settled again once `start()` returns (`spendBulkDeadline()`).
     public timeoutMS: number,
     public useBulkDeadline: boolean,
-    // The bulk startup's budget left at the claim, when it runs under one.
+    // The whole budget of the bulk startup it runs under, if any: what a bulk timeout
+    // reports, however much of it was left at the claim.
     public readonly bulkBudgetMS: number | undefined,
     public readonly startAttemptToken: string,
     public readonly settlement: StartSettlement,
@@ -707,7 +709,7 @@ export class ComponentStart {
         success: false,
         componentName: name,
         code: 'component_startup_timeout',
-        reason: 'Startup deadline passed before start() was called',
+        reason: LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
       };
     }
 
@@ -1231,7 +1233,7 @@ export class ComponentStart {
         shutdownTokenAtStart,
         timeoutMS,
         useBulkDeadline,
-        remainingBudget,
+        bulkStartup?.budgetMS,
         startAttemptToken,
         settlement,
       );
@@ -2419,31 +2421,16 @@ export class ComponentStart {
     const { err, reason, code, isStartupTimeout, wasInterruptedByShutdown } =
       failure;
 
+    if (isStartupTimeout && run.wasStartHookSkipped) {
+      return this.recordSkippedStart(run, err);
+    }
+
     return this.core.dispatcher.withTransition<ComponentOperationResult>(() => {
       // Store error
       this.core.state.componentErrors.set(name, err);
 
       // Check if it was a timeout
-      if (isStartupTimeout && run.wasStartHookSkipped) {
-        // `start()` was never called, so no late start is left for cleanup: the
-        // component goes back to exactly the state it had, a timed-out start's
-        // included, since nothing about it has changed.
-        this.restoreStateAfterFailedStart(
-          name,
-          this.core.claims.owns(name, run.claim)
-            ? this.core.state.componentClaims.get(name)?.previousState
-            : 'registered',
-        );
-        this.core.logger
-          .entity(name)
-          .error('Component startup timed out: {{error.message}}', {
-            params: { error: err },
-          });
-        this.core.lifecycleEvents.componentStartTimeout(name, err, {
-          timeoutMS: run.startupTimeoutMS ?? run.timeoutMS,
-          reason,
-        });
-      } else if (isStartupTimeout) {
+      if (isStartupTimeout) {
         this.core.state.componentStates.set(
           name,
           this.core.state.stalledComponents.has(name)
@@ -2502,6 +2489,40 @@ export class ComponentStart {
           ? `Shutdown interrupted component startup: ${reason}`
           : reason,
         code,
+        error: err,
+        status: this.statusOf(name),
+      };
+    });
+  }
+
+  /**
+   * A start the bulk deadline skipped once it was claimed: `start()` was never called, so
+   * no late start is left for cleanup, and nothing about the component changed. It goes
+   * back to exactly the state it had, a timed-out start's included, keeps its last error,
+   * and gets no `component:start-timeout`: answered as the skip before the claim is.
+   */
+  private recordSkippedStart(
+    run: StartRun,
+    err: Error,
+  ): ComponentOperationResult {
+    const { name } = run;
+    return this.core.dispatcher.withTransition<ComponentOperationResult>(() => {
+      this.restoreStateAfterFailedStart(
+        name,
+        this.core.claims.owns(name, run.claim)
+          ? this.core.state.componentClaims.get(name)?.previousState
+          : 'registered',
+      );
+      this.core.logger
+        .entity(name)
+        .warn(
+          'Component start skipped: the startup deadline passed before start() was called',
+        );
+      return {
+        success: false,
+        componentName: name,
+        reason: LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
+        code: 'component_startup_timeout',
         error: err,
         status: this.statusOf(name),
       };

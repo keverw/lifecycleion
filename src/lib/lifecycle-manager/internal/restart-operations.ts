@@ -498,6 +498,14 @@ export class RestartOperations {
         code: 'component_already_starting',
       };
     }
+    if (this.core.componentStop.isStartClaimedBeforeHook(name)) {
+      return {
+        success: false,
+        componentName: name,
+        reason: 'Component is already starting',
+        code: 'component_already_starting',
+      };
+    }
     const preconditions = this.core.componentStop.checkStopPreconditions(name);
     if ('success' in preconditions) {
       return preconditions;

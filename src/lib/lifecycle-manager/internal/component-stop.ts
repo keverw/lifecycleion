@@ -358,6 +358,19 @@ export class ComponentStop {
     );
   }
 
+  /**
+   * A start of `name` is claimed but has not reached `start()` yet: asked from a
+   * `component:starting` listener, say. A stop or restart then answers as it does once
+   * `start()` is running, not `component_not_running`.
+   */
+  public isStartClaimedBeforeHook(name: string): boolean {
+    return (
+      this.core.state.componentStates.get(name) === 'starting' &&
+      this.core.claims.isInFlight(name) &&
+      !this.core.state.runningComponents.has(name)
+    );
+  }
+
   /** Snapshot the refusal before a guarded logger can re-enter either operation. */
   public checkIndividualBulkPreconditions(
     name: string,
@@ -741,6 +754,15 @@ export class ComponentStop {
         success: false,
         componentName: name,
         reason: LIFECYCLE_MANAGER_MESSAGE_EARLIER_START_RUNNING,
+        code: 'component_already_starting',
+        status: this.core.registry.statusOf(name),
+      };
+    }
+    if (this.isStartClaimedBeforeHook(name)) {
+      return {
+        success: false,
+        componentName: name,
+        reason: 'Component is already starting',
         code: 'component_already_starting',
         status: this.core.registry.statusOf(name),
       };

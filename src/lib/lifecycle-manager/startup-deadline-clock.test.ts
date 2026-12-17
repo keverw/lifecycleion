@@ -267,7 +267,7 @@ test('a start whose starting listener spends the bulk budget does not call start
   }
 });
 
-test('a start the bulk deadline skips keeps a timed-out state and reports the bulk budget', async () => {
+test('a start the bulk deadline skips keeps its timed-out state and last error, and announces no timeout', async () => {
   const { logger, manager } = setup();
   const late = new Plain(logger, 'late');
   let starts = 0;
@@ -287,6 +287,8 @@ test('a start the bulk deadline skips keeps a timed-out state and reports the bu
   );
   await new Promise((resolve) => setTimeout(resolve, 60));
   expect(manager.getComponentStatus('late')?.state).toBe('starting-timed-out');
+  const lastError = manager.getComponentStatus('late')?.lastError;
+  expect(lastError).toBeDefined();
 
   const reported: number[] = [];
   manager.on('component:start-timeout', (event: unknown) => {
@@ -305,9 +307,37 @@ test('a start the bulk deadline skips keeps a timed-out state and reports the bu
     expect(manager.getComponentStatus('late')?.state).toBe(
       'starting-timed-out',
     );
-    expect(reported).toEqual([150]);
+    expect(manager.getComponentStatus('late')?.lastError).toBe(lastError);
+    expect(reported).toEqual([]);
   } finally {
     shouldSpend = false;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a bulk timeout reports the whole budget, however much of it was left at the claim', async () => {
+  const { logger, manager } = setup();
+  const first = new Plain(logger, 'first');
+  first.start = () => {
+    spin(80);
+    return Promise.resolve();
+  };
+  const second = new Plain(logger, 'second', ['first']);
+  second.start = () => new Promise<void>(() => {});
+  Object.defineProperty(second, 'ownsLateStartCleanup', { value: true });
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  const reported: number[] = [];
+  manager.on('component:start-timeout', (event: unknown) => {
+    reported.push((event as { timeoutMS: number }).timeoutMS);
+  });
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
+    expect(result.code).toBe('startup_timeout');
+    expect(reported).toEqual([150]);
+  } finally {
     await manager.stopAllComponents();
     await logger.close();
   }

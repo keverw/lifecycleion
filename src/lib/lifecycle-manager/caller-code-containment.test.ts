@@ -194,3 +194,51 @@ test('a lifecycle-handle request fired without awaiting it leaves no unhandled r
     await logger.close();
   }
 });
+
+class ThrowsFromStopAll extends LifecycleManager {
+  public override stopAllComponents(): Promise<ShutdownResult> {
+    throw new Error('override threw before returning a promise');
+  }
+}
+
+test('a lifecycle-handle request answers an override that throws synchronously with a rejection', async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new ThrowsFromStopAll({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const component = new Plain(logger, 'a');
+  await manager.registerComponent(component);
+  const { lifecycle } = component as unknown as {
+    lifecycle: { stopAllComponents: () => Promise<unknown> };
+  };
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    let request: Promise<unknown> = Promise.resolve();
+    expect(() => {
+      request = lifecycle.stopAllComponents();
+    }).not.toThrow();
+    expect(request).toBeInstanceOf(Promise);
+    const failure = await request.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect((failure as Error).message).toBe(
+      'override threw before returning a promise',
+    );
+    // Fired without awaiting it, the rejection is contained.
+    void lifecycle.stopAllComponents();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    await logger.close();
+  }
+});

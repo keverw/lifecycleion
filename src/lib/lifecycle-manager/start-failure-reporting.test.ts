@@ -100,9 +100,7 @@ test('a start that beats its own timeout but not an expired bulk deadline report
     const result = await pending;
     expect(result.code).toBe('startup_timeout');
     expect(timeouts).toHaveLength(1);
-    expect(timeouts[0]).not.toBe(50);
-    expect(timeouts[0]).toBeGreaterThan(9_000);
-    expect(timeouts[0]).toBeLessThanOrEqual(10_000);
+    expect(timeouts).toEqual([10_000]);
   } finally {
     await manager.stopAllComponents();
     await logger.close();

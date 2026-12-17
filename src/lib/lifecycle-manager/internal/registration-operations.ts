@@ -1715,7 +1715,12 @@ export class RegistrationOperations {
       pending = request();
     } catch (error) {
       release();
-      throw error;
+      // Answered as the rejection a promise-returning method gives, so a request fired
+      // without awaiting it is contained here as well.
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      const rejected: Promise<T> = Promise.reject(error);
+      rejected.catch(() => {});
+      return rejected;
     }
     // The pass captures its requesters synchronously, before its first await, but it
     // may begin only after the override's own awaits: held until the request settles.

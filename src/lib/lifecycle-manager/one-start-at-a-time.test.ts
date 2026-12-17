@@ -1622,3 +1622,36 @@ test.each([false, true])(
     }
   },
 );
+
+test('a stop or restart asked from a component:starting listener answers component_already_starting', async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  await manager.registerComponent(worker);
+  const codes: Array<string | undefined> = [];
+  let isAsking = true;
+  manager.on('component:starting', () => {
+    if (!isAsking) {
+      return;
+    }
+    isAsking = false;
+    void manager.stopComponent('worker').then((result) => {
+      codes.push(`stop ${result.code}`);
+    });
+    void manager.restartComponent('worker').then((result) => {
+      codes.push(`restart ${result.code}`);
+    });
+  });
+
+  try {
+    expect((await manager.startComponent('worker')).success).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(codes.sort()).toEqual([
+      'restart component_already_starting',
+      'stop component_already_starting',
+    ]);
+    expect(manager.isComponentRunning('worker')).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
