@@ -941,3 +941,62 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
     await logger.close();
   }
 });
+
+test('a shutdown whose budget is spent reads no more dependency lists to protect a concurrent stop', async () => {
+  const { logger, manager } = setup();
+  // A chain under a component whose own stop is already running: the stop candidate
+  // at its far end is checked against it by walking every link.
+  const chain: [string, string[]][] = [
+    ['database', []],
+    ['cache', ['database']],
+    ['api', ['cache']],
+    ['worker', ['api']],
+  ];
+  const components = chain.map(
+    ([name, dependencies]) => new Plain(logger, name, dependencies),
+  );
+  for (const component of components) {
+    await manager.registerComponent(component);
+  }
+  await manager.startAllComponents();
+  // Only the ends stay up, so the one stop candidate is reached through the whole chain.
+  for (const name of ['api', 'cache']) {
+    await manager.stopComponent(name, { allowStopWithRunningDependents: true });
+  }
+  const gate = deferred();
+  const worker = components[3];
+  worker.stop = () => gate.promise;
+  const stopping = manager.stopComponent('worker', { timeout: 5000 });
+  const reads: string[] = [];
+  for (const [index, component] of components.entries()) {
+    const [name, dependencies] = chain[index];
+    Object.defineProperty(component, 'dependencies', {
+      configurable: true,
+      get: () => {
+        reads.push(name);
+        // The pass's ordering reads come first and are quick, the later ones slow.
+        if (reads.length > chain.length) {
+          spin(300);
+        }
+        return dependencies;
+      },
+    });
+  }
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 150 });
+    expect(result.code).toBe('shutdown_timeout');
+    // The first slow read spends the budget: no list is read after it.
+    expect(reads).toHaveLength(chain.length + 1);
+  } finally {
+    for (const [index, component] of components.entries()) {
+      Object.defineProperty(component, 'dependencies', {
+        value: chain[index][1],
+      });
+    }
+    gate.resolve();
+    await stopping;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

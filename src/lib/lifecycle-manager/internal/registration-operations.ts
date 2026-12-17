@@ -1732,7 +1732,7 @@ export class RegistrationOperations {
       release();
       return pending;
     }
-    return adopted.then(
+    const answer = adopted.then(
       (box) => {
         release();
         return box.value;
@@ -1742,6 +1742,11 @@ export class RegistrationOperations {
         throw error;
       },
     );
+    // A request fired without awaiting it - an override that forwards and then rejects,
+    // say - must not leave its rejection unhandled. A caller that awaits the answer
+    // still sees it.
+    answer.catch(() => {});
+    return answer;
   }
 }
 

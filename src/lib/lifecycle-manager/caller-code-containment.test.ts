@@ -155,3 +155,42 @@ test("a component's shutdown request is released when an override's promise has 
     await logger.close();
   }
 });
+
+class RejectsAfterStopAll extends LifecycleManager {
+  public override async stopAllComponents(
+    ...args: Parameters<LifecycleManager['stopAllComponents']>
+  ): Promise<ShutdownResult> {
+    await super.stopAllComponents(...args);
+    throw new Error('override failed after the pass');
+  }
+}
+
+test('a lifecycle-handle request fired without awaiting it leaves no unhandled rejection when the override rejects', async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new RejectsAfterStopAll({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const component = new Plain(logger, 'a');
+  await manager.registerComponent(component);
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    void (
+      component as unknown as {
+        lifecycle: { stopAllComponents: () => Promise<unknown> };
+      }
+    ).lifecycle.stopAllComponents();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    await logger.close();
+  }
+});

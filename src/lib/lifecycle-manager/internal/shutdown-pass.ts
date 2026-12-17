@@ -841,10 +841,8 @@ export class ShutdownPassRunner {
         }
         let dependencies = protectionDependencyReads.get(component);
         if (dependencies === undefined) {
-          dependencies = this.core.componentMetadata.readDependencies(
-            component,
-            'shutdown',
-          );
+          // Through the pass's own reader, which reads nothing once the budget is spent.
+          dependencies = readDependencies(name);
           protectionDependencyReads.set(component, dependencies);
         }
         return dependencies;
