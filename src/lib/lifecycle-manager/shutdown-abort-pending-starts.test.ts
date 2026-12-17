@@ -622,3 +622,42 @@ test('a nested start from getDependencies() leaves the outer attempt abortable b
   expect(await shutdown).toMatchObject({ success: true });
   expect(manager.getRunningComponentNames()).toEqual([]);
 });
+
+test("a shutdown called as soon as a component-requested one answers aborts that component's pending start", async () => {
+  const { logger, manager } = setup();
+  const worker = new Plain(logger, 'worker');
+  const gate = deferred();
+  let startSignal: AbortSignal | undefined;
+  let request: Promise<unknown> | undefined;
+  worker.start = (signal?: AbortSignal) => {
+    startSignal = signal;
+    request = (
+      worker as unknown as {
+        lifecycle: { stopAllComponents: () => Promise<unknown> };
+      }
+    ).lifecycle.stopAllComponents();
+    return gate.promise;
+  };
+  await manager.registerComponent(worker);
+  const starting = manager.startComponent('worker');
+  try {
+    while (request === undefined) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await request;
+    // No turn in between: the component's request has answered, so it is no longer
+    // the requester of this pass.
+    const shutdown = manager.stopAllComponents({
+      abortPendingStarts: true,
+      timeoutMS: 2000,
+    });
+    expect(startSignal?.aborted).toBe(true);
+    gate.reject(startSignal?.reason);
+    await shutdown;
+  } finally {
+    gate.resolve();
+    await starting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

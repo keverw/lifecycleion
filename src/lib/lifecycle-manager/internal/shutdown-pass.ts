@@ -586,8 +586,15 @@ export class ShutdownPassRunner {
       let shutdownOrder: string[];
 
       try {
-        const startupOrder =
-          this.core.startupOrdering.getStartupOrderInternal();
+        // No list is read once the budget is spent: the pass stops nothing after its
+        // deadline, so the order of what is left no longer matters.
+        const startupOrder = this.core.startupOrdering.getStartupOrderInternal(
+          undefined,
+          undefined,
+          undefined,
+          () =>
+            effectiveTimeout <= 0 || Date.now() - startTime < effectiveTimeout,
+        );
         shutdownOrder = [...startupOrder].reverse();
       } catch (error) {
         // If we can't resolve order due to cycle, fall back to reverse registration order

@@ -176,6 +176,9 @@ class StartRun {
   // Whether the failure is `start()`'s own - `error` - rather than the attempt's own
   // bookkeeping crashing around it - `operation_crashed`.
   public didStartHookFail = false;
+  // Set when the bulk budget was spent before `start()` was called, so it never was:
+  // the timeout leaves nothing for late cleanup.
+  public wasStartHookSkipped = false;
   // Set once `start()` has resolved: the component holds whatever it brought up.
   public didStartResolve = false;
   // Set, for a start that failed, when it had already settled as a shutdown's cue
@@ -717,6 +720,17 @@ export class ComponentStart {
     }
 
     try {
+      // The starting log and event ran caller code too, which can spend what was left
+      // of a bulk startup's budget: then `start()` is not called, and the attempt ends
+      // as the bulk timeout.
+      if (
+        bulkStartup !== undefined &&
+        (bulkStartup.hasExpired() || Date.now() >= bulkStartup.deadline)
+      ) {
+        bulkStartup.onTimeout();
+        run.wasStartHookSkipped = true;
+        throw this.recordStartupTimeout(run, run.bulkBudgetMS ?? run.timeoutMS);
+      }
       const startAbort = this.beginStart(run);
       const startPromise = this.invokeStartHook(run, startAbort);
       this.spendBulkDeadline(run);
@@ -2398,7 +2412,7 @@ export class ComponentStart {
     run: StartRun,
     failure: StartFailure,
   ): ComponentOperationResult {
-    const { name, claim } = run;
+    const { name } = run;
     const { err, reason, code, isStartupTimeout, wasInterruptedByShutdown } =
       failure;
 
@@ -2407,7 +2421,23 @@ export class ComponentStart {
       this.core.state.componentErrors.set(name, err);
 
       // Check if it was a timeout
-      if (isStartupTimeout) {
+      if (isStartupTimeout && run.wasStartHookSkipped) {
+        // `start()` was never called, so no late start is left for cleanup: the
+        // component goes back to the state it had, as for any failure before it ran.
+        this.restoreStateAfterFailedStart(
+          name,
+          this.stateBeforeFailedStart(run),
+        );
+        this.core.logger
+          .entity(name)
+          .error('Component startup timed out: {{error.message}}', {
+            params: { error: err },
+          });
+        this.core.lifecycleEvents.componentStartTimeout(name, err, {
+          timeoutMS: run.startupTimeoutMS ?? run.timeoutMS,
+          reason,
+        });
+      } else if (isStartupTimeout) {
         this.core.state.componentStates.set(
           name,
           this.core.state.stalledComponents.has(name)
@@ -2434,18 +2464,9 @@ export class ComponentStart {
         // A timeout is not kept over this failure: `starting-timed-out` describes the
         // attempt this one retried, so it goes back to `stopped` for a component that
         // has stopped before, and to `registered` for one that never has.
-        const previousState = this.core.claims.owns(name, claim)
-          ? this.core.state.componentClaims.get(name)?.previousState
-          : 'registered';
         this.restoreStateAfterFailedStart(
           name,
-          previousState === 'starting-timed-out'
-            ? isNullish(
-                this.core.state.componentTimestamps.get(name)?.stoppedAt,
-              )
-              ? 'registered'
-              : 'stopped'
-            : previousState,
+          this.stateBeforeFailedStart(run),
         );
 
         if (wasInterruptedByShutdown) {
@@ -2523,6 +2544,25 @@ export class ComponentStart {
    * the old stop's stall, and one whose old stop settled while it ran has nothing left
    * to restore `stalled` for - that stop did finish, so the component is `stopped`.
    */
+  /**
+   * The state a start that failed before running goes back to: the one its claim
+   * recorded, `registered` when something released the claim, and for a retry of a
+   * timed-out start, `stopped` or `registered` by whether the component has stopped
+   * before (see `recordStartFailure()`).
+   */
+  private stateBeforeFailedStart(run: StartRun): ComponentState | undefined {
+    const { name, claim } = run;
+    const previousState = this.core.claims.owns(name, claim)
+      ? this.core.state.componentClaims.get(name)?.previousState
+      : 'registered';
+    if (previousState !== 'starting-timed-out') {
+      return previousState;
+    }
+    return isNullish(this.core.state.componentTimestamps.get(name)?.stoppedAt)
+      ? 'registered'
+      : 'stopped';
+  }
+
   private restoreStateAfterFailedStart(
     name: string,
     previousState: ComponentState | undefined,

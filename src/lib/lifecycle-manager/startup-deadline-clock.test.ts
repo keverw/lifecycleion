@@ -230,3 +230,37 @@ test('a startup whose last dependency read spends the budget answers startup_tim
     await logger.close();
   }
 });
+
+test('a start whose starting listener spends the bulk budget does not call start()', async () => {
+  const { logger, manager } = setup();
+  const late = new Plain(logger, 'late');
+  let starts = 0;
+  let stops = 0;
+  late.start = () => {
+    starts++;
+    return Promise.resolve();
+  };
+  late.stop = () => {
+    stops++;
+    return Promise.resolve();
+  };
+  Object.defineProperty(late, 'ownsLateStartCleanup', { value: true });
+  await manager.registerComponent(late);
+  manager.on('component:starting', () => spin(60));
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('startup_timeout');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(starts).toBe(0);
+    expect(stops).toBe(0);
+    expect(manager.isComponentRunning('late')).toBe(false);
+    // Nothing of the attempt is left holding the component.
+    expect(manager.getComponentStatus('late')?.state).toBe('registered');
+    expect((await manager.startComponent('late')).success).toBe(true);
+    expect(starts).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

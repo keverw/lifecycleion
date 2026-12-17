@@ -251,6 +251,9 @@ export class StartupOrdering {
     // Lists already read - by registration, or a bulk startup's reads - so ordering
     // runs none of the caller's code.
     dependencySnapshot?: ReadonlyMap<BaseComponent, DependencyRead>,
+    // Asked before each list is read: once it answers `false`, the lists left are taken
+    // as empty rather than read, for a caller whose deadline has passed.
+    canRead: () => boolean = () => true,
   ): string[] {
     // Naming, registration snapshots, and guarded reads remain manager policy. The
     // ordering module preserves names-first acquisition and dependency read order;
@@ -266,10 +269,12 @@ export class StartupOrdering {
           ? candidate.dependencies
           : dependencySnapshot !== undefined
             ? dependenciesOf(dependencySnapshot.get(component))
-            : this.core.componentMetadata.readDependencies(
-                component,
-                'ordering',
-              ),
+            : canRead()
+              ? this.core.componentMetadata.readDependencies(
+                  component,
+                  'ordering',
+                )
+              : [],
     );
   }
 

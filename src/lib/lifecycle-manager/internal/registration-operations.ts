@@ -1719,9 +1719,14 @@ export class RegistrationOperations {
     // Watched through the library's own adoption, so the caller gets `request()`'s
     // answer itself, at the time it would have, and a native promise with an own `then`
     // that never calls back still releases the marks when it settles. One that is not a
-    // promise settles it at once.
+    // promise settles it at once. Released by the reaction that observes the settlement,
+    // attached before the caller's own: a caller that resumes on the answer and asks
+    // for another shutdown at once is no longer taken for this request.
     try {
-      void adoptPromise(pending).then(release, release);
+      void adoptPromise(pending, {
+        onSettled: release,
+        onObservationFailure: release,
+      }).catch(() => {});
     } catch {
       release();
     }

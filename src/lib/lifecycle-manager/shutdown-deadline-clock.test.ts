@@ -864,3 +864,36 @@ function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
   });
   return { promise, resolve };
 }
+
+test('a dependency read that spends the shutdown budget is the last one the pass makes to order it', async () => {
+  const { logger, manager } = setup();
+  const names = ['first', 'second', 'third'];
+  const components = names.map((name) => new Plain(logger, name));
+  for (const component of components) {
+    await manager.registerComponent(component);
+  }
+  await manager.startAllComponents();
+  const reads: string[] = [];
+  for (const [index, component] of components.entries()) {
+    Object.defineProperty(component, 'dependencies', {
+      configurable: true,
+      get: () => {
+        reads.push(names[index]);
+        spin(60);
+        return [];
+      },
+    });
+  }
+
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(reads).toEqual(['first']);
+  } finally {
+    for (const component of components) {
+      Object.defineProperty(component, 'dependencies', { value: [] });
+    }
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
