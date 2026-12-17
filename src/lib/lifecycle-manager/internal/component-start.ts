@@ -703,10 +703,11 @@ export class ComponentStart {
     }
     // Its reads ran caller code, which can spend what was left of a bulk startup's
     // budget: then `start()` is not called at all, and the startup ends as a timeout
-    // that never reached this component.
+    // that never reached this component, reported skipped as after the claim.
     if (bulkStartup !== undefined && Date.now() >= bulkStartup.deadline) {
       bulkStartup.onTimeout();
       bulkStartup.onSkipped();
+      this.reportStartSkipped(name);
       return {
         success: false,
         componentName: name,
@@ -2498,6 +2499,19 @@ export class ComponentStart {
     });
   }
 
+  /** The log and `component:start-skipped` of a start the bulk deadline skipped. */
+  private reportStartSkipped(name: string): void {
+    this.core.logger
+      .entity(name)
+      .warn(
+        'Component start skipped: the startup deadline passed before start() was called',
+      );
+    this.core.lifecycleEvents.componentStartSkipped(
+      name,
+      LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
+    );
+  }
+
   /**
    * A start the bulk deadline skipped once it was claimed: `start()` was never called, so
    * no late start is left for cleanup, and nothing about the component changed. It goes
@@ -2517,15 +2531,7 @@ export class ComponentStart {
           ? this.core.state.componentClaims.get(name)?.previousState
           : 'registered',
       );
-      this.core.logger
-        .entity(name)
-        .warn(
-          'Component start skipped: the startup deadline passed before start() was called',
-        );
-      this.core.lifecycleEvents.componentStartSkipped(
-        name,
-        LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
-      );
+      this.reportStartSkipped(name);
       return {
         success: false,
         componentName: name,

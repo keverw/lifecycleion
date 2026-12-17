@@ -717,35 +717,50 @@ test('the close budget still bounds a sink that never settles after a slow hook'
   expect(diagnostics[0].message).toContain('Log sink #2 close timed out');
 });
 
-test('a log entry whose exit() override rejects reports it instead of leaving it unhandled', async () => {
-  const failure = new Error('async exit override failed');
-  class AsyncExitLogger extends Logger {
-    // An `async` override of the `void` method, which the log call cannot await.
-    // eslint-disable-next-line @typescript-eslint/require-await, @typescript-eslint/no-misused-promises
-    public override async exit(): Promise<void> {
-      throw failure;
+for (const mode of ['throws', 'rejects'] as const) {
+  test(`a log entry whose exit() override ${mode} contains it and reports it on the console`, async () => {
+    const failure = new Error(`exit override ${mode}`);
+    class FailingExitLogger extends Logger {
+      // An `async` override of the `void` method, which the log call cannot await.
+      // eslint-disable-next-line @typescript-eslint/no-misused-promises
+      public override exit(): Promise<void> {
+        if (mode === 'throws') {
+          throw failure;
+        }
+        return Promise.reject(failure);
+      }
     }
-  }
-  const logger = new AsyncExitLogger({ sinks: [], callProcessExit: false });
-  const unhandled: unknown[] = [];
-  const onUnhandled = (reason: unknown): void => {
-    unhandled.push(reason);
-  };
-  const reported: unknown[] = [];
-  const onError = (event: Event): void => {
-    event.preventDefault();
-    reported.push((event as ErrorEvent).error);
-  };
-  process.on('unhandledRejection', onUnhandled);
-  globalThis.addEventListener('error', onError);
-  try {
-    logger.error('fatal', { exitCode: 1 });
-    await sleep(10);
-    expect(unhandled).toEqual([]);
-    expect(reported).toHaveLength(1);
-    expect((reported[0] as Error).cause).toBe(failure);
-  } finally {
-    globalThis.removeEventListener('error', onError);
-    process.off('unhandledRejection', onUnhandled);
-  }
-});
+    const logger = new FailingExitLogger({ sinks: [], callProcessExit: false });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    const reported: unknown[] = [];
+    const onError = (event: Event): void => {
+      event.preventDefault();
+      reported.push((event as ErrorEvent).error);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    globalThis.addEventListener('error', onError);
+    const output = muteConsoleError();
+    try {
+      expect(() => logger.error('fatal', { exitCode: 1 })).not.toThrow();
+      await sleep(10);
+      expect(unhandled).toEqual([]);
+      // Not the global channel: an error listener that logs with `exitCode` would
+      // feed each report into the same failing `exit()`.
+      expect(reported).toEqual([]);
+      expect(output).toEqual([`Logger exit(1) failed: exit override ${mode}`]);
+      // A direct call is the caller's own, and its failure reaches it.
+      if (mode === 'throws') {
+        expect(() => {
+          void logger.exit();
+        }).toThrow(failure);
+      }
+    } finally {
+      restoreConsoleError();
+      globalThis.removeEventListener('error', onError);
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+}

@@ -16,9 +16,13 @@ function spin(ms: number): void {
   }
 }
 
-test('a start whose option reads spend the bulk budget does not call start()', async () => {
+test('a start whose option reads spend the bulk budget does not call start() and is reported skipped', async () => {
   const { logger, manager } = setup();
   const slow = new Plain(logger, 'slow');
+  const skipped: string[] = [];
+  manager.on('component:start-skipped', (event: unknown) => {
+    skipped.push((event as { name: string }).name);
+  });
   let starts = 0;
   slow.start = () => {
     starts++;
@@ -39,6 +43,7 @@ test('a start whose option reads spend the bulk budget does not call start()', a
     expect(result.timedOut).toBe(true);
     expect(starts).toBe(0);
     expect(manager.isComponentRunning('slow')).toBe(false);
+    expect(skipped).toEqual(['slow']);
   } finally {
     await manager.stopAllComponents();
     await logger.close();

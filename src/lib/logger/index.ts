@@ -1733,20 +1733,28 @@ export class Logger extends EventEmitter {
   }
 
   /**
-   * `exit()` for a log entry's `exitCode`. It is declared `void`, but an override may be
-   * `async`: the log call cannot wait for it, so a rejection it answers with is reported
-   * on the global `'error'` channel rather than left unhandled. A throw still reaches the
-   * log call, as it does a direct `exit()`.
+   * `exit()` for a log entry's `exitCode`. The log call contains its failure, as it does a
+   * sink's: a throw, or - from an `async` override of the `void` method, which it cannot
+   * wait for - a rejection. Reported on the console, as a failed `process.exit()` is: an
+   * error listener that logs with `exitCode` would otherwise feed each report into the
+   * same failing `exit()`.
    */
   private exitForEntry(code: number): void {
-    const answer: unknown = this.exit(code);
+    const report = (error: unknown): void => {
+      reportToConsole(`Logger exit(${code}) failed: ${describeError(error)}`);
+    };
+    let answer: unknown;
+    try {
+      answer = this.exit(code);
+    } catch (error) {
+      report(error);
+      return;
+    }
     const adopted = adoptResult(answer);
     if (adopted instanceof UnreadableReturn) {
-      reportCallbackError('logger exit', adopted);
+      report(adopted);
     } else if (adopted !== undefined) {
-      adopted.then(noop, (error: unknown) => {
-        reportCallbackError('logger exit', error);
-      });
+      adopted.then(noop, report);
     }
   }
 
