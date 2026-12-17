@@ -644,11 +644,24 @@ export class StartupOrchestration {
             'startup',
           ),
         startupReads,
-        () => !run.hasShutdownBegun(),
+        // The budget is checked before each read too: caller code before the startup,
+        // or a slow read, can have spent it.
+        () => this.canContinueOrdering(run),
       );
 
       if (run.hasShutdownBegun()) {
         return this.abortOnShutdownSignal(run);
+      }
+
+      if (run.hasTimedOut) {
+        // Nothing is started: the empty order ends the run as timed out, and the
+        // auto-starts deferred so far are reported abandoned with it.
+        run.bulkStartup.isOrdering = false;
+        for (const name of this.core.state.deferredAutoStartNames) {
+          frozenAutoStarts.add(name);
+        }
+        this.core.state.deferredAutoStartNames.clear();
+        return undefined;
       }
 
       if (!registryRead.isSettled) {

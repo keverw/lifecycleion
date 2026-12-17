@@ -1005,12 +1005,11 @@ logger.setBeforeExitCallback(async ({ requestedCode, exitState }) => {
     // Custom logic before shutdown
     await saveState({ requestedCode });
   } catch (error) {
-    // Reported here, so the shutdown below still runs
     console.error('Could not save state before exiting', error);
+  } finally {
+    // Graceful shutdown, even when saving or reporting the failure threw
+    await lifecycle.stopAllComponents();
   }
-
-  // Graceful shutdown
-  await lifecycle.stopAllComponents();
 
   return { action: 'proceed' };
 });

@@ -140,3 +140,38 @@ test('a startup whose own option reads spend the budget does not call start()', 
     await logger.close();
   }
 });
+
+test('a startup whose budget is spent before its order is read reads no dependencies', async () => {
+  const { logger, manager } = setup();
+  const reads: string[] = [];
+  for (const name of ['first', 'second', 'third']) {
+    const component = new Plain(logger, name);
+    Object.defineProperty(component, 'dependencies', {
+      get: () => {
+        reads.push(name);
+        spin(25);
+        return [];
+      },
+    });
+    await manager.registerComponent(component);
+  }
+  reads.length = 0;
+  const options = { timeoutMS: 30 };
+  Object.defineProperty(options, 'ignoreStalledComponents', {
+    enumerable: true,
+    get: () => {
+      spin(60);
+      return false;
+    },
+  });
+
+  try {
+    const result = await manager.startAllComponents(options);
+    expect(result.code).toBe('startup_timeout');
+    expect(result.startedComponents).toEqual([]);
+    expect(reads).toEqual([]);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

@@ -221,9 +221,9 @@ class ForceStopRun implements StopDeadlineRun<ComponentForceTimeoutError> {
   // that - the success log, say - fails only the notification, not the stop. The
   // status both carry is read guarded (`readComponentStatus()`).
   public didMarkStopped = false;
-  // Set once `onShutdownForce()`'s own promise has settled, either way: a call that
-  // finished is not aborted, even when a late graceful completion ends the phase in the
-  // same moment.
+  // Set once `onShutdownForce()`'s own promise is seen to settle, either way: a call
+  // seen to finish is not aborted. One that settles in the same moment a late graceful
+  // completion lands can still be, as its settlement is seen only when its callbacks run.
   public didForceHookSettle = false;
   // Set once a pending `onShutdownForce()` has been told its work is no longer needed,
   // because another path stopped the component first (`abortSupersededForce()`).
