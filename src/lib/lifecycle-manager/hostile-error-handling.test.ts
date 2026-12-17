@@ -1071,10 +1071,20 @@ describe('LifecycleManager timeouts that a timer cannot keep', () => {
                     forceImmediate: true,
                   })
                 : await lifecycle.triggerReload();
+          // A bulk startup's timer is armed with what its budget has left once its own
+          // setup has run, so just under the ceiling. The others get the ceiling itself.
           const armedDelay = timeoutSpy.mock.calls.find(
-            (call) => call[1] === MAX_TIMER_MS,
+            (call) =>
+              call[1] !== undefined &&
+              call[1] > MAX_TIMER_MS - 60_000 &&
+              call[1] <= MAX_TIMER_MS,
           )?.[1];
-          expect(armedDelay).toBe(MAX_TIMER_MS);
+          if (operation === 'bulk startup') {
+            expect(armedDelay).toBeGreaterThan(MAX_TIMER_MS - 60_000);
+            expect(armedDelay).toBeLessThanOrEqual(MAX_TIMER_MS);
+          } else {
+            expect(armedDelay).toBe(MAX_TIMER_MS);
+          }
           const report = sink.logs.find(
             (entry) =>
               entry.message ===
@@ -1084,15 +1094,16 @@ describe('LifecycleManager timeouts that a timer cannot keep', () => {
                   ? 'Force shutdown timed out - stalled'
                   : 'Reload handler timed out'),
           );
-          expect(report?.params?.timeoutMS).toBe(armedDelay);
+          // The budget is reported as the ceiling it was clamped to.
+          expect(report?.params?.timeoutMS).toBe(MAX_TIMER_MS);
           if (operation === 'bulk startup') {
             expect(result.code).toBe('startup_timeout');
             expect('reason' in result ? result.reason : undefined).toBe(
-              `Startup timeout exceeded (${String(armedDelay)}ms)`,
+              `Startup timeout exceeded (${String(MAX_TIMER_MS)}ms)`,
             );
           } else if (operation === 'force') {
             expect(result.code).toBe('component_shutdown_timeout');
-            expect(forceEventTimeout).toBe(armedDelay);
+            expect(forceEventTimeout).toBe(MAX_TIMER_MS);
           } else {
             expect(result.code).toBe('timeout');
           }
