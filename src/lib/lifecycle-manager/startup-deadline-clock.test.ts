@@ -175,3 +175,58 @@ test('a startup whose budget is spent before its order is read reads no dependen
     await logger.close();
   }
 });
+
+test('a dependency read that spends the budget is the last one the startup makes', async () => {
+  const { logger, manager } = setup();
+  const reads: string[] = [];
+  for (const name of ['first', 'second', 'third']) {
+    const component = new Plain(logger, name);
+    Object.defineProperty(component, 'dependencies', {
+      get: () => {
+        reads.push(name);
+        if (name === 'first') {
+          spin(60);
+        }
+        return [];
+      },
+    });
+    await manager.registerComponent(component);
+  }
+  reads.length = 0;
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('startup_timeout');
+    expect(result.startedComponents).toEqual([]);
+    expect(reads).toEqual(['first']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a startup whose last dependency read spends the budget answers startup_timeout, not a cycle that read made', async () => {
+  const { logger, manager } = setup();
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  await manager.registerComponent(first);
+  await manager.registerComponent(second);
+  // A cycle the lists form only once the startup reads them, the last read slow.
+  Object.defineProperty(first, 'dependencies', { get: () => ['second'] });
+  Object.defineProperty(second, 'dependencies', {
+    get: () => {
+      spin(60);
+      return ['first'];
+    },
+  });
+
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('startup_timeout');
+    expect(result.startedComponents).toEqual([]);
+  } finally {
+    Object.defineProperty(second, 'dependencies', { get: () => [] });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

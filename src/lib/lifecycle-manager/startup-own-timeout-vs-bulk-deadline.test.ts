@@ -57,9 +57,11 @@ test("a required component's own startup timeout still rolls back when the bulk 
   captureTimers();
   const pending = manager.startAllComponents({ timeoutMS: 10_000 });
 
-  // The bulk deadline's timer is the first one the startup creates.
+  // The bulk deadline's timer is the first one the startup creates, armed with what the
+  // budget has left once the startup's own setup has run.
   const bulkTimer = captured[0];
-  expect(bulkTimer?.ms).toBe(10_000);
+  expect(bulkTimer?.ms).toBeGreaterThan(9_900);
+  expect(bulkTimer?.ms).toBeLessThanOrEqual(10_000);
 
   // Wait until `b`'s own 50ms timer exists: `a` is up and `b` is starting.
   while (!captured.some((timer) => timer.ms === 50)) {

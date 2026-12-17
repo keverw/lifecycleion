@@ -648,6 +648,8 @@ export class StartupOrchestration {
         // or a slow read, can have spent it.
         () => this.canContinueOrdering(run),
       );
+      // The last read can have spent the budget after the check before it.
+      this.refreshStartupDeadline(run);
 
       if (run.hasShutdownBegun()) {
         return this.abortOnShutdownSignal(run);

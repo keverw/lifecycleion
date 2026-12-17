@@ -81,8 +81,10 @@ test('a start that beats its own timeout but not an expired bulk deadline report
 
   captureTimers();
   const pending = manager.startAllComponents({ timeoutMS: 10_000 });
+  // Armed with what the budget has left once the startup's own setup has run.
   const bulkTimer = captured[0];
-  expect(bulkTimer?.ms).toBe(10_000);
+  expect(bulkTimer?.ms).toBeGreaterThan(9_900);
+  expect(bulkTimer?.ms).toBeLessThanOrEqual(10_000);
   while (!captured.some((timer) => timer.ms === 50)) {
     await new Promise<void>((resolve) => {
       realSetTimeout(resolve, 0);

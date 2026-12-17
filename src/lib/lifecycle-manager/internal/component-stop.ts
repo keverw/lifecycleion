@@ -1665,8 +1665,8 @@ export class ComponentStop {
       }
       // Adopted, for the reason `startComponentAttempt()` adopts `start()`'s. Its
       // settlement is noted by the reaction that settles the adoption, before anything
-      // reacts to it: a late graceful completion in the same moment then sees a hook
-      // that finished, and does not abort it.
+      // reacts to it, so a late graceful completion after that sees a hook that finished
+      // and does not abort it. One landing before those callbacks run still can.
       const markForceHookSettled = (): void => {
         run.didForceHookSettle = true;
       };
