@@ -79,6 +79,9 @@ interface BulkStartDeadline {
   deadline: number;
   onTimeout: () => void;
   hasExpired: () => boolean;
+  // The whole bulk budget, reported for a start the deadline ended before `start()`
+  // was called.
+  budgetMS: number;
 }
 
 /** A dependency list that was read whole: every entry a name. */
@@ -729,7 +732,7 @@ export class ComponentStart {
       ) {
         bulkStartup.onTimeout();
         run.wasStartHookSkipped = true;
-        throw this.recordStartupTimeout(run, run.bulkBudgetMS ?? run.timeoutMS);
+        throw this.recordStartupTimeout(run, bulkStartup.budgetMS);
       }
       const startAbort = this.beginStart(run);
       const startPromise = this.invokeStartHook(run, startAbort);
@@ -2423,10 +2426,13 @@ export class ComponentStart {
       // Check if it was a timeout
       if (isStartupTimeout && run.wasStartHookSkipped) {
         // `start()` was never called, so no late start is left for cleanup: the
-        // component goes back to the state it had, as for any failure before it ran.
+        // component goes back to exactly the state it had, a timed-out start's
+        // included, since nothing about it has changed.
         this.restoreStateAfterFailedStart(
           name,
-          this.stateBeforeFailedStart(run),
+          this.core.claims.owns(name, run.claim)
+            ? this.core.state.componentClaims.get(name)?.previousState
+            : 'registered',
         );
         this.core.logger
           .entity(name)
@@ -2537,18 +2543,11 @@ export class ComponentStart {
   }
 
   /**
-   * Where a start that failed before the component was running leaves its state: the
-   * one it replaced (`registered`, `stopped`, `failed`, ...), so the failure does not
-   * erase that history from the status APIs. Except that the stall a forced start was
-   * made over is read live, not from that state: a failed forced start does not retire
-   * the old stop's stall, and one whose old stop settled while it ran has nothing left
-   * to restore `stalled` for - that stop did finish, so the component is `stopped`.
-   */
-  /**
    * The state a start that failed before running goes back to: the one its claim
    * recorded, `registered` when something released the claim, and for a retry of a
    * timed-out start, `stopped` or `registered` by whether the component has stopped
-   * before (see `recordStartFailure()`).
+   * before (see `recordStartFailure()`). A start the bulk deadline skipped keeps the
+   * state its claim recorded instead.
    */
   private stateBeforeFailedStart(run: StartRun): ComponentState | undefined {
     const { name, claim } = run;
@@ -2563,6 +2562,14 @@ export class ComponentStart {
       : 'stopped';
   }
 
+  /**
+   * Where a start that failed before the component was running leaves its state: the
+   * one it replaced (`registered`, `stopped`, `failed`, ...), so the failure does not
+   * erase that history from the status APIs. Except that the stall a forced start was
+   * made over is read live, not from that state: a failed forced start does not retire
+   * the old stop's stall, and one whose old stop settled while it ran has nothing left
+   * to restore `stalled` for - that stop did finish, so the component is `stopped`.
+   */
   private restoreStateAfterFailedStart(
     name: string,
     previousState: ComponentState | undefined,

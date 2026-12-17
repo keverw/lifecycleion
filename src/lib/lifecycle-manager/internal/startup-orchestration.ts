@@ -495,6 +495,7 @@ export class StartupOrchestration {
                     this.expireStartup(run);
                   },
                   hasExpired: () => run.hasTimedOut,
+                  budgetMS: run.effectiveTimeout,
                 };
           const result = await this.core.componentStart.startComponentInternal(
             name,

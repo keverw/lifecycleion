@@ -705,10 +705,14 @@ export class ShutdownPassRunner {
       // Contained for the reason the warning phase contains its reads: a
       // `getDependencies()` that throws must not end the pass. Its dependencies are then
       // unknown and go unprotected - the same as a component that declares none.
+      // Nothing is read once the budget is spent: the pass stops nothing after its
+      // deadline, so what a component depends on no longer decides anything.
       const readDependencies = (name: string): string[] => {
         const component = this.core.registry.getComponent(name);
 
-        return component === undefined
+        return component === undefined ||
+          hasTimedOut ||
+          (effectiveTimeout > 0 && Date.now() - startTime >= effectiveTimeout)
           ? []
           : this.core.componentMetadata.readDependencies(component, 'shutdown');
       };

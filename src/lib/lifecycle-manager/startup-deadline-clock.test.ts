@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { Plain, setup } from './test-helpers';
 
 // A bulk startup's budget is a point in time: synchronous caller code can spend it
-// before the timer ever runs, and the startup reads the clock where that matters.
+// before the timer ever runs, and the startup reads the clock where that matters. The
+// budgets leave room for the startup's own setup on a slow runner, which counts
+// against them too, and each spin is well past its budget.
 
 function spin(ms: number): void {
   const until = Date.now() + ms;
@@ -23,13 +25,13 @@ test('a start whose option reads spend the bulk budget does not call start()', a
   // Read as the start prepares, before it claims the component.
   Object.defineProperty(slow, 'startupTimeoutMS', {
     get: () => {
-      spin(60);
+      spin(300);
       return 1000;
     },
   });
 
   try {
-    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
     expect(result.code).toBe('startup_timeout');
     expect(result.timedOut).toBe(true);
     expect(starts).toBe(0);
@@ -54,10 +56,10 @@ test('a startup whose last member is skipped by a listener that spends the budge
   manager.on('component:start-failed-optional', () => {
     isBaseOptional = false;
   });
-  manager.on('component:start-skipped', () => spin(60));
+  manager.on('component:start-skipped', () => spin(300));
 
   try {
-    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
     expect(result.skippedDueToDependency).toEqual(['last']);
     expect(result.code).toBe('startup_timeout');
     expect(result.timedOut).toBe(true);
@@ -81,7 +83,7 @@ test('a startup whose final reconciliation spends the budget answers startup_tim
     get: () => {
       if (isSlowOnce) {
         isSlowOnce = false;
-        spin(60);
+        spin(300);
       }
       return true;
     },
@@ -101,7 +103,7 @@ test('a startup whose final reconciliation spends the budget answers startup_tim
   });
 
   try {
-    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
     expect(result.skippedDueToDependency).toEqual(['last']);
     expect(result.code).toBe('startup_timeout');
     expect(result.timedOut).toBe(true);
@@ -121,11 +123,11 @@ test('a startup whose own option reads spend the budget does not call start()', 
   };
   await manager.registerComponent(only);
   // Read as the startup is accepted, before its timer is armed.
-  const options = { timeoutMS: 30 };
+  const options = { timeoutMS: 150 };
   Object.defineProperty(options, 'ignoreStalledComponents', {
     enumerable: true,
     get: () => {
-      spin(60);
+      spin(300);
       return false;
     },
   });
@@ -156,11 +158,11 @@ test('a startup whose budget is spent before its order is read reads no dependen
     await manager.registerComponent(component);
   }
   reads.length = 0;
-  const options = { timeoutMS: 30 };
+  const options = { timeoutMS: 150 };
   Object.defineProperty(options, 'ignoreStalledComponents', {
     enumerable: true,
     get: () => {
-      spin(60);
+      spin(300);
       return false;
     },
   });
@@ -185,7 +187,7 @@ test('a dependency read that spends the budget is the last one the startup makes
       get: () => {
         reads.push(name);
         if (name === 'first') {
-          spin(60);
+          spin(300);
         }
         return [];
       },
@@ -195,7 +197,7 @@ test('a dependency read that spends the budget is the last one the startup makes
   reads.length = 0;
 
   try {
-    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
     expect(result.code).toBe('startup_timeout');
     expect(result.startedComponents).toEqual([]);
     expect(reads).toEqual(['first']);
@@ -215,13 +217,13 @@ test('a startup whose last dependency read spends the budget answers startup_tim
   Object.defineProperty(first, 'dependencies', { get: () => ['second'] });
   Object.defineProperty(second, 'dependencies', {
     get: () => {
-      spin(60);
+      spin(300);
       return ['first'];
     },
   });
 
   try {
-    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
     expect(result.code).toBe('startup_timeout');
     expect(result.startedComponents).toEqual([]);
   } finally {
@@ -246,10 +248,10 @@ test('a start whose starting listener spends the bulk budget does not call start
   };
   Object.defineProperty(late, 'ownsLateStartCleanup', { value: true });
   await manager.registerComponent(late);
-  manager.on('component:starting', () => spin(60));
+  manager.on('component:starting', () => spin(300));
 
   try {
-    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
     expect(result.code).toBe('startup_timeout');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(starts).toBe(0);
@@ -260,6 +262,52 @@ test('a start whose starting listener spends the bulk budget does not call start
     expect((await manager.startComponent('late')).success).toBe(true);
     expect(starts).toBe(1);
   } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a start the bulk deadline skips keeps a timed-out state and reports the bulk budget', async () => {
+  const { logger, manager } = setup();
+  const late = new Plain(logger, 'late');
+  let starts = 0;
+  late.start = () => {
+    starts++;
+    return new Promise<void>((_, reject) => {
+      setTimeout(() => reject(new Error('gave up')), 30);
+    });
+  };
+  Object.defineProperty(late, 'startupTimeoutMS', {
+    configurable: true,
+    value: 10,
+  });
+  await manager.registerComponent(late);
+  expect((await manager.startComponent('late')).code).toBe(
+    'component_startup_timeout',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(manager.getComponentStatus('late')?.state).toBe('starting-timed-out');
+
+  const reported: number[] = [];
+  manager.on('component:start-timeout', (event: unknown) => {
+    reported.push((event as { timeoutMS: number }).timeoutMS);
+  });
+  let shouldSpend = true;
+  manager.on('component:starting', () => {
+    if (shouldSpend) {
+      spin(300);
+    }
+  });
+  try {
+    const result = await manager.startAllComponents({ timeoutMS: 150 });
+    expect(result.code).toBe('startup_timeout');
+    expect(starts).toBe(1);
+    expect(manager.getComponentStatus('late')?.state).toBe(
+      'starting-timed-out',
+    );
+    expect(reported).toEqual([150]);
+  } finally {
+    shouldSpend = false;
     await manager.stopAllComponents();
     await logger.close();
   }

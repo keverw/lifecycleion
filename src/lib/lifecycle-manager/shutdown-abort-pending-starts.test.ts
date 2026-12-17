@@ -661,3 +661,44 @@ test("a shutdown called as soon as a component-requested one answers aborts that
     await logger.close();
   }
 });
+
+test("a shutdown called as soon as a component-requested one answers through an override's promise subclass aborts that start", async () => {
+  const { logger, manager } = setup();
+  class OtherPromise<T> extends Promise<T> {}
+  const stopAll = manager.stopAllComponents.bind(manager);
+  manager.stopAllComponents = (options) =>
+    OtherPromise.resolve(stopAll(options));
+  const worker = new Plain(logger, 'worker');
+  const gate = deferred();
+  let startSignal: AbortSignal | undefined;
+  let request: Promise<unknown> | undefined;
+  worker.start = (signal?: AbortSignal) => {
+    startSignal = signal;
+    request = (
+      worker as unknown as {
+        lifecycle: { stopAllComponents: () => Promise<unknown> };
+      }
+    ).lifecycle.stopAllComponents();
+    return gate.promise;
+  };
+  await manager.registerComponent(worker);
+  const starting = manager.startComponent('worker');
+  try {
+    while (request === undefined) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const wasAborted = await request.then(() => {
+      void manager.stopAllComponents({
+        abortPendingStarts: true,
+        timeoutMS: 2000,
+      });
+      return startSignal?.aborted;
+    });
+    expect(wasAborted).toBe(true);
+  } finally {
+    gate.resolve();
+    await starting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

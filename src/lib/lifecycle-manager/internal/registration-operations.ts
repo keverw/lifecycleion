@@ -52,7 +52,10 @@ import {
 } from './registration-policy';
 import { markComponentUnregistered } from './unregistration-operations';
 import { readComponentStatus } from './read-status';
-import { adoptPromise } from '../../internal/adopt-promise';
+import {
+  adoptPromise,
+  type PromiseResultBox,
+} from '../../internal/adopt-promise';
 import { observeVoidHookResult } from './void-hook-result';
 
 /**
@@ -1716,21 +1719,29 @@ export class RegistrationOperations {
     }
     // The pass captures its requesters synchronously, before its first await, but it
     // may begin only after the override's own awaits: held until the request settles.
-    // Watched through the library's own adoption, so the caller gets `request()`'s
-    // answer itself, at the time it would have, and a native promise with an own `then`
-    // that never calls back still releases the marks when it settles. One that is not a
-    // promise settles it at once. Released by the reaction that observes the settlement,
-    // attached before the caller's own: a caller that resumes on the answer and asks
-    // for another shutdown at once is no longer taken for this request.
+    // Watched through the library's own adoption, so a native promise with an own
+    // `then` that never calls back still releases the marks when it settles, and one
+    // that is not a promise settles it at once. The caller is answered from that
+    // adoption, once the marks are released, whatever kind of promise `request()`
+    // returned: a caller that resumes on the answer and asks for another shutdown at
+    // once is never taken for this request.
+    let adopted: Promise<PromiseResultBox<Awaited<T>>>;
     try {
-      void adoptPromise(pending, {
-        onSettled: release,
-        onObservationFailure: release,
-      }).catch(() => {});
+      adopted = adoptPromise(pending);
     } catch {
       release();
+      return pending;
     }
-    return pending;
+    return adopted.then(
+      (box) => {
+        release();
+        return box.value;
+      },
+      (error: unknown) => {
+        release();
+        throw error;
+      },
+    );
   }
 }
 

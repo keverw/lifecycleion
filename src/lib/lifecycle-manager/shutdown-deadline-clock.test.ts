@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Plain, setup, Stalls } from './test-helpers';
+import { deferred, Plain, setup, Stalls } from './test-helpers';
 
 // The shutdown budget is counted from when the pass is accepted, and read from the
 // clock at each stop: synchronous caller code can spend it before the timer ever runs.
@@ -893,6 +893,50 @@ test('a dependency read that spends the shutdown budget is the last one the pass
     for (const component of components) {
       Object.defineProperty(component, 'dependencies', { value: [] });
     }
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown whose budget is spent reads no more dependency lists to protect a pending start', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const gate = deferred();
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startComponent('database');
+  worker.start = () => gate.promise;
+  const starting = manager.startComponent('worker');
+  const reads: string[] = [];
+  for (const component of [database, worker]) {
+    const name = component === database ? 'database' : 'worker';
+    const dependencies = name === 'worker' ? ['database'] : [];
+    Object.defineProperty(component, 'dependencies', {
+      configurable: true,
+      get: () => {
+        reads.push(name);
+        spin(60);
+        return dependencies;
+      },
+    });
+  }
+
+  try {
+    const startedAt = Date.now();
+    const result = await manager.stopAllComponents({
+      timeoutMS: 30,
+      allowStopWithPendingStarts: true,
+    });
+    expect(result.code).toBe('shutdown_timeout');
+    // The first read spends the budget: no list is read after it.
+    expect(reads).toHaveLength(1);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+  } finally {
+    Object.defineProperty(database, 'dependencies', { value: [] });
+    Object.defineProperty(worker, 'dependencies', { value: ['database'] });
+    gate.resolve();
+    await starting;
     await manager.stopAllComponents();
     await logger.close();
   }
