@@ -672,11 +672,9 @@ export class Logger extends EventEmitter {
     error: unknown,
     options?: LogOptions,
   ): void {
-    // Rendered by the log path once the entry's exit request is recorded.
-    this.handleLog('error', () => this.renderErrorObject(prefix, error), {
-      ...snapshotLogOptions(options),
-      error,
-    });
+    const message = this.renderErrorObject(prefix, error);
+
+    this.handleLog('error', message, { ...snapshotLogOptions(options), error });
   }
 
   /**
@@ -1282,7 +1280,7 @@ export class Logger extends EventEmitter {
    */
   protected handleLog(
     type: LogType,
-    templateInput: string | (() => string),
+    template: string,
     callerOptions?: SnapshotLogOptions,
   ): void {
     const shouldSuppressFailureReport = isConsoleReportActive();
@@ -1326,12 +1324,8 @@ export class Logger extends EventEmitter {
     // codes: the request then goes through that `exit()` alone, when the entry has been
     // written, so what it does with the code is what counts.
     const entryExit = isExitCodeRequest(exitCode)
-      ? this.reserveEntryExit(exitCode, this.exit === Logger.prototype.exit)
+      ? this.reserveEntryExit(exitCode, this.exit === ORIGINAL_EXIT)
       : undefined;
-    // Rendered once the request is recorded: an `errorObject()` message reads the
-    // caller's error, and what that runs is later than the request too.
-    const template =
-      typeof templateInput === 'function' ? templateInput() : templateInput;
     // Control characters are stripped as well as the ends trimmed. The text sinks frame
     // these as `[service] [entity]` prefixes with nothing escaped, so a name carrying a
     // line break - one built from request data, say - ended the line early and started
@@ -2730,6 +2724,15 @@ function flushReports(reports: string[]): void {
     reportToConsole(report);
   }
 }
+
+/**
+ * `Logger`'s own `exit()`, kept as the module loads. The log path compares the instance's
+ * `exit` against it to tell a replaced one - a subclass override, a mock on the instance
+ * or on `Logger.prototype` - from the logger's own, which a mock on the prototype also
+ * replaces there.
+ */
+// eslint-disable-next-line @typescript-eslint/unbound-method -- compared, never called
+const ORIGINAL_EXIT = Logger.prototype.exit;
 
 /**
  * Whether a log entry's `exitCode` requests an exit: any number, `NaN` included.

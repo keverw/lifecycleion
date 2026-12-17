@@ -1,4 +1,4 @@
-# Plan: Readable HTTP Client and Lifecycle Manager Docs, and the Changelog
+# Plan: Readable HTTP Client and Lifecycle Manager Docs, the Changelog, and the Library Philosophy
 
 Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `docs-readability`), before the next release. One docs pass covers both guides and the changelog, since the changelog merge below touches both.
 
@@ -37,6 +37,15 @@ Same approach as the HTTP client guide, but with the edge cases kept next to the
 6. **Optional.** If the file is still long, move the edge-case subsections to `docs/lifecycle-manager-advanced.md` and link to each from its section.
 
 Lower priority: the three 300 to 400 word paragraphs under Exit Behavior in `docs/logger.md`, which would benefit from the same summary-first treatment. Leave the small utility docs alone: none has a paragraph over 150 words.
+
+## Library Philosophy in One Place
+
+The README's "Security Scope" section mixes two different things. Real security is hostile runtime data: server responses, headers, cookies, redirect targets and URLs. The rest is how far the library goes when your own code extends or misuses it: subclass overrides, getters and Proxies, callbacks into the library mid-operation, replaced built-ins. That second part is not a security matter. Any npm library can be broken by a subclass that misbehaves, and listing each case under security makes it read like a list of vulnerabilities. It has also grown one sentence per review finding, and `AGENTS.md` restates parts of it.
+
+1. **One section, as the library's philosophy.** Replace "Security Scope" in the README with one section, for example "Design Scope", that states what the library promises in a few short parts: untrusted data it defends against (the security promise), code you supply that it contains (throws, rejections and returned promises from components, callbacks, listeners and sinks are reported, not crashes), and extending the library.
+2. **One general rule for extending.** Subclassing, overriding, wrapping and mocking are supported when an override forwards to `super` (or to what it wraps) and keeps the method's contract. Values you supply behave the same on every read. An override, getter or callback that throws where the contract says it returns, calls back into the library mid-operation, answers differently each time, or replaces runtime built-ins is outside what the library promises, and the result is not treated as a bug. Then keep only the few documented extension points as one line each: a replaced `logger.exit()` decides a log entry's exit request, `setBeforeExitCallback()` wrappers pass the request on unchanged and synchronously, and a `LifecycleManager` method override forwards its own arguments.
+3. **Fold the per-case sentences into that rule.** Remove the scattered ones that the rule now covers: the `endsProcessOnExit` getter that calls back, overridden `emit()` or `handleLog()`, removing `process.exit`, rebuilt options passed to `super`, prototype pollution beyond array indices, and similar. Keep a specific line only where the behavior is not obvious from the rule.
+4. **`AGENTS.md` links, it does not restate.** Replace its "Stay within the Security Scope" rule with one line: follow the README's section, decline findings outside it, and note them rather than fix them. Update the section link wherever docs point at `#security-scope`.
 
 ## Changelog
 

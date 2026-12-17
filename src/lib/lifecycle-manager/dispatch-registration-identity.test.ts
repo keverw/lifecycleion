@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { LifecycleManager } from './lifecycle-manager';
-import { Plain, setup } from './test-helpers';
+import { deferred, Plain, setup } from './test-helpers';
 
 // A dispatch is bound to the registration it selected: the same instance registered
 // again is a new registration, and a failing check for one recipient fails that
@@ -490,4 +490,28 @@ test("a start whose option getter replaces the component is refused before the r
 
   expect(result.code).toBe('component_not_found');
   expect(manager.getComponentInstance('a')).toBe(replacement);
+});
+
+test("a start whose option getter registers an auto-starting replacement is refused without the replacement's state", async () => {
+  const { logger, manager } = setup();
+  const original = new Plain(logger, 'a');
+  const replacement = new Plain(logger, 'a');
+  const replacementStart = deferred();
+  replacement.start = (): Promise<void> => replacementStart.promise;
+  await manager.registerComponent(original);
+
+  let replaced: Promise<unknown> | undefined;
+  const result = await manager.startComponent('a', {
+    get forceStalled(): boolean {
+      replaced ??= Promise.all([
+        manager.unregisterComponent('a'),
+        manager.registerComponent(replacement, { autoStart: true }),
+      ]);
+      return false;
+    },
+  });
+
+  expect(result.code).toBe('component_not_found');
+  replacementStart.resolve();
+  await replaced;
 });

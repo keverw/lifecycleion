@@ -883,6 +883,12 @@ export class ComponentStart {
       typeof options === 'function'
         ? options()
         : (options ?? DEFAULT_START_OPTIONS);
+    // Before the state checks: an option getter that replaced the registration would
+    // otherwise have them judge the replacement, and answer with its state.
+    const withdrawnByOptions = this.refuseWithdrawnStart(name, claim);
+    if (withdrawnByOptions !== undefined) {
+      return withdrawnByOptions;
+    }
 
     // A refusal is a result; anything else is the component, clear to proceed.
     const preconditions = this.checkStartPreconditions(
@@ -903,9 +909,9 @@ export class ComponentStart {
     if (staleBeforeReads !== undefined) {
       return staleBeforeReads;
     }
-    // Before any of the component's own code is read: the caller's code read so far - the
-    // options' getters, the logger's `isFinishingExit` - can have replaced the
-    // registration, and reading the replacement's settings would answer for it instead.
+    // Again before any of the component's own code is read: the state checks read the
+    // logger's `isFinishingExit`, which can have replaced the registration too, and
+    // reading the replacement's settings would answer for it instead.
     const withdrawnBeforeReads = this.refuseWithdrawnStart(name, claim);
     if (withdrawnBeforeReads !== undefined) {
       return withdrawnBeforeReads;

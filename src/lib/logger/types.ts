@@ -242,9 +242,11 @@ export interface LoggerExitRequest {
    */
   readonly requestedCode: number;
   /**
-   * Whether this is the first exit request the logger has seen, not necessarily the first
-   * exit that has fully completed. It stays `false` for every later request, even once
-   * that first exit has finished.
+   * Whether this is the first exit request the logger has announced - with `exit-called`
+   * and this callback - not necessarily the first exit that has fully completed. A log
+   * entry's request is recorded before its sinks run but announced after them, so a
+   * request a sink makes meanwhile is announced first. It stays `false` for every later
+   * request, even once that first exit has finished.
    */
   readonly isFirstExit: boolean;
   /** The state of the exit this request belongs to, shared by all of its requests. */

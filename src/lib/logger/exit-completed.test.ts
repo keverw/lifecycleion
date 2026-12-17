@@ -1584,52 +1584,6 @@ test('an entry the endsProcessOnExit getter logs once an exit has committed does
   }
 });
 
-test("an exit() an error's message getter requests while errorObject() renders it counts after the entry's failure", async () => {
-  const logger = new Logger({
-    sinks: [new ArraySink()],
-    callProcessExit: false,
-  });
-  let hasRequested = false;
-  const error = new Error('base');
-  Object.defineProperty(error, 'message', {
-    get: (): string => {
-      if (!hasRequested) {
-        hasRequested = true;
-        logger.exit(0);
-      }
-      return 'boom';
-    },
-  });
-
-  logger.errorObject('fatal', error, { exitCode: 3 });
-  await waitFor(() => logger.didExit && !logger.isFinishingExit);
-  expect(hasRequested).toBe(true);
-  expect(logger.exitCode).toBe(3);
-});
-
-test("an exit() an error's message getter requests while a service logger's errorObject() renders it counts after the entry's failure", async () => {
-  const logger = new Logger({
-    sinks: [new ArraySink()],
-    callProcessExit: false,
-  });
-  let hasRequested = false;
-  const error = new Error('base');
-  Object.defineProperty(error, 'message', {
-    get: (): string => {
-      if (!hasRequested) {
-        hasRequested = true;
-        logger.exit(0);
-      }
-      return 'boom';
-    },
-  });
-
-  logger.service('api').errorObject('fatal', error, { exitCode: 3 });
-  await waitFor(() => logger.didExit && !logger.isFinishingExit);
-  expect(hasRequested).toBe(true);
-  expect(logger.exitCode).toBe(3);
-});
-
 test("a log entry's exit runs when an overridden emit throws for its log event", async () => {
   class ThrowingLogger extends Logger {
     public override emit(event: string, data?: unknown): void {
@@ -1665,4 +1619,19 @@ test("the endsProcessOnExit getter sees a log entry's valid exit code pending on
   logger.setBeforeExitCallback(() => ({ action: 'wait' }));
   logger.error('fatal', { exitCode: 3 });
   expect(reads[0]).toBe(3);
+});
+
+test("a mock of exit() on Logger.prototype decides a log entry's exit request", () => {
+  const exitSpy = spyOn(Logger.prototype, 'exit').mockImplementation(() => {});
+  try {
+    const logger = new Logger({
+      sinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    logger.error('fatal', { exitCode: 3 });
+    expect(exitSpy).toHaveBeenCalledWith(3);
+    expect(logger.isPendingExit).toBe(false);
+  } finally {
+    exitSpy.mockRestore();
+  }
 });
