@@ -36,6 +36,7 @@ From the review of PR #35 at `cf7fb035` that drew this line. Ember 5 (an `async`
 3. **Exotic shapes last, or never.** The reparented promise (Ember 2) and the custom-worded species `TypeError` (Ember 7) need changes to `src/lib/internal/adopt-promise.ts`, whose classification is already fragile. Prefer documenting them as limits.
 4. **Deadline and listener items (Ember 8, 10, 11).** Fold these into [lifecycle-state-machine.md](lifecycle-state-machine.md) if it changes where the deadline is checked. Otherwise leave them documented.
 5. **The handle (Ember 9).** Decide whether `this.lifecycle` settles a throwing override to a result, as its send, broadcast and `getValue` callbacks do.
+6. **Other modules' options.** The README's Design Scope limits the promise-as-plain-value guarantee to `LifecycleManager`. Decide whether `Logger` should refuse a non-boolean `callProcessExit` (a promise there counts as set, so the process can exit) and observe a promise-valued `exitCode` in log options (its rejection is left unhandled), or leave both as documented limits.
 
 ## Done When
 
