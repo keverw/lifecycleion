@@ -25,7 +25,9 @@ export type ShutdownWarningContext = Pick<
  * own deadline, read from the clock before each hook is read and again right before
  * it is called: the hook reads, the announcements, and earlier hooks are caller code
  * that spends the pass's budget too. A hook whose turn comes past it is not called, and its component is reported
- * as timed out, with the budget the phase actually had.
+ * as timed out, with the budget the phase actually had. `onPassedOver` hears of each
+ * component passed over because it was not running or retried, or another operation
+ * had it - a stop another caller has in flight, say.
  */
 export async function runShutdownWarningPhase(
   context: ShutdownWarningContext,
@@ -33,6 +35,7 @@ export async function runShutdownWarningPhase(
   timeoutMS: number,
   deadlineAt?: number,
   afterNotifications?: (operation: () => void) => void,
+  onPassedOver?: (name: string) => void,
 ): Promise<void> {
   if (timeoutMS < 0 || componentNames.length === 0) {
     return;
@@ -69,6 +72,9 @@ export async function runShutdownWarningPhase(
       (state !== 'running' && state !== 'stalled') ||
       isHookEntryBlocked(context, name, state)
     ) {
+      if (component !== undefined) {
+        onPassedOver?.(name);
+      }
       continue;
     }
 

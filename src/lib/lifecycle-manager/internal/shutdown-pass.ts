@@ -1119,12 +1119,16 @@ export class ShutdownPassRunner {
           // Bounded by the pass's deadline, too, read from the clock as the phase
           // arms its own: the phase announces its outcomes by then, however long the
           // hook reads and listeners before its timer took.
+          // Passed over because another operation had it - a stop another caller has
+          // in flight, say: should that stop stall and the pass retry it, the
+          // component is warned just before the retry, as a stall is in the phase.
           warningPhase = this.runShutdownWarningPhase(
             runningComponentsToStop.filter(
               (name) => !warningExcluded.has(name),
             ),
             this.core.config.shutdownWarningTimeoutMS,
             effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
+            (name) => lateWarnings.add(name),
           );
           // Left off the list because the pass meant to keep them up. One released
           // since - its requesting start or stop settled during the phase, or its
@@ -2450,6 +2454,7 @@ export class ShutdownPassRunner {
     componentNames: string[],
     timeoutMS: number,
     deadlineAt: number | undefined,
+    onPassedOver?: (name: string) => void,
   ): Promise<void> {
     return runShutdownWarningPhase(
       this.core.componentAccess,
@@ -2457,6 +2462,7 @@ export class ShutdownPassRunner {
       timeoutMS,
       deadlineAt,
       (operation) => this.core.dispatcher.afterNotifications(operation),
+      onPassedOver,
     );
   }
 }

@@ -376,3 +376,39 @@ test("a late warning another caller's stop blocked is delivered when the pass re
     await logger.close();
   }
 });
+
+test('a component another caller is stopping when the pass begins is warned before the pass retries its stall', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
+  const db = new Plain(logger, 'db');
+  const events: string[] = [];
+  db.onShutdownWarning = () => {
+    events.push('db warn');
+  };
+  const dbStop = deferred();
+  db.stop = () => dbStop.promise;
+  let forceCalls = 0;
+  db.onShutdownForce = (): void => {
+    forceCalls++;
+    events.push('db force');
+    if (forceCalls === 1) {
+      throw new Error('force failed');
+    }
+  };
+  await manager.registerComponent(db);
+  await manager.startAllComponents();
+  // Another caller's stop of `db`, in flight when the pass chooses whom to warn.
+  const independent = manager.stopComponent('db');
+  const pass = manager.stopAllComponents({
+    retryStalled: true,
+    haltOnStall: false,
+  });
+  dbStop.reject(new Error('stop failed'));
+  try {
+    await independent;
+    await pass;
+    expect(events).toEqual(['db force', 'db warn', 'db force']);
+  } finally {
+    await manager.unregisterComponent('db', { forceStop: true });
+    await logger.close();
+  }
+});
