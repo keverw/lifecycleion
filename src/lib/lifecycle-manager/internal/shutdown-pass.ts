@@ -1031,6 +1031,13 @@ export class ShutdownPassRunner {
             otherRunningStarts(),
           );
         }
+        // A synchronous requester may reject at once after asking. Let that settle before
+        // deciding whom to warn, as the join below does before deciding whom to wait for:
+        // a start that has settled holds nothing up, so its dependencies are warned and
+        // stopped like any other.
+        if ([...requestingStarts].some((start) => !start.didSettle)) {
+          await sleep(0);
+        }
         const startupDependencies = new Set<string>();
         // The components other running `start()` calls are of, and what they depend on:
         // ordered after unrelated work, as the starts the pass joins are. Only the order:
@@ -1065,11 +1072,30 @@ export class ShutdownPassRunner {
           }
           // A start that requested this shutdown, synchronously or through its own
           // `lifecycle` handle, is not waited for and may still use its dependencies,
-          // so they stay up: not asked to drain, as for a held stall below.
+          // so they stay up: not asked to drain, as for a held stall below. Only while
+          // the pass really keeps them: not once that start has settled, nor with
+          // `allowStopWithPendingStarts`, which stops them all the same.
           const requester = this.core.registry.getComponent(name);
           if (
-            (settlement !== undefined && requestingStarts.has(settlement)) ||
-            (requester !== undefined && requestingComponents.has(requester))
+            ((settlement !== undefined && requestingStarts.has(settlement)) ||
+              (requester !== undefined &&
+                requestingComponents.has(requester))) &&
+            isStartStillInProgress(name) &&
+            !canReleaseStartupDependencies(name)
+          ) {
+            protectDependencies(name, warningExcluded);
+          }
+        }
+        // Likewise a component whose own `stop()` requested this shutdown through its
+        // handle: the pass does not wait for that stop, and keeps what it depends on up
+        // until it settles.
+        for (const name of shutdownOrder) {
+          const requester = this.core.registry.getComponent(name);
+          const state = this.core.state.componentStates.get(name);
+          if (
+            requester !== undefined &&
+            requestingComponents.has(requester) &&
+            (state === 'stopping' || state === 'force-stopping')
           ) {
             protectDependencies(name, warningExcluded);
           }

@@ -1,6 +1,6 @@
 # Simple LifecycleManager Example
 
-A minimal example demonstrating the core features of LifecycleManager. It simulates a database connection and an API server; it does not open a real database or listen on port 3000.
+A minimal example demonstrating the core features of LifecycleManager. It simulates a database connection and an API server. It does not open a real database or listen on port 3000.
 
 ## Features Demonstrated
 

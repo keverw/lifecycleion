@@ -512,9 +512,9 @@ test('a throwing abort listener on a start the shutdown aborts is reported, and 
 });
 
 // A pass that a `component:starting` listener begins runs after the start claimed its
-// component but before it could be interrupted: the start still gets the pass's cue once
-// `start()` has its signal, rather than the pass waiting out a start it never told.
-test("a pass begun by the start's own starting listener still aborts it", async () => {
+// component but before `start()` is called: `start()` is then not called at all, rather
+// than brought up only for the pass to abort or stop it.
+test("a pass begun by the start's own starting listener keeps start() from being called", async () => {
   const { logger, manager } = setup();
   const worker = new Starts(logger, 'worker');
   worker.onStart = honorsSignal;
@@ -527,30 +527,9 @@ test("a pass begun by the start's own starting listener still aborts it", async 
 
   const result = await manager.startComponent('worker');
   expect(result.code).toBe('shutdown_in_progress');
-  expect(worker.signals[0]?.reason).toBeInstanceOf(
-    StartupInterruptedByShutdownError,
-  );
+  expect(worker.signals).toEqual([]);
   expect(await shutdown).toMatchObject({ success: true });
-});
-
-// The same late cue, for a `start()` that settled synchronously: by the time the cue is
-// delivered it has nothing left to give up, and a settled start is left alone.
-test('a start that settled synchronously is not aborted by a pass its starting listener began', async () => {
-  const { logger, manager } = setup();
-  const worker = new Starts(logger, 'worker');
-  worker.onStart = () => undefined;
-  await manager.registerComponent(worker);
-
-  let shutdown: Promise<unknown> | undefined;
-  manager.once('component:starting', () => {
-    shutdown = manager.stopAllComponents({ abortPendingStarts: true });
-  });
-
-  const result = await manager.startComponent('worker');
-  expect(result.code).toBe('shutdown_in_progress');
-  expect(worker.signals[0]?.aborted).toBe(false);
-  expect(await shutdown).toMatchObject({ success: true });
-  expect(worker.order).toEqual(['stop']);
+  expect(worker.order).toEqual([]);
 });
 
 // Requested through the component's own `lifecycle` handle from its starting listener,

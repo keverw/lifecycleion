@@ -740,6 +740,28 @@ export class ComponentStart {
         run.wasStartHookSkipped = true;
         throw this.recordStartupTimeout(run, bulkStartup.budgetMS);
       }
+      // The same caller code can begin a shutdown - a `component:starting` listener
+      // that calls `stopAllComponents()`, say. Then `start()` is not called either,
+      // rather than bringing the component up only for that shutdown to stop it, and
+      // the attempt is answered as a start refused during shutdown. Not for a shutdown
+      // the component itself requested through its `lifecycle` handle: the pass counts
+      // the start as its requester and leaves it to run, as for one `start()` requests.
+      if (
+        this.core.shutdownPass.isShuttingDown &&
+        !this.core.state.requestingComponents.has(run.preparation.component)
+      ) {
+        if (this.isStartSuperseded(run)) {
+          return this.supersededFailureResult(
+            run,
+            new Error(LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS),
+          );
+        }
+        run.wasStartHookSkipped = true;
+        return this.recordSkippedStart(run, {
+          code: 'shutdown_in_progress',
+          reason: LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
+        });
+      }
       const startAbort = this.beginStart(run);
       const startPromise = this.invokeStartHook(run, startAbort);
       this.spendBulkDeadline(run);
@@ -2426,7 +2448,11 @@ export class ComponentStart {
       failure;
 
     if (isStartupTimeout && run.wasStartHookSkipped) {
-      return this.recordSkippedStart(run, err);
+      return this.recordSkippedStart(run, {
+        code: 'component_startup_timeout',
+        reason: LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
+        error: err,
+      });
     }
 
     return this.core.dispatcher.withTransition<ComponentOperationResult>(() => {
@@ -2499,29 +2525,36 @@ export class ComponentStart {
     });
   }
 
-  /** The log and `component:start-skipped` of a start the bulk deadline skipped. */
-  private reportStartSkipped(name: string): void {
+  /** The log and `component:start-skipped` of a start skipped before `start()` was called. */
+  private reportStartSkipped(
+    name: string,
+    reason: string = LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
+  ): void {
     this.core.logger
       .entity(name)
       .warn(
-        'Component start skipped: the startup deadline passed before start() was called',
+        reason === LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE
+          ? 'Component start skipped: the startup deadline passed before start() was called'
+          : 'Component start skipped: a shutdown began before start() was called',
       );
-    this.core.lifecycleEvents.componentStartSkipped(
-      name,
-      LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
-    );
+    this.core.lifecycleEvents.componentStartSkipped(name, reason);
   }
 
   /**
-   * A start the bulk deadline skipped once it was claimed: `start()` was never called, so
-   * no late start is left for cleanup, and nothing about the component changed. It goes
-   * back to exactly the state it had, a timed-out start's included, keeps its last error,
-   * and gets no `component:start-timeout`: answered as the skip before the claim is.
-   * Its `component:starting` is closed by a `component:start-skipped`.
+   * A start skipped once it was claimed - its bulk deadline passed, or a shutdown began -
+   * before `start()` was called: no late start is left for cleanup, and nothing about
+   * the component changed. It goes back to exactly the state it had, a timed-out start's
+   * included, keeps its last error, and gets no `component:start-timeout`: answered as
+   * the skip before the claim is. Its `component:starting` is closed by a
+   * `component:start-skipped`.
    */
   private recordSkippedStart(
     run: StartRun,
-    err: Error,
+    outcome: {
+      code: 'component_startup_timeout' | 'shutdown_in_progress';
+      reason: string;
+      error?: Error;
+    },
   ): ComponentOperationResult {
     const { name } = run;
     return this.core.dispatcher.withTransition<ComponentOperationResult>(() => {
@@ -2531,13 +2564,13 @@ export class ComponentStart {
           ? this.core.state.componentClaims.get(name)?.previousState
           : 'registered',
       );
-      this.reportStartSkipped(name);
+      this.reportStartSkipped(name, outcome.reason);
       return {
         success: false,
         componentName: name,
-        reason: LIFECYCLE_MANAGER_MESSAGE_START_SKIPPED_PAST_DEADLINE,
-        code: 'component_startup_timeout',
-        error: err,
+        reason: outcome.reason,
+        code: outcome.code,
+        ...(outcome.error === undefined ? {} : { error: outcome.error }),
         status: this.statusOf(name),
       };
     });

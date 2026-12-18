@@ -1057,7 +1057,7 @@ test('a shutdown a timeout sink starts does not re-label the timed-out start as 
   await logger.close();
 });
 
-test('a shutdown started by the starting log is observed by the start attempt', async () => {
+test('a shutdown started by the starting log keeps start() from being called', async () => {
   let onLog = (_message: string): void => {};
   const logger = new Logger({
     sinks: [{ write: (entry) => onLog(entry.message) }],
@@ -1081,15 +1081,17 @@ test('a shutdown started by the starting log is observed by the start attempt', 
       shutdown = manager.stopAllComponents();
     }
   };
-  const gate = deferred();
-  component.start = () => gate.promise;
-  const starting = manager.startComponent('x');
-  gate.resolve();
-  const result = await starting;
+  let startCalls = 0;
+  component.start = () => {
+    startCalls++;
+    return Promise.resolve();
+  };
+  const result = await manager.startComponent('x');
   expect((await shutdown)?.success).toBe(true);
   expect(result.code).toBe('shutdown_in_progress');
   expect(manager.getRunningComponentNames()).toEqual([]);
-  expect(stopCalls).toBe(1);
+  expect(startCalls).toBe(0);
+  expect(stopCalls).toBe(0);
 });
 
 test('shutdown preserves dependencies of an in-flight start and reports incomplete cleanup', async () => {
