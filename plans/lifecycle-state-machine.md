@@ -30,6 +30,10 @@ Each registered component has one owner of its lifecycle state: a small state ma
 3. Move readers to the machine one area at a time (hook entry, stop claims, start claims, shutdown pass, late-start recovery, startup reconciliation).
 4. Remove the maps once nothing reads them.
 
+## Possible Follow-Up: Warn Before a Mid-Pass Retry
+
+A shutdown pass warns once, at its start, and late only a kept-up component that is released while still running. A stall that arises during the pass (another caller's stop, a pending start's automatic stop, late-start cleanup) is retried without a warning, and so is one with no `onShutdownForce()`, which a retry would not call. With the machine holding a per-component "warned this pass" flag and the operation that owns the component, a pass could warn any component just before the first stop or retry it actually runs, once, from one place. Decide after the refactor whether that is worth a behavior change.
+
 ## Done When
 
 The lifecycle tests pass unchanged, each per-component map is gone or written only by the machine, and no transition leaves a window where caller code can observe a half-applied change.

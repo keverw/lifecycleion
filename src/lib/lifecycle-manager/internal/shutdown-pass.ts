@@ -1119,20 +1119,16 @@ export class ShutdownPassRunner {
           // Bounded by the pass's deadline, too, read from the clock as the phase
           // arms its own: the phase announces its outcomes by then, however long the
           // hook reads and listeners before its timer took.
-          // Passed over because another operation had it - a stop another caller has
-          // in flight, say: should that stop stall and the pass retry it, the
-          // component is warned just before the retry, as a stall is in the phase.
           warningPhase = this.runShutdownWarningPhase(
             runningComponentsToStop.filter(
               (name) => !warningExcluded.has(name),
             ),
             this.core.config.shutdownWarningTimeoutMS,
             effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
-            (name) => lateWarnings.add(name),
           );
           // Left off the list because the pass meant to keep them up. One released
           // since - its requesting start or stop settled during the phase, or its
-          // stall cleared - is warned just before the loop stops it.
+          // stall cleared - and still running is warned just before the loop stops it.
           for (const name of runningComponentsToStop) {
             if (warningExcluded.has(name)) {
               lateWarnings.add(name);
@@ -1620,27 +1616,21 @@ export class ShutdownPassRunner {
             // Kept off the warning list but released since: warned now, before its stop,
             // in a phase of its own bounded by what is left of the pass's budget. The
             // hook is caller code, so everything below is read after it.
-            // A stall the pass will retry is warned as the first phase warns one - not one
-            // it holds as it found it, with nothing to retry. Tracked
-            // as the pass's warning phase, so a pass that times out during it still
-            // publishes its outcome before it completes. A stop that stalled meanwhile
-            // halts the pass here, as at the other waits, under `haltOnStall`.
-            // Kept pending while another operation has the component - a stop another
-            // caller has in flight, say - whose hook the phase would not call: the pass
-            // may come back to it, as a stall to retry, and warns it then.
+            // Only a component still running, and not owned by another operation, is
+            // warned: one that stalled or that another caller is stopping meanwhile is
+            // not, as no stall that arises during the pass is. Tracked as the pass's
+            // warning phase, so a pass that times out during it still publishes its
+            // outcome before it completes. A stop that stalled meanwhile halts the pass
+            // here, as at the other waits, under `haltOnStall`.
             if (
-              lateWarnings.has(name) &&
+              lateWarnings.delete(name) &&
+              isRunningByRecord(this.core, name) &&
               !isHookEntryBlocked(
                 this.core.componentAccess,
                 name,
                 this.core.state.componentStates.get(name),
-              ) &&
-              (isRunningByRecord(this.core, name) ||
-                (shouldRetryStalled &&
-                  this.core.state.stalledComponents.has(name) &&
-                  !heldStalls.has(name)))
+              )
             ) {
-              lateWarnings.delete(name);
               warningPhase = this.runShutdownWarningPhase(
                 [name],
                 this.core.config.shutdownWarningTimeoutMS,
@@ -2454,7 +2444,6 @@ export class ShutdownPassRunner {
     componentNames: string[],
     timeoutMS: number,
     deadlineAt: number | undefined,
-    onPassedOver?: (name: string) => void,
   ): Promise<void> {
     return runShutdownWarningPhase(
       this.core.componentAccess,
@@ -2462,7 +2451,6 @@ export class ShutdownPassRunner {
       timeoutMS,
       deadlineAt,
       (operation) => this.core.dispatcher.afterNotifications(operation),
-      onPassedOver,
     );
   }
 }

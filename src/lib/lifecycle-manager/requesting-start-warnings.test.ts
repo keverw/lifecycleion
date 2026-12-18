@@ -269,7 +269,7 @@ test('a stop that stalls during a late warning halts the pass under haltOnStall'
   }
 });
 
-test('a released stall the pass retries gets its late warning before the retry', async () => {
+test('a kept-up stall released during the pass is retried without a late warning', async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
@@ -312,7 +312,7 @@ test('a released stall the pass retries gets its late warning before the retry',
       allowStopWithRunningDependents: true,
     });
     await request;
-    expect(events).toEqual(['db warn', 'db force']);
+    expect(events).toEqual(['db force']);
   } finally {
     await manager.unregisterComponent('db', { forceStop: true });
     await manager.stopAllComponents();
@@ -320,7 +320,7 @@ test('a released stall the pass retries gets its late warning before the retry',
   }
 });
 
-test("a late warning another caller's stop blocked is delivered when the pass retries that stall", async () => {
+test("a kept-up dependency another caller's stop stalls is retried without a late warning", async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
@@ -369,46 +369,10 @@ test("a late warning another caller's stop blocked is delivered when the pass re
     });
     await request;
     await independent;
-    expect(events).toEqual(['db force', 'db warn', 'db force']);
+    expect(events).toEqual(['db force', 'db force']);
   } finally {
     await manager.unregisterComponent('db', { forceStop: true });
     await manager.stopAllComponents();
-    await logger.close();
-  }
-});
-
-test('a component another caller is stopping when the pass begins is warned before the pass retries its stall', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
-  const db = new Plain(logger, 'db');
-  const events: string[] = [];
-  db.onShutdownWarning = () => {
-    events.push('db warn');
-  };
-  const dbStop = deferred();
-  db.stop = () => dbStop.promise;
-  let forceCalls = 0;
-  db.onShutdownForce = (): void => {
-    forceCalls++;
-    events.push('db force');
-    if (forceCalls === 1) {
-      throw new Error('force failed');
-    }
-  };
-  await manager.registerComponent(db);
-  await manager.startAllComponents();
-  // Another caller's stop of `db`, in flight when the pass chooses whom to warn.
-  const independent = manager.stopComponent('db');
-  const pass = manager.stopAllComponents({
-    retryStalled: true,
-    haltOnStall: false,
-  });
-  dbStop.reject(new Error('stop failed'));
-  try {
-    await independent;
-    await pass;
-    expect(events).toEqual(['db force', 'db warn', 'db force']);
-  } finally {
-    await manager.unregisterComponent('db', { forceStop: true });
     await logger.close();
   }
 });
