@@ -275,6 +275,7 @@ export class ShutdownPassRunner {
         notifyFailure: () => {},
         options: passOptions,
         requestingStarts: new Set(),
+        requestingComponents: new Set(),
         deadline: undefined,
       };
 
@@ -425,6 +426,7 @@ export class ShutdownPassRunner {
     const requestingComponents = new Set(
       this.core.state.requestingComponents.keys(),
     );
+    pass.requestingComponents = requestingComponents;
     const startTime = Date.now();
     const {
       timeoutMS: effectiveTimeout,
@@ -1044,6 +1046,7 @@ export class ShutdownPassRunner {
         // what each waits for and protects is read fresh where the loop reaches it.
         const runningStartComponents = new Set<string>();
         const warningExcluded = new Set<string>();
+        const lateWarnings = new Set<string>();
         for (const settlement of otherRunningStarts()) {
           runningStartComponents.add(settlement.name);
           protectDependencies(settlement.name, runningStartComponents);
@@ -1103,7 +1106,7 @@ export class ShutdownPassRunner {
         // A stall the pass leaves as it found it is not warned: nothing this pass runs
         // will stop it. It holds its dependencies for as long as it stays stalled, so
         // they are expected to stay up too. One that clears before the loop ends
-        // releases them to be stopped without the warning.
+        // releases them to be stopped, each warned just before its stop.
         for (const name of heldStalls) {
           warningExcluded.add(name);
           protectDependencies(name, warningExcluded);
@@ -1122,6 +1125,14 @@ export class ShutdownPassRunner {
             this.core.config.shutdownWarningTimeoutMS,
             effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
           );
+          // Left off the list because the pass meant to keep them up. One released
+          // since - its requesting start or stop settled during the phase, or its
+          // stall cleared - is warned just before the loop stops it.
+          for (const name of runningComponentsToStop) {
+            if (warningExcluded.has(name)) {
+              lateWarnings.add(name);
+            }
+          }
           await warningPhase;
         }
         let didJoinStarts = false;
@@ -1599,6 +1610,26 @@ export class ShutdownPassRunner {
             // cleanup's remaining dependencies, even though the initial join did.
             if (isSkippedForProtection(name)) {
               continue;
+            }
+
+            // Kept off the warning list but released since: warned now, before its stop,
+            // in a phase of its own bounded by what is left of the pass's budget. The
+            // hook is caller code, so everything below is read after it.
+            if (
+              lateWarnings.delete(name) &&
+              isRunningByRecord(this.core, name)
+            ) {
+              await this.runShutdownWarningPhase(
+                [name],
+                this.core.config.shutdownWarningTimeoutMS,
+                effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
+              );
+              if (isPastDeadline()) {
+                return true;
+              }
+              if (isSkippedForProtection(name)) {
+                continue;
+              }
             }
 
             this.core.logger.entity(name).info('Stopping component');

@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { Logger } from '../logger';
+import { ArraySink } from '../logger/sinks/array';
+import { LifecycleManager } from './lifecycle-manager';
 import { Plain, setup } from './test-helpers';
 
 for (const path of ['startComponent', 'startAllComponents'] as const) {
@@ -41,3 +44,79 @@ for (const path of ['startComponent', 'startAllComponents'] as const) {
     }
   });
 }
+
+test('a deferred auto-start a starting listener skips for a shutdown is reported as not attempted', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const root = new Plain(logger, 'root');
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  let starts = 0;
+  for (const component of [first, second]) {
+    component.start = (): Promise<void> => {
+      starts++;
+      return Promise.resolve();
+    };
+  }
+  root.start = async (): Promise<void> => {
+    await manager.registerComponent(first, { autoStart: true });
+    await manager.registerComponent(second, { autoStart: true });
+  };
+  await manager.registerComponent(root);
+  let shutdown: Promise<unknown> | undefined;
+  manager.on('component:starting', (event: unknown) => {
+    if ((event as { name: string }).name === 'first') {
+      shutdown ??= manager.stopAllComponents();
+    }
+  });
+
+  try {
+    // No bulk deadline: the shutdown alone keeps `first` from starting.
+    await manager.startAllComponents({ timeoutMS: 0 });
+    await shutdown;
+    expect(starts).toBe(0);
+    const warning = sink.logs.find((entry) =>
+      entry.message.includes('deferred auto-starts were not attempted'),
+    );
+    const components = (warning?.params as { components?: string[] })
+      .components;
+    expect([...(components ?? [])].sort()).toEqual(['first', 'second']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a handle request the running shutdown refused does not let start() run', async () => {
+  const { logger, manager } = setup();
+  const app = new Plain(logger, 'app');
+  let startCalls = 0;
+  app.start = (): Promise<void> => {
+    startCalls++;
+    return Promise.resolve();
+  };
+  let shutdown: Promise<unknown> | undefined;
+  let refused: Promise<{ code?: string }> | undefined;
+  manager.once('component:starting', () => {
+    shutdown = manager.stopAllComponents();
+    // The component's own handle asks too, and is refused: a shutdown is running.
+    refused = (
+      app as unknown as { lifecycle: LifecycleManager }
+    ).lifecycle.stopAllComponents();
+  });
+  await manager.registerComponent(app);
+  try {
+    const result = await manager.startComponent('app');
+    expect((await refused)?.code).toBe('already_in_progress');
+    expect(result.code).toBe('shutdown_in_progress');
+    await shutdown;
+    expect(startCalls).toBe(0);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

@@ -497,14 +497,6 @@ export class StartupOrchestration {
                   },
                   hasExpired: () => run.hasTimedOut,
                   budgetMS: run.effectiveTimeout,
-                  // A deferred auto-start whose `start()` the deadline kept from being
-                  // called was never attempted: reported as abandoned, as the rest of
-                  // its batch is.
-                  onSkipped: (): void => {
-                    if (wasFrozenAutoStart) {
-                      run.bulkStartup.frozenAutoStarts.add(name);
-                    }
-                  },
                 };
           const result = await this.core.componentStart.startComponentInternal(
             name,
@@ -516,6 +508,14 @@ export class StartupOrchestration {
             dependencyRead,
             run.bulkStartup.dependencyReads,
             run.restartSnapshots?.get(name),
+            // A deferred auto-start whose `start()` was never called - the deadline
+            // passed or a shutdown began first - was never attempted: reported as
+            // abandoned, as the rest of its batch is.
+            (): void => {
+              if (wasFrozenAutoStart) {
+                run.bulkStartup.frozenAutoStarts.add(name);
+              }
+            },
           );
 
           const settled = this.settleBatchMemberStart(

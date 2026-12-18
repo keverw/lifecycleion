@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { sleep } from '../sleep';
-import { Plain, setup } from './test-helpers';
+import { deferred, Plain, setup } from './test-helpers';
 
 // `app` depends on `db`. Its `start()` asks for a shutdown through its own handle and
 // still uses `db` once that returns, so the pass keeps `db` up.
@@ -110,3 +110,55 @@ test('a dependency a requesting stop keeps up is not sent the shutdown warning',
     await logger.close();
   }
 });
+
+// The requester settles while another component's warning hook runs, after the warning
+// list was chosen: the pass then stops `db`, and warns it first.
+for (const requester of ['start', 'stop'] as const) {
+  test(`a dependency released during the warning phase is warned before its stop (requesting ${requester})`, async () => {
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
+    const db = new Plain(logger, 'db');
+    const app = new Plain(logger, 'app', ['db']);
+    const other = new Plain(logger, 'other');
+    const events: string[] = [];
+    db.onShutdownWarning = () => {
+      events.push('db warn');
+    };
+    db.stop = (): Promise<void> => {
+      events.push('db stop');
+      return Promise.resolve();
+    };
+    const release = deferred();
+    other.onShutdownWarning = async () => {
+      release.resolve();
+      await sleep(20);
+    };
+    let request: Promise<unknown> | undefined;
+    const ask = function (this: Plain): Promise<void> {
+      request = this.lifecycle.stopAllComponents();
+      return release.promise.then(() => {
+        if (requester === 'start') {
+          throw new Error('bad config');
+        }
+      });
+    };
+    // `other` first, so it is running - and warned - while `app` starts.
+    await manager.registerComponent(other);
+    await manager.registerComponent(db);
+    await manager.registerComponent(app);
+    try {
+      if (requester === 'start') {
+        app.start = ask;
+        await manager.startAllComponents();
+      } else {
+        await manager.startAllComponents();
+        app.stop = ask;
+        await manager.stopComponent('app');
+      }
+      await request;
+      expect(events).toEqual(['db warn', 'db stop']);
+    } finally {
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}

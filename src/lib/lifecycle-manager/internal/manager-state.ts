@@ -189,6 +189,12 @@ export interface ShutdownPass {
    */
   requestingStarts: ReadonlySet<StartSettlement>;
 
+  /**
+   * The components that requested the pass through their own `lifecycle` handle, as the
+   * pass began. A handle request the latch refused is not among them.
+   */
+  requestingComponents: ReadonlySet<BaseComponent>;
+
   /** Settles once the pass's `timeoutMS` passes; `undefined` without one. */
   deadline: Promise<unknown> | undefined;
 }

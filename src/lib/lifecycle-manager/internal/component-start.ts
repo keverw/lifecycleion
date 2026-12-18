@@ -82,8 +82,6 @@ interface BulkStartDeadline {
   hasExpired: () => boolean;
   // The whole bulk budget, reported for a start the deadline ended.
   budgetMS: number;
-  // Told when the deadline keeps `start()` from being called at all.
-  onSkipped: () => void;
 }
 
 /** A dependency list that was read whole: every entry a name. */
@@ -271,6 +269,9 @@ export class ComponentStart {
     preReadDependencies?: DependencyRead,
     startupDependencyReads?: Map<BaseComponent, DependencyRead>,
     restartSnapshot?: RestartStartSnapshot,
+    // Told when `start()` is not called at all: the bulk deadline passed, or a shutdown
+    // began, before it could be.
+    onSkipped?: () => void,
   ): Promise<ComponentOperationResult> {
     const claim = Symbol(name);
     const { settlement, finishSettlement } =
@@ -288,6 +289,7 @@ export class ComponentStart {
           preReadDependencies,
           startupDependencyReads,
           restartSnapshot,
+          onSkipped,
         );
       } catch (error) {
         const crashResult = this.answerStartCrash(name, claim, error);
@@ -689,6 +691,7 @@ export class ComponentStart {
     preReadDependencies: DependencyRead | undefined,
     startupDependencyReads: Map<BaseComponent, DependencyRead> | undefined,
     restartSnapshot: RestartStartSnapshot | undefined,
+    onSkipped: (() => void) | undefined,
   ): Promise<ComponentOperationResult> {
     const preparation = this.prepareStart(
       name,
@@ -706,7 +709,7 @@ export class ComponentStart {
     // that never reached this component, reported skipped as after the claim.
     if (bulkStartup !== undefined && Date.now() >= bulkStartup.deadline) {
       bulkStartup.onTimeout();
-      bulkStartup.onSkipped();
+      onSkipped?.();
       this.reportStartSkipped(name);
       return {
         success: false,
@@ -736,7 +739,7 @@ export class ComponentStart {
         (bulkStartup.hasExpired() || Date.now() >= bulkStartup.deadline)
       ) {
         bulkStartup.onTimeout();
-        bulkStartup.onSkipped();
+        onSkipped?.();
         run.wasStartHookSkipped = true;
         throw this.recordStartupTimeout(run, bulkStartup.budgetMS);
       }
@@ -746,9 +749,11 @@ export class ComponentStart {
       // the attempt is answered as a start refused during shutdown. Not for a shutdown
       // the component itself requested through its `lifecycle` handle: the pass counts
       // the start as its requester and leaves it to run, as for one `start()` requests.
+      // Read from the running pass, so a handle request the latch refused does not count.
+      const activePass = this.core.state.activeShutdownPass;
       if (
-        this.core.shutdownPass.isShuttingDown &&
-        !this.core.state.requestingComponents.has(run.preparation.component)
+        activePass !== null &&
+        !activePass.requestingComponents.has(run.preparation.component)
       ) {
         if (this.isStartSuperseded(run)) {
           return this.supersededFailureResult(
@@ -757,6 +762,7 @@ export class ComponentStart {
           );
         }
         run.wasStartHookSkipped = true;
+        onSkipped?.();
         return this.recordSkippedStart(run, {
           code: 'shutdown_in_progress',
           reason: LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
