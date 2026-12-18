@@ -1409,6 +1409,19 @@ export class ShutdownPassRunner {
           return outsidePlan;
         };
         const isSkippedForProtection = (name: string): boolean => {
+          if (!isKeptUpForProtection(name)) {
+            return false;
+          }
+          // Kept up by this pass, but another caller may already be taking it down - an
+          // `unregisterComponent()` that forces the stop, say. That stop is waited for
+          // after the loop, as any concurrent stop is, rather than reported unfinished.
+          const state = this.core.state.componentStates.get(name);
+          if (state === 'stopping' || state === 'force-stopping') {
+            concurrentOwners.add(name);
+          }
+          return true;
+        };
+        const isKeptUpForProtection = (name: string): boolean => {
           refreshProtectedDependencies();
           if (protectedDependencies.has(name)) {
             stoppingComponents.add(name);

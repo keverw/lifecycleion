@@ -765,6 +765,34 @@ for (const mode of ['throws', 'rejects'] as const) {
   });
 }
 
+test('a log entry whose exit accessor throws is still written, and the failure is reported', () => {
+  const written: string[] = [];
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          written.push(entry.message);
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  const failure = new Error('exit accessor throws');
+  Object.defineProperty(logger, 'exit', {
+    get(): never {
+      throw failure;
+    },
+  });
+  const output = muteConsoleError();
+  try {
+    expect(() => logger.error('fatal', { exitCode: 1 })).not.toThrow();
+    expect(written).toEqual(['fatal']);
+    expect(output).toEqual(['Logger exit(1) failed: exit accessor throws']);
+  } finally {
+    restoreConsoleError();
+  }
+});
+
 test('an exit() rejection for an entry logged from inside its console report is not reported again', async () => {
   let exits = 0;
   class RejectingExitLogger extends Logger {

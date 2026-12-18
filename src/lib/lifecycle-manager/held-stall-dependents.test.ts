@@ -594,3 +594,36 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
     await logger.close();
   }
 });
+
+test('a dependency a stall keeps up, which another caller is already stopping, is waited for', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const x = stallingPlain(logger, 'x', ['db']);
+  await manager.registerComponent(db);
+  await manager.registerComponent(x);
+  await manager.startAllComponents();
+  const stopping = manager.stopComponent('x');
+  db.stop = async () => {
+    await sleep(100);
+  };
+  // Forced by the caller, so it goes ahead with `x` still up.
+  const unregistering = manager.unregisterComponent('db', { forceStop: true });
+  await sleep(0);
+  x.failStop(new Error('stop failed'));
+  await stopping;
+  expect(manager.getComponentStatus('x')?.state).toBe('stalled');
+  try {
+    const result = await manager.stopAllComponents({
+      retryStalled: false,
+      timeoutMS: 2_000,
+    });
+    // Not "Shutdown is still in progress for: db": the pass waited for that stop.
+    expect(result.reason).toBe('Stalled: x');
+    expect(manager.getComponentStatus('db')?.state).toBe('stopped');
+    // Its stop ran, but the unregister half meets the pass still in progress.
+    expect((await unregistering).wasStopped).toBe(true);
+  } finally {
+    await manager.unregisterComponent('x', { forceStop: true });
+    await logger.close();
+  }
+});

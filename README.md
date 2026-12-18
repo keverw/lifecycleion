@@ -168,7 +168,7 @@ Each library has reference documentation in the [docs](./docs) folder. Click a l
 
 ## Design Scope
 
-Lifecycleion defends against hostile data arriving at runtime, such as server responses, headers, cookies and redirects. Code you give it, like components, callbacks, listeners and log sinks, is trusted to be consistent but not to be correct: when it throws or rejects, the error is contained instead of crashing your process, and reported as each feature's docs describe. You can subclass, wrap or mock its classes, as long as an override forwards its own arguments to `super` (or a wrapper to what it wraps) and keeps the method's contract, with a few documented exceptions. Replacing JavaScript built-ins is not supported. See [Design Scope](./docs/design-scope.md) for the full details.
+Lifecycleion defends against hostile data arriving at runtime, such as server responses, headers, cookies and redirects. Code you give it, like components, callbacks, listeners and log sinks, is trusted to be consistent but not to be correct: when it throws or rejects, the error is contained instead of crashing your process, and reported as each feature's docs describe. You can subclass, wrap or mock its classes, as long as an override forwards its own arguments to `super` (or a wrapper to what it wraps) and keeps the method's contract, with a few documented exceptions. JavaScript built-ins, and any polyfills for them, are expected to behave as the language spec defines. See [Design Scope](./docs/design-scope.md) for the full details.
 
 ## Change Log
 

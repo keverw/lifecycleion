@@ -33,7 +33,7 @@ No behavior changes. The existing tests are the safety net. These come before ne
 ## Waiting on a Decision
 
 - [interceptor-host-choices.md](interceptor-host-choices.md): needs the owner to pick a direction before any work starts.
-- [lifecycle-review-followups.md](lifecycle-review-followups.md): whether shutdown warnings skip dependencies a pass keeps running needs a decision. The plan also bounds the stop tokens kept across failed force retries, keeps shutdown from rebuilding its protected set for every candidate, and adds tests for the rare exit-hook branches.
+- [lifecycle-review-followups.md](lifecycle-review-followups.md): whether shutdown warnings skip dependencies a pass keeps running needs a decision. The plan also bounds the stop tokens kept across failed force retries, releases timed-out shutdown passes a never-settling start keeps alive, keeps shutdown from rebuilding its protected set for every candidate, and adds tests for the rare exit-hook branches.
 
 ## Only If a Trigger Comes Up
 

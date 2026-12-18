@@ -1320,7 +1320,7 @@ export class Logger extends EventEmitter {
     // codes: the request then goes through that `exit()` alone, when the entry has been
     // written, so what it does with the code is what counts.
     const entryExit = isExitCodeRequest(exitCode)
-      ? this.reserveEntryExit(exitCode, this.exit === ORIGINAL_EXIT)
+      ? this.reserveEntryExit(exitCode, this.isOriginalExit())
       : undefined;
     // Control characters are stripped as well as the ends trimmed. The text sinks frame
     // these as `[service] [entity]` prefixes with nothing escaped, so a name carrying a
@@ -1742,6 +1742,19 @@ export class Logger extends EventEmitter {
    * rejection lands after that report's guard has cleared: it is still observed, but a
    * report of it would start the same cycle again.
    */
+  /**
+   * Whether `exit()` is still this class's own. A lookup that throws - a mock's `exit`
+   * accessor - counts as a replacement: the entry is still written, and the same
+   * lookup failing again in `exitForEntry()` is reported there.
+   */
+  private isOriginalExit(): boolean {
+    try {
+      return this.exit === ORIGINAL_EXIT;
+    } catch {
+      return false;
+    }
+  }
+
   private exitForEntry(code: number): void {
     const shouldSuppressFailureReport = isConsoleReportActive();
     const report = (error: unknown): void => {

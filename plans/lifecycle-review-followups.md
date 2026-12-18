@@ -12,6 +12,10 @@ Decide whether the warning phase should skip a component the pass will keep runn
 
 Each force retry of a stalled component keeps the token of the attempt it continues (`stalledStopEarlierTokens` in `internal/component-stop.ts`), so a late success of any earlier attempt still clears the stall. A review counted 99 tokens after 100 failed retries of one component. An attempt whose hook has already settled cannot finish late, so its token can be dropped once its hook settles. Keep only the tokens of attempts whose hooks are still pending, and add a test that the set stays bounded under repeated failures.
 
+## Timed-Out Shutdown Passes Kept by a Start That Never Settles
+
+With `waitForAbandonedStarts: true` and a start that never settles, each shutdown pass that times out stays reachable through the reactions `waitUnlessHalted()` (in `internal/shutdown-pass.ts`) attached to that start's promise. A review kept 90 passes alive after 90 retries, and they were collected only once the start settled. Same retention problem as the stop tokens above: let an expired pass detach its waiter, or share one settlement subscription that releases each pass when it ends, and add a `WeakRef` test that an expired pass is collectible while the start is still pending.
+
 ## Protected Dependencies Rebuilt for Every Stop Candidate
 
 `refreshProtectedDependencies()` in `internal/shutdown-pass.ts` rebuilds the whole protected set for each component the pass considers. With one abandoned start at the end of a long dependency chain, the reads grow with the square of the chain's length: a review measured about 322,000 dependency reads for 400 components, and a 600-component chain used up a 100 ms budget. Build the set once per pass and refresh it only when a start or a cleanup that owns dependencies changes, then add a test that counts the reads.
