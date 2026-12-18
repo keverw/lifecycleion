@@ -1063,6 +1063,16 @@ export class ShutdownPassRunner {
           ) {
             protectDependencies(name, warningExcluded);
           }
+          // A start that requested this shutdown, synchronously or through its own
+          // `lifecycle` handle, is not waited for and may still use its dependencies,
+          // so they stay up: not asked to drain, as for a held stall below.
+          const requester = this.core.registry.getComponent(name);
+          if (
+            (settlement !== undefined && requestingStarts.has(settlement)) ||
+            (requester !== undefined && requestingComponents.has(requester))
+          ) {
+            protectDependencies(name, warningExcluded);
+          }
         }
         // A stall the pass leaves as it found it is not warned: nothing this pass runs
         // will stop it. It holds its dependencies for as long as it stays stalled, so

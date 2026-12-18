@@ -1,12 +1,6 @@
 # Plan: Lifecycle Manager Follow-Ups From the PR #35 Reviews
 
-Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `lifecycle-review-followups`). The first item needs the owner to decide the behavior. The next two are easier after the [state machine refactor](lifecycle-state-machine.md). The last adds tests only.
-
-## Shutdown Warnings for Dependencies a Pass Keeps Running
-
-When a component's `start()` awaits a shutdown through its `lifecycle` handle, the pass keeps that start's dependencies running, since the start may still use them. The warning phase still calls their `onShutdownWarning()` hooks. A hook that stops accepting work there can leave a dependency unusable while the start or its cleanup still needs it.
-
-Decide whether the warning phase should skip a component the pass will keep running, and report it as skipped with a reason, or whether a warning still means "a shutdown has begun" for every component. Document the choice either way, and test it.
+Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `lifecycle-review-followups`). The first three are easier after the [state machine refactor](lifecycle-state-machine.md). The last adds tests only.
 
 ## Stop Tokens Kept Across Failed Force Retries
 

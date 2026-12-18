@@ -933,3 +933,4 @@
 - Logger: `exit()` accepts no code and then requests code 0, so it never replaces a pending failure. It does not read `process.exitCode`.
 - LifecycleManager: with `detachSignalsOnStop`, an unexpected stop reported from inside a `start()` that is still running no longer detaches the process signals. They are detached once that `start()` ends, if nothing else is left running.
 - Logger: a log entry's `exitCode` request contains a failure of an `exit()` override, a throw or an `async` override's rejection, and reports it on the console, instead of throwing out of the log call or leaving an unhandled rejection. A direct `exit()` call still throws to its caller.
+- LifecycleManager shutdown: the dependencies a `start()` that requested the shutdown keeps up, through its own `lifecycle` handle or synchronously, are not sent `onShutdownWarning()`, so a warning hook that stops accepting work cannot leave them unusable while that start still needs them.
