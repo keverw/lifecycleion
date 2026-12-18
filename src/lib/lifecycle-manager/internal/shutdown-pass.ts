@@ -834,8 +834,8 @@ export class ShutdownPassRunner {
       // Each registered instance's dependencies, read once for this pass's concurrent-owner
       // checks. The owners and their settling are judged fresh on every check, but what a
       // component depends on is not re-read: a `getDependencies()` that answers
-      // differently on a later read is outside the library's guarantees (the README's
-      // Design Scope), and re-reading every link on every check made a long protected
+      // differently on a later read is outside the library's guarantees (see
+      // docs/design-scope.md), and re-reading every link on every check made a long protected
       // chain cost a read per link per candidate. Keyed by instance, looked up by name at
       // each read, so a component a stop or a sink replaced under the same name is read
       // as the new instance.

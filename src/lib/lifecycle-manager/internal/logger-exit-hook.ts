@@ -31,7 +31,7 @@ interface LoggerExitLead {
  * that exit's phase as of this call. The hook needs the request as the logger passes it,
  * forwarded synchronously. One a wrapper of the callback rebuilt without its `exitState`
  * still stops the components and proceeds, but the hook cannot tell its repeats from a
- * new exit (see the README's Design Scope). A member missing, or whose read throws,
+ * new exit (see docs/design-scope.md). A member missing, or whose read throws,
  * reads `undefined`, and a promise found in place of the request or its members has its
  * rejection observed.
  */

@@ -17,19 +17,18 @@ No behavior changes. The existing tests are the safety net. These come before ne
 
 5. [lifecycle-state-machine.md](lifecycle-state-machine.md): one owner per component's state, which closes the class of "two records disagree for a few microtasks" bugs.
 6. [threat-model-trim.md](threat-model-trim.md): removes about 400 lines that guard against a replaced environment, where the HTTP review rounds kept finding edge cases. Do it before the next one, so there is less code to split.
-7. [trim-plain-value-containment.md](trim-plain-value-containment.md): settles the lifecycle manager's promise containment against the README's Design Scope, trimming or finishing it per surface, with the PR #35 findings that were declined.
-8. [shared-refusal-helpers.md](shared-refusal-helpers.md): three small simplifications in the adapters.
-9. [split-large-http-methods.md](split-large-http-methods.md): breaks up the three largest HTTP methods, easier once the threat-model trim and the refusal helpers above have removed code.
-10. [monotonic-deadlines.md](monotonic-deadlines.md): the lifecycle manager measures its deadlines with the monotonic clock instead of `Date.now()`, so a tiny budget cannot expire early and a wall-clock change cannot skew one. The one item in this section that changes behavior, slightly. Easier after the state machine.
+7. [shared-refusal-helpers.md](shared-refusal-helpers.md): three small simplifications in the adapters.
+8. [split-large-http-methods.md](split-large-http-methods.md): breaks up the three largest HTTP methods, easier once the threat-model trim and the refusal helpers above have removed code.
+9. [monotonic-deadlines.md](monotonic-deadlines.md): the lifecycle manager measures its deadlines with the monotonic clock instead of `Date.now()`, so a tiny budget cannot expire early and a wall-clock change cannot skew one. The one item in this section that changes behavior, slightly. Easier after the state machine.
 
 ## Features
 
-11. [start-all-wait-for-pending-starts.md](start-all-wait-for-pending-starts.md): an opt-in wait for starts already running. Easier on top of the state machine.
-12. [total-timeout.md](total-timeout.md): a deadline for a whole request, retries included.
-13. [event-meta.md](event-meta.md): timestamps and sequence numbers on lifecycle events.
-14. [is-plain-record.md](is-plain-record.md): publish an existing helper.
-15. [clear-site-data.md](clear-site-data.md): honor `Clear-Site-Data: "cookies"` in the cookie jar.
-16. [react-native-target.md](react-native-target.md): the largest feature here, and the only one that needs testing on a device. Easier after the HTTP refactors above.
+10. [start-all-wait-for-pending-starts.md](start-all-wait-for-pending-starts.md): an opt-in wait for starts already running. Easier on top of the state machine.
+11. [total-timeout.md](total-timeout.md): a deadline for a whole request, retries included.
+12. [event-meta.md](event-meta.md): timestamps and sequence numbers on lifecycle events.
+13. [is-plain-record.md](is-plain-record.md): publish an existing helper.
+14. [clear-site-data.md](clear-site-data.md): honor `Clear-Site-Data: "cookies"` in the cookie jar.
+15. [react-native-target.md](react-native-target.md): the largest feature here, and the only one that needs testing on a device. Easier after the HTTP refactors above.
 
 ## Waiting on a Decision
 
