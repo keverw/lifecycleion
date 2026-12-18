@@ -359,11 +359,16 @@ export class LifecycleManagerState {
   // awaiting the pass that request began, so that pass does not wait for it.
   public readonly requestingComponents = new Map<BaseComponent, number>();
 
-  // How many times the built-in `stopAllComponents()` has been entered. It decides
-  // synchronously - a refusal, or a pass that captures its requesters before its first
-  // await - so a handle request that saw it entered during its own call can drop its
-  // marks at once, and a refused request leaves none for a later pass to capture.
-  public stopAllEntries = 0;
+  // The handle requests (`requestedBy()`) whose call is running right now, innermost
+  // last. The built-in `stopAllComponents()` or `restartAllComponents()` that such a call
+  // reaches synchronously claims it, and drops its marks once it has decided - refused,
+  // or a pass begun that captured them before its first await - so a refused request
+  // leaves none for a later pass to capture. A request an override forwards only after
+  // awaiting is no longer here by then, and keeps its marks until it settles.
+  public readonly handleRequests: Array<{
+    isClaimed: boolean;
+    release: () => void;
+  }> = [];
   // Every `start()` call still running, of whatever attempt: the current one, one a newer
   // attempt replaced, or one the manager gave up on. Added as `start()` is called, and
   // withdrawn once that call settles or its registration is released. A shutdown does
@@ -486,4 +491,14 @@ export class LifecycleManagerState {
 
   // Signal management
   public processSignalManager: ProcessSignalManager | null = null;
+
+  /** Claim the innermost running handle request, if one is running and unclaimed. */
+  public claimHandleRequest(): { release: () => void } | undefined {
+    const request = this.handleRequests.at(-1);
+    if (request === undefined || request.isClaimed) {
+      return undefined;
+    }
+    request.isClaimed = true;
+    return request;
+  }
 }

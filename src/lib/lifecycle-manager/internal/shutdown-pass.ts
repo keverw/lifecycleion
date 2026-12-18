@@ -1,3 +1,4 @@
+import { isHookEntryBlocked } from './component-dispatch';
 import { containStrayPromise } from './override-result';
 import { ulid } from 'ulid';
 import { observeRejection } from '../../internal/promise-reactions';
@@ -1620,13 +1621,22 @@ export class ShutdownPassRunner {
             // as the pass's warning phase, so a pass that times out during it still
             // publishes its outcome before it completes. A stop that stalled meanwhile
             // halts the pass here, as at the other waits, under `haltOnStall`.
+            // Kept pending while another operation has the component - a stop another
+            // caller has in flight, say - whose hook the phase would not call: the pass
+            // may come back to it, as a stall to retry, and warns it then.
             if (
-              lateWarnings.delete(name) &&
+              lateWarnings.has(name) &&
+              !isHookEntryBlocked(
+                this.core.componentAccess,
+                name,
+                this.core.state.componentStates.get(name),
+              ) &&
               (isRunningByRecord(this.core, name) ||
                 (shouldRetryStalled &&
                   this.core.state.stalledComponents.has(name) &&
                   !heldStalls.has(name)))
             ) {
+              lateWarnings.delete(name);
               warningPhase = this.runShutdownWarningPhase(
                 [name],
                 this.core.config.shutdownWarningTimeoutMS,

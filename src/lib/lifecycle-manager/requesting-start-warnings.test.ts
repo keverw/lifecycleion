@@ -319,3 +319,60 @@ test('a released stall the pass retries gets its late warning before the retry',
     await logger.close();
   }
 });
+
+test("a late warning another caller's stop blocked is delivered when the pass retries that stall", async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
+  const db = new Plain(logger, 'db');
+  const app = new Plain(logger, 'app', ['db']);
+  const other = new Plain(logger, 'other');
+  const events: string[] = [];
+  db.onShutdownWarning = () => {
+    events.push('db warn');
+  };
+  const dbStop = deferred();
+  db.stop = () => dbStop.promise;
+  let forceCalls = 0;
+  db.onShutdownForce = (): void => {
+    forceCalls++;
+    events.push('db force');
+    if (forceCalls === 1) {
+      throw new Error('force failed');
+    }
+  };
+  const release = deferred();
+  other.onShutdownWarning = async () => {
+    release.resolve();
+    await sleep(10);
+  };
+  await manager.registerComponent(other);
+  await manager.registerComponent(db);
+  await manager.registerComponent(app);
+  await manager.startAllComponents();
+  // Another caller's stop of `db`, still in flight when the pass first reaches it.
+  const independent = manager.stopComponent('db', {
+    allowStopWithRunningDependents: true,
+  });
+  let request: Promise<unknown> | undefined;
+  app.stop = function (this: Plain): Promise<void> {
+    request = this.lifecycle.stopAllComponents({
+      retryStalled: true,
+      haltOnStall: false,
+    });
+    return release.promise.then(() => {
+      // Fails once the pass has passed `db` by, so the pass retries the stall.
+      setTimeout(() => dbStop.reject(new Error('stop failed')), 30);
+    });
+  };
+  try {
+    await manager.stopComponent('app', {
+      allowStopWithRunningDependents: true,
+    });
+    await request;
+    await independent;
+    expect(events).toEqual(['db force', 'db warn', 'db force']);
+  } finally {
+    await manager.unregisterComponent('db', { forceStop: true });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

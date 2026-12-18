@@ -685,12 +685,17 @@ export class LifecycleManager
   public stopAllComponents(
     options?: StopAllOptions | null,
   ): Promise<ShutdownResult> {
-    this.core.state.stopAllEntries++;
-    return settleOperation(
-      'stopAllComponents',
-      () => this.core.shutdownPass.stopAllComponentsOperation(options),
-      (error, reason, code) => crashedShutdownResult(error, reason, code),
-    );
+    // A handle request this call is serving decides here, synchronously.
+    const handleRequest = this.core.state.claimHandleRequest();
+    try {
+      return settleOperation(
+        'stopAllComponents',
+        () => this.core.shutdownPass.stopAllComponentsOperation(options),
+        (error, reason, code) => crashedShutdownResult(error, reason, code),
+      );
+    } finally {
+      handleRequest?.release();
+    }
   }
 
   /**
@@ -722,18 +727,25 @@ export class LifecycleManager
       startupResult?: StartupResult;
     } = {};
 
-    return settleOperation(
-      'restartAllComponents',
-      () => this.core.restart.restartAllComponentsOperation(options, phases),
-      (error, reason, code) => ({
-        shutdownResult:
-          phases.shutdownResult ?? crashedShutdownResult(error, reason, code),
-        startupResult:
-          readableStartupResult(phases.startupResult) ??
-          crashedStartupResult(error, reason, code),
-        success: false,
-      }),
-    );
+    // A handle request this call is serving: the restart accepts or refuses its stop
+    // phase synchronously, as `stopAllComponents()` decides.
+    const handleRequest = this.core.state.claimHandleRequest();
+    try {
+      return settleOperation(
+        'restartAllComponents',
+        () => this.core.restart.restartAllComponentsOperation(options, phases),
+        (error, reason, code) => ({
+          shutdownResult:
+            phases.shutdownResult ?? crashedShutdownResult(error, reason, code),
+          startupResult:
+            readableStartupResult(phases.startupResult) ??
+            crashedStartupResult(error, reason, code),
+          success: false,
+        }),
+      );
+    } finally {
+      handleRequest?.release();
+    }
   }
 
   // ============================================================================

@@ -199,3 +199,61 @@ test('a deferred auto-start whose own setting read begins a shutdown is reported
     await logger.close();
   }
 });
+
+test('a handle restart refused for its options leaves no mark for a later shutdown to count', async () => {
+  const { logger, manager } = setup();
+  const app = new Plain(logger, 'app');
+  let startCalls = 0;
+  app.start = (): Promise<void> => {
+    startCalls++;
+    return Promise.resolve();
+  };
+  let refused: Promise<{ success: boolean }> | undefined;
+  let shutdown: Promise<unknown> | undefined;
+  manager.once('component:starting', () => {
+    refused = (
+      app as unknown as { lifecycle: LifecycleManager }
+    ).lifecycle.restartAllComponents({ shutdownTimeoutMS: -1 });
+    shutdown = manager.stopAllComponents();
+  });
+  await manager.registerComponent(app);
+  try {
+    const result = await manager.startComponent('app');
+    expect((await refused)?.success).toBe(false);
+    await shutdown;
+    expect(result.code).toBe('shutdown_in_progress');
+    expect(startCalls).toBe(0);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test("a handle restart's marks do not reach a shutdown begun during its startup phase", async () => {
+  const { logger, manager } = setup();
+  const app = new Plain(logger, 'app');
+  let startCalls = 0;
+  app.start = (): Promise<void> => {
+    startCalls++;
+    return Promise.resolve();
+  };
+  await manager.registerComponent(app);
+  await manager.startAllComponents();
+  expect(startCalls).toBe(1);
+  let shutdown: Promise<unknown> | undefined;
+  manager.on('component:starting', () => {
+    shutdown ??= manager.stopAllComponents();
+  });
+  try {
+    await (
+      app as unknown as { lifecycle: LifecycleManager }
+    ).lifecycle.restartAllComponents();
+    await shutdown;
+    expect(shutdown).toBeDefined();
+    // The restart's start of `app` is skipped for that shutdown, not run.
+    expect(startCalls).toBe(1);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

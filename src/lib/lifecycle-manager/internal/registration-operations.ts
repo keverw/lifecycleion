@@ -1684,10 +1684,8 @@ export class RegistrationOperations {
         options?: GetValueOptions | null,
       ) => this.core.messaging.getValueSettled<T>(compName, key, from, options),
       stopAllComponentsInternal: (options?: StopAllOptions | null) =>
-        this.requestedBy(
-          component,
-          () => this.core.manager.stopAllComponents(options),
-          true,
+        this.requestedBy(component, () =>
+          this.core.manager.stopAllComponents(options),
         ),
       restartAllComponentsInternal: (options?: RestartAllOptions | null) =>
         this.requestedBy(component, () =>
@@ -1710,9 +1708,6 @@ export class RegistrationOperations {
   private requestedBy<T>(
     component: BaseComponent,
     request: () => Promise<T>,
-    // A stop-all request: once the built-in method has been entered during the call, it
-    // has decided, so the marks are dropped then rather than when the request settles.
-    isStopAll = false,
   ): Promise<T> {
     const releaseMarks = markRequestingComponent(this.core, component);
     let isReleased = false;
@@ -1722,21 +1717,25 @@ export class RegistrationOperations {
         releaseMarks();
       }
     };
-    const stopAllEntriesBefore = this.core.state.stopAllEntries;
+    // While the call runs, the built-in bulk method it reaches synchronously claims this
+    // request and drops its marks once it has decided (`claimHandleRequest()`): accepted,
+    // its pass has captured them, and refused, they must not linger for a pass a later
+    // call begins. An override that awaits before forwarding reaches it only after the
+    // call has returned, and the marks are held until the request settles.
+    const running = { isClaimed: false, release };
+    const { handleRequests } = this.core.state;
+    handleRequests.push(running);
+    const removeRunning = (): void => {
+      const index = handleRequests.lastIndexOf(running);
+      if (index !== -1) {
+        handleRequests.splice(index, 1);
+      }
+    };
     let pending: Promise<T>;
     try {
       pending = request();
-      // Accepted, its pass has captured the marks already. Refused - a shutdown already
-      // running, invalid options - they must not linger for a pass a later call begins.
-      // An override that awaits before forwarding has not entered it yet, and keeps
-      // them until the request settles.
-      if (
-        isStopAll &&
-        this.core.state.stopAllEntries !== stopAllEntriesBefore
-      ) {
-        release();
-      }
     } catch (error) {
+      removeRunning();
       release();
       // Answered as the rejection a promise-returning method gives, so a request fired
       // without awaiting it is contained here as well.
@@ -1745,6 +1744,7 @@ export class RegistrationOperations {
       rejected.catch(() => {});
       return rejected;
     }
+    removeRunning();
     // The pass captures its requesters synchronously, before its first await, but it
     // may begin only after the override's own awaits: held until the request settles.
     // Watched through the library's own adoption, so a native promise with an own
