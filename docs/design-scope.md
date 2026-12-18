@@ -2,6 +2,15 @@
 
 What Lifecycleion promises, and where its guarantees stop, comes in four parts: the untrusted data it defends against, the code you supply that it contains, how far it goes when you extend it, and the built-ins it relies on.
 
+<!-- toc -->
+
+- [Untrusted Data](#untrusted-data)
+- [Code You Supply](#code-you-supply)
+- [Extending Lifecycleion](#extending-lifecycleion)
+- [Built-ins and Runtime Objects](#built-ins-and-runtime-objects)
+
+<!-- tocstop -->
+
 ## Untrusted Data
 
 Lifecycleion defends against untrusted data reaching it at runtime: server responses, headers, cookies, redirect targets and URLs. This is its security promise. It also defends caller data with a polluted prototype where that would change what it reads. Configuration lists such as domain and origin allowlists are read by their own entries, so an index added to `Array.prototype` or `Object.prototype` is not read as an entry. Rendering, redaction and record rebuilding read a value's own properties, so a property a JSON merge of untrusted input added to `Object.prototype` does not appear in the output or change the records the library builds, and a `__proto__` key stays an ordinary entry. Beyond that it does not defend against prototype pollution: a polluted option name such as `Object.prototype.maxSize` can still be read as a setting, and a JSON request body is serialized by `JSON.stringify`, which reads a polluted index through an array's hole.
@@ -10,9 +19,9 @@ Lifecycleion defends against untrusted data reaching it at runtime: server respo
 
 Code you hand to Lifecycleion, which it then calls, is trusted to be consistent but not to be correct. That covers components, option getters, callbacks, event listeners, log sinks, adapters and interceptors. A throw or rejection from it, or from a promise it returns, is contained rather than escaping. What happens next is up to the operation it belongs to, as its own documentation describes: a `start()` that throws fails the start, an `onShutdownWarning()` that throws is reported while the shutdown goes on, and a `tags` getter in log options that throws is treated as if it were absent. A listener you register yourself on the global `'error'` channel is called by the runtime, not by Lifecycleion, so it must catch its own failures (see [The Reporting Pattern](./safe-handle-callback.md#the-reporting-pattern)).
 
-Such code may call back into the library while one of its operations is running, such as a listener that stops a component or a getter that registers one. That is contained too: nothing crashes and every failure is reported. The outcome of the two together is not guaranteed to be consistent, though, so prefer to make such calls after the operation returns.
+Such code may call back into the library while one of its operations is running, such as a listener that stops a component or a getter that registers one. Those calls follow the same containment and reporting rules: nothing crashes, and each failure is reported or handled as its operation's documentation describes. The outcome of the two together is not guaranteed to be consistent, though, so prefer to make such calls after the operation returns.
 
-A promise or thenable such code returns is adopted into a promise the library owns, the way `await` adopts it and with the same limits: a thenable whose `then` never settles hangs the wait, and a promise whose `constructor` or species is broken fails the operation but leaves its own rejection unhandled. A native promise is observed through `Promise.prototype.then`, even when it has been given a `then` of its own, so a no-op or throwing `then` added to it cannot hang an operation or hide its rejection. A few shapes that cannot be told apart safely, such as some Proxies around a promise, may be refused with a `TypeError` instead.
+A promise or thenable such code returns is adopted into a promise the library owns, the way `await` adopts it and with the same limits: a thenable whose `then` never settles hangs the wait, and a promise whose `constructor` or species is broken fails the operation but leaves its own rejection unhandled. A native promise is observed through `Promise.prototype.then`, even when a `then` of its own has been added to that one promise, so a no-op or throwing `then` added to it cannot hang an operation or hide its rejection. A `Promise` subclass whose class defines its own `then` method is followed through that method, as `await` follows it. An `async` `then` that resolves and then throws leaves the promise it returns rejected and unhandled, as it does under `await`. A few shapes that cannot be told apart safely, such as some Proxies around a promise, may be refused with a `TypeError` instead.
 
 Where `LifecycleManager` expects a plain value, a promise is never taken as permission to bypass a safety check. Its options, component settings such as timeouts and flags, and metadata methods such as `getName()`, `isOptional()` and `getDependencies()` treat a promise as a value of the wrong type: an option or setting is refused, a method's answer is reported and not used, and the promise's rejection is observed. Elsewhere, such as another module's options, an `async` getter standing in for a method, or a promise-valued field on a result object, values are typed as plain values so that you keep them synchronous. A promise there is handled as that option handles any value of the wrong type, which some options refuse and others read as it is, and its rejection may go unhandled.
 
