@@ -358,6 +358,10 @@ export class LifecycleManagerState {
   // `lifecycle` handle, each with how many (`requestedBy()`): a stop of one may be
   // awaiting the pass that request began, so that pass does not wait for it.
   public readonly requestingComponents = new Map<BaseComponent, number>();
+  // Set while the logger exit hook calls `stopAllComponents()`: a pass begun there was
+  // requested by the logger, not by the hook whose log line triggered the exit - nothing
+  // can await an exit - so it records no requesters and stops their dependencies.
+  public isLoggerExitShutdownCall = false;
 
   // The handle requests (`requestedBy()`) whose call is running right now, innermost
   // last. The built-in `stopAllComponents()` or `restartAllComponents()` that such a call

@@ -419,13 +419,18 @@ export class ShutdownPassRunner {
   ): Promise<ShutdownResult> {
     // Capture the synchronous caller before warning hooks or any await. A start
     // requesting shutdown may await this pass, so the pass must not join it.
-    const requestingStarts = new Set(this.core.state.invokingStarts);
+    // A pass the logger exit hook begins has no requester: the component whose log line
+    // triggered the exit cannot await it.
+    const isLoggerExitPass = this.core.state.isLoggerExitShutdownCall;
+    const requestingStarts = new Set(
+      isLoggerExitPass ? [] : this.core.state.invokingStarts,
+    );
     pass.requestingStarts = requestingStarts;
     // Likewise a component that requested it through its own `lifecycle` handle: a stop
     // of it in flight elsewhere may be awaiting this pass, so the pass does not wait for
     // that stop.
     const requestingComponents = new Set(
-      this.core.state.requestingComponents.keys(),
+      isLoggerExitPass ? [] : this.core.state.requestingComponents.keys(),
     );
     pass.requestingComponents = requestingComponents;
     const startTime = Date.now();

@@ -355,13 +355,22 @@ export class LoggerExitHook {
           let didStopFail = false;
 
           try {
-            const shutdownResult = (
-              await adoptOverrideResult(
-                this.core.manager.stopAllComponents({
-                  ...this.core.config.shutdownOptions,
-                }),
-              )
-            ).value;
+            // Marked for the call's synchronous part, where the pass records its
+            // requesters: the hook whose log line triggered this exit did not request it.
+            let shutdownRequest: unknown;
+            const wasLoggerExitShutdownCall =
+              this.core.state.isLoggerExitShutdownCall;
+            this.core.state.isLoggerExitShutdownCall = true;
+            try {
+              shutdownRequest = this.core.manager.stopAllComponents({
+                ...this.core.config.shutdownOptions,
+              });
+            } finally {
+              this.core.state.isLoggerExitShutdownCall =
+                wasLoggerExitShutdownCall;
+            }
+            const shutdownResult = (await adoptOverrideResult(shutdownRequest))
+              .value;
             shutdownCode = isObjectLike(shutdownResult)
               ? Reflect.get(shutdownResult, 'code')
               : undefined;

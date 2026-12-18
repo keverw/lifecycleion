@@ -17,3 +17,23 @@ With `waitForAbandonedStarts: true` and a start that never settles, each shutdow
 ## Tests for the Rare Exit-Hook Branches
 
 Several branches in `src/lib/lifecycle-manager/internal/logger-exit-hook.ts` have no test: the superseded-lead branches in `waitForRunningShutdown` and after the "stopping components" log line, and `proceedWithLoggerExit` for an exit already `completed`, along with its `'finishing'` arm. The escalation settlement retry in `internal/shutdown-pass.ts` has none either. Neither has the documented refusal of a start while the logger `isFinishingExit` without the hook, though a probe shows it works. Add a test for each, starting with the `isFinishingExit` refusal, since it is a documented rule.
+
+## Requester Marks Tied to One Request
+
+A handle request's requester marks (`requestingComponents`, and `invokingStarts` for a start's synchronous part) are global while they are set. Two cases let an unrelated pass read them: an override of `stopAllComponents()` or `restartAllComponents()` that awaits before forwarding keeps them until its request settles, and a getter, sink or `onForceShutdown` that begins a second shutdown while a handle call is still deciding lets that second pass capture the marks of a call that is then refused. Either way that pass neither joins nor aborts the start, and keeps its dependencies up. Fix by handing the marks to the pass the request itself begins, rather than to whichever pass reads them first. Likely part of the state machine refactor, which tracks the operation that owns each component.
+
+## Rollback of a Kept-Up Late Start Absent From the Startup Order
+
+In `internal/startup-orchestration.ts`, a late start the rollback keeps up for a dependent, but that is not in this startup's order, sorts as the newest name, so the rollback tries it before its dependent. That stop is refused with `has_running_dependents`, the dependent then stops, and the round loop ends because `keptLateStarts` did not grow, leaving the late start running. Rerun a round when a refused stop's dependents have since stopped, or order kept-up names after their dependents. Needs a test that builds a kept-up late start outside the startup's order.
+
+## Dependents of a Stall That Arises During the Initial Yield
+
+Under `haltOnStall`, `heldStalls` and `warningExcluded` are built before the pass yields for an immediately rejecting requester. A stall recorded during that yield is not warned, but its dependents are: they get `onShutdownWarning()` and are then held, as the loop adds the stall to `heldStalls`. Recompute the held stalls after the yield, or fold this into the state machine's warning rule.
+
+## Logger "Settled On" Line Before Normalization
+
+In simulated mode, when `process.exit` reappears before commit, the console can print `Logger exit code settled on 400` followed by a line correcting it to 1. Print the normalized code once.
+
+## Probe: A Replaced Requesting Start
+
+A timed-out first `start()` still running after a successful forced retry, which then requests a shutdown through its handle, may lose dependency protection: `isStartStillInProgress` reads only the current settlement. Probe first (attempt 1 times out, attempt 2 succeeds, attempt 1 calls `this.lifecycle.stopAllComponents()`), then decide.
