@@ -779,10 +779,8 @@ test('an exit() rejection for an entry logged from inside its console report is 
   const output = muteConsoleError();
   // A console subscriber that logs every report as a fatal entry, capped so a cycle
   // ends the test rather than hanging it.
-  // eslint-disable-next-line no-console -- the subscriber wraps the muted console
   const muted = console.error;
   let forwarded = 0;
-  // eslint-disable-next-line no-console -- installing the subscriber is the point
   console.error = (...args: unknown[]): void => {
     muted(...args);
     if (forwarded < 5) {

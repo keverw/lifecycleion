@@ -1421,7 +1421,7 @@ controller.abort('user_navigated_away');
 
 The external signal is composed with the client's cancel signal (`builder.cancel()`, `client.cancelAll()`, etc.). Either one aborts the request and sets `isCanceled: true`. If `controller.abort()` is called with an explicit string reason, it appears on `HTTPClientError.cancelReason`. The per-attempt timeout is independent: it fires its own abort but sets `isTimeout: true` instead.
 
-The request checks whether your signal was canceled by reading its `aborted` property and listening for its `abort` event. A fake or tampered signal whose `aborted` reports the wrong value may not cancel the request, and an `abort` listener you add to the signal that calls `stopImmediatePropagation()` can keep a cancel from reaching it.
+The request checks whether your signal was canceled by reading its `aborted` property, so a fake or tampered signal whose `aborted` reports the wrong value may not cancel the request. The runtime's own signals are composed with `AbortSignal.any()`, and a cancel always reaches the request. A polyfill's signal, or any signal on a runtime without `AbortSignal.any()`, is followed by listening for its `abort` event instead, so an `abort` listener you add to it that calls `stopImmediatePropagation()` can keep a cancel from reaching the request.
 
 **What counts as the timeout.** After the timeout's abort and before the response's status has arrived, whatever the adapter's `send()` rejects with, or a transport-failure response it resolves, is the attempt's timeout, so a custom adapter need not reject with an `AbortError`:
 
