@@ -85,6 +85,7 @@ test("a handle request made from inside the logger's shutdown call keeps its req
   const shutdownRequests: Promise<ShutdownResult>[] = [];
   let nestedRequesters: ReadonlySet<unknown> | undefined;
   const { logger, manager } = setup({
+    enableLoggerExitHook: true,
     shutdownOptions: { timeoutMS: 200 },
     repeatedShutdownRequestPolicy: {
       forceAfterCount: 1,
@@ -116,14 +117,16 @@ test("a handle request made from inside the logger's shutdown call keeps its req
   app.start = () => startGate.promise;
   const starting = manager.startComponent('app');
   try {
-    coreOf(manager).state.isLoggerExitShutdownCall = true;
-    const outer = manager.stopAllComponents();
-    coreOf(manager).state.isLoggerExitShutdownCall = false;
+    // The exit hook's own `stopAllComponents()` is a manual retry while the window is
+    // armed, so it reaches `onForceShutdown`.
+    logger.exit(1);
+    for (let i = 0; i < 200 && shutdownRequests.length === 0; i++) {
+      await sleep(5);
+    }
     expect(shutdownRequests).toHaveLength(1);
     // The handle request's pass counts `app` as its requester.
     expect(nestedRequesters?.has(app)).toBe(true);
     await shutdownRequests[0];
-    await outer;
   } finally {
     startGate.resolve();
     await starting;
