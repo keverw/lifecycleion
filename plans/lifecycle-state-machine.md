@@ -34,6 +34,10 @@ Each registered component has one owner of its lifecycle state: a small state ma
 
 A shutdown pass warns once, at its start, and late only a kept-up component that is released while still running. A stall that arises during the pass (another caller's stop, a pending start's automatic stop, late-start cleanup) is retried without a warning, and so is one with no `onShutdownForce()`, which a retry would not call. With the machine holding a per-component "warned this pass" flag and the operation that owns the component, a pass could warn any component just before the first stop or retry it actually runs, once, from one place. Decide after the refactor whether that is worth a behavior change.
 
+## Possible Follow-Up: Clear a Warning the Shutdown Did Not Act On
+
+A shutdown that halts (`haltOnStall`), runs out of budget, or keeps a component up leaves every component it warned but did not stop still running and still warned, and nothing tells it to resume. Today the docs say to reset warning state on the next successful `start()` or through an app-specific signal. A new optional hook, for example `onShutdownWarningCleared()`, with a matching event, would be called on each component that was warned and is still running once the pass completes without stopping it. The machine's "warned this pass" flag gives the list. Settle how it interacts with a later pass that starts before the hook is called, and whether a restart's stop phase calls it when the start phase brings the component back.
+
 ## Done When
 
 The lifecycle tests pass unchanged, each per-component map is gone or written only by the machine, and no transition leaves a window where caller code can observe a half-applied change.
