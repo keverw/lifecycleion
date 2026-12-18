@@ -127,6 +127,11 @@ test("a handle request made from inside the logger's shutdown call keeps its req
     // The handle request's pass counts `app` as its requester.
     expect(nestedRequesters?.has(app)).toBe(true);
     await shutdownRequests[0];
+    // The exit hook waits for that pass, then the exit commits.
+    for (let i = 0; i < 200 && !logger.didExit; i++) {
+      await sleep(5);
+    }
+    expect(logger.didExit).toBe(true);
   } finally {
     startGate.resolve();
     await starting;
