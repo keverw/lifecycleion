@@ -3,7 +3,15 @@ import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { LifecycleManager } from './lifecycle-manager';
-import { Plain } from './test-helpers';
+import type { ShutdownResult } from './types';
+import {
+  coreOf,
+  deferred,
+  Plain,
+  sendSignal,
+  setup,
+  Stalls,
+} from './test-helpers';
 
 // `x` depends on `db`. A hook of `x` logs an exit in its synchronous part, the way a
 // fatal config check at the top of `start()` does. The shutdown the logger exit hook
@@ -69,3 +77,57 @@ for (const hook of ['start', 'stop', 'onShutdownForce'] as const) {
     await logger.close();
   });
 }
+
+// The logger's mark belongs to the call the exit hook makes, not to a shutdown that
+// caller code begins from inside it: here a component's own handle request, made from an
+// escalation callback that the logger's call reaches, keeps its requester.
+test("a handle request made from inside the logger's shutdown call keeps its requester", async () => {
+  const shutdownRequests: Promise<ShutdownResult>[] = [];
+  let nestedRequesters: ReadonlySet<unknown> | undefined;
+  const { logger, manager } = setup({
+    shutdownOptions: { timeoutMS: 200 },
+    repeatedShutdownRequestPolicy: {
+      forceAfterCount: 1,
+      withinMS: 10_000,
+      countManualRetriesTowardEscalation: true,
+      onForceShutdown: () => {
+        shutdownRequests.push(
+          (
+            app as unknown as { lifecycle: LifecycleManager }
+          ).lifecycle.stopAllComponents(),
+        );
+        nestedRequesters =
+          coreOf(manager).state.activeShutdownPass?.requestingComponents;
+      },
+    },
+  });
+  const stalls = new Stalls(logger, 'stalls');
+  const app = new Plain(logger, 'app');
+  const startGate = deferred();
+  await manager.registerComponent(stalls);
+  await manager.startAllComponents();
+  // A failed pass arms the escalation window.
+  const firstPass = new Promise<void>((resolve) => {
+    manager.once('lifecycle-manager:shutdown-completed', () => resolve());
+  });
+  sendSignal(manager, 'SIGINT');
+  await firstPass;
+  await manager.registerComponent(app);
+  app.start = () => startGate.promise;
+  const starting = manager.startComponent('app');
+  try {
+    coreOf(manager).state.isLoggerExitShutdownCall = true;
+    const outer = manager.stopAllComponents();
+    coreOf(manager).state.isLoggerExitShutdownCall = false;
+    expect(shutdownRequests).toHaveLength(1);
+    // The handle request's pass counts `app` as its requester.
+    expect(nestedRequesters?.has(app)).toBe(true);
+    await shutdownRequests[0];
+    await outer;
+  } finally {
+    startGate.resolve();
+    await starting;
+    await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});

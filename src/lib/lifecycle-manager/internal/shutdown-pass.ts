@@ -76,6 +76,10 @@ export class ShutdownPassRunner {
   public async stopAllComponentsOperation(
     options?: StopAllOptions | null,
   ): Promise<ShutdownResult> {
+    // Taken by this call alone, before any caller code runs: a shutdown that code begins
+    // from inside it - an escalation callback's, say - is not the logger's.
+    const isLoggerExitRequest = this.core.state.isLoggerExitShutdownCall;
+    this.core.state.isLoggerExitShutdownCall = false;
     // Always the manual method for the public API, as it is not from a signal. A direct
     // stop call made while a shutdown is running expresses the same intent a signal
     // does, so a refusal is recorded on the running pass - before reading `options`:
@@ -94,6 +98,8 @@ export class ShutdownPassRunner {
       'manual',
       snapshotStopAllOptions(options),
       true,
+      undefined,
+      isLoggerExitRequest,
     );
 
     return acceptance.accepted ? await acceptance.promise : acceptance.result;
@@ -129,6 +135,7 @@ export class ShutdownPassRunner {
     options: StopAllOptionsSnapshot | undefined,
     isRequestToStayDown: boolean,
     pendingRestartAutoStarts?: Set<string>,
+    isLoggerExitRequest = false,
   ): ShutdownPassAcceptance {
     return this.core.dispatcher.withTransition(() => {
       // Reject if already shutting down - including one begun by the getters of the
@@ -293,7 +300,12 @@ export class ShutdownPassRunner {
       return {
         accepted: true,
         pass,
-        promise: this.runShutdownPass(method, passOptions, pass),
+        promise: this.runShutdownPass(
+          method,
+          passOptions,
+          pass,
+          isLoggerExitRequest,
+        ),
       };
     });
   }
@@ -416,21 +428,21 @@ export class ShutdownPassRunner {
     method: ShutdownMethod,
     options: ShutdownPassOptions,
     pass: ShutdownPass,
+    isLoggerExitRequest: boolean,
   ): Promise<ShutdownResult> {
     // Capture the synchronous caller before warning hooks or any await. A start
     // requesting shutdown may await this pass, so the pass must not join it.
     // A pass the logger exit hook begins has no requester: the component whose log line
     // triggered the exit cannot await it.
-    const isLoggerExitPass = this.core.state.isLoggerExitShutdownCall;
     const requestingStarts = new Set(
-      isLoggerExitPass ? [] : this.core.state.invokingStarts,
+      isLoggerExitRequest ? [] : this.core.state.invokingStarts,
     );
     pass.requestingStarts = requestingStarts;
     // Likewise a component that requested it through its own `lifecycle` handle: a stop
     // of it in flight elsewhere may be awaiting this pass, so the pass does not wait for
     // that stop.
     const requestingComponents = new Set(
-      isLoggerExitPass ? [] : this.core.state.requestingComponents.keys(),
+      isLoggerExitRequest ? [] : this.core.state.requestingComponents.keys(),
     );
     pass.requestingComponents = requestingComponents;
     const startTime = Date.now();

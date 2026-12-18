@@ -20,7 +20,7 @@ Several branches in `src/lib/lifecycle-manager/internal/logger-exit-hook.ts` hav
 
 ## Requester Marks Tied to One Request
 
-A handle request's requester marks (`requestingComponents`, and `invokingStarts` for a start's synchronous part) are global while they are set. Two cases let an unrelated pass read them: an override of `stopAllComponents()` or `restartAllComponents()` that awaits before forwarding keeps them until its request settles, and a getter, sink or `onForceShutdown` that begins a second shutdown while a handle call is still deciding lets that second pass capture the marks of a call that is then refused. Either way that pass neither joins nor aborts the start, and keeps its dependencies up. Fix by handing the marks to the pass the request itself begins, rather than to whichever pass reads them first. Likely part of the state machine refactor, which tracks the operation that owns each component.
+A handle request's requester marks (`requestingComponents`, and `invokingStarts` for a start's synchronous part) are global while they are set. Two cases let an unrelated pass read them: an override of `stopAllComponents()` or `restartAllComponents()` that awaits before forwarding keeps them until its request settles, and a getter, sink or `onForceShutdown` that begins a second shutdown while a handle call is still deciding lets that second pass capture the marks of a call that is then refused. Either way that pass neither joins nor aborts the start, and keeps its dependencies up. The logger exit hook's no-requester mark (`isLoggerExitShutdownCall`) has the same limits: an override of `stopAllComponents()` that awaits before forwarding misses it, so its pass can capture a handle request's marks, and a sink, `log` listener or `exit-called` listener that begins a shutdown before the hook runs begins a pass that counts the logging hook as its requester, which the hook then waits for. Fix by handing the marks to the pass the request itself begins, rather than to whichever pass reads them first. Likely part of the state machine refactor, which tracks the operation that owns each component.
 
 ## Rollback of a Kept-Up Late Start Absent From the Startup Order
 
@@ -28,12 +28,12 @@ In `internal/startup-orchestration.ts`, a late start the rollback keeps up for a
 
 ## Dependents of a Stall That Arises During the Initial Yield
 
-Under `haltOnStall`, `heldStalls` and `warningExcluded` are built before the pass yields for an immediately rejecting requester. A stall recorded during that yield is not warned, but its dependents are: they get `onShutdownWarning()` and are then held, as the loop adds the stall to `heldStalls`. Recompute the held stalls after the yield, or fold this into the state machine's warning rule.
+Under `haltOnStall`, `heldStalls` is built before the pass yields for an immediately rejecting requester. A stall recorded during that yield is not warned, but its dependencies are: they get `onShutdownWarning()` and are then held, as the loop adds the stall to `heldStalls`. Recompute the held stalls after the yield, or fold this into the state machine's warning rule.
 
 ## Logger "Settled On" Line Before Normalization
 
 In simulated mode, when `process.exit` reappears before commit, the console can print `Logger exit code settled on 400` followed by a line correcting it to 1. Print the normalized code once.
 
-## Probe: A Replaced Requesting Start
+## `requestedCode` Leaves Out Getter-Folded Exit Codes
 
-A timed-out first `start()` still running after a successful forced retry, which then requests a shutdown through its handle, may lose dependency protection: `isStartStillInProgress` reads only the current settlement. Probe first (attempt 1 times out, attempt 2 succeeds, attempt 1 calls `this.lifecycle.stopAllComponents()`), then decide.
+An `endsProcessOnExit` getter that calls `exit(5)` while `logger.exit(7)` reads it folds its request into the exit (`recordModeReadRequests()` in `src/lib/logger/index.ts`), and the exit settles on 5, but the `requestedCode` handed to the `beforeExit` callback stays 7: that path does not set `_absorbedExitCode` as the listener path does. Design Scope supports these getter requests, so set it there too, with a test asserting `requestedCode`.
