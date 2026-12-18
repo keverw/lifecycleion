@@ -450,3 +450,92 @@ test('a stall with no force handler to retry is not warned when the pass does no
     await logger.close();
   }
 });
+
+test('a stall that replaces an earlier one while the pass yields for a requesting start is not warned', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
+  const db = new Plain(logger, 'db');
+  const app = new Plain(logger, 'app');
+  const events: string[] = [];
+  db.onShutdownWarning = () => {
+    events.push('db warn');
+  };
+  db.stop = () => Promise.reject(new Error('stop failed'));
+  const lateForce = deferred();
+  let forceCalls = 0;
+  Object.defineProperty(db, 'onShutdownForce', {
+    value: (): Promise<void> => {
+      forceCalls++;
+      events.push('db force');
+      if (forceCalls === 1) {
+        return Promise.reject(new Error('force failed'));
+      }
+      if (forceCalls === 2) {
+        return lateForce.promise;
+      }
+      return Promise.resolve();
+    },
+    writable: true,
+  });
+  await manager.registerComponent(db);
+  await manager.startComponent('db');
+  await manager.stopComponent('db');
+  expect(manager.getComponentStatus('db')?.state).toBe('stalled');
+  // A retry that outlives this pass's deadline, still running as the next pass begins.
+  await manager.stopAllComponents({ retryStalled: true, timeoutMS: 20 });
+  expect(manager.getComponentStatus('db')?.state).toBe('force-stopping');
+  events.length = 0;
+  await manager.registerComponent(app);
+  let request: Promise<unknown> | undefined;
+  app.start = function (this: Plain): Promise<void> {
+    request = this.lifecycle.stopAllComponents({
+      retryStalled: true,
+      haltOnStall: false,
+    });
+    // The earlier retry fails while the pass yields, recording a new stall.
+    lateForce.reject(new Error('late force failed'));
+    return Promise.reject(new Error('bad config'));
+  };
+  try {
+    await manager.startComponent('app');
+    await request;
+    expect(events).toEqual(['db force']);
+  } finally {
+    await manager.unregisterComponent('db', { forceStop: true });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a stall is not asked for its force handler early when warnings are off and the pass does not halt on stalls', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: -1 });
+  const db = new Plain(logger, 'db');
+  db.stop = () => Promise.reject(new Error('stop failed'));
+  let shouldFailForce = true;
+  let handlerReads = 0;
+  Object.defineProperty(db, 'onShutdownForce', {
+    get() {
+      handlerReads++;
+      return (): void => {
+        if (shouldFailForce) {
+          shouldFailForce = false;
+          throw new Error('force failed');
+        }
+      };
+    },
+  });
+  await manager.registerComponent(db);
+  await manager.startComponent('db');
+  await manager.stopComponent('db');
+  expect(manager.getComponentStatus('db')?.state).toBe('stalled');
+  handlerReads = 0;
+  try {
+    const result = await manager.stopAllComponents({
+      retryStalled: true,
+      haltOnStall: false,
+    });
+    expect(result.success).toBe(true);
+    expect(handlerReads).toBe(1);
+  } finally {
+    await logger.close();
+  }
+});

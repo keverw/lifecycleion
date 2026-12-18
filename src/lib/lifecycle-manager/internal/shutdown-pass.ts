@@ -799,15 +799,18 @@ export class ShutdownPassRunner {
       // A force handler is caller code, its getter included: none is read once the
       // budget is spent, and a stall whose handler was not read is left as it is, since
       // this pass will retry nothing after its deadline. Not warned either way, as the
-      // pass has no stop to run on it; held only under `haltOnStall`.
+      // pass has no stop to run on it; held only under `haltOnStall`. Read only when
+      // the warning phase or `haltOnStall` needs the answer: the retry reads it again.
       const stallsLeftAsFound = new Set<string>();
-      for (const name of stalledComponentNames) {
-        if (
-          !shouldRetryStalled ||
-          isBudgetSpent() ||
-          !this.core.componentStop.hasStalledRetryHandler(name)
-        ) {
-          stallsLeftAsFound.add(name);
+      if (shouldHaltOnStall || this.core.config.shutdownWarningTimeoutMS >= 0) {
+        for (const name of stalledComponentNames) {
+          if (
+            !shouldRetryStalled ||
+            isBudgetSpent() ||
+            !this.core.componentStop.hasStalledRetryHandler(name)
+          ) {
+            stallsLeftAsFound.add(name);
+          }
         }
       }
       const heldStalls = new Set<string>(
@@ -1130,7 +1133,8 @@ export class ShutdownPassRunner {
                 !warningExcluded.has(name) &&
                 !stallsLeftAsFound.has(name) &&
                 (!this.core.state.stalledComponents.has(name) ||
-                  stalledComponentNames.has(name)),
+                  this.core.state.stalledComponents.get(name) ===
+                    stallsAtPassStart.get(name)),
             ),
             this.core.config.shutdownWarningTimeoutMS,
             effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
