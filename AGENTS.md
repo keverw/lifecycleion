@@ -40,7 +40,7 @@ Guidelines and constraints for AI coding agents working in this repository.
 
 - **Prove every fix with a failing test:** A fix comes with a regression test, shown to fail without the fix, by stashing the fix (`git stash push -- <files>`, then `git stash pop`) or by a mutation that is then reverted. Never back files up to a temporary directory, and never `git stash drop` uncommitted work.
 - **When behavior is unclear, follow common runtimes and libraries:** Probe what Node's and Bun's `fetch` (and browsers, where relevant) do before choosing, and match them unless there is a reason not to.
-- **Stay within the Security Scope:** Follow the README's Security Scope section. A finding that needs a getter or Proxy answering differently on repeated reads, a redefined built-in, or a manager override that calls back into the manager or passes on anything but its own arguments (see the README's Code You Supply), is out of scope: note it rather than fix it.
+- **Stay within the Design Scope:** Follow the README's [Design Scope](README.md#design-scope) section. A finding that falls outside it is declined: note it rather than fix it.
 - **Run the full gate before pushing:** `bun run format`, `bun run format:check`, `bun run type-check`, `bun run lint`, and `bun test`. Don't edit source while the suite is running.
 
 ## Runtime Target

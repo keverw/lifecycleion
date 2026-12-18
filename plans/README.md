@@ -9,7 +9,7 @@ These ship with 0.2.0, which is already a breaking release.
 1. [no-uncaught-failures.md](no-uncaught-failures.md): the audit that nothing the library runs on its own schedule can end the process. PR #35 already covers the `void` hooks, so the rest is the sweep and the lint rules.
 2. [utility-fixes.md](utility-fixes.md): small, real defects in older modules, each with a failing test. Low risk and quick.
 3. [esm-only.md](esm-only.md): a packaging change that breaks some callers, so it belongs in a release that is breaking anyway.
-4. [docs-readability.md](docs-readability.md): the HTTP client and lifecycle manager docs and the changelog, summary first with edge cases moved after, and the README's Security Scope folded into one statement of the library's philosophy that `AGENTS.md` links to. Last, so the docs describe what actually ships.
+4. [docs-readability.md](docs-readability.md): the HTTP client and lifecycle manager docs and the changelog, summary first with edge cases moved after. Last, so the docs describe what actually ships.
 
 ## Refactors That Shrink the Bug Surface
 
@@ -17,7 +17,7 @@ No behavior changes. The existing tests are the safety net. These come before ne
 
 5. [lifecycle-state-machine.md](lifecycle-state-machine.md): one owner per component's state, which closes the class of "two records disagree for a few microtasks" bugs.
 6. [threat-model-trim.md](threat-model-trim.md): removes about 400 lines that guard against a replaced environment, where the HTTP review rounds kept finding edge cases. Do it before the next one, so there is less code to split.
-7. [trim-plain-value-containment.md](trim-plain-value-containment.md): settles the lifecycle manager's promise containment against the README Security Scope, trimming or finishing it per surface, with the PR #35 findings that were declined.
+7. [trim-plain-value-containment.md](trim-plain-value-containment.md): settles the lifecycle manager's promise containment against the README's Design Scope, trimming or finishing it per surface, with the PR #35 findings that were declined.
 8. [shared-refusal-helpers.md](shared-refusal-helpers.md): three small simplifications in the adapters.
 9. [split-large-http-methods.md](split-large-http-methods.md): breaks up the three largest HTTP methods, easier once the threat-model trim and the refusal helpers above have removed code.
 10. [monotonic-deadlines.md](monotonic-deadlines.md): the lifecycle manager measures its deadlines with the monotonic clock instead of `Date.now()`, so a tiny budget cannot expire early and a wall-clock change cannot skew one. The one item in this section that changes behavior, slightly. Easier after the state machine.

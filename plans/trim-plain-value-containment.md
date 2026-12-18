@@ -4,7 +4,7 @@ Status: not started. Do it after PR #35 has merged, on a new branch from main (f
 
 ## Principle
 
-Lifecycleion contains throws and rejections from code it calls, and promises those calls return. On the plain-value surfaces the README Security Scope lists (options, component settings, and metadata methods), a promise is refused as a wrong type and its rejection is observed. A promise sitting in a property value beyond those surfaces is outside the guarantee. That covers an `async` getter standing in for a method, a promise-valued field inside a result object, a promise reparented onto another prototype, and a species that throws in custom words. Anywhere, a promise is never taken as permission to bypass a safety check.
+Lifecycleion contains throws and rejections from code it calls, and promises those calls return. On the plain-value surfaces the README's Design Scope lists (options, component settings, and metadata methods), a promise is refused as a wrong type and its rejection is observed. A promise sitting in a property value beyond those surfaces is outside the guarantee. That covers an `async` getter standing in for a method, a promise-valued field inside a result object, a promise reparented onto another prototype, and a species that throws in custom words. Anywhere, a promise is never taken as permission to bypass a safety check.
 
 Findings that need one of these shapes are noted here rather than fixed in a feature branch. The question this plan answers is whether to remove the containment that already exists beyond the guarantee, or to finish it so no surface is half-guarded.
 
@@ -39,4 +39,4 @@ From the review of PR #35 at `cf7fb035` that drew this line. Ember 5 (an `async`
 
 ## Done When
 
-The README Security Scope and the code agree: every surface the README guarantees is fully guarded, and every surface beyond it is either documented as best-effort or has its partial containment removed, with no surface left half-guarded.
+The README's Design Scope and the code agree: every surface the README guarantees is fully guarded, and every surface beyond it is either documented as best-effort or has its partial containment removed, with no surface left half-guarded.
