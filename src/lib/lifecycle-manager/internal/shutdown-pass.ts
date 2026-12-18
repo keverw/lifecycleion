@@ -796,21 +796,23 @@ export class ShutdownPassRunner {
       // to run. No new failure, so they do not halt it; under `haltOnStall` their
       // dependencies stay up while they remain stalled, since the stop that stalled may
       // still be using them.
-      const heldStalls = new Set<string>();
-      if (shouldHaltOnStall) {
-        // A force handler is caller code, its getter included: none is read once the
-        // budget is spent, and a stall whose handler was not read is held, since this
-        // pass will retry nothing after its deadline.
-        for (const name of stalledComponentNames) {
-          if (
-            !shouldRetryStalled ||
-            isBudgetSpent() ||
-            !this.core.componentStop.hasStalledRetryHandler(name)
-          ) {
-            heldStalls.add(name);
-          }
+      // A force handler is caller code, its getter included: none is read once the
+      // budget is spent, and a stall whose handler was not read is left as it is, since
+      // this pass will retry nothing after its deadline. Not warned either way, as the
+      // pass has no stop to run on it; held only under `haltOnStall`.
+      const stallsLeftAsFound = new Set<string>();
+      for (const name of stalledComponentNames) {
+        if (
+          !shouldRetryStalled ||
+          isBudgetSpent() ||
+          !this.core.componentStop.hasStalledRetryHandler(name)
+        ) {
+          stallsLeftAsFound.add(name);
         }
       }
+      const heldStalls = new Set<string>(
+        shouldHaltOnStall ? stallsLeftAsFound : [],
+      );
       // A stall whose force stop is still running - a retry that outlived an earlier
       // pass's deadline - is a stop in flight, not one this pass may start again: with
       // `retryStalled` off it is left alone, but its dependencies stay up until that
@@ -1119,9 +1121,16 @@ export class ShutdownPassRunner {
           // Bounded by the pass's deadline, too, read from the clock as the phase
           // arms its own: the phase announces its outcomes by then, however long the
           // hook reads and listeners before its timer took.
+          // Stalls are warned only when the pass will retry them: recorded as it began,
+          // with a force handler to run. One that arose since - during the yield above,
+          // say - is retried without a warning, as any stall that arises during the pass.
           warningPhase = this.runShutdownWarningPhase(
             runningComponentsToStop.filter(
-              (name) => !warningExcluded.has(name),
+              (name) =>
+                !warningExcluded.has(name) &&
+                !stallsLeftAsFound.has(name) &&
+                (!this.core.state.stalledComponents.has(name) ||
+                  stalledComponentNames.has(name)),
             ),
             this.core.config.shutdownWarningTimeoutMS,
             effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,

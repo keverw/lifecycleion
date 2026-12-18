@@ -376,3 +376,77 @@ test("a kept-up dependency another caller's stop stalls is retried without a lat
     await logger.close();
   }
 });
+
+for (const shouldRetryStalled of [true, false]) {
+  test(`a stall that arises while the pass yields for a requesting start is not warned (retryStalled: ${shouldRetryStalled})`, async () => {
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
+    const db = new Plain(logger, 'db');
+    const app = new Plain(logger, 'app', ['db']);
+    const events: string[] = [];
+    db.onShutdownWarning = () => {
+      events.push('db warn');
+    };
+    let shouldFailForce = true;
+    db.stop = () => Promise.reject(new Error('stop failed'));
+    db.onShutdownForce = (): void => {
+      events.push('db force');
+      if (shouldFailForce) {
+        shouldFailForce = false;
+        throw new Error('force failed');
+      }
+    };
+    await manager.registerComponent(db);
+    await manager.startComponent('db');
+    await manager.registerComponent(app);
+    let request: Promise<unknown> | undefined;
+    let independent: Promise<unknown> | undefined;
+    app.start = function (this: Plain): Promise<void> {
+      // Another caller's stop of `db`: it stalls while the pass yields.
+      independent = manager.stopComponent('db', {
+        allowStopWithRunningDependents: true,
+      });
+      request = this.lifecycle.stopAllComponents({
+        retryStalled: shouldRetryStalled,
+        haltOnStall: false,
+      });
+      return Promise.reject(new Error('bad config'));
+    };
+    try {
+      await manager.startComponent('app');
+      await independent;
+      await request;
+      expect(events).toEqual(
+        shouldRetryStalled ? ['db force', 'db force'] : ['db force'],
+      );
+    } finally {
+      await manager.unregisterComponent('db', { forceStop: true });
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+test('a stall with no force handler to retry is not warned when the pass does not halt on stalls', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
+  const db = new Plain(logger, 'db');
+  const events: string[] = [];
+  db.onShutdownWarning = () => {
+    events.push('db warn');
+  };
+  db.stop = () => Promise.reject(new Error('stop failed'));
+  Object.defineProperty(db, 'onShutdownForce', {
+    value: undefined,
+    writable: true,
+  });
+  await manager.registerComponent(db);
+  await manager.startComponent('db');
+  await manager.stopComponent('db');
+  expect(manager.getComponentStatus('db')?.state).toBe('stalled');
+  try {
+    await manager.stopAllComponents({ retryStalled: true, haltOnStall: false });
+    expect(events).toEqual([]);
+  } finally {
+    await manager.unregisterComponent('db', { forceStop: true });
+    await logger.close();
+  }
+});
