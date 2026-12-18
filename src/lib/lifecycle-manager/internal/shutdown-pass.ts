@@ -1615,16 +1615,25 @@ export class ShutdownPassRunner {
             // Kept off the warning list but released since: warned now, before its stop,
             // in a phase of its own bounded by what is left of the pass's budget. The
             // hook is caller code, so everything below is read after it.
+            // A stall the pass will retry is warned as the first phase warns one - not one
+            // it holds as it found it, with nothing to retry. Tracked
+            // as the pass's warning phase, so a pass that times out during it still
+            // publishes its outcome before it completes. A stop that stalled meanwhile
+            // halts the pass here, as at the other waits, under `haltOnStall`.
             if (
               lateWarnings.delete(name) &&
-              isRunningByRecord(this.core, name)
+              (isRunningByRecord(this.core, name) ||
+                (shouldRetryStalled &&
+                  this.core.state.stalledComponents.has(name) &&
+                  !heldStalls.has(name)))
             ) {
-              await this.runShutdownWarningPhase(
+              warningPhase = this.runShutdownWarningPhase(
                 [name],
                 this.core.config.shutdownWarningTimeoutMS,
                 effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
               );
-              if (isPastDeadline()) {
+              await warningPhase;
+              if (isPastDeadline() || haltForJoinedFailure()) {
                 return true;
               }
               if (isSkippedForProtection(name)) {

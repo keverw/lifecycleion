@@ -162,3 +162,160 @@ for (const requester of ['start', 'stop'] as const) {
     }
   });
 }
+
+// `app.stop()` asks for the shutdown and settles during `other`'s warning hook, which
+// releases `db` to be stopped - and warned - late.
+async function setupLateWarning(
+  options: Parameters<typeof setup>[0],
+  dbWarning: () => void | Promise<void>,
+): Promise<
+  ReturnType<typeof setup> & {
+    db: Plain;
+    other: Plain;
+    events: string[];
+    stopApp: (stopAllOptions?: object) => Promise<unknown>;
+  }
+> {
+  const context = setup(options);
+  const { logger, manager } = context;
+  const db = new Plain(logger, 'db');
+  const app = new Plain(logger, 'app', ['db']);
+  const other = new Plain(logger, 'other');
+  const events: string[] = [];
+  db.onShutdownWarning = () => {
+    events.push('db warn');
+    return dbWarning();
+  };
+  const release = deferred();
+  other.onShutdownWarning = async () => {
+    release.resolve();
+    await sleep(10);
+  };
+  await manager.registerComponent(other);
+  await manager.registerComponent(db);
+  await manager.registerComponent(app);
+  await manager.startAllComponents();
+  return {
+    ...context,
+    db,
+    other,
+    events,
+    stopApp: async (stopAllOptions?: object) => {
+      let request: Promise<unknown> | undefined;
+      app.stop = function (this: Plain): Promise<void> {
+        request = this.lifecycle.stopAllComponents(stopAllOptions);
+        return release.promise;
+      };
+      await manager.stopComponent('app');
+      return await request;
+    },
+  };
+}
+
+test('a late warning that outlives the shutdown budget is published before the shutdown completes', async () => {
+  const { logger, manager, events, stopApp } = await setupLateWarning(
+    { shutdownWarningTimeoutMS: 1_000 },
+    () => new Promise(() => {}),
+  );
+  manager.on('component:shutdown-warning-timeout', () => {
+    events.push('warning timeout');
+  });
+  manager.on('lifecycle-manager:shutdown-completed', () => {
+    events.push('completed');
+  });
+  try {
+    await stopApp({ timeoutMS: 60 });
+    expect(events).toEqual(['db warn', 'warning timeout', 'completed']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a stop that stalls during a late warning halts the pass under haltOnStall', async () => {
+  let failOtherStop: (error: Error) => void = () => {};
+  const { logger, manager, db, events, stopApp } = await setupLateWarning(
+    { shutdownWarningTimeoutMS: 500 },
+    () => {
+      failOtherStop(new Error('stop failed'));
+      return sleep(10);
+    },
+  );
+  const unrelated = new Plain(logger, 'unrelated');
+  const unrelatedStop = deferred();
+  unrelated.stop = () => unrelatedStop.promise;
+  Object.defineProperty(unrelated, 'onShutdownForce', {
+    value: undefined,
+    writable: true,
+  });
+  failOtherStop = unrelatedStop.reject;
+  await manager.registerComponent(unrelated);
+  await manager.startComponent('unrelated');
+  db.stop = (): Promise<void> => {
+    events.push('db stop');
+    return Promise.resolve();
+  };
+  // Another caller's stop, in flight as the pass runs.
+  const stopping = manager.stopComponent('unrelated');
+  try {
+    await stopApp({ haltOnStall: true, retryStalled: false });
+    await stopping;
+    expect(manager.getComponentStatus('unrelated')?.state).toBe('stalled');
+    expect(events).toEqual(['db warn']);
+  } finally {
+    await manager.unregisterComponent('unrelated', { forceStop: true });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a released stall the pass retries gets its late warning before the retry', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
+  const db = new Plain(logger, 'db');
+  const app = new Plain(logger, 'app', ['db']);
+  const other = new Plain(logger, 'other');
+  const events: string[] = [];
+  db.onShutdownWarning = () => {
+    events.push('db warn');
+  };
+  db.stop = () => Promise.reject(new Error('stop failed'));
+  db.onShutdownForce = (): void => {
+    events.push('db force');
+  };
+  let shouldFailForce = true;
+  const originalForce = db.onShutdownForce.bind(db);
+  db.onShutdownForce = (): void => {
+    if (shouldFailForce) {
+      shouldFailForce = false;
+      throw new Error('force failed');
+    }
+    originalForce();
+  };
+  const release = deferred();
+  other.onShutdownWarning = async () => {
+    release.resolve();
+    await sleep(10);
+  };
+  await manager.registerComponent(other);
+  await manager.registerComponent(db);
+  await manager.registerComponent(app);
+  await manager.startAllComponents();
+  await manager.stopComponent('db', { allowStopWithRunningDependents: true });
+  expect(manager.getComponentStatus('db')?.state).toBe('stalled');
+  let request: Promise<unknown> | undefined;
+  app.stop = function (this: Plain): Promise<void> {
+    request = this.lifecycle.stopAllComponents({ retryStalled: true });
+    return release.promise;
+  };
+  try {
+    await manager.stopComponent('app', {
+      allowStopWithRunningDependents: true,
+    });
+    await request;
+    expect(events).toEqual(['db warn', 'db force']);
+  } finally {
+    await manager.unregisterComponent('db', { forceStop: true });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

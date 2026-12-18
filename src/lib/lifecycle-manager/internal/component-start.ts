@@ -702,6 +702,10 @@ export class ComponentStart {
       restartSnapshot,
     );
     if ('success' in preparation) {
+      // A start refused because its own reads began a shutdown never called `start()`.
+      if (preparation.code === 'shutdown_in_progress') {
+        onSkipped?.();
+      }
       return preparation;
     }
     // Its reads ran caller code, which can spend what was left of a bulk startup's
@@ -727,6 +731,10 @@ export class ComponentStart {
       restartSnapshot,
     );
     if ('success' in run) {
+      // Refused at the claim because a shutdown began meanwhile: never attempted.
+      if (run.code === 'shutdown_in_progress') {
+        onSkipped?.();
+      }
       return run;
     }
 

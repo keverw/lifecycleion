@@ -1684,8 +1684,10 @@ export class RegistrationOperations {
         options?: GetValueOptions | null,
       ) => this.core.messaging.getValueSettled<T>(compName, key, from, options),
       stopAllComponentsInternal: (options?: StopAllOptions | null) =>
-        this.requestedBy(component, () =>
-          this.core.manager.stopAllComponents(options),
+        this.requestedBy(
+          component,
+          () => this.core.manager.stopAllComponents(options),
+          true,
         ),
       restartAllComponentsInternal: (options?: RestartAllOptions | null) =>
         this.requestedBy(component, () =>
@@ -1708,11 +1710,32 @@ export class RegistrationOperations {
   private requestedBy<T>(
     component: BaseComponent,
     request: () => Promise<T>,
+    // A stop-all request: once the built-in method has been entered during the call, it
+    // has decided, so the marks are dropped then rather than when the request settles.
+    isStopAll = false,
   ): Promise<T> {
-    const release = markRequestingComponent(this.core, component);
+    const releaseMarks = markRequestingComponent(this.core, component);
+    let isReleased = false;
+    const release = (): void => {
+      if (!isReleased) {
+        isReleased = true;
+        releaseMarks();
+      }
+    };
+    const stopAllEntriesBefore = this.core.state.stopAllEntries;
     let pending: Promise<T>;
     try {
       pending = request();
+      // Accepted, its pass has captured the marks already. Refused - a shutdown already
+      // running, invalid options - they must not linger for a pass a later call begins.
+      // An override that awaits before forwarding has not entered it yet, and keeps
+      // them until the request settles.
+      if (
+        isStopAll &&
+        this.core.state.stopAllEntries !== stopAllEntriesBefore
+      ) {
+        release();
+      }
     } catch (error) {
       release();
       // Answered as the rejection a promise-returning method gives, so a request fired

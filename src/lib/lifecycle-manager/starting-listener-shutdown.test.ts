@@ -120,3 +120,82 @@ test('a handle request the running shutdown refused does not let start() run', a
     await logger.close();
   }
 });
+
+test('a handle request refused for its options leaves no mark for a later shutdown to count', async () => {
+  const { logger, manager } = setup();
+  const app = new Plain(logger, 'app');
+  let startCalls = 0;
+  app.start = (): Promise<void> => {
+    startCalls++;
+    return Promise.resolve();
+  };
+  let refused: Promise<{ code?: string }> | undefined;
+  let shutdown: Promise<unknown> | undefined;
+  manager.once('component:starting', () => {
+    refused = (
+      app as unknown as { lifecycle: LifecycleManager }
+    ).lifecycle.stopAllComponents({ timeoutMS: -1 });
+    shutdown = manager.stopAllComponents();
+  });
+  await manager.registerComponent(app);
+  try {
+    const result = await manager.startComponent('app');
+    expect((await refused)?.code).toBe('invalid_options');
+    await shutdown;
+    expect(result.code).toBe('shutdown_in_progress');
+    expect(startCalls).toBe(0);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a deferred auto-start whose own setting read begins a shutdown is reported as not attempted', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const manager = new LifecycleManager({
+    logger,
+    shutdownWarningTimeoutMS: -1,
+  });
+  const root = new Plain(logger, 'root');
+  const first = new Plain(logger, 'first');
+  const second = new Plain(logger, 'second');
+  let starts = 0;
+  for (const component of [first, second]) {
+    component.start = (): Promise<void> => {
+      starts++;
+      return Promise.resolve();
+    };
+  }
+  let shutdown: Promise<unknown> | undefined;
+  let isArmed = false;
+  Object.defineProperty(first, 'startupTimeoutMS', {
+    get(): number {
+      if (isArmed) {
+        shutdown ??= manager.stopAllComponents();
+      }
+      return 1_000;
+    },
+  });
+  root.start = async (): Promise<void> => {
+    await manager.registerComponent(first, { autoStart: true });
+    await manager.registerComponent(second, { autoStart: true });
+    isArmed = true;
+  };
+  await manager.registerComponent(root);
+  try {
+    await manager.startAllComponents({ timeoutMS: 0 });
+    await shutdown;
+    expect(shutdown).toBeDefined();
+    expect(starts).toBe(0);
+    const warning = sink.logs.find((entry) =>
+      entry.message.includes('deferred auto-starts were not attempted'),
+    );
+    const components = (warning?.params as { components?: string[] })
+      .components;
+    expect([...(components ?? [])].sort()).toEqual(['first', 'second']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

@@ -358,6 +358,12 @@ export class LifecycleManagerState {
   // `lifecycle` handle, each with how many (`requestedBy()`): a stop of one may be
   // awaiting the pass that request began, so that pass does not wait for it.
   public readonly requestingComponents = new Map<BaseComponent, number>();
+
+  // How many times the built-in `stopAllComponents()` has been entered. It decides
+  // synchronously - a refusal, or a pass that captures its requesters before its first
+  // await - so a handle request that saw it entered during its own call can drop its
+  // marks at once, and a refused request leaves none for a later pass to capture.
+  public stopAllEntries = 0;
   // Every `start()` call still running, of whatever attempt: the current one, one a newer
   // attempt replaced, or one the manager gave up on. Added as `start()` is called, and
   // withdrawn once that call settles or its registration is released. A shutdown does

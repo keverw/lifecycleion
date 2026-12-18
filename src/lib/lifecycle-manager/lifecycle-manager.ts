@@ -685,6 +685,7 @@ export class LifecycleManager
   public stopAllComponents(
     options?: StopAllOptions | null,
   ): Promise<ShutdownResult> {
+    this.core.state.stopAllEntries++;
     return settleOperation(
       'stopAllComponents',
       () => this.core.shutdownPass.stopAllComponentsOperation(options),
