@@ -36,7 +36,7 @@ A shutdown requested from inside a component's `start()` does not run yet. It is
 
 The handle call returns at once with a new code, for example `shutdown_deferred`, and a `completion` promise that resolves with the final shutdown result. Like every public method, `completion` never rejects. The final result is also emitted as `lifecycle-manager:shutdown-completed` and kept in `getLastShutdownResult()`.
 
-`start()` must not await `completion`: the shutdown waits for the start to settle, so the start would wait on itself until its own timeout gave up on it. From inside `start()`, request the shutdown, then return or throw. Code outside the start (a listener, another component, the application) can await `completion` normally.
+`start()` must not await `completion`: the shutdown waits for the start to settle, so the start would wait on itself until its own timeout gave up on it. From inside `start()`, request the shutdown, then return or throw. A start that wants to act on the result can attach `completion.then(...)` without awaiting it: the callback runs after the shutdown, when the component has already stopped. Code outside the start (a listener, another component, the application) can await `completion` normally. A promise covers both uses, so there is no separate callback option.
 
 The example above keeps working: nothing has stopped when the call returns, so `db` is still up for the rest of the start.
 
@@ -67,7 +67,7 @@ Once it lands, delete the requester exemption, kept-up dependencies and late war
 - The `app` and `db` example ends with both stopped, by one shutdown that begins after the start settles, and the start's later `db.query` still runs.
 - The same when the request is made synchronously and after an `await`, and when the start throws after the request or returns normally.
 - Two requests from the same start, and from two starts, share one shutdown and one `completion`.
-- Awaiting `completion` from a listener resolves with the final result. Awaiting it inside `start()` waits until the start timeout, then the shutdown runs.
+- Awaiting `completion` from a listener resolves with the final result. A `completion.then(...)` attached inside `start()` runs once the shutdown has finished. Awaiting it inside `start()` waits until the start timeout, then the shutdown runs.
 - A start that never settles, bounded as chosen in question 4.
 - A queued request joined by an outside shutdown, a signal and the logger exit hook (question 6).
 - A deferred restart (question 7).
