@@ -54,7 +54,7 @@ export const MIN_CLOSE_FLUSH_MS = 100;
  *                  (or any negative number) for no cap, or `undefined`/`null` to take the
  *                  default. `NaN` or a non-number throws `TypeError` - see
  *                  {@link assertNumberOption}. `0` takes the default too - a sink that queues nothing at all
- *                  cannot write anything before it is initialized, so honouring it would
+ *                  cannot write anything before it is initialized, so honoring it would
  *                  read as "drop everything" and is far more likely to be a mistake than
  *                  an intention.
  */
@@ -91,7 +91,7 @@ export function resolveMaxQueueSize(
 /**
  * How many attempts a failed write gets, never fewer than the one it already had.
  *
- * A negative or zero value resolves to none rather than being honoured literally: the
+ * A negative or zero value resolves to none rather than being honored literally: the
  * entry is still written once, it simply is not retried. `Infinity` takes
  * {@link DEFAULT_MAX_RETRIES} (see below); `NaN` or a non-number throws `TypeError` - see
  * {@link assertNumberOption}.

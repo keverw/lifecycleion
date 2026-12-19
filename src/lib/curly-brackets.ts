@@ -66,7 +66,7 @@ export interface CurlyBracketsOptions {
    *
    * `Infinity` renders without a bound, for a caller who is not writing to a log and has
    * already decided the payload is theirs to trust. Anything else unusable - a negative,
-   * zero, `NaN`, a non-number - takes the default rather than being honoured: this is the
+   * zero, `NaN`, a non-number - takes the default rather than being honored: this is the
    * bound that makes a hostile template safe to render, and a typo in a config must not
    * be the thing that switches it off.
    *
@@ -248,7 +248,7 @@ CurlyBrackets.compileTemplate = function (
   // with a throwing accessor escaped a render that promises not to throw; and a compiled
   // template is *reused*, so each read happened again on every call - a getter answering
   // differently on the second render silently changed the allowance or the handler for
-  // the rest of the template's life, and a bag mutated between renders changed behaviour
+  // the rest of the template's life, and a bag mutated between renders changed behavior
   // nobody had asked to be dynamic. One read at compile time settles both: a refused read
   // is the option being absent, which is its documented default.
   //

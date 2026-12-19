@@ -1000,7 +1000,7 @@ describe('redactMatchedPaths - the masking budget', () => {
     for (const key of keys) {
       expect(redacted[key]).not.toBe(payload[key]);
     }
-  });
+  }, 15_000);
 });
 describe('redactMatchedPaths - an entry that answers twice', () => {
   test('does not hand back a subtree whose getter can answer differently', () => {

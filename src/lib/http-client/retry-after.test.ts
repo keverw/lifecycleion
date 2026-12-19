@@ -325,7 +325,7 @@ function clientAnswering(
 }
 
 /**
- * The delay the first attempt's end schedules for `first`, and the request cancelled
+ * The delay the first attempt's end schedules for `first`, and the request canceled
  * right after, so no test waits it out.
  */
 async function scheduledDelay(

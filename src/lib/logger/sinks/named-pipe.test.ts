@@ -62,7 +62,7 @@ function startPipeReader(pipePath: string): {
   // one. Opening a FIFO for reading blocks until a writer arrives, and the
   // tests that matter here are the ones where the write side never opens - a
   // failed sink, an unusable path, a close that never completes. That open
-  // cannot be cancelled: `destroy()` returns without releasing it, so the
+  // cannot be canceled: `destroy()` returns without releasing it, so the
   // thread stays parked for the rest of the run.
   //
   // Park enough of them and every later filesystem call queues behind them,
@@ -3257,7 +3257,7 @@ describe('NamedPipeSink', () => {
     // No reader for the whole close either, so it gives up on `closeTimeoutMS` with nothing
     // to flush into - which is the shutdown this test is about. A reader attached *during*
     // the close would not reproduce it: the write side then opens while `closing` is set,
-    // the drain loop promotes it and writes all four, which is the behaviour
+    // the drain loop promotes it and writes all four, which is the behavior
     // `'writes an entry queued before the pipe finishes opening'` covers.
     await sink.close();
 

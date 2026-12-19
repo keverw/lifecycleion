@@ -23,7 +23,7 @@ export type {
 } from '../http-client/types';
 
 /**
- * Response-streaming types. NodeAdapter is the only adapter that honours
+ * Response-streaming types. NodeAdapter is the only adapter that honors
  * `AdapterRequest.streamResponse`, so these live here rather than on the other
  * adapter barrels.
  */

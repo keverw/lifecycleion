@@ -100,7 +100,7 @@ const endings: Ending[] = [
       return pending;
     },
     check: (response) => {
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
     },
   },
   {
@@ -173,7 +173,7 @@ const endings: Ending[] = [
       });
     },
     check: (response) => {
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(response.status).toBe(0);
     },
   },
@@ -211,7 +211,7 @@ const endings: Ending[] = [
   {
     name: 'cancel between hops',
     shapes: ['after a followed 302'],
-    // Never reached: the request is cancelled before the next hop is dispatched.
+    // Never reached: the request is canceled before the next hop is dispatched.
     end: () => Promise.reject(new Error('dispatched after cancel')),
     configure: (builder) => {
       builder.onAttemptEnd((event) => {
@@ -221,7 +221,7 @@ const endings: Ending[] = [
       });
     },
     check: (response) => {
-      expect(response.isCancelled).toBe(true);
+      expect(response.isCanceled).toBe(true);
       expect(response.wasRedirectDetected).toBe(true);
     },
   },
@@ -268,7 +268,7 @@ for (const ending of endings) {
         },
       };
 
-      // Read by the adapter only once `send()` runs, after it is initialised.
+      // Read by the adapter only once `send()` runs, after it is initialized.
       const builder = new HTTPClient({
         adapter,
         baseURL: 'http://example.test',

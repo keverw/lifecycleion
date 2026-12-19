@@ -3,7 +3,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ArraySink, Logger, type LogSink } from './index';
+import {
+  ArraySink,
+  Logger,
+  type LoggerExitRequest,
+  type LogSink,
+} from './index';
 import { reportToConsole } from '../internal/report-to-console';
 
 // The codes `exit-process` publishes, so a test can check they agree with
@@ -37,8 +42,7 @@ function nextLoggerEvent(logger: Logger, eventType: string): Promise<void> {
 // exit has already completed - and for what that late answer does - before asserting.
 function recordAnswers(
   callback: (
-    code: number,
-    isFirstExit: boolean,
+    request: LoggerExitRequest,
   ) => Promise<{ action: 'proceed' | 'wait' }>,
 ): {
   callback: typeof callback;
@@ -46,8 +50,8 @@ function recordAnswers(
 } {
   const answers: Promise<unknown>[] = [];
   return {
-    callback: (code, isFirstExit) => {
-      const answer = callback(code, isFirstExit);
+    callback: (request) => {
+      const answer = callback(request);
       answers.push(answer);
       return answer;
     },
@@ -68,7 +72,7 @@ test.each([1.5, 1e20, -1, 256, 2 ** 40])(
     const { Logger } = await import(${JSON.stringify(loggerURL)});
     const logger = new Logger({
       sinks: [], callProcessExit: true,
-      beforeExitCallback(code) {
+      beforeExitCallback({ requestedCode: code }) {
         process.stdout.write('before:' + code + '\\n');
         return { action: 'proceed' };
       },
@@ -561,7 +565,7 @@ test('a success exit that proceeds first does not downgrade a pending failure', 
   );
   const output = spyOn(console, 'error').mockImplementation(() => {});
   try {
-    const answers = recordAnswers(async (code) => {
+    const answers = recordAnswers(async ({ requestedCode: code }) => {
       if (code !== 0) {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
@@ -635,7 +639,7 @@ test('beforeExit is told the failure an exit-called listener requested', async (
     const logger = new Logger({
       sinks: [],
       callProcessExit: false,
-      beforeExitCallback: (code, isFirstExit) => {
+      beforeExitCallback: ({ requestedCode: code, isFirstExit }) => {
         told.push([code, isFirstExit]);
         return { action: 'proceed' };
       },
@@ -672,7 +676,7 @@ test('beforeExit is told its own code when its exit-called listeners request non
   const logger = new Logger({
     sinks: [],
     callProcessExit: false,
-    beforeExitCallback: (code) => {
+    beforeExitCallback: ({ requestedCode: code }) => {
       told.push(code);
       return { action: told.length === 1 ? 'wait' : 'proceed' };
     },
@@ -815,7 +819,7 @@ test('a failure exit beforeExit waits out behind a pending success exit replaces
     const logger = new Logger({
       sinks: [],
       callProcessExit: true,
-      beforeExitCallback: async (_code, isFirstExit) => {
+      beforeExitCallback: async ({ isFirstExit }) => {
         if (!isFirstExit) {
           return { action: 'wait' };
         }
@@ -852,7 +856,7 @@ test('an invalid exit during a pending success exit replaces it with 1', async (
     const logger = new Logger({
       sinks: [],
       callProcessExit: true,
-      beforeExitCallback: async (_code, isFirstExit) => {
+      beforeExitCallback: async ({ isFirstExit }) => {
         if (!isFirstExit) {
           return { action: 'wait' };
         }
@@ -893,7 +897,7 @@ test('a failure exit requested after exit-process fired is ignored and reported'
       // Held open, so `process.exit()` is still to come when the failure arrives.
       sinks: [{ write: () => {}, close: () => closeGate }],
       callProcessExit: true,
-      beforeExitCallback: async (_code, isFirstExit) => {
+      beforeExitCallback: async ({ isFirstExit }) => {
         if (!isFirstExit) {
           return { action: 'wait' };
         }
@@ -964,7 +968,7 @@ test('the last failure exit replaces an earlier one, and a success does not down
     const logger = new Logger({
       sinks: [],
       callProcessExit: true,
-      beforeExitCallback: async (_code, isFirstExit) => {
+      beforeExitCallback: async ({ isFirstExit }) => {
         if (!isFirstExit) {
           return { action: 'wait' };
         }
@@ -1050,7 +1054,7 @@ function simulatedShutdownLogger(
   const logger: Logger = new Logger({
     sinks: [],
     callProcessExit: false,
-    beforeExitCallback: async (_code, isFirstExit) => {
+    beforeExitCallback: async ({ isFirstExit }) => {
       if (!isFirstExit) {
         return { action: 'wait' };
       }
@@ -1133,7 +1137,7 @@ test.each<[string, number[], number, string[]]>([
 test('overlapping simulated exits that both proceed publish the settled code once', async () => {
   const output = spyOn(console, 'error').mockImplementation(() => {});
   try {
-    const answers = recordAnswers(async (code) => {
+    const answers = recordAnswers(async ({ requestedCode: code }) => {
       if (code !== 0) {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
@@ -1246,7 +1250,7 @@ test('a failure exitCode logged after a simulated exit completed starts the next
   const logger = new Logger({
     sinks: [],
     callProcessExit: false,
-    beforeExitCallback: (code) => {
+    beforeExitCallback: ({ requestedCode: code }) => {
       beforeExitCodes.push(code);
       return { action: 'proceed' };
     },
@@ -1288,7 +1292,7 @@ function exitLoggingFromSinkClose(
   const logger = new Logger({
     sinks: [sink],
     callProcessExit: shouldCallProcessExit,
-    beforeExitCallback: (code) => {
+    beforeExitCallback: ({ requestedCode: code }) => {
       beforeExitCodes.push(code);
       return { action: 'proceed' };
     },
@@ -1479,7 +1483,7 @@ test('pendingExitCode reads the code the pending exit settles on', async () => {
     const logger: Logger = new Logger({
       sinks: [],
       callProcessExit: false,
-      beforeExitCallback: async (code, isFirstExit) => {
+      beforeExitCallback: async ({ requestedCode: code, isFirstExit }) => {
         seenByCallback.push([code, logger.pendingExitCode]);
         if (!isFirstExit) {
           return { action: 'wait' };
@@ -1728,7 +1732,7 @@ test('a request whose replacement report lets a console shim commit runs nothing
     logger = new Logger({
       sinks: [],
       callProcessExit: false,
-      beforeExitCallback: (code) => {
+      beforeExitCallback: ({ requestedCode: code }) => {
         beforeExitCodes.push(code);
         return new Promise(() => {});
       },
@@ -1855,7 +1859,7 @@ test("a console shim's exit from a request's own report is absorbed into that re
     logger = new Logger({
       sinks: [],
       callProcessExit: true,
-      beforeExitCallback: (code, isFirstExit) => {
+      beforeExitCallback: ({ requestedCode: code, isFirstExit }) => {
         beforeExitCalls.push([code, isFirstExit]);
         return Promise.resolve({ action: 'proceed' });
       },
@@ -1900,7 +1904,7 @@ test('a replacement made inside a console report is counted for the commit summa
     logger = new Logger({
       sinks: [],
       callProcessExit: false,
-      beforeExitCallback: (_code, isFirstExit) =>
+      beforeExitCallback: ({ isFirstExit }) =>
         isFirstExit
           ? new Promise((resolve) => {
               proceed = () => resolve({ action: 'proceed' });

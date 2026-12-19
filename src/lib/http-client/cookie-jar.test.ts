@@ -1947,7 +1947,7 @@ describe('CookieJar', () => {
     test('the host-only flag survives a persist/restore round trip', () => {
       // `hostOnly` is the *whole* of the §5.5 restriction - `domain` still reads
       // `localhost`, indistinguishable from a spanning cookie. `toJSON` writes the flag
-      // and `setCookie` (which `fromJSON` replays through) has to honour it, or a jar
+      // and `setCookie` (which `fromJSON` replays through) has to honor it, or a jar
       // persisted and reloaded comes back with the attribute widened again and the toss
       // reopens across a restart.
       jar.parseSetCookieHeader(

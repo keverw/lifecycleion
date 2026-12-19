@@ -1,5 +1,12 @@
 import { expect, spyOn, test } from 'bun:test';
-import { ArraySink, Logger, type LogSink } from './index';
+import {
+  ArraySink,
+  Logger,
+  type LoggerExitRequest,
+  type LoggerExitState,
+  type LogSink,
+} from './index';
+import { sleep } from '../sleep';
 
 interface ExitEvent {
   eventType: string;
@@ -64,7 +71,7 @@ test('a simulated exit emits exit-completed once, after its sink cleanup settles
   const logger = new Logger({
     sinks: [new ArraySink(), sink],
     callProcessExit: false,
-    beforeExitCallback: async (_code, isFirstExit) => {
+    beforeExitCallback: async ({ isFirstExit }) => {
       if (!isFirstExit) {
         return { action: 'wait' };
       }
@@ -762,5 +769,869 @@ test('a console shim that exits on every failed process.exit report does not loo
   } finally {
     exit.mockRestore();
     output.mockRestore();
+  }
+});
+
+test('beforeExitCallback is passed one LoggerExitState per exit, following its phase and code', async () => {
+  const { sink, release } = gatedSink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const states: LoggerExitState[] = [];
+  let phaseAtCompleted: string | undefined;
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-completed') {
+      phaseAtCompleted = states[0]?.phase;
+    }
+  });
+  const requests: LoggerExitRequest[] = [];
+  logger.setBeforeExitCallback((request) => {
+    requests.push(request);
+    states.push(request.exitState);
+    return states.length === 1 ? { action: 'wait' } : { action: 'proceed' };
+  });
+
+  logger.exit(0);
+  expect(states[0]?.code).toBe(0);
+  logger.exit(1);
+  logger.exit(0);
+  expect(states).toHaveLength(3);
+  // One request object per call, frozen, each with its own code and isFirstExit.
+  expect(requests[0]).not.toBe(requests[1]);
+  expect(Object.isFrozen(requests[0])).toBe(true);
+  expect(requests.map((r) => [r.requestedCode, r.isFirstExit])).toEqual([
+    [0, true],
+    [1, false],
+    [0, false],
+  ]);
+  // The exit settled on the last failure, whatever the last request asked for.
+  expect(states[2]).toBe(states[0]);
+  expect(states[2]?.code).toBe(1);
+  states.splice(2);
+  expect(states[0]).toBe(states[1]);
+  expect(states[0]?.phase).toBe('pending');
+  expect(states[0]?.code).toBe(1);
+  await waitFor(() => logger.isFinishingExit);
+  expect(states[0]?.phase).toBe('finishing');
+  expect(states[0]?.code).toBe(1);
+  release();
+  await waitFor(() => !logger.isFinishingExit);
+  expect(phaseAtCompleted).toBe('completed');
+  expect(Object.isFrozen(states[0])).toBe(true);
+
+  logger.exit(0);
+  expect(states).toHaveLength(3);
+  expect(states[2]).not.toBe(states[0]);
+  expect(states[2]?.phase).toBe('pending');
+  expect(states[2]?.code).toBe(0);
+  expect(states[0]?.code).toBe(1);
+  logger.exit(0);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
+});
+
+test('a LoggerExitState turns finishing only once its committed code is published', async () => {
+  const seen: Array<{ phase: string | undefined; exitCode: number }> = [];
+  let state: LoggerExitState | undefined;
+
+  class ObservedLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      seen.push({ phase: state?.phase, exitCode: this.exitCode });
+      return false;
+    }
+  }
+
+  const logger = new ObservedLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-process') {
+      seen.push({ phase: state?.phase, exitCode: logger.exitCode });
+    }
+  });
+  logger.setBeforeExitCallback(({ exitState }) => {
+    state = exitState;
+    return { action: 'proceed' };
+  });
+
+  logger.exit(17);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
+
+  // Every 'finishing' read sees the committed code.
+  for (const entry of seen) {
+    if (entry.phase === 'finishing') {
+      expect(entry.exitCode).toBe(17);
+    }
+  }
+  expect(seen.at(-1)).toEqual({ phase: 'finishing', exitCode: 17 });
+  expect(state?.code).toBe(17);
+});
+
+test('a request an endsProcessOnExit getter makes while the exit commits counts toward it', async () => {
+  let state: LoggerExitState | undefined;
+  const seenPhases: Array<string | undefined> = [];
+
+  // Asks for a failure whenever it is read while a successful exit is pending.
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (state !== undefined) {
+        seenPhases.push(state.phase);
+      }
+      if (this.isPendingExit && this.pendingExitCode === 0) {
+        this.exit(19);
+      }
+      return false;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  let callbacks = 0;
+  logger.setBeforeExitCallback(({ exitState }) => {
+    callbacks++;
+    state = exitState;
+    return { action: 'proceed' };
+  });
+
+  logger.exit(0);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
+
+  expect(seenPhases[0]).toBe('pending');
+  expect(logger.exitCode).toBe(19);
+  expect(state?.code).toBe(19);
+  // Folded into the exit, with no callback of its own.
+  expect(callbacks).toBe(1);
+});
+
+test('an endsProcessOnExit getter that requests an exit on every read neither recurses nor loses its code', async () => {
+  let reads = 0;
+  const called: Array<number | undefined> = [];
+
+  class AlwaysRequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      reads++;
+      this.exit(1);
+      return false;
+    }
+  }
+
+  const logger = new AlwaysRequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-called') {
+      called.push(event.code);
+    }
+  });
+
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+
+  expect(called).toEqual([0]);
+  expect(logger.exitCode).toBe(1);
+  expect(reads).toBeLessThan(10);
+});
+
+test('a real exit commits a failure its endsProcessOnExit getter requests while it commits', async () => {
+  const exits: unknown[] = [];
+  const exitSpy = spyOn(process, 'exit').mockImplementation(((
+    code?: number,
+  ) => {
+    exits.push(code);
+  }) as typeof process.exit);
+
+  try {
+    let readsAfterPending = 0;
+
+    class RequestingLogger extends Logger {
+      public override get endsProcessOnExit(): boolean {
+        if (this.isPendingExit && this.pendingExitCode === 0) {
+          this.exit(19);
+        }
+        // A read once the exit stopped taking requests would leave a request made from it
+        // ignored. The commit reads the mode once, while the exit is still pending.
+        if (this.isFinishingExit && !this.didExit) {
+          readsAfterPending++;
+        }
+        return true;
+      }
+    }
+
+    const logger = new RequestingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: true,
+    });
+    logger.exit(0);
+    await waitFor(() => exits.length > 0);
+    expect(exits).toEqual([19]);
+    expect(readsAfterPending).toBe(0);
+  } finally {
+    exitSpy.mockRestore();
+  }
+});
+
+test('a failure an endsProcessOnExit getter requests counts after the request whose read made it', async () => {
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (this.pendingExitCode === 0) {
+        this.exit(19);
+      }
+      return false;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  let calls = 0;
+  const pendingCodes: Array<number | undefined> = [];
+  logger.setBeforeExitCallback(() => {
+    calls++;
+    pendingCodes.push(logger.pendingExitCode);
+    return calls === 1 ? { action: 'wait' } : { action: 'proceed' };
+  });
+
+  logger.exit(0);
+  logger.exit(2);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+
+  expect(pendingCodes).toEqual([0, 19]);
+  expect(logger.exitCode).toBe(19);
+});
+
+test('an endsProcessOnExit getter that logs an exit code does not recurse', async () => {
+  const sink = new ArraySink();
+
+  class LoggingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (this.pendingExitCode === 0) {
+        this.error('failed', { exitCode: 19 });
+      }
+      return false;
+    }
+  }
+
+  const logger = new LoggingLogger({ sinks: [sink], callProcessExit: false });
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+
+  expect(logger.exitCode).toBe(19);
+  expect(
+    sink.logs.filter((entry) => entry.message === 'failed').length,
+  ).toBeLessThan(5);
+});
+
+test('an invalid code an endsProcessOnExit getter requests for a real exit reads normalized', async () => {
+  const exits: unknown[] = [];
+  const exitSpy = spyOn(process, 'exit').mockImplementation(((
+    code?: number,
+  ) => {
+    exits.push(code);
+  }) as typeof process.exit);
+
+  try {
+    class RequestingLogger extends Logger {
+      public override get endsProcessOnExit(): boolean {
+        if (!this.isPendingExit && !this.didExit) {
+          this.exit(300);
+        }
+        return true;
+      }
+    }
+
+    const logger = new RequestingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: true,
+    });
+    const seen: Array<number | undefined> = [];
+    logger.setBeforeExitCallback(({ exitState }) => {
+      seen.push(logger.pendingExitCode, exitState.code);
+      return { action: 'proceed' };
+    });
+
+    logger.exit(0);
+    await waitFor(() => exits.length > 0);
+    expect(seen).toEqual([1, 1]);
+    expect(exits).toEqual([1]);
+  } finally {
+    exitSpy.mockRestore();
+  }
+});
+
+test('an exit() with no argument from an endsProcessOnExit getter does not strand the requests after it', async () => {
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (this.pendingExitCode === 0) {
+        this.exit();
+        this.exit(19);
+      }
+      return false;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(19);
+});
+
+test('a then accessor on an endsProcessOnExit answer that exits commits the exit once', async () => {
+  let thenReads = 0;
+  const answer = {
+    get then(): undefined {
+      // Capped, so a regression stays finite.
+      if (thenReads++ < 20) {
+        logger.exit(1);
+      }
+      return undefined;
+    },
+  };
+
+  class AnsweringLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      return answer as unknown as boolean;
+    }
+  }
+
+  const logger = new AnsweringLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const processed: Array<number | undefined> = [];
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-process') {
+      processed.push(event.code);
+    }
+  });
+
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  await sleep(20);
+  expect(processed).toEqual([1]);
+});
+
+test('a request a sink makes after an endsProcessOnExit getter requested one counts later', async () => {
+  let hasRequested = false;
+  const logger = new (class extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (!hasRequested) {
+        hasRequested = true;
+        this.exit(19);
+      }
+      return false;
+    }
+  })({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'stopping') {
+            logger.exit(2);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+
+  // The entry's mode read makes the getter request 19, then a sink requests 2 while
+  // the entry is written, then the entry's own request of 0 never downgrades.
+  logger.info('stopping', { exitCode: 0 });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(2);
+});
+
+test('an exit code an endsProcessOnExit getter logs during an exit() read leaves the getter request for that read to fold', async () => {
+  let hasRequested = false;
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (!hasRequested) {
+        hasRequested = true;
+        this.exit(5);
+        this.info('shutting down', { exitCode: 0 });
+      }
+      return false;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  // The getter's 5 folds after 7, the request whose read made it, and wins as the later
+  // failure; the logged 0 never downgrades it.
+  logger.exit(7);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(5);
+});
+
+test('an invalid code an endsProcessOnExit getter requests before logging an exit code reads normalized for a real exit', async () => {
+  const exits: unknown[] = [];
+  const exitSpy = spyOn(process, 'exit').mockImplementation(((
+    code?: number,
+  ) => {
+    exits.push(code);
+  }) as typeof process.exit);
+
+  try {
+    let hasRequested = false;
+    class RequestingLogger extends Logger {
+      public override get endsProcessOnExit(): boolean {
+        if (!hasRequested) {
+          hasRequested = true;
+          this.exit(300);
+          this.info('shutting down', { exitCode: 0 });
+        }
+        return true;
+      }
+    }
+
+    const logger = new RequestingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: true,
+    });
+    const seen: Array<number | undefined> = [];
+    logger.setBeforeExitCallback(({ exitState }) => {
+      seen.push(logger.pendingExitCode, exitState.code);
+      return { action: 'proceed' };
+    });
+
+    logger.exit(0);
+    await waitFor(() => exits.length > 0);
+    expect(seen.slice(0, 2)).toEqual([1, 1]);
+    expect(exits).toEqual([1]);
+  } finally {
+    exitSpy.mockRestore();
+  }
+});
+
+test('a request an endsProcessOnExit getter makes that is not a number does not strand the exit', async () => {
+  const exits: unknown[] = [];
+  const exitSpy = spyOn(process, 'exit').mockImplementation(((
+    code?: number,
+  ) => {
+    exits.push(code);
+  }) as typeof process.exit);
+  const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
+
+  try {
+    class RequestingLogger extends Logger {
+      public override get endsProcessOnExit(): boolean {
+        if (this.pendingExitCode === 0) {
+          (this.exit as (code: unknown) => void)(Object.create(null));
+          this.exit(19);
+        }
+        return true;
+      }
+    }
+
+    const logger = new RequestingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: true,
+    });
+    logger.exit(0);
+    await waitFor(() => exits.length > 0);
+    expect(exits).toEqual([19]);
+    expect(
+      consoleSpy.mock.calls.some((call) =>
+        String(call[0]).includes('Logger exit code object is invalid'),
+      ),
+    ).toBe(true);
+  } finally {
+    consoleSpy.mockRestore();
+    exitSpy.mockRestore();
+  }
+});
+
+test('an exit() a console shim makes from a report of a getter request a log entry folds joins that entry exit', () => {
+  let hasRequested = false;
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (!hasRequested) {
+        hasRequested = true;
+        this.exit(-1);
+      }
+      return true;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: true,
+  });
+  let hasShimExited = false;
+  const consoleSpy = spyOn(console, 'error').mockImplementation(
+    (message: unknown) => {
+      if (!hasShimExited && String(message).includes('is invalid')) {
+        hasShimExited = true;
+        logger.exit(5);
+      }
+    },
+  );
+  const called: number[] = [];
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-called') {
+      called.push(event.code as number);
+    }
+  });
+  const requests: LoggerExitRequest[] = [];
+  logger.setBeforeExitCallback((request) => {
+    requests.push(request);
+    return { action: 'wait' };
+  });
+
+  try {
+    logger.info('stopping', { exitCode: 0 });
+    expect(hasShimExited).toBe(true);
+    expect(called).toEqual([0]);
+    expect(requests.map(({ exitState }) => exitState.code)).toEqual([5]);
+  } finally {
+    consoleSpy.mockRestore();
+  }
+});
+
+test('an exit() with no code requests 0, so it keeps a pending failure', async () => {
+  class RequestingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (this.pendingExitCode === 7) {
+        this.exit();
+      }
+      return false;
+    }
+  }
+
+  const logger = new RequestingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  logger.exit(7);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(7);
+
+  const direct = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  direct.exit();
+  await waitFor(() => direct.didExit && !direct.isFinishingExit);
+  expect(direct.exitCode).toBe(0);
+});
+
+// A `beforeExitCallback` that proceeds a tick after the first request and has repeats wait,
+// so requests made while that first one is handled join it rather than commit at once.
+function proceedOnNextTick(logger: Logger): void {
+  logger.setBeforeExitCallback(({ isFirstExit }) =>
+    isFirstExit
+      ? sleep(0).then(() => ({ action: 'proceed' as const }))
+      : { action: 'wait' },
+  );
+}
+
+test('a failure a sink requests while a log entry with a failing exit code is written counts after that entry', async () => {
+  let hasRequested = false;
+  const logger = new (class extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (!hasRequested) {
+        hasRequested = true;
+        this.exit(19);
+      }
+      return false;
+    }
+  })({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'failed') {
+            logger.exit(5);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+
+  proceedOnNextTick(logger);
+  // The entry's 3 is requested with the log call, then the getter's 19 while its code is
+  // read, then the sink's 5 while it is written: 5 is the last failure.
+  logger.error('failed', { exitCode: 3 });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(5);
+});
+
+test('a log entry with a failing exit code keeps its code over a success a sink requests while it is written', async () => {
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'failed') {
+            logger.exit(0);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+
+  proceedOnNextTick(logger);
+  logger.error('failed', { exitCode: 3 });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(3);
+});
+
+test("a sink's exit(0) that commits at once while a failing log entry is written exits with the entry's failure", async () => {
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'fatal') {
+            logger.exit(0);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+
+  logger.error('fatal', { exitCode: 3 });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(3);
+});
+
+test('a failure a template value getter requests while a failing log entry is rendered counts after that entry', async () => {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  proceedOnNextTick(logger);
+  let hasRequested = false;
+  logger.error('failed {{detail}}', {
+    exitCode: 3,
+    params: {
+      get detail(): string {
+        if (!hasRequested) {
+          hasRequested = true;
+          logger.exit(5);
+        }
+        return 'x';
+      },
+    },
+  });
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(5);
+});
+
+test('a failure a sink requests while an entry the endsProcessOnExit getter logs is written counts after that entry', async () => {
+  let hasLogged = false;
+  class LoggingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      if (!hasLogged) {
+        hasLogged = true;
+        this.error('nested', { exitCode: 3 });
+      }
+      return false;
+    }
+  }
+
+  const logger = new LoggingLogger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'nested') {
+            logger.exit(5);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  logger.exit(7);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(5);
+});
+
+test('a failure a sink requests while a failing log entry is written reports replacing that entry code', async () => {
+  const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const logger = new Logger({
+      sinks: [
+        {
+          write: (entry): void => {
+            if (entry.message === 'failed') {
+              logger.exit(5);
+            }
+          },
+        },
+      ],
+      callProcessExit: false,
+    });
+    proceedOnNextTick(logger);
+    logger.error('failed', { exitCode: 3 });
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(logger.exitCode).toBe(5);
+    expect(
+      consoleSpy.mock.calls.some((call) =>
+        String(call[0]).includes(
+          'Logger exit(5) replaces the pending exit code 3',
+        ),
+      ),
+    ).toBe(true);
+  } finally {
+    consoleSpy.mockRestore();
+  }
+});
+
+test("a replaced exit() decides a log entry's exit request", async () => {
+  class RecordingLogger extends Logger {
+    public readonly requested: number[] = [];
+    public override exit(code: number = 0): void {
+      this.requested.push(code);
+    }
+  }
+
+  const recording = new RecordingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  recording.error('fatal', { exitCode: 3 });
+  expect(recording.requested).toEqual([3]);
+  expect(recording.isPendingExit).toBe(false);
+
+  class MappingLogger extends Logger {
+    public override exit(code: number = 0): void {
+      super.exit(code === 0 ? 0 : 1);
+    }
+  }
+
+  const mapping = new MappingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  mapping.error('fatal', { exitCode: 7 });
+  await waitFor(() => mapping.didExit && !mapping.isFinishingExit);
+  expect(mapping.exitCode).toBe(1);
+});
+
+test("a failure a sink requests while an exit-called listener's failing entry is written is the requestedCode beforeExit sees", async () => {
+  const logger = new Logger({
+    sinks: [
+      {
+        write: (entry): void => {
+          if (entry.message === 'stopping') {
+            logger.exit(5);
+          }
+        },
+      },
+    ],
+    callProcessExit: false,
+  });
+  let hasLogged = false;
+  logger.on('logger', (event: ExitEvent) => {
+    if (event.eventType === 'exit-called' && !hasLogged) {
+      hasLogged = true;
+      logger.error('stopping', { exitCode: 3 });
+    }
+  });
+  const seen: Array<{ requestedCode: number; code: number }> = [];
+  logger.setBeforeExitCallback(({ requestedCode, exitState }) => {
+    seen.push({ requestedCode, code: exitState.code });
+    return { action: 'proceed' };
+  });
+
+  logger.exit(0);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(seen[0]).toEqual({ requestedCode: 5, code: 5 });
+  expect(logger.exitCode).toBe(5);
+});
+
+test('an entry the endsProcessOnExit getter logs once an exit has committed does not carry into the next exit', async () => {
+  const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    let hasLogged = false;
+    class LoggingLogger extends Logger {
+      public override get endsProcessOnExit(): boolean {
+        if (this.isFinishingExit && !hasLogged) {
+          hasLogged = true;
+          this.error('late', { exitCode: 19 });
+        }
+        return false;
+      }
+    }
+
+    const logger = new LoggingLogger({
+      sinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    logger.on('logger', (event: ExitEvent) => {
+      if (event.eventType === 'exit-process') {
+        logger.info('closing', { exitCode: 0 });
+      }
+    });
+
+    logger.exit(0);
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(hasLogged).toBe(true);
+    expect(logger.isPendingExit).toBe(false);
+
+    logger.exit(0);
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(logger.exitCode).toBe(0);
+  } finally {
+    consoleSpy.mockRestore();
+  }
+});
+
+test("a log entry's exit runs when an overridden emit throws for its log event", async () => {
+  class ThrowingLogger extends Logger {
+    public override emit(event: string, data?: unknown): void {
+      if ((data as { eventType?: string } | undefined)?.eventType === 'log') {
+        throw new Error('emit failed');
+      }
+      super.emit(event, data);
+    }
+  }
+
+  const logger = new ThrowingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  expect(() => logger.error('fatal', { exitCode: 3 })).toThrow('emit failed');
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
+  expect(logger.exitCode).toBe(3);
+});
+
+test("the endsProcessOnExit getter sees a log entry's valid exit code pending on its first read", () => {
+  const reads: Array<number | undefined> = [];
+  class ReadingLogger extends Logger {
+    public override get endsProcessOnExit(): boolean {
+      reads.push(this.pendingExitCode);
+      return false;
+    }
+  }
+
+  const logger = new ReadingLogger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  logger.setBeforeExitCallback(() => ({ action: 'wait' }));
+  logger.error('fatal', { exitCode: 3 });
+  expect(reads[0]).toBe(3);
+});
+
+test("a mock of exit() on Logger.prototype decides a log entry's exit request", () => {
+  const exitSpy = spyOn(Logger.prototype, 'exit').mockImplementation(() => {});
+  try {
+    const logger = new Logger({
+      sinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    logger.error('fatal', { exitCode: 3 });
+    expect(exitSpy).toHaveBeenCalledWith(3);
+    expect(logger.isPendingExit).toBe(false);
+  } finally {
+    exitSpy.mockRestore();
   }
 });

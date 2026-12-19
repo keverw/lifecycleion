@@ -12,7 +12,7 @@ import {
 /**
  * Interpret what a `redactFunction` returned, for one already-stringified leaf.
  *
- * Shared so the logger and `errorToString` honour the contract identically:
+ * Shared so the logger and `errorToString` honor the contract identically:
  *
  * - a `string` is the replacement, used as-is
  * - `null` defers to the default masking

@@ -71,7 +71,7 @@ const ROTATION_RETRY_INITIAL_MS = 1000;
 const ROTATION_RETRY_MAX_MS = 30_000;
 
 /**
- * The rotation threshold this sink will honour, in megabytes.
+ * The rotation threshold this sink will honor, in megabytes.
  *
  * The sibling of `resolveMaxQueueSize` and `resolveMaxRetries`, and here for a sharper
  * reason than tidiness: a threshold of zero or less makes a *freshly opened, empty* file
@@ -82,7 +82,7 @@ const ROTATION_RETRY_MAX_MS = 30_000;
  * fills the log directory as fast as the disk will take files.
  *
  * `Infinity` is left alone: it is the honest spelling of "never rotate on size". Zero or
- * negative takes the default rather than being honoured literally. `NaN` or a non-number
+ * negative takes the default rather than being honored literally. `NaN` or a non-number
  * from untyped config throws, the same answer the queue options and `closeTimeoutMS` give.
  */
 function resolveMaxSizeMB(requested?: number | null): number {

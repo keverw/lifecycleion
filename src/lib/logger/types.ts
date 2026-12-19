@@ -102,18 +102,20 @@ export interface LogEntry {
    *
    * The masked values themselves are fresh strings and are never affected by either.
    */
-  redactedParams?: Record<string, unknown>; // Present when redaction is configured: { userID: 456, password: '***' }
+  // Present when redaction is configured: { userID: 456, password: '***' }
+  redactedParams?: Record<string, unknown>;
   redactedKeys?: string[]; // List of keys that were redacted (e.g., ['password', 'user.apiKey'])
   error?: unknown; // Original error object from errorObject() calls
   /**
    * Exit code this log requested, normalized as `exit()` normalizes it: an invalid code
-   * for a real exit reads 1. This is the request, not the outcome. Overlapping exits,
-   * real or simulated, settle on one code while an exit is pending: the last non-zero
-   * request wins, a request with code 0 never downgrades a pending failure, and nothing
-   * changes the code once `exit-process` has fired. That holds for an absorbed request
-   * too (an `exit-called` listener's exit, or one `beforeExitCallback` answers
-   * `{ action: 'wait' }` for). Read `logger.exitCode` or the `exit-process` event for the
-   * code the exit uses.
+   * for a real exit reads 1. One an overridden `endsProcessOnExit` getter logs while it is
+   * read is recorded as written, since the mode is not known yet. This is the request, not
+   * the outcome. Overlapping exits, real or simulated, settle on one code while an exit is
+   * pending: the last non-zero request wins, a request with code 0 never downgrades a
+   * pending failure, and nothing changes the code once `exit-process` has fired. That
+   * holds for an absorbed request too (an `exit-called` listener's exit, or one
+   * `beforeExitCallback` answers `{ action: 'wait' }` for). Read `logger.exitCode` or the
+   * `exit-process` event for the code the exit uses.
    */
   exitCode?: number;
   tags?: string[]; // Optional tags for categorizing/filtering logs (e.g., ['auth', 'security'])
@@ -194,9 +196,62 @@ export interface BeforeExitResult {
    * - 'proceed': Continue with process exit
    * - 'wait': Shutdown is already in progress, wait for it to complete. The request's
    *   code still counts: a non-zero code replaces the pending exit's code until that
-   *   exit publishes `exit-process`.
+   *   exit commits, just before it publishes `exit-process`.
    */
   action: 'proceed' | 'wait';
+}
+
+/**
+ * Where one exit of a logger stands:
+ * - 'pending': requested, its code not yet committed (`isPendingExit`).
+ * - 'finishing': committed, closing the sinks - from `exit-process` until
+ *   `exit-completed` (`isFinishingExit`).
+ * - 'completed': its sink cleanup has settled, as `isFinishingExit` turns false: set
+ *   before `exit-completed` is published, and before a real exit calls `process.exit()`.
+ */
+export type LoggerExitPhase = 'pending' | 'finishing' | 'completed';
+
+/**
+ * The state of the exit a `beforeExitCallback` call belongs to, its request's
+ * `exitState`. Every request of the same exit - each one folded into it while it is
+ * pending - is passed the same object, and a later exit gets a new one, so a callback can
+ * tell whether two calls belong to the same exit and follow that one exit to its end. Its
+ * members are live: read them when needed, as they change while the exit advances.
+ */
+export interface LoggerExitState {
+  /** Where this exit stands now. */
+  readonly phase: LoggerExitPhase;
+  /**
+   * The code this exit exits with: while 'pending', the code its requests have settled on
+   * so far (`pendingExitCode`), which a later failure can still replace; from 'finishing',
+   * the code it committed (`exitCode`).
+   */
+  readonly code: number;
+}
+
+/**
+ * One `exit()` request, as `beforeExitCallback` is passed it: a new, frozen object for
+ * each call.
+ */
+export interface LoggerExitRequest {
+  /**
+   * The code this request asked for (normalized as `exit()` normalizes it), or the last
+   * failure code an `exit-called` listener requested during it, since those requests run
+   * no callback of their own. Not necessarily the code the exit uses: overlapping
+   * requests settle on the last non-zero one, which `exitState.code` reports.
+   */
+  readonly requestedCode: number;
+  /**
+   * Whether this is the first exit request the logger has announced - with `exit-called`
+   * and this callback - not necessarily the first exit that has fully completed. A log
+   * entry's request is recorded before its sinks run but announced after them, so a
+   * request a sink makes meanwhile can be announced before it, and is the first only when
+   * no earlier exit was announced. It stays `false` for every later request, even once
+   * that first exit has finished.
+   */
+  readonly isFirstExit: boolean;
+  /** The state of the exit this request belongs to, shared by all of its requests. */
+  readonly exitState: LoggerExitState;
 }
 
 /**
@@ -261,8 +316,7 @@ export interface LoggerOptions {
    */
   closeTimeoutMS?: number | null;
   beforeExitCallback?: (
-    exitCode: number,
-    isFirstExit: boolean,
+    request: LoggerExitRequest,
   ) => BeforeExitResult | Promise<BeforeExitResult>;
 }
 

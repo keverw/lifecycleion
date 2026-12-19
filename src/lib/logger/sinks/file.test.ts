@@ -1706,7 +1706,7 @@ describe('FileSink - bounded queue', () => {
   }, 20000);
 
   test('holds everything when maxQueueSize is -1', async () => {
-    // The pre-default behaviour, now asked for by name, and spelled the same way on both
+    // The pre-default behavior, now asked for by name, and spelled the same way on both
     // sinks.
     const sink = new FileSink({
       logDir: tmpDir.path,
@@ -2351,7 +2351,12 @@ describe('FileSink - async self-logging onError', () => {
         message: UNRENDERABLE_MESSAGE,
       });
 
-      // Long enough for several rounds of the loop this used to be.
+      // Waits for the chain to reach its end - the third loss - rather than for a fixed
+      // time a loaded runner can outlast, then long enough for a re-entrant loop to show
+      // itself.
+      for (let i = 0; i < 400 && sink.getHealth().droppedEntries < 3; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
       await sink.flush();
 

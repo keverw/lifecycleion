@@ -302,7 +302,7 @@ test('a stream factory that throws its own AbortError fails as stream_setup_erro
       });
     const response = await builder.send();
 
-    expect(response.isCancelled).toBe(false);
+    expect(response.isCanceled).toBe(false);
     expect(builder.error?.code).toBe('stream_setup_error');
     expect(builder.error?.cause?.message).toBe(
       'sink open aborted by its own controller',

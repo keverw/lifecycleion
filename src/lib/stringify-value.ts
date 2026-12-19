@@ -96,7 +96,7 @@ export interface StringifyValueOptions {
    * One allowance for the whole value, shared by every level of it - a container is not
    * given a fresh one per entry, which is what keeps a deep payload from costing a cap per
    * level. `Infinity` renders without a bound; anything else unusable takes the default
-   * rather than being honoured, since this is the bound that makes an untrusted payload
+   * rather than being honored, since this is the bound that makes an untrusted payload
    * safe to render and a typo in a config must not be what switches it off.
    *
    * @see onTruncate, which is how a caller learns it was reached.
