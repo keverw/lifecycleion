@@ -60,7 +60,7 @@ async start() {
 
 | Reply | When `onSettled` runs |
 | --- | --- |
-| `shutdown_deferred` (requested inside `start()`) | Once the queued shutdown finishes, after that start settled |
+| `shutdown_deferred` (requested inside `start()`) | Once the queued shutdown finishes |
 | `already_in_progress` (a shutdown already running) | Once that running shutdown finishes, with its result |
 | A normal call that runs now | When it finishes, with the same result the call returns |
 | A refusal that begins nothing (`invalid_options`, `partial_state` and the like) | Once, right after the call returns, with that refusal |
@@ -68,7 +68,7 @@ async start() {
 - **Nothing to await or return.** A callback cannot be awaited by accident, so a hook cannot deadlock on the shutdown it asked for. It is safe from any hook, including a `stop()` that asks while a shutdown is already running.
 - **Tied to the request.** The manager keeps the callbacks in a list on the running or queued operation, calls each once when it finishes, and drops the list. There is no unsubscribe and nothing left behind.
 - **Runs after the operation is done.** Callbacks run once the operation has finished and released its latch, so one that requests another shutdown begins a new one rather than joining the old. The manager does not wait on a callback that returns a promise.
-- **Its own copy.** Each callback gets its own copy of the result, so one callback cannot change what another callback, the caller or `getLastShutdownResult()` sees.
+- **Its own copy.** Each callback gets its own deep copy of the result, its arrays such as `stoppedComponents` included, so one callback cannot change what another callback, the caller or `getLastShutdownResult()` sees.
 - **Typed by the request.** Several requests can share one queued operation, but each callback gets its own request's result type: a shutdown result for `stopAllComponents()`, a restart result for `restartAllComponents()`.
 - **Errors are contained.** A callback that throws or rejects is caught and reported through the library's safe-callback helper, as other callbacks are. It cannot change the result or end the process.
 - **Not a success signal.** It runs for a shutdown that failed, timed out or left a stall too, so it checks `result.success` before assuming teardown succeeded.
@@ -86,8 +86,8 @@ A normal call still returns the final result, so code outside the hooks can awai
 7. **Restart.** `restartAllComponents()` requested from inside `start()` is deferred the same way and runs its stop phase, then starts again. Its `onSettled` gets a restart result, carrying the startup outcome as today. A restart turned into a stop (question 2) gives its callers a restart result whose startup was skipped, with a code saying a stop request canceled it. Name that code. A deferred restart answers with its own deferred code on a restart result, since a restart does not return a shutdown result. Name it too. A restart refused with `already_in_progress` still returns at once, as today. Its `onSettled` runs once the running shutdown finishes, with a restart result saying its startup was skipped.
 8. **Logger exit hook.** An exit logged from the synchronous part of `start()` can be recognized and deferred. The hook waits internally for the queued shutdown before the exit commits, which is safe because the start is not waiting for the hook. After an `await`, the logger cannot tell the start's exit from any other, so the hook's shutdown runs as an outside shutdown: it waits for the start like any pending start (or not, under `allowStopWithPendingStarts`), and there is no deadlock because the start is not waiting for the exit. Test both, and `stop()` and `onShutdownForce()` callers, which are not deferred.
 9. **Budget.** The queued shutdown uses the winning request's options, falling back to the manager's `shutdownOptions` as today. Its `timeoutMS` is counted from when the queued shutdown begins, not from the request.
-10. **Types and changelog.** Add `shutdown_deferred` to the result codes and `onSettled` to the stop and restart options. The deferral is a behavior change and the new code widens the result type, so the changelog marks it `**BREAKING:**`. `onSettled` itself is additive.
-11. **Validating and reading `onSettled`.** A non-function `onSettled` is refused as `invalid_options`, as other mistyped options are. The `already_in_progress` reply is decided before any options are read, and that stays: record the stay-down request and capture the running pass first, then read `onSettled` alone, so a throwing getter cannot lose the request. On that path a non-function is reported and ignored, since the reply is already decided.
+10. **Types and changelog.** Add `shutdown_deferred` to the shutdown result codes, the restart's deferred code (question 7) to the restart result codes, and `onSettled` to the stop and restart options. The deferral is a behavior change and the new code widens the result type, so the changelog marks it `**BREAKING:**`. `onSettled` itself is additive.
+11. **Validating and reading `onSettled`.** On the ordinary path `onSettled` is read first, before the other options are validated, so a valid callback is told about an `invalid_options` refusal of, say, `{ timeoutMS: NaN, onSettled }`. A non-function `onSettled` is itself refused as `invalid_options`, as other mistyped options are. The `already_in_progress` reply is decided before any options are read, and that stays: for a refused `stopAllComponents()`, record the stay-down request and capture the running pass first, then read `onSettled` alone, so a throwing getter cannot lose the request. A refused `restartAllComponents()` records no stay-down request, as today, so the running restart may still start again. On that path a non-function `onSettled` is reported and ignored, and a getter that throws is reported too, while the caller still gets `already_in_progress` rather than `operation_crashed`, since the reply is already decided.
 12. **`onSettled` in `shutdownOptions`.** Whether the manager-wide defaults may carry one, or it stays per call. Per call is simpler and keeps it tied to the request.
 
 ## What It Removes
@@ -116,8 +116,8 @@ These stay, because other paths still need them:
 - A request refused with `already_in_progress`, from outside and from a `stop()` the pass is running, gets its `onSettled` once the running shutdown finishes.
 - A normal call's `onSettled` gets the same result the call returns.
 - A throwing and a rejecting `onSettled` are reported and change nothing else.
-- A refusal that begins nothing runs `onSettled` once with that refusal. A non-function `onSettled` is refused as `invalid_options`, and on the `already_in_progress` path is reported and ignored with the stay-down request still recorded.
-- One callback that modifies its result does not change what another callback, the caller or `getLastShutdownResult()` sees.
+- A refusal that begins nothing runs `onSettled` once with that refusal. A non-function `onSettled` is refused as `invalid_options`, and on the `already_in_progress` path is reported and ignored with the stay-down request still recorded. A throwing `onSettled` getter there still answers `already_in_progress`. A refused restart leaves the running restart free to start again. `{ timeoutMS: NaN, onSettled }` runs the callback with the `invalid_options` refusal.
+- One callback that modifies its result, including pushing to one of its arrays, does not change what another callback, the caller or `getLastShutdownResult()` sees.
 - A callback that requests a shutdown begins a new one.
 - A start that never settles, bounded as chosen in question 4, and a timed-out requesting start under the default options, `waitForAbandonedStarts` and `allowStopWithPendingStarts`.
 - A queued request joined by an outside shutdown, a signal and the logger exit hook (question 6).
