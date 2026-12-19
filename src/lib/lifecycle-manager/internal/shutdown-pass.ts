@@ -1232,7 +1232,12 @@ export class ShutdownPassRunner {
           }
           await warningPhase;
         }
-        let didJoinStarts = false;
+        // How many times the joins below have waited on startup work: the final joins
+        // go back to skipped dependencies only after one of them has.
+        let joinedStartWork = 0;
+        // The starts in flight as the pass began that a join has reached, each once.
+        const joinedStartNames = new Set<string>();
+        let didYieldForRequesters = false;
         // The component whose failure halts the pass under `haltOnStall`: a concurrent
         // owner stalled anew, or a stop under this pass that the pass's own loop did not
         // run - a start's own stop once it came up under the pass, or a late start's
@@ -1326,14 +1331,42 @@ export class ShutdownPassRunner {
           }
           return false;
         };
-        const joinStarts = async (): Promise<void> => {
-          if (didJoinStarts) {
+        // Joins the starts in flight as the pass began that `name` is, or that depend on
+        // it - every one not yet joined when no name is given - before `name` is stopped.
+        // An unrelated start, however slow, does not hold up the stop of a dependency it
+        // does not use: its own component, or one of its dependencies, brings its join.
+        // With `allowStopWithPendingStarts` the first join takes them all, as it waits
+        // for no pending start: joined later, a start whose cleanup had begun since would
+        // be waited for, where that option leaves such a cleanup's dependencies up.
+        const joinStarts = async (name?: string): Promise<void> => {
+          const targets: number[] = [];
+          for (const [index, startName] of startingAtPassStart.entries()) {
+            if (
+              !joinedStartNames.has(startName) &&
+              (name === undefined ||
+                allowStopWithPendingStarts ||
+                startName === name ||
+                dependsOn(startName, name))
+            ) {
+              targets.push(index);
+            }
+          }
+          if (targets.length === 0) {
             return;
           }
-          didJoinStarts = true;
+          // Marked before any wait: a join reached again while this one waits has
+          // nothing of these left to join.
+          for (const index of targets) {
+            joinedStartNames.add(startingAtPassStart[index]);
+          }
+          joinedStartWork++;
           // A synchronous requester may reject immediately after asking to exit.
           // Let that settlement drain without joining a hook awaiting this pass.
-          if ([...requestingStarts].some((start) => !start.didSettle)) {
+          if (
+            !didYieldForRequesters &&
+            [...requestingStarts].some((start) => !start.didSettle)
+          ) {
+            didYieldForRequesters = true;
             await sleep(0);
             if (isPastDeadline()) {
               return;
@@ -1345,7 +1378,8 @@ export class ShutdownPassRunner {
           // waiting rather than spend the rest of its budget on a raw `start()` that
           // may never settle. `waitForAbandonedStarts` opts back into waiting for
           // both, within the budget.
-          for (const settlement of startsToJoin) {
+          for (const index of targets) {
+            const settlement = startsToJoin[index];
             // Do not spend another shutdown budget on an already abandoned
             // start. Recovery already underway at this join is still awaited.
             if (
@@ -1404,27 +1438,28 @@ export class ShutdownPassRunner {
               break;
             }
           }
-          for (const name of startingAtPassStart) {
+          for (const index of targets) {
+            const startName = startingAtPassStart[index];
             // A stall this pass retries once its forced start has settled is the stop
             // loop's to stop, not unfinished startup: protecting its dependencies here
             // would leave them running after that retry stopped it.
             if (
               shouldRetryStalled &&
-              stalledComponentNames.has(name) &&
-              !isStartStillInProgress(name)
+              stalledComponentNames.has(startName) &&
+              !isStartStillInProgress(startName)
             ) {
               continue;
             }
             if (
-              isStartStillInProgress(name) ||
-              this.core.state.stalledComponents.has(name)
+              isStartStillInProgress(startName) ||
+              this.core.state.stalledComponents.has(startName)
             ) {
-              if (!canReleaseStartupDependencies(name)) {
-                joinProtectedStarts.add(name);
+              if (!canReleaseStartupDependencies(startName)) {
+                joinProtectedStarts.add(startName);
               }
               // The override releases dependencies, not ownership or accounting of
               // unfinished startup. Existing late-completion handling remains responsible.
-              stoppingComponents.add(name);
+              stoppingComponents.add(startName);
             }
           }
           refreshProtectedDependencies();
@@ -1445,9 +1480,6 @@ export class ShutdownPassRunner {
         // it incomplete. One that has ended by the time the pass goes back to skipped
         // dependencies no longer holds them.) Not a cleanup whose component requested this pass: its stop may
         // be awaiting it.
-        // How many times the joins below have waited on startup work: the final joins
-        // go back to skipped dependencies only after one of them has.
-        let joinedStartWork = 0;
         const joinActiveCleanups = async (name?: string): Promise<void> => {
           for (const [cleanupName, cleanupEnded] of this.core.lateStartRecovery
             .activeCleanups) {
@@ -1677,7 +1709,7 @@ export class ShutdownPassRunner {
               return true;
             }
             if (currentStarts.has(name) || startupDependencies.has(name)) {
-              await joinStarts();
+              await joinStarts(name);
               if (isPastDeadline() || haltForJoinedFailure()) {
                 return true;
               }
