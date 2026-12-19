@@ -9,7 +9,7 @@ These ship with 0.2.0, which is already a breaking release.
 1. [no-uncaught-failures.md](no-uncaught-failures.md): the audit that nothing the library runs on its own schedule can end the process. PR #35 already covers the `void` hooks, so the rest is the sweep and the lint rules.
 2. [utility-fixes.md](utility-fixes.md): small, real defects in older modules, each with a failing test. Low risk and quick.
 3. [esm-only.md](esm-only.md): a packaging change that breaks some callers, so it belongs in a release that is breaking anyway.
-4. [defer-requested-shutdown.md](defer-requested-shutdown.md): a shutdown requested from inside a component's `start()` is queued and runs once that start settles, so one request stops everything and the special cases for a requesting start can be deleted. A behavior change, so it ships with the breaking release, and the docs pass after it describes it.
+4. [defer-requested-shutdown.md](defer-requested-shutdown.md): a shutdown requested from inside a component's `start()` is queued and runs once that start settles, so one request stops everything and the special cases for a requesting start can be deleted. Every shutdown reply, `already_in_progress` included, also gets a `completion` promise for the final result. A behavior change, so it ships with the breaking release, and the docs pass after it describes it.
 5. [docs-readability.md](docs-readability.md): the HTTP client and lifecycle manager docs and the changelog, summary first with edge cases moved after. Last, so the docs describe what actually ships.
 
 ## Refactors That Shrink the Bug Surface
