@@ -2176,3 +2176,38 @@ test('a stall with no force handler to retry is not warned, nor are its dependen
     await logger.close();
   }
 });
+
+test('a shutdown that waits for a start lists what it stopped in stop order', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const gate = deferred();
+  const entered = deferred();
+  worker.start = () => {
+    entered.resolve();
+    return gate.promise;
+  };
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startComponent('database');
+  const start = manager.startComponent('worker');
+  await entered.promise;
+  const stopEvents: string[] = [];
+  manager.on('component:stopped', (event: { name: string }) => {
+    stopEvents.push(event.name);
+  });
+
+  try {
+    const shutdown = manager.stopAllComponents({
+      waitForAbandonedStarts: true,
+    });
+    setTimeout(() => gate.resolve(), 10);
+    await start;
+    const result = await shutdown;
+    expect(stopEvents).toEqual(['worker', 'database']);
+    expect(result.stoppedComponents).toEqual(['worker', 'database']);
+  } finally {
+    gate.resolve();
+    await logger.close();
+  }
+});

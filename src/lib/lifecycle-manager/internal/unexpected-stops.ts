@@ -280,6 +280,7 @@ export class UnexpectedStops {
         failure ?? undefined,
       );
       if (!isStillStalled) {
+        this.core.state.activeShutdownPass?.stopOrder.push(name);
         // Guarded: this answers the component's own `reportUnexpectedStop()`, often
         // from a socket or timer callback, where a throw would go uncaught.
         this.core.lifecycleEvents.componentStopped(

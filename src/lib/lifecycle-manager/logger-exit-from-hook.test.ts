@@ -139,3 +139,81 @@ test("a handle request made from inside the logger's shutdown call keeps its req
     await logger.close();
   }
 });
+
+// `x` depends on `db` and asks for a shutdown itself. That pass does not wait for the
+// hook that asked, and keeps `db` up for it. A logger exit that waits behind it runs a
+// shutdown of its own once it ends, which waits for the hook and stops `db`, before the
+// exit commits.
+for (const pattern of [
+  'start() awaits its handle request, and a shutdown-completed listener exits',
+  'start() makes a handle request, then logs an exit',
+  "start() calls the manager's stopAllComponents(), then logs an exit",
+  'stop() makes a handle request, then logs an exit',
+] as const) {
+  test(`an exit behind a component's own shutdown request stops its dependencies before it commits: ${pattern}`, async () => {
+    const logger = new Logger({
+      sinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    const manager = new LifecycleManager({
+      logger,
+      enableLoggerExitHook: true,
+      shutdownWarningTimeoutMS: -1,
+    });
+    const db = new Plain(logger, 'db');
+    const x = new Plain(logger, 'x', ['db']);
+    const handle = (): LifecycleManager =>
+      (x as unknown as { lifecycle: LifecycleManager }).lifecycle;
+    let dbStateAtExit: string | undefined;
+    logger.on<{ eventType: string }>('logger', ({ eventType }) => {
+      if (eventType === 'exit-process' && dbStateAtExit === undefined) {
+        dbStateAtExit = manager.getComponentStatus('db')?.state;
+      }
+    });
+    const logExit = (): void => {
+      logger.error('fatal', { exitCode: 1 });
+    };
+    if (pattern.startsWith('start() awaits')) {
+      manager.once('lifecycle-manager:shutdown-completed', () => {
+        logger.exit(0);
+      });
+      x.start = async (): Promise<void> => {
+        await handle().stopAllComponents();
+        await sleep(20);
+      };
+    } else if (pattern.startsWith('start() makes')) {
+      x.start = (): Promise<void> => {
+        void handle().stopAllComponents();
+        logExit();
+        return sleep(20);
+      };
+    } else if (pattern.startsWith('start() calls')) {
+      x.start = (): Promise<void> => {
+        void manager.stopAllComponents();
+        logExit();
+        return sleep(20);
+      };
+    } else {
+      x.stop = (): Promise<void> => {
+        void handle().stopAllComponents();
+        logExit();
+        return sleep(20);
+      };
+    }
+    await manager.registerComponent(db);
+    await manager.registerComponent(x);
+    await manager.startComponent('db');
+    if (pattern.startsWith('stop()')) {
+      await manager.startComponent('x');
+      await manager.stopComponent('x');
+    } else {
+      await manager.startComponent('x');
+    }
+    for (let i = 0; i < 200 && dbStateAtExit === undefined; i++) {
+      await sleep(5);
+    }
+    expect(logger.didExit).toBe(true);
+    expect(dbStateAtExit).toBe('stopped');
+    await logger.close();
+  });
+}

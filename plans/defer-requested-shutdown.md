@@ -28,7 +28,7 @@ The result also leaves things running, for example `Shutdown is still in progres
 
 ## Proposal
 
-A shutdown requested from inside a component's `start()` does not run yet. It is queued and runs once that start settles, as one normal shutdown.
+A shutdown requested from inside a component's `start()` does not run yet. It is queued and runs once that start settles, as one normal shutdown. Settling here means the start's settlement `promise` resolves: `start()` has returned or thrown, and the automatic stop that follows a failed start has finished, so the queued shutdown never runs beside that cleanup. A start that times out is the exception, below.
 
 - If the start throws, startup rolls back as usual, then the queued shutdown stops everything else.
 - If the start returns, the queued shutdown runs right after.
@@ -63,12 +63,12 @@ async start() {
 | `shutdown_deferred` (requested inside `start()`) | Once the queued shutdown finishes |
 | `already_in_progress` (a shutdown already running) | Once that running shutdown finishes, with its result |
 | A normal call that runs now | When it finishes, with the same result the call returns |
-| A refusal that begins nothing (`invalid_options`, `partial_state` and the like), when `onSettled` is a function | Once, right after the call returns, with that refusal. There is no operation to hold it, so the manager calls it directly. |
+| A refusal that begins nothing (`invalid_options`, `partial_state` and the like), when `onSettled` is a function | Once, with that refusal, in a microtask the manager queues just before the call returns. There is no operation to hold it, so it runs after the call has returned and before code awaiting the call resumes. |
 
 - **Nothing to await or return.** A callback cannot be awaited by accident, so a hook cannot deadlock on the shutdown it asked for. It is safe from any hook, including a `stop()` that asks while a shutdown is already running.
 - **Tied to the request.** The manager keeps the callbacks in a list on the running or queued operation, calls each once when it finishes, and drops the list. There is no unsubscribe and nothing left behind.
 - **Runs after the operation is done.** Callbacks run once the operation has finished and released its latch, so one that requests another shutdown begins a new one rather than joining the old. The manager does not wait on a callback that returns a promise.
-- **Its own copy.** Each callback gets its own copy of the result in which every plain object and array is new, at every level: the result itself, a restart result's nested `shutdownResult` and `startupResult`, their lists such as `stoppedComponents` and `startedComponents`, and the entries in them such as stall records. Only error objects are shared, since errors are not cloned. One callback cannot change what another callback, the caller or `getLastShutdownResult()` sees, apart from mutating a shared error. A small helper beside `copyShutdownResult()` does it, written over every field rather than a list of names, so a field added later is not missed.
+- **Its own copy.** Each callback gets its own copy of the result in which every plain object and array is new, at every level: the result itself, a restart result's nested `shutdownResult` and `startupResult`, their lists such as `stoppedComponents` and `startedComponents`, and the entries in them such as stall records. Only error objects are shared, since errors are not cloned. One callback cannot change what another callback, the caller or `getLastShutdownResult()` sees, apart from mutating a shared error. A small helper beside `copyShutdownResult()` does it by walking every plain object and array it finds rather than naming fields, so a field added later is not missed. Results hold only plain objects, arrays, primitives and errors, built by the manager with no cycles, getters or proxies, so the walk needs no other rules.
 - **Typed by the request.** Several requests can share one queued operation, but each callback gets its own request's result type: a shutdown result for `stopAllComponents()`, a restart result for `restartAllComponents()`.
 - **Errors are contained.** A callback that throws or rejects is caught and reported through the library's safe-callback helper, as other callbacks are. It cannot change the result or end the process.
 - **Not a success signal.** It runs for a shutdown that failed, timed out or left a stall too, so it checks `result.success` before assuming teardown succeeded.
@@ -117,7 +117,7 @@ These stay, because other paths still need them:
 - A normal call's `onSettled` gets the same result the call returns.
 - A throwing and a rejecting `onSettled` are reported and change nothing else.
 - A refusal that begins nothing runs `onSettled` once with that refusal. A non-function `onSettled` is refused as `invalid_options`, and on the `already_in_progress` path is reported and ignored, with the stay-down request still recorded for a refused stop. A throwing `onSettled` getter there still answers `already_in_progress`. A refused restart leaves the running restart free to start again. `{ timeoutMS: NaN, onSettled }` runs the callback with the `invalid_options` refusal.
-- One callback that modifies its result, including pushing to one of its arrays or a stall record, or to a restart result's `startupResult` arrays or an entry of `failedOptionalComponents`, does not change what another callback, the caller or `getLastShutdownResult()` sees.
+- One callback that modifies its result, including pushing to one of its arrays or a stall record, or to a restart result's `startupResult` arrays or an entry of `failedOptionalComponents`, does not change what another callback, the caller or `getLastShutdownResult()` sees. Only a change to a shared error object is seen by all of them.
 - A callback that requests a shutdown begins a new one.
 - A start that never settles, bounded as chosen in question 4, and a timed-out requesting start under the default options, `waitForAbandonedStarts` and `allowStopWithPendingStarts`.
 - A queued request joined by an outside shutdown, a signal and the logger exit hook (question 6).

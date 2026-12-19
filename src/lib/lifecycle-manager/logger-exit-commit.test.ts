@@ -210,6 +210,37 @@ describe('LifecycleManager - logger exit commits the process to ending', () => {
     });
   }
 
+  test("an exit contains a stopAllComponents() override's code that is a rejecting promise", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await withStubbedExit(async (exits, release, sink) => {
+        const { logger, manager } = realExitManager(sink);
+        await manager.registerComponent(new Plain(logger, 'a'));
+        Object.assign(manager, {
+          stopAllComponents: () => ({
+            get code() {
+              return Promise.reject(new Error('code rejected'));
+            },
+          }),
+        });
+
+        logger.exit(0);
+        await waitFor(() => logger.didExit);
+        release();
+        await waitFor(() => exits.length > 0);
+        expect(exits).toEqual([0]);
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   test('an exit that starts its own shutdown commits as that pass ends', async () => {
     await withStubbedExit(async (exits, release, sink) => {
       const { logger, manager } = realExitManager(sink);

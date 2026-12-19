@@ -137,6 +137,12 @@ export interface ShutdownPass {
   readonly lateCleanupStops: Set<string>;
 
   /**
+   * Every component found stopped while this pass is active, in the order it stopped,
+   * so the pass reports its stopped list in stop order however each stop reached it.
+   */
+  readonly stopOrder: string[];
+
+  /**
    * Configuration refusals met stopping a component for this pass, keyed by the refused
    * component, first refusal kept: the pass's own stops, and the stop a start in flight
    * as it began runs on itself once `start()` settles. Either way the pass reports the

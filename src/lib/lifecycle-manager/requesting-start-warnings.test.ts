@@ -269,7 +269,9 @@ test('a stop that stalls during a late warning halts the pass under haltOnStall'
   }
 });
 
-test('a kept-up stall released during the pass is retried without a late warning', async () => {
+// `db` stalled before the pass, so the pass warns it before its force retry, as it
+// would in the first phase had it not been kept up for `app`.
+test('a kept-up stall released during the pass is warned before its force retry', async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
@@ -312,7 +314,7 @@ test('a kept-up stall released during the pass is retried without a late warning
       allowStopWithRunningDependents: true,
     });
     await request;
-    expect(events).toEqual(['db force']);
+    expect(events).toEqual(['db warn', 'db force']);
   } finally {
     await manager.unregisterComponent('db', { forceStop: true });
     await manager.stopAllComponents();
@@ -536,6 +538,66 @@ test('a stall is not asked for its force handler early when warnings are off and
     expect(result.success).toBe(true);
     expect(handlerReads).toBe(1);
   } finally {
+    await logger.close();
+  }
+});
+
+// `app` depends on `db`, and both stalled in an earlier pass. `app` has no force handler,
+// so the pass holds it and keeps `db` up for it, off the warning list. `app`'s stop
+// finishes during the warning phase, releasing `db`, which the pass retries: warned
+// first, as a retried stall in the first phase is.
+test('a retried stall released from a held stall during the warning phase is warned before its force retry', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 200 });
+  const events: string[] = [];
+  let isSecondPass = false;
+  const db = new Plain(logger, 'db');
+  db.stop = () => Promise.reject(new Error('stop failed'));
+  db.onShutdownForce = () => {
+    events.push('db force');
+    if (!isSecondPass) {
+      throw new Error('force failed');
+    }
+  };
+  Object.defineProperty(db, 'onShutdownWarning', {
+    value: () => {
+      events.push('db warning');
+    },
+  });
+  const app = new Plain(logger, 'app', ['db']);
+  Object.assign(app, { shutdownGracefulTimeoutMS: 20 });
+  const appStop = deferred();
+  app.stop = () => appStop.promise;
+  Object.defineProperty(app, 'onShutdownForce', { value: undefined });
+  const other = new Plain(logger, 'other');
+  Object.defineProperty(other, 'onShutdownWarning', {
+    value: async () => {
+      if (isSecondPass) {
+        appStop.resolve();
+        await sleep(10);
+      }
+    },
+  });
+  await manager.registerComponent(db);
+  await manager.registerComponent(app);
+  await manager.registerComponent(other);
+  await manager.startAllComponents();
+
+  try {
+    await manager.stopAllComponents({ haltOnStall: false });
+    expect(
+      manager
+        .getStalledComponents()
+        .map((stall) => stall.name)
+        .sort(),
+    ).toEqual(['app', 'db']);
+    await manager.startComponent('other');
+    isSecondPass = true;
+    events.length = 0;
+    const result = await manager.stopAllComponents({ retryStalled: true });
+    expect(result.success).toBe(true);
+    expect(events).toEqual(['db warning', 'db force']);
+  } finally {
+    appStop.resolve();
     await logger.close();
   }
 });

@@ -231,13 +231,13 @@ describe('each operation reads its options once, before other caller code', () =
     expect(result.success).toBe(true);
     expectReadOnceFirst(log, [
       'stopOptions',
+      'stopOptions.allowStopWithRunningDependents',
+      'stopOptions.forceImmediate',
+      'stopOptions.timeout',
       'startOptions',
       'startOptions.allowDuringBulkStartup',
       'startOptions.forceStalled',
       'startOptions.allowNonRunningDependencies',
-      'stopOptions.allowStopWithRunningDependents',
-      'stopOptions.forceImmediate',
-      'stopOptions.timeout',
     ]);
     expect(log).toContain('stop a');
     expect(log).toContain('start a');

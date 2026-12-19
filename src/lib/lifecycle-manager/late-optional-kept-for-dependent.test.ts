@@ -102,6 +102,48 @@ test('a startup rolled back for a required failure stops a late optional start i
   }
 });
 
+test('a rollback stops a late start kept up for its dependent though that start is outside the startup order', async () => {
+  const { logger, manager } = setup();
+  const first = gated(logger, 'first', []);
+  await manager.registerComponent(first.component);
+
+  try {
+    const startup = manager.startAllComponents();
+    await first.entered.promise;
+    // Registered and started on its own while the startup runs, so it is not in the
+    // startup's order, and its start times out.
+    const late = lateOptional(logger, 'late');
+    await manager.registerComponent(late.component);
+    const lateResult = await manager.startComponent('late', {
+      allowDuringBulkStartup: true,
+    });
+    expect(lateResult.code).toBe('component_startup_timeout');
+    // Left to the startup's next batch, which starts `dependent` and then fails.
+    const dependent = gated(logger, 'dependent', ['late']);
+    const failing = new Plain(logger, 'failing', ['dependent']);
+    failing.start = () => {
+      throw new Error('failing failed');
+    };
+    await manager.registerComponent(dependent.component, { autoStart: true });
+    await manager.registerComponent(failing, { autoStart: true });
+    first.gate.resolve();
+    await dependent.entered.promise;
+    // Comes up while `dependent` is starting, so its cleanup keeps it up for it.
+    late.gate.resolve();
+    await tick(20);
+    expect(manager.isComponentRunning('late')).toBe(true);
+    dependent.gate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('required_component_failed');
+    expect(manager.isComponentRunning('dependent')).toBe(false);
+    expect(manager.isComponentRunning('late')).toBe(false);
+    expect(result.startedComponents).not.toContain('late');
+  } finally {
+    first.gate.resolve();
+    await cleanUp(manager, logger);
+  }
+});
+
 test('a late optional start kept up while the rollback stops its dependent is stopped too', async () => {
   const { logger, manager } = setup();
   const optional = lateOptional(logger, 'optional');

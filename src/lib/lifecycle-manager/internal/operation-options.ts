@@ -137,12 +137,16 @@ export function snapshotRestartComponentOptions(
   restartOptions: RestartComponentOptions | null | undefined,
 ): RestartComponentOptionsSnapshot {
   const options = objectOption(restartOptions, 'options');
-  const stopOptions = objectOption(options?.stopOptions, 'stopOptions');
+  // Each nested object is read through before the next is fetched, stop first, so a
+  // getter of `startOptions` cannot change the stop options already taken.
+  const stopOptions = readStopOptions(
+    objectOption(options?.stopOptions, 'stopOptions'),
+  );
   const startOptions = readStartOptions(
     objectOption(options?.startOptions, 'startOptions'),
   );
   return freezeSnapshot<RestartComponentOptionsSnapshot>({
-    stopOptions: readStopOptions(stopOptions),
+    stopOptions,
     startOptions,
   });
 }

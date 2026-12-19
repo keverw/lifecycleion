@@ -22,10 +22,6 @@ Several branches in `src/lib/lifecycle-manager/internal/logger-exit-hook.ts` hav
 
 A handle request's requester marks (`requestingComponents`, and `invokingStarts` for a start's synchronous part) are global while they are set. Two cases let an unrelated pass read them: an override of `stopAllComponents()` or `restartAllComponents()` that awaits before forwarding keeps them until its request settles, and a getter, sink or `onForceShutdown` that begins a second shutdown while a handle call is still deciding lets that second pass capture the marks of a call that is then refused. Either way that pass neither joins nor aborts the start, and keeps its dependencies up. The logger exit hook's no-requester mark (`isLoggerExitShutdownCall`) has the same limits: an override of `stopAllComponents()` that awaits before forwarding misses it, so its pass can capture a handle request's marks, and a sink, `log` listener or `exit-called` listener that begins a shutdown before the hook runs begins a pass that counts the logging hook as its requester, which the hook then waits for. So does a plain `stopAllComponents()` from `onForceShutdown` or another callback reached inside the hook's own call: the mark went to that call, and the nested pass, which the exit then waits for, records the logging hook. Fix by handing the marks to the pass the request itself begins, rather than to whichever pass reads them first. Likely part of the state machine refactor, which tracks the operation that owns each component.
 
-## Rollback of a Kept-Up Late Start Absent From the Startup Order
-
-In `internal/startup-orchestration.ts`, a late start the rollback keeps up for a dependent, but that is not in this startup's order, sorts as the newest name, so the rollback tries it before its dependent. That stop is refused with `has_running_dependents`, the dependent then stops, and the round loop ends because `keptLateStarts` did not grow, leaving the late start running. Rerun a round when a refused stop's dependents have since stopped, or order kept-up names after their dependents. Needs a test that builds a kept-up late start outside the startup's order.
-
 ## Dependencies of a Stall That Arises During the Initial Yield
 
 Under `haltOnStall`, `heldStalls` is built before the pass yields for an immediately rejecting requester. A stall recorded during that yield is not warned, but its dependencies are: they get `onShutdownWarning()` and are then held, as the loop adds the stall to `heldStalls`. Recompute the held stalls after the yield, or fold this into the state machine's warning rule.
@@ -37,3 +33,7 @@ In simulated mode, when `process.exit` reappears before commit, the console can 
 ## `requestedCode` Leaves Out Getter-Folded Exit Codes
 
 An `endsProcessOnExit` getter that calls `exit(5)` while `logger.exit(7)` reads it folds its request into the exit (`recordModeReadRequests()` in `src/lib/logger/index.ts`), and the exit settles on 5, but the `requestedCode` handed to the `beforeExit` callback stays 7: that path does not set `_absorbedExitCode` as the listener path does. Design Scope supports these getter requests, so set it there too, with a test asserting `requestedCode`.
+
+## Escalation Callback Time Outside the Shutdown Budget
+
+A manual `stopAllComponents()` retry while the escalation window is armed runs `onForceShutdown()` before the pass reads its start time (`runShutdownPass()` in `internal/shutdown-pass.ts`), so a slow escalation callback is not counted against `timeoutMS`, and the result's `duration` leaves it out. Take the start time before the escalation handling, or report the escalation's time separately, alongside the [monotonic deadlines](monotonic-deadlines.md) change. Needs a test with a slow callback and a short `timeoutMS`.

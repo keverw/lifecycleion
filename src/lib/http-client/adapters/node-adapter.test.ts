@@ -11498,7 +11498,7 @@ describe('NodeAdapter — crl option (normalization)', () => {
     ).toThrow(refusal);
   });
 
-  test('a string with no CRL armour at all is refused', async () => {
+  test('a string with no CRL armor at all is refused', async () => {
     // Refused here rather than passed through for Node to reject with
     // ERR_CRYPTO_OPERATION_FAILED, so the message names the actual problem.
     // A non-PEM string is never valid here — DER belongs in a Buffer, which
@@ -11635,7 +11635,7 @@ describe('NodeAdapter — crl option (normalization)', () => {
       '-----BEGIN X509 CRL----\nQkJCQg==', // clipped tail
       '-----BEG1N X509 CRL-----\nQkJCQg==', // mangled keyword
       '-----END X509 CRL-----', // footer with no header
-      'QkJCQg==', // a body whose armour is gone entirely
+      'QkJCQg==', // a body whose armor is gone entirely
       'Certificate Revocation List (CRL):', // decoded `-text` header
       '--- CRL export ---', // commentary
     ];

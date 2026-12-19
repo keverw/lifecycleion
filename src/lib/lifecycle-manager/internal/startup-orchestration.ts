@@ -1767,7 +1767,9 @@ export class StartupOrchestration {
     // it - skipping any an earlier rollback of this same startup already reached, which
     // is marked before its stop, so a stop that throws is not retried either. A late
     // start kept up while this rollback runs - its dependent's stop still pending - is
-    // met by a further round, which retries what was refused for its dependents too.
+    // met by a further round, which retries what was refused for its dependents too. So
+    // is one refused for a dependent this round went on to stop: a kept-up late start
+    // outside this startup's order sorts as the newest name, ahead of that dependent.
     // Startup order: the names the loop reached, follow-up batches included, then the
     // rest of the initial order and anything else this startup started.
     const orderIndex = new Map<string, number>();
@@ -1818,6 +1820,7 @@ export class StartupOrchestration {
     for (;;) {
       const keptBefore = run.bulkStartup.keptLateStarts.size;
       refusedForDependents.clear();
+      let didStopAny = false;
       for (const name of componentsToRollback) {
         // A shutdown that began while the previous stop was awaited owns the rest of the
         // teardown: announcing or marking a rollback this loop will not run would mislead.
@@ -1870,7 +1873,9 @@ export class StartupOrchestration {
           rolledBackNames.delete(name);
           refusedForDependents.add(name);
         }
-        if (!result.success) {
+        if (result.success) {
+          didStopAny = true;
+        } else {
           this.core.logger
             .entity(name)
             .warn(
@@ -1883,7 +1888,14 @@ export class StartupOrchestration {
             );
         }
       }
-      if (run.bulkStartup.keptLateStarts.size === keptBefore) {
+      // Another round only when it can reach something new: a late start kept up during
+      // this one, or a refused stop whose dependents this round stopped. A round that
+      // stopped nothing would be refused the same way again.
+      const canRetryRefused = refusedForDependents.size > 0 && didStopAny;
+      if (
+        run.bulkStartup.keptLateStarts.size === keptBefore &&
+        !canRetryRefused
+      ) {
         break;
       }
       componentsToRollback = nextRound();

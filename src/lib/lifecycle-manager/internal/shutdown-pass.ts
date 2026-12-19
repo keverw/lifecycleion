@@ -275,6 +275,7 @@ export class ShutdownPassRunner {
         isRestartStopPhase: !isRequestToStayDown,
         cameUp: new Set(),
         lateCleanupStops: new Set(),
+        stopOrder: [],
         invalidOptionsRefusals: new Map(),
         failedStops: new Set(),
         unsettledFailedStops: new Set(),
@@ -561,7 +562,17 @@ export class ShutdownPassRunner {
         stoppingComponents.delete(name);
       }
 
-      return Array.from(stoppedComponents);
+      // In the order they stopped: one a pass waited for while it stopped another is
+      // reached by the loop after it. A name stopped before this pass keeps its place
+      // after the rest (a stable sort).
+      const { stopOrder } = pass;
+      const stopIndex = (name: string): number => {
+        const index = stopOrder.lastIndexOf(name);
+        return index === -1 ? Number.POSITIVE_INFINITY : index;
+      };
+      return Array.from(stoppedComponents).sort(
+        (left, right) => stopIndex(left) - stopIndex(right),
+      );
     };
 
     // Nothing above this point can throw - literal initializers and closures - and
@@ -1646,15 +1657,21 @@ export class ShutdownPassRunner {
             // Kept off the warning list but released since: warned now, before its stop,
             // in a phase of its own bounded by what is left of the pass's budget. The
             // hook is caller code, so everything below is read after it.
-            // Only a component still running, and not owned by another operation, is
-            // warned: one that stalled or that another caller is stopping meanwhile is
-            // not, as no stall that arises during the pass is. Tracked as the pass's
-            // warning phase, so a pass that times out during it still publishes its
-            // outcome before it completes. A stop that stalled meanwhile halts the pass
-            // here, as at the other waits, under `haltOnStall`.
+            // Only a component still running, or a stall recorded as the pass began that
+            // it retries - warned in the first phase too, had it not been kept up - and
+            // not owned by another operation, is warned: one that stalled or that
+            // another caller is stopping meanwhile is not, as no stall that arises during
+            // the pass is. Tracked as the pass's warning phase, so a pass that times out
+            // during it still publishes its outcome before it completes. A stop that
+            // stalled meanwhile halts the pass here, as at the other waits, under
+            // `haltOnStall`.
+            const stall = this.core.state.stalledComponents.get(name);
             if (
               lateWarnings.delete(name) &&
-              isRunningByRecord(this.core, name) &&
+              (isRunningByRecord(this.core, name) ||
+                (stall !== undefined &&
+                  stall === stallsAtPassStart.get(name) &&
+                  !stallsLeftAsFound.has(name))) &&
               !isHookEntryBlocked(
                 this.core.componentAccess,
                 name,
@@ -2423,7 +2440,9 @@ export class ShutdownPassRunner {
         this.core.state.pendingStartAbortRequest = undefined;
         this.core.registry.updateStartedFlag();
 
-        this.core.loggerExit.finalizePendingLoggerExit();
+        this.core.loggerExit.finalizePendingLoggerExit(
+          pass.requestingStarts.size > 0 || pass.requestingComponents.size > 0,
+        );
       });
     }
   }

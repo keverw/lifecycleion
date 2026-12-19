@@ -754,6 +754,17 @@ test('containDeferredResult observes a native rejection reparented to Object.pro
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 });
 
+// With no `then` of its own or inherited, `await` fulfills with the object itself, and
+// adoption does the same: classifying it as a promise would cost every plain object a
+// native check that throws.
+test('adoption fulfills with a native promise reparented to Object.prototype with no then, as await does', async () => {
+  const promise: object = Promise.resolve(1);
+  void Object.setPrototypeOf(promise, Object.prototype);
+  // Typed as a thenable only so the lint rule accepts the `await` this test is about.
+  expect(await (promise as PromiseLike<unknown>)).toBe(promise);
+  expect((await adoptPromise(promise)).value).toBe(promise);
+});
+
 test('adoption ignores an own then on a native promise reparented to Object.prototype', async () => {
   const promise = Promise.reject(new Error('real native failure'));
   void Object.setPrototypeOf(promise, Object.prototype);

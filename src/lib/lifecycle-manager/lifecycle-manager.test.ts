@@ -5210,11 +5210,12 @@ describe('LifecycleManager - Bulk Operations', () => {
 
       expect(result.success).toBe(true);
       expect(result.stalledComponents).toHaveLength(0);
+      // In stop order: `slow` finishes late, before `first` stops.
       expect(result.stoppedComponents).toEqual([
         'tail',
         'last',
-        'first',
         'slow',
+        'first',
       ]);
       expect(lifecycle.getStalledComponents()).toHaveLength(0);
       expect(lifecycle.getComponentStatus('slow')?.state).toBe('stopped');

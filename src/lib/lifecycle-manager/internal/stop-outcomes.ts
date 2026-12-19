@@ -273,6 +273,7 @@ export class StopOutcomes {
       if (isLateStartCleanupStop) {
         this.core.state.activeShutdownPass?.lateCleanupStops.add(name);
       }
+      this.core.state.activeShutdownPass?.stopOrder.push(name);
       this.core.state.runningComponents.delete(name);
       this.core.state.stalledComponents.delete(name);
       // The stop is over, so no earlier attempt of it is left to finish it.
