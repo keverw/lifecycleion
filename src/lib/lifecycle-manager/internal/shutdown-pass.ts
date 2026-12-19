@@ -373,10 +373,14 @@ export class ShutdownPassRunner {
    * The logger exit's own pass, begun by a pass a component requested as it ends; see
    * `shouldFollowWithOwnShutdown()`. Under the manager's `shutdownOptions`, with no
    * requester, as the pass the exit hook begins. It skips the acceptance's escalation
-   * bookkeeping: it continues the exit's request rather than repeating it. Called inside
-   * the ending pass's latch release, so it takes the latch before anything else runs.
+   * counting: it continues the exit's request rather than repeating it. It still spends
+   * a post-failure window the ending pass armed, as every pass start does, so that
+   * window's expiry cannot end the cycle while this pass runs and drop a press counted
+   * against it. Called inside the ending pass's latch release, so it takes the latch
+   * before anything else runs.
    */
   private beginLoggerExitFollowUpPass(): void {
+    this.core.shutdownEscalation.consumeRepeatedShutdownArmedWindow();
     const passOptions = this.resolvePassOptions(undefined);
     const pass = this.createPass(passOptions, true);
     this.core.state.stayDownRequestCount++;

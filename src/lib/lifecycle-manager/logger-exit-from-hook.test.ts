@@ -396,3 +396,121 @@ test('an exit behind a requested pass that left only a stall runs its own shutdo
   expect(cacheStateAtExit).toBe('stopped');
   await logger.close();
 });
+
+test('a signal during the exit shutdown that follows a failed requested pass counts toward escalation', async () => {
+  let forceCalls = 0;
+  const { logger, manager } = exitHookSetup({
+    repeatedShutdownRequestPolicy: {
+      forceAfterCount: 1,
+      withinMS: 10_000,
+      armedAfterFailureMS: 30,
+      onForceShutdown: () => {
+        forceCalls++;
+      },
+    },
+  });
+  const worker = new Plain(logger, 'worker');
+  worker.stop = function (this: Plain): Promise<void> {
+    void this.lifecycle.stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return Promise.resolve();
+  };
+  // Stalls in the requested pass, so that pass fails and arms the window. The retry in
+  // the exit's own shutdown outlasts the window before it succeeds.
+  const cache = new Plain(logger, 'cache');
+  cache.stop = () => Promise.reject(new Error('stop failed'));
+  const retryEntered = deferred();
+  let cacheForceCalls = 0;
+  Object.defineProperty(cache, 'onShutdownForce', {
+    value: async (): Promise<void> => {
+      cacheForceCalls++;
+      if (cacheForceCalls === 1) {
+        throw new Error('force failed');
+      }
+      retryEntered.resolve();
+      await sleep(100);
+    },
+  });
+  await manager.registerComponent(cache);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  void manager.stopComponent('worker');
+  await retryEntered.promise;
+  await sleep(50);
+  sendSignal(manager, 'SIGINT');
+  expect(forceCalls).toBe(1);
+  for (let i = 0; i < 200 && !logger.didExit; i++) {
+    await sleep(5);
+  }
+  await logger.close();
+});
+
+test('an exit whose delayed shutdown call ends a requested pass waits for the exit shutdown that follows it', async () => {
+  const { logger, manager, db, x, handle, dbStateAtExit } = exitHookSetup();
+  const startGate = deferred();
+  // Forwards every call late, the component's request later than the exit's: the exit's
+  // call misses its no-requester mark and its pass counts the component as requester.
+  const original = manager.stopAllComponents.bind(manager);
+  let calls = 0;
+  Object.assign(manager, {
+    stopAllComponents: async (...args: Parameters<typeof original>) => {
+      calls++;
+      await sleep(calls === 1 ? 30 : 5);
+      return await original(...args);
+    },
+  });
+  x.start = (): Promise<void> => {
+    void handle().stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return startGate.promise;
+  };
+  await manager.registerComponent(db);
+  await manager.registerComponent(x);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('x');
+  setTimeout(() => startGate.resolve(), 80);
+  await waitForExit(logger, dbStateAtExit);
+  expect(dbStateAtExit()).toBe('stopped');
+  startGate.resolve();
+  await starting;
+  await logger.close();
+});
+
+test('an exit forced from inside a requested pass begins no exit shutdown after it', async () => {
+  const { logger, manager, db, x, handle } = exitHookSetup({
+    repeatedShutdownRequestPolicy: {
+      forceAfterCount: 1,
+      withinMS: 10_000,
+      onForceShutdown: () => {
+        logger.exit(1);
+      },
+    },
+  });
+  const startGate = deferred();
+  x.start = (): Promise<void> => {
+    void handle().stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return startGate.promise;
+  };
+  // A press while the requested pass completes reaches the force handler, whose exit
+  // the hook lets proceed at once.
+  manager.once('lifecycle-manager:shutdown-completed', () => {
+    sendSignal(manager, 'SIGINT');
+  });
+  await manager.registerComponent(db);
+  await manager.registerComponent(x);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('x');
+  try {
+    for (let i = 0; i < 200 && !logger.didExit; i++) {
+      await sleep(5);
+    }
+    expect(logger.didExit).toBe(true);
+    await sleep(20);
+    expect(manager.getStatus().isShuttingDown).toBe(false);
+  } finally {
+    startGate.resolve();
+    await starting;
+    await logger.close();
+  }
+});

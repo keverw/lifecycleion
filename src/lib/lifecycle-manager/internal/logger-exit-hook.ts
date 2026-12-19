@@ -389,9 +389,15 @@ export class LoggerExitHook {
 
           // A sink behind the log line above can start the shutdown first. This call
           // was then refused, and the exit waits for the running pass like any other -
-          // as it does for a pass a failed override left running.
+          // as it does for a pass a failed override left running, and for any pass
+          // running while the exit is still in hand, whatever this call answered: the
+          // exit's own shutdown that a requested pass began as it ended, say, when an
+          // override that awaits before forwarding let this call's pass take a
+          // component's requester marks.
           if (
-            (didStopFail || shutdownCode === 'already_in_progress') &&
+            (didStopFail ||
+              shutdownCode === 'already_in_progress' ||
+              isInHand()) &&
             this.core.shutdownPass.isShuttingDown
           ) {
             return await waitForRunningShutdown();
@@ -427,12 +433,14 @@ export class LoggerExitHook {
    * Begun by the ending pass itself, before it releases the latch, so nothing can start
    * in between, and through no public method, so it logs no exit line for a sink to
    * answer and counts toward no escalation. Only for an exit not yet committed: one a
-   * forced exit already committed, or a later exit superseded, has nothing to wait for.
+   * forced exit already committed, or a later exit superseded, has nothing to wait for,
+   * and neither does one while a simulated exit this hook told to proceed - a forced one
+   * from `onForceShutdown`, say - is still on its way.
    */
   public shouldFollowWithOwnShutdown(): boolean {
     const lead = this.lead;
 
-    if (lead === null || lead.isSuperseded || this.isProcessExitCommitted) {
+    if (lead === null || lead.isSuperseded || this.isLoggerExitInProgress()) {
       return false;
     }
     const phase = readExitPhase(lead.exit);
