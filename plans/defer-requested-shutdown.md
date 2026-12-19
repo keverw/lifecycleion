@@ -32,30 +32,36 @@ A shutdown requested from inside a component's `start()` does not run yet. It is
 
 - If the start throws, startup rolls back as usual, then the queued shutdown stops everything else.
 - If the start returns, the queued shutdown runs right after.
-- The shutdown never overlaps the start that asked for it, so the special cases listed above can be deleted.
+- The shutdown never overlaps the start that asked for it, so the special cases that exist only for a requesting start can be deleted. [What It Removes](#what-it-removes) lists which go and which stay, since a requesting `stop()` and other paths still need some of them.
 
 The handle call returns at once with a new code, for example `shutdown_deferred`, and a `completion` promise that resolves with the final shutdown result. Like every public method, `completion` never rejects. The final result is also emitted as `lifecycle-manager:shutdown-completed` and kept in `getLastShutdownResult()`.
 
-`start()` must not await `completion`: the shutdown waits for the start to settle, so the start would wait on itself until its own timeout gave up on it. From inside `start()`, request the shutdown, then return or throw. A start that wants to act on the result can attach `completion.then(...)` without awaiting it: the callback runs after the shutdown, when the component has already stopped. Code outside the start (a listener, another component, the application) can await `completion` normally. A promise covers both uses, so there is no separate callback option.
+`start()` must not await `completion`: the shutdown waits for the start to settle, so the start would wait on itself until its own timeout gave up on it. From inside `start()`, request the shutdown, then return or throw. A start that wants to act on the result can attach `completion.then(...)` without awaiting it: the callback runs after the shutdown has finished. That does not mean everything stopped, since a shutdown can time out or leave a stall, so the callback checks the result before assuming teardown succeeded. Code outside the start (a listener, another component, the application) can await `completion` normally. A promise covers both uses, so there is no separate callback option.
 
 The example above keeps working: nothing has stopped when the call returns, so `db` is still up for the rest of the start.
 
 ## Questions to Settle
 
 1. **What counts as inside `start()`.** A handle request while that component's start is pending is deferred, wherever in the component's code it came from. That is harmless: a timer's request waits a little longer. A call to the manager's own `stopAllComponents()` from the start's synchronous part can be recognized as today. After an `await` it cannot, so the docs say to use the handle from `start()`. Decide whether an unrecognized manager call from a start is left to wait on that start (bounded by its timeout) or refused.
-2. **Several requests.** Every request made while a shutdown is queued folds into it. Each caller gets `shutdown_deferred` and the same `completion`. The first request's options win, as with a call that joins a running shutdown.
+2. **Several requests.** Every request made while a shutdown is queued folds into it. Each caller gets `shutdown_deferred` and the same `completion`. The first request's options win, as with a call that joins a running shutdown. A stop folded into a queued restart turns it into a stop, so the application stays down. A restart folded into a queued stop is a stop.
 3. **Which start it waits for.** The queued shutdown runs once the start that requested it settles. Another start that also requested one, or is otherwise still pending, is then an ordinary pending start, waited for or not by the usual options. Confirm this is enough.
 4. **A start that never settles.** The start's own timeout bounds the wait. Once it passes, the start is abandoned as usual and the queued shutdown runs. Decide what a start with no timeout does.
 5. **A running `startAllComponents()`.** Queuing a shutdown should stop the startup from starting more components after the requesting start settles, then roll it back or let the shutdown stop what started. Pick one and say how the startup result reports it.
 6. **Requests from outside while one is queued.** A shutdown requested by the manager's `stopAllComponents()`, a signal or the logger exit hook while one is queued begins at once as today, and the queued request joins it: its `completion` resolves with that shutdown's result. Check that this cannot reintroduce the deadlock with the requesting start.
 7. **Restart.** `restartAllComponents()` requested from inside `start()` is deferred the same way and runs its stop phase, then starts again.
-8. **Logger exit hook.** An exit logged from inside `start()` reaches the hook's `stopAllComponents()`, which is deferred. The hook awaits `completion` before the exit commits, which is safe because the start is not waiting for the hook. Test it with the synchronous part of `start()`, after an `await`, and with `stop()` and `onShutdownForce()` callers, which are not deferred.
-9. **Budget.** The queued shutdown gets a fresh `timeoutMS` from the manager's `shutdownOptions` when it begins.
+8. **Logger exit hook.** An exit logged from the synchronous part of `start()` can be recognized and deferred. The hook awaits `completion` before the exit commits, which is safe because the start is not waiting for the hook. After an `await`, the logger cannot tell the start's exit from any other, so the hook's shutdown runs as an outside shutdown: it waits for the start like any pending start (or not, under `allowStopWithPendingStarts`), and there is no deadlock because the start is not waiting for the exit. Test both, and `stop()` and `onShutdownForce()` callers, which are not deferred.
+9. **Budget.** The queued shutdown uses the winning request's options, falling back to the manager's `shutdownOptions` as today. Its `timeoutMS` is counted from when the queued shutdown begins, not from the request.
 10. **Result type.** Add `shutdown_deferred` to the result codes and `completion` to the result type, marked `**BREAKING (types):**` in the changelog along with the behavior change.
 
 ## What It Removes
 
-Once it lands, delete the requester exemption, kept-up dependencies and late warnings from `internal/shutdown-pass.ts` and `internal/shutdown-warning.ts`, the `isLoggerExitShutdownCall` mark, and their tests and docs. In [lifecycle-review-followups.md](lifecycle-review-followups.md), the items "Requester Marks Tied to One Request" and "Dependencies of a Stall That Arises During the Initial Yield" then go away. The state machine refactor gets smaller for the same reason.
+Only the parts that exist for a requesting start go. Once it lands, delete the requesting-start exemption (`requestingStarts`, and `invokingStarts` for a start's synchronous part), the dependencies kept up for a requesting start, the pass's initial yield for an immediately rejecting requesting start, and their tests and docs. In [lifecycle-review-followups.md](lifecycle-review-followups.md), "Dependencies of a Stall That Arises During the Initial Yield" then goes away, and "Requester Marks Tied to One Request" shrinks to the stop requester marks.
+
+These stay, because other paths still need them:
+
+- The requester exemption for a `stop()` or `onShutdownForce()` that requests and awaits its own shutdown, and the dependencies kept up for it. Deferring does not apply there: the request comes from a stop the pass would otherwise wait for.
+- Late warnings, which also cover dependencies released mid-pass by a held stall or an abandoned start, and the kept-up dependencies of a requesting stop.
+- The logger exit hook's `isLoggerExitShutdownCall` mark, which still keeps an exit logged from `stop()` or `onShutdownForce()` from counting that hook as its requester.
 
 ## Docs
 
