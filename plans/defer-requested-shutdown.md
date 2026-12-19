@@ -60,6 +60,10 @@ The same rule applies: never await `completion` inside a lifecycle hook, since t
 10. **Result type.** Add `shutdown_deferred` to the result codes and `completion` to the result type, set on `shutdown_deferred` and `already_in_progress` replies, marked `**BREAKING (types):**` in the changelog along with the behavior change.
 11. **Restart replies.** Whether a `restartAllComponents()` refused because a shutdown is running gets `completion` too, resolving with that shutdown's result.
 
+## Possible Follow-Up: Warn When a Start Likely Awaited Its Own Shutdown
+
+The manager cannot see an `await`, but it can catch the usual result of one. When a component's `start()` times out while a shutdown it requested is still queued waiting for that start, log a warning such as "app's start() timed out while its requested shutdown was waiting for it. Did it await `completion`?". The check runs once, at the start's timeout. Decide after the main change whether it is worth adding, and whether the same check fits a `stop()` that times out while a shutdown it requested is still running.
+
 ## What It Removes
 
 Only the parts that exist for a request made from `start()` itself go. Once it lands, delete the pass's exemption for such a request (the requesting start is no longer joined around, since the pass begins only after it settles), the dependencies kept up for it, the pass's initial yield for an immediately rejecting requesting start, and their tests and docs. In [lifecycle-review-followups.md](lifecycle-review-followups.md), "Dependencies of a Stall That Arises During the Initial Yield" then goes away, and "Requester Marks Tied to One Request" shrinks to the stop requester marks.
