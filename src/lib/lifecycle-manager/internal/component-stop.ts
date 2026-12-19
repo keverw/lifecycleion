@@ -512,6 +512,29 @@ export class ComponentStop {
    * cleanup call this internal entry under their own ownership. Keep that policy
    * call-local instead of maintaining another per-claim registry to infer it.
    */
+  /**
+   * Every component with work a dependent's stop check counts, by name and kind: running,
+   * starting, a start still pending, or a stall recorded since `stallsBeforeStartup` -
+   * what a startup rollback compares across a round to tell whether a stop it was refused
+   * can now get further.
+   */
+  public readActiveWorkByName(
+    stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
+  ): Map<string, DependentWork> {
+    const byName = new Map<string, DependentWork>();
+    // No component is excluded: an empty name is never registered.
+    const work = this.readDependentWork('', {
+      operation: 'stop',
+      claimed: false,
+      isStartupRollback: true,
+      stallsBeforeStartup,
+    });
+    for (const [component, kind] of work) {
+      byName.set(this.core.registry.nameOf(component), kind);
+    }
+    return byName;
+  }
+
   public stopComponentInternal(
     name: string,
     options?: StopOptionsSnapshot,

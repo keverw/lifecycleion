@@ -247,6 +247,31 @@ test('a rollback retries a refused stop when a dependent that stalled in an earl
   }
 });
 
+test('a rollback retries a refused stop when a timed-out dependent start settles during it', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  Object.assign(worker, { startupTimeoutMS: 20 });
+  // Gives up when its start is aborted at the timeout, as ordinary cancellation does.
+  worker.start = async (signal?: AbortSignal): Promise<void> => {
+    await new Promise((resolve) => {
+      signal?.addEventListener('abort', resolve, { once: true });
+    });
+    signal?.throwIfAborted();
+  };
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+
+  try {
+    const result = await manager.startAllComponents();
+    expect(result.code).toBe('required_component_failed');
+    expect(manager.isComponentRunning('db')).toBe(false);
+    expect(result.startedComponents).toEqual([]);
+  } finally {
+    await cleanUp(manager, logger);
+  }
+});
+
 test('a late optional start kept up while the rollback stops its dependent is stopped too', async () => {
   const { logger, manager } = setup();
   const optional = lateOptional(logger, 'optional');

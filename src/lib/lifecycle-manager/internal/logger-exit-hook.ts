@@ -435,13 +435,21 @@ export class LoggerExitHook {
    * answer and counts toward no escalation. Only for an exit not yet committed: one a
    * forced exit already committed, or a later exit superseded, has nothing to wait for,
    * and neither does one while a simulated exit this hook told to proceed - a forced one
-   * from `onForceShutdown`, say - is still on its way.
+   * from `onForceShutdown`, say - is still on its way. Read from this hook's own records,
+   * not the logger's getters: called as the ending pass releases the latch, where caller
+   * code could begin another shutdown ahead of the one this answer begins.
    */
   public shouldFollowWithOwnShutdown(): boolean {
     const lead = this.lead;
 
-    if (lead === null || lead.isSuperseded || this.isLoggerExitInProgress()) {
+    if (lead === null || lead.isSuperseded || this.isProcessExitCommitted) {
       return false;
+    }
+    if (this.proceededSimulatedExit !== null) {
+      const proceededPhase = readExitPhase(this.proceededSimulatedExit);
+      if (proceededPhase === 'pending' || proceededPhase === 'finishing') {
+        return false;
+      }
     }
     const phase = readExitPhase(lead.exit);
     if (phase !== undefined && phase !== 'pending') {

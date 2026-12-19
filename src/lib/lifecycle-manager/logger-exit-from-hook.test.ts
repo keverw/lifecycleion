@@ -437,12 +437,16 @@ test('a signal during the exit shutdown that follows a failed requested pass cou
   void manager.stopComponent('worker');
   await retryEntered.promise;
   await sleep(50);
-  sendSignal(manager, 'SIGINT');
-  expect(forceCalls).toBe(1);
-  for (let i = 0; i < 200 && !logger.didExit; i++) {
-    await sleep(5);
+  try {
+    sendSignal(manager, 'SIGINT');
+    expect(forceCalls).toBe(1);
+    for (let i = 0; i < 200 && !logger.didExit; i++) {
+      await sleep(5);
+    }
+    expect(logger.didExit).toBe(true);
+  } finally {
+    await logger.close();
   }
-  await logger.close();
 });
 
 test('an exit whose delayed shutdown call ends a requested pass waits for the exit shutdown that follows it', async () => {
@@ -508,6 +512,54 @@ test('an exit forced from inside a requested pass begins no exit shutdown after 
     expect(logger.didExit).toBe(true);
     await sleep(20);
     expect(manager.getStatus().isShuttingDown).toBe(false);
+  } finally {
+    startGate.resolve();
+    await starting;
+    await logger.close();
+  }
+});
+
+test('the exit shutdown that follows a requested pass reads no logger getter as it takes over', async () => {
+  const { logger, manager, db, x, handle, dbStateAtExit } = exitHookSetup();
+  const startGate = deferred();
+  x.start = (): Promise<void> => {
+    void handle().stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return startGate.promise;
+  };
+  // Armed as the requested pass completes: a read of the logger's exit getter during
+  // the handoff begins a shutdown of its own.
+  let isArmed = false;
+  const finishing = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(logger) as object,
+    'isFinishingExit',
+  );
+  Object.defineProperty(logger, 'isFinishingExit', {
+    get(this: Logger): unknown {
+      if (isArmed) {
+        isArmed = false;
+        void manager.stopAllComponents();
+      }
+      return finishing?.get?.call(this);
+    },
+  });
+  let passes = 0;
+  manager.on('lifecycle-manager:shutdown-initiated', () => {
+    passes++;
+  });
+  manager.once('lifecycle-manager:shutdown-completed', () => {
+    isArmed = true;
+  });
+  await manager.registerComponent(db);
+  await manager.registerComponent(x);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('x');
+  setTimeout(() => startGate.resolve(), 40);
+  try {
+    await waitForExit(logger, dbStateAtExit);
+    expect(dbStateAtExit()).toBe('stopped');
+    // The requested pass and the exit's own, with nothing in between.
+    expect(passes).toBe(2);
   } finally {
     startGate.resolve();
     await starting;
