@@ -9,7 +9,7 @@ These ship with 0.2.0, which is already a breaking release.
 1. [no-uncaught-failures.md](no-uncaught-failures.md): the audit that nothing the library runs on its own schedule can end the process. PR #35 already covers the `void` hooks, so the rest is the sweep and the lint rules.
 2. [utility-fixes.md](utility-fixes.md): small, real defects in older modules, each with a failing test. Low risk and quick.
 3. [esm-only.md](esm-only.md): a packaging change that breaks some callers, so it belongs in a release that is breaking anyway.
-4. [finish-requested-shutdown.md](finish-requested-shutdown.md): once a `start()` that requested a shutdown and awaited it settles, the manager stops that component and the dependencies it kept up for it, so one request stops everything. A behavior change, so it ships with the breaking release, and the docs pass after it describes it.
+4. [defer-requested-shutdown.md](defer-requested-shutdown.md): a shutdown requested from inside a component's `start()` is queued and runs once that start settles, so one request stops everything and the requester special cases can be deleted. A behavior change, so it ships with the breaking release, and the docs pass after it describes it.
 5. [docs-readability.md](docs-readability.md): the HTTP client and lifecycle manager docs and the changelog, summary first with edge cases moved after. Last, so the docs describe what actually ships.
 
 ## Refactors That Shrink the Bug Surface
@@ -21,7 +21,7 @@ No behavior changes. The existing tests are the safety net. These come before ne
 8. [shared-refusal-helpers.md](shared-refusal-helpers.md): three small simplifications in the adapters.
 9. [split-large-http-methods.md](split-large-http-methods.md): breaks up the three largest HTTP methods, easier once the threat-model trim and the refusal helpers above have removed code.
 10. [monotonic-deadlines.md](monotonic-deadlines.md): the lifecycle manager measures its deadlines with the monotonic clock instead of `Date.now()`, so a tiny budget cannot expire early and a wall-clock change cannot skew one. The one item in this section that changes behavior, slightly. Easier after the state machine.
-11. [lifecycle-review-followups.md](lifecycle-review-followups.md): bounds the stop tokens kept across failed force retries, releases timed-out shutdown passes a never-settling start keeps alive, keeps shutdown from rebuilding its protected set for every candidate, adds tests for the rare exit-hook branches, ties requester marks to one request, and fixes a few narrow rollback, warning and logger reporting cases.
+11. [lifecycle-review-followups.md](lifecycle-review-followups.md): bounds the stop tokens kept across failed force retries, releases timed-out shutdown passes a never-settling start keeps alive, keeps shutdown from rebuilding its protected set for every candidate, adds tests for the rare exit-hook branches, ties requester marks to one request (unless the deferred shutdown above removes them first), and fixes a few narrow rollback, warning and logger reporting cases.
 
 ## Features
 
