@@ -217,3 +217,182 @@ for (const pattern of [
     await logger.close();
   });
 }
+
+/** A manager under the exit hook, with `x` depending on `db`, and `db`'s state at the exit. */
+function exitHookSetup(
+  options: Partial<ConstructorParameters<typeof LifecycleManager>[0]> = {},
+): {
+  logger: Logger;
+  manager: LifecycleManager;
+  db: Plain;
+  x: Plain;
+  handle: () => LifecycleManager;
+  dbStateAtExit: () => string | undefined;
+} {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const manager = new LifecycleManager({
+    logger,
+    enableLoggerExitHook: true,
+    shutdownWarningTimeoutMS: -1,
+    ...options,
+  });
+  const db = new Plain(logger, 'db');
+  const x = new Plain(logger, 'x', ['db']);
+  let dbState: string | undefined;
+  logger.on<{ eventType: string }>('logger', ({ eventType }) => {
+    if (eventType === 'exit-process' && dbState === undefined) {
+      dbState = manager.getComponentStatus('db')?.state ?? 'none';
+    }
+  });
+  return {
+    logger,
+    manager,
+    db,
+    x,
+    handle: () => (x as unknown as { lifecycle: LifecycleManager }).lifecycle,
+    dbStateAtExit: () => dbState,
+  };
+}
+
+async function waitForExit(
+  logger: Logger,
+  dbStateAtExit: () => string | undefined,
+): Promise<void> {
+  for (let i = 0; i < 200 && dbStateAtExit() === undefined; i++) {
+    await sleep(5);
+  }
+  expect(logger.didExit).toBe(true);
+}
+
+test('an exit whose own shutdown call is refused by a requested pass that already ended still stops the dependencies', async () => {
+  const { logger, manager, db, x, handle, dbStateAtExit } = exitHookSetup();
+  const startGate = deferred();
+  x.start = () => startGate.promise;
+  // Forwards at once, but answers the hook late: the pass the sink below began has
+  // ended by then.
+  const original = manager.stopAllComponents.bind(manager);
+  Object.assign(manager, {
+    stopAllComponents: async (...args: Parameters<typeof original>) => {
+      const request = original(...args);
+      await sleep(30);
+      return await request;
+    },
+  });
+  await manager.registerComponent(db);
+  await manager.registerComponent(x);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('x');
+  // A sink behind the exit's own log line makes the component's request first.
+  const sink = new ArraySink();
+  const write = sink.write.bind(sink);
+  let didRequest = false;
+  sink.write = (entry) => {
+    write(entry);
+    if (!didRequest && entry.message.startsWith('Logger exit triggered')) {
+      didRequest = true;
+      void handle().stopAllComponents();
+      setTimeout(() => startGate.resolve(), 60);
+    }
+  };
+  logger.addSink(sink);
+  logger.exit(1);
+  await waitForExit(logger, dbStateAtExit);
+  expect(dbStateAtExit()).toBe('stopped');
+  await starting;
+  await logger.close();
+});
+
+test('nothing starts between a requested pass and the exit shutdown that follows it', async () => {
+  const { logger, manager, db, x, handle, dbStateAtExit } = exitHookSetup();
+  const late = new Plain(logger, 'late');
+  let didLateStart = false;
+  late.start = (): Promise<void> => {
+    didLateStart = true;
+    return Promise.resolve();
+  };
+  x.start = (): Promise<void> => {
+    void handle().stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return sleep(20);
+  };
+  manager.once('lifecycle-manager:shutdown-completed', () => {
+    queueMicrotask(() => {
+      void manager.startComponent('late');
+    });
+  });
+  await manager.registerComponent(db);
+  await manager.registerComponent(x);
+  await manager.registerComponent(late);
+  await manager.startComponent('db');
+  await manager.startComponent('x');
+  await waitForExit(logger, dbStateAtExit);
+  expect(dbStateAtExit()).toBe('stopped');
+  expect(didLateStart).toBe(false);
+  await logger.close();
+});
+
+test('the exit shutdown that follows a requested pass does not count toward escalation', async () => {
+  let forceCalls = 0;
+  const { logger, manager, db, x, handle, dbStateAtExit } = exitHookSetup({
+    repeatedShutdownRequestPolicy: {
+      forceAfterCount: 1,
+      withinMS: 10_000,
+      countManualRetriesTowardEscalation: true,
+      onForceShutdown: () => {
+        forceCalls++;
+      },
+    },
+  });
+  x.start = (): Promise<void> => {
+    void handle().stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return sleep(20);
+  };
+  await manager.registerComponent(db);
+  await manager.registerComponent(x);
+  await manager.startComponent('db');
+  await manager.startComponent('x');
+  await waitForExit(logger, dbStateAtExit);
+  expect(dbStateAtExit()).toBe('stopped');
+  expect(forceCalls).toBe(0);
+  await logger.close();
+});
+
+test('an exit behind a requested pass that left only a stall runs its own shutdown, which retries it', async () => {
+  const { logger, manager } = exitHookSetup();
+  const worker = new Plain(logger, 'worker');
+  worker.stop = function (this: Plain): Promise<void> {
+    void this.lifecycle.stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return Promise.resolve();
+  };
+  // Stalls in the requested pass, and its force stop succeeds on the retry.
+  const cache = new Plain(logger, 'cache');
+  cache.stop = () => Promise.reject(new Error('stop failed'));
+  let forceCalls = 0;
+  cache.onShutdownForce = (): void => {
+    forceCalls++;
+    if (forceCalls === 1) {
+      throw new Error('force failed');
+    }
+  };
+  let cacheStateAtExit: string | undefined;
+  logger.on<{ eventType: string }>('logger', ({ eventType }) => {
+    if (eventType === 'exit-process' && cacheStateAtExit === undefined) {
+      cacheStateAtExit = manager.getComponentStatus('cache')?.state;
+    }
+  });
+  await manager.registerComponent(cache);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  void manager.stopComponent('worker');
+  for (let i = 0; i < 200 && cacheStateAtExit === undefined; i++) {
+    await sleep(5);
+  }
+  expect(logger.didExit).toBe(true);
+  expect(cacheStateAtExit).toBe('stopped');
+  await logger.close();
+});

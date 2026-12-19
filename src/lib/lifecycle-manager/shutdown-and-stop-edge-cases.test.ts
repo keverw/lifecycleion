@@ -2211,3 +2211,25 @@ test('a shutdown that waits for a start lists what it stopped in stop order', as
     await logger.close();
   }
 });
+
+test('a shutdown lists a component a shutdown-initiated listener took down, in stop order', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const app = new Plain(logger, 'app');
+  await manager.registerComponent(database);
+  await manager.registerComponent(app);
+  await manager.startAllComponents();
+  manager.once('lifecycle-manager:shutdown-initiated', () => {
+    (
+      app as unknown as { reportUnexpectedStop: () => void }
+    ).reportUnexpectedStop();
+  });
+
+  try {
+    const result = await manager.stopAllComponents();
+    expect(result.success).toBe(true);
+    expect(result.stoppedComponents).toEqual(['app', 'database']);
+  } finally {
+    await logger.close();
+  }
+});

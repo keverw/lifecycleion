@@ -14,20 +14,12 @@ import { toError } from '../../to-error';
  * The leading logger exit: the exit its `logger.exit()` belongs to, and how it is settled
  * once the shutdown pass it depends on ends. See `LoggerExitHook.enable()`.
  */
-// What a deferred exit's wait answers when the pass it waited for left a requester's
-// work up: the exit runs a shutdown of its own rather than proceeding.
-const STOP_AGAIN = Symbol('stop again');
-
 interface LoggerExitLead {
   // The `LoggerExitState` the logger passed with the leading request, `undefined` if none.
   readonly exit: unknown;
   // Settles the lead when its pass ends: resolves one deferred behind a running shutdown,
   // and releases the lead for either kind.
   resolve: ((result: BeforeExitResult) => void) | null;
-  // Set while the lead waits for a pass it did not begin. That pass can end with
-  // components still up that it kept up for the component that requested it, and nothing
-  // else will stop them: the lead then runs a shutdown of its own instead of exiting.
-  stopAgain: (() => void) | null;
   // Set when a later exit of the logger took the lead from this one, whose own exit the
   // logger had already committed: nothing this one answers can reach the logger again.
   isSuperseded: boolean;
@@ -273,7 +265,6 @@ export class LoggerExitHook {
         const lead: LoggerExitLead = {
           exit,
           resolve: null,
-          stopAgain: null,
           isSuperseded: false,
         };
         const isInHand = (): boolean => this.lead === lead;
@@ -285,9 +276,7 @@ export class LoggerExitHook {
 
         // Defer a logger.exit() that arrives during an already-running shutdown until
         // that shutdown completes.
-        const waitForRunningShutdown = async (): Promise<
-          BeforeExitResult | typeof STOP_AGAIN
-        > => {
+        const waitForRunningShutdown = async (): Promise<BeforeExitResult> => {
           // A pass this exit's own `stopAllComponents()` was refused by can end, and
           // release the exit, before that refusal reaches it here - with another pass,
           // a restart's stop phase say, running by then. The exit waits for that one too,
@@ -322,119 +311,98 @@ export class LoggerExitHook {
 
           // Only the leading exit gets here, and it holds the lead until this is resolved,
           // or a later exit supersedes it, so no other deferred exit can be pending.
-          return await new Promise<BeforeExitResult | typeof STOP_AGAIN>(
-            (resolve) => {
-              lead.resolve = (result) => {
-                lead.stopAgain = null;
-                releaseExit();
-                resolve(result);
-              };
-              // Still in hand: the lead runs the next shutdown itself.
-              lead.stopAgain = () => {
-                lead.resolve = null;
-                lead.stopAgain = null;
-                resolve(STOP_AGAIN);
-              };
-            },
-          );
+          return await new Promise<BeforeExitResult>((resolve) => {
+            lead.resolve = (result) => {
+              releaseExit();
+              resolve(result);
+            };
+          });
         };
 
         this.lead = lead;
 
         try {
           if (this.core.shutdownPass.isShuttingDown) {
-            const waited = await waitForRunningShutdown();
-            if (waited !== STOP_AGAIN) {
-              return waited;
-            }
+            return await waitForRunningShutdown();
           }
 
-          // Runs again only when the pass this exit waited for kept components up for
-          // the component that requested it - see `finalizePendingLoggerExit()`.
-          for (;;) {
-            this.core.logger.info(
-              'Logger exit triggered, stopping components...',
-              {
-                params: {
-                  exitCode,
-                  pendingExitCode: this.readPendingExitCode(),
-                  timeoutMS: this.core.config.shutdownOptions.timeoutMS,
-                },
+          this.core.logger.info(
+            'Logger exit triggered, stopping components...',
+            {
+              params: {
+                exitCode,
+                pendingExitCode: this.readPendingExitCode(),
+                timeoutMS: this.core.config.shutdownOptions.timeoutMS,
               },
-            );
+            },
+          );
 
-            // A later exit of the logger can have superseded this one from the line above.
-            if (lead.isSuperseded) {
-              return { action: 'proceed' as const };
-            }
-
-            // Released when the pass ends, as a deferred exit is - by whichever pass ends
-            // first, should a sink have begun one ahead of this call.
-            lead.resolve = releaseExit;
-
-            // Stop all components with a copy of the manager's `shutdownOptions`, through
-            // the public method so an override of it runs and is handed those options.
-            // Guarded as `autoAttachSignals()` guards `attachSignals()`: an override that
-            // throws, rejects or answers with something other than a result must not keep
-            // this exit from proceeding.
-            let shutdownCode: unknown;
-            let didStopFail = false;
-
-            try {
-              // Marked for the call's synchronous part, where the pass records its
-              // requesters: the hook whose log line triggered this exit did not request it.
-              let shutdownRequest: unknown;
-              const wasLoggerExitShutdownCall =
-                this.core.state.isLoggerExitShutdownCall;
-              this.core.state.isLoggerExitShutdownCall = true;
-              try {
-                shutdownRequest = this.core.manager.stopAllComponents({
-                  ...this.core.config.shutdownOptions,
-                });
-              } finally {
-                this.core.state.isLoggerExitShutdownCall =
-                  wasLoggerExitShutdownCall;
-              }
-              const shutdownResult = (
-                await adoptOverrideResult(shutdownRequest)
-              ).value;
-              shutdownCode = isObjectLike(shutdownResult)
-                ? Reflect.get(shutdownResult, 'code')
-                : undefined;
-              // Only compared below: one that is a promise was read all the same, so
-              // its rejection is contained.
-              if (typeof shutdownCode !== 'string') {
-                containStrayPromise(shutdownCode);
-              }
-            } catch (error) {
-              didStopFail = true;
-              this.core.logger.error(
-                'Logger exit could not stop components: {{error.message}}',
-                { params: { error: toError(error), exitCode } },
-              );
-            }
-
-            // A sink behind the log line above can start the shutdown first. This call
-            // was then refused, and the exit waits for the running pass like any other -
-            // as it does for a pass a failed override left running.
-            if (
-              (didStopFail || shutdownCode === 'already_in_progress') &&
-              this.core.shutdownPass.isShuttingDown
-            ) {
-              const waited = await waitForRunningShutdown();
-              if (waited === STOP_AGAIN) {
-                continue;
-              }
-              return waited;
-            }
-
-            // Proceed with exit - already done by the pass that released this exit, whose
-            // `finalizePendingLoggerExit()` committed it; proceeding a second time would
-            // only repeat that commit. One superseded is over too.
-            return isInHand()
-              ? this.proceedWithLoggerExit(exit)
-              : { action: 'proceed' as const };
+          // A later exit of the logger can have superseded this one from the line above.
+          if (lead.isSuperseded) {
+            return { action: 'proceed' as const };
           }
+
+          // Released when the pass ends, as a deferred exit is - by whichever pass ends
+          // first, should a sink have begun one ahead of this call.
+          lead.resolve = releaseExit;
+
+          // Stop all components with a copy of the manager's `shutdownOptions`, through
+          // the public method so an override of it runs and is handed those options.
+          // Guarded as `autoAttachSignals()` guards `attachSignals()`: an override that
+          // throws, rejects or answers with something other than a result must not keep
+          // this exit from proceeding.
+          let shutdownCode: unknown;
+          let didStopFail = false;
+
+          try {
+            // Marked for the call's synchronous part, where the pass records its
+            // requesters: the hook whose log line triggered this exit did not request it.
+            let shutdownRequest: unknown;
+            const wasLoggerExitShutdownCall =
+              this.core.state.isLoggerExitShutdownCall;
+            this.core.state.isLoggerExitShutdownCall = true;
+            try {
+              shutdownRequest = this.core.manager.stopAllComponents({
+                ...this.core.config.shutdownOptions,
+              });
+            } finally {
+              this.core.state.isLoggerExitShutdownCall =
+                wasLoggerExitShutdownCall;
+            }
+            const shutdownResult = (await adoptOverrideResult(shutdownRequest))
+              .value;
+            shutdownCode = isObjectLike(shutdownResult)
+              ? Reflect.get(shutdownResult, 'code')
+              : undefined;
+            // Only compared below: one that is a promise was read all the same, so its
+            // rejection is contained.
+            if (typeof shutdownCode !== 'string') {
+              containStrayPromise(shutdownCode);
+            }
+          } catch (error) {
+            didStopFail = true;
+            this.core.logger.error(
+              'Logger exit could not stop components: {{error.message}}',
+              { params: { error: toError(error), exitCode } },
+            );
+          }
+
+          // A sink behind the log line above can start the shutdown first. This call
+          // was then refused, and the exit waits for the running pass like any other -
+          // as it does for a pass a failed override left running.
+          if (
+            (didStopFail || shutdownCode === 'already_in_progress') &&
+            this.core.shutdownPass.isShuttingDown
+          ) {
+            return await waitForRunningShutdown();
+          }
+
+          // Proceed with exit - already done by the pass that released this exit, whose
+          // `finalizePendingLoggerExit()` committed it; proceeding a second time would
+          // only repeat that commit. One superseded is over too.
+          return isInHand()
+            ? this.proceedWithLoggerExit(exit)
+            : { action: 'proceed' as const };
         } finally {
           lead.resolve = null;
           releaseExit();
@@ -449,6 +417,47 @@ export class LoggerExitHook {
   }
 
   /**
+   * Whether a shutdown pass that just ended, one a component requested itself, must be
+   * followed at once by a shutdown of this exit's own before the exit is settled.
+   *
+   * That pass does not wait for the requesting `start()` or `stop()` and keeps what it
+   * depends on up for it, and nothing else will stop them: an exit still in hand would
+   * otherwise commit with them running. The pass that follows has no requester, so it
+   * waits for that hook and stops its dependencies, and it never calls for another.
+   * Begun by the ending pass itself, before it releases the latch, so nothing can start
+   * in between, and through no public method, so it logs no exit line for a sink to
+   * answer and counts toward no escalation. Only for an exit not yet committed: one a
+   * forced exit already committed, or a later exit superseded, has nothing to wait for.
+   */
+  public shouldFollowWithOwnShutdown(): boolean {
+    const lead = this.lead;
+
+    if (lead === null || lead.isSuperseded || this.isProcessExitCommitted) {
+      return false;
+    }
+    const phase = readExitPhase(lead.exit);
+    if (phase !== undefined && phase !== 'pending') {
+      return false;
+    }
+
+    const { state } = this.core;
+    if (state.runningComponents.size > 0 || state.runningStarts.size > 0) {
+      return true;
+    }
+    for (const componentState of state.componentStates.values()) {
+      if (
+        componentState === 'starting' ||
+        componentState === 'stopping' ||
+        componentState === 'force-stopping' ||
+        componentState === 'stalled'
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Settle a logger exit being handled once the shutdown pass it depends on releases its
    * latch: release one deferred behind a running pass, and commit the process to ending.
    *
@@ -456,27 +465,12 @@ export class LoggerExitHook {
    * own pass as much as for a deferred one: the exit resumes only a microtask or more
    * later, and a start a `shutdown-completed` listener queues in between must already be
    * refused. Every exit still in hand at this point proceeds - its own pass is over, or
-   * it was waiting for this one - except one waiting for a pass a component requested
-   * that ended with something still up or starting. That pass kept the requester's
-   * dependencies up for it and did not wait for its start or stop, and nothing else will
-   * stop them, so the exit runs a shutdown of its own, which has no requester, first.
+   * it was waiting for this one.
    */
-  public finalizePendingLoggerExit(hasRequester: boolean): void {
+  public finalizePendingLoggerExit(): void {
     const lead = this.lead;
 
     if (this.core.shutdownPass.isShuttingDown || lead === null) {
-      return;
-    }
-
-    const stopAgain = lead.stopAgain;
-
-    if (
-      hasRequester &&
-      stopAgain !== null &&
-      (this.core.state.runningComponents.size > 0 ||
-        this.core.state.runningStarts.size > 0)
-    ) {
-      stopAgain();
       return;
     }
 

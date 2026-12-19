@@ -144,6 +144,58 @@ test('a rollback stops a late start kept up for its dependent though that start 
   }
 });
 
+test('a rollback stops a late start kept up for a dependent whose stalled stop finishes during a later stop', async () => {
+  const { logger, manager } = setup();
+  const first = gated(logger, 'first', []);
+  // Its rollback stop lets `dependent`'s stalled stop finish, then fails.
+  const dependentStopGate = deferred();
+  first.component.stop = async (): Promise<void> => {
+    dependentStopGate.resolve();
+    await tick(30);
+    throw new Error('first stop failed');
+  };
+  first.component.onShutdownForce = (): void => {
+    throw new Error('first force failed');
+  };
+  await manager.registerComponent(first.component);
+
+  try {
+    const startup = manager.startAllComponents();
+    await first.entered.promise;
+    const late = lateOptional(logger, 'late');
+    await manager.registerComponent(late.component);
+    await manager.startComponent('late', { allowDuringBulkStartup: true });
+    const dependent = gated(logger, 'dependent', ['late']);
+    // Stalls on its rollback stop: no force handler, and a 20 ms graceful timeout.
+    Object.assign(dependent.component, { shutdownGracefulTimeoutMS: 20 });
+    Object.defineProperty(dependent.component, 'onShutdownForce', {
+      value: undefined,
+    });
+    dependent.component.stop = () => dependentStopGate.promise;
+    const failing = new Plain(logger, 'failing', ['dependent']);
+    failing.start = () => {
+      throw new Error('failing failed');
+    };
+    await manager.registerComponent(dependent.component, { autoStart: true });
+    await manager.registerComponent(failing, { autoStart: true });
+    first.gate.resolve();
+    await dependent.entered.promise;
+    late.gate.resolve();
+    await tick(20);
+    dependent.gate.resolve();
+    const result = await startup;
+    expect(result.code).toBe('required_component_failed');
+    expect(manager.isComponentRunning('dependent')).toBe(false);
+    expect(manager.isComponentRunning('late')).toBe(false);
+  } finally {
+    first.gate.resolve();
+    dependentStopGate.resolve();
+    first.component.onShutdownForce = (): void => {};
+    await manager.stopAllComponents({ retryStalled: true });
+    await cleanUp(manager, logger);
+  }
+});
+
 test('a late optional start kept up while the rollback stops its dependent is stopped too', async () => {
   const { logger, manager } = setup();
   const optional = lateOptional(logger, 'optional');

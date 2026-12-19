@@ -148,31 +148,7 @@ export class ShutdownPassRunner {
         return refusal;
       }
 
-      const passOptions: ShutdownPassOptions = {
-        // The one place a pass's options meet the manager's `shutdownOptions` defaults:
-        // callers pass only their own overrides.
-        timeoutMS: resolveOperationTimeoutMS(
-          options?.timeoutMS,
-          this.core.config.shutdownOptions.timeoutMS,
-          'stopAllComponents timeoutMS',
-        ),
-        retryStalled:
-          (options?.retryStalled ??
-            this.core.config.shutdownOptions.retryStalled) !== false,
-        haltOnStall:
-          (options?.haltOnStall ??
-            this.core.config.shutdownOptions.haltOnStall) !== false,
-        allowStopWithPendingStarts:
-          (options?.allowStopWithPendingStarts ??
-            this.core.config.shutdownOptions.allowStopWithPendingStarts) ===
-          true,
-        waitForAbandonedStarts:
-          (options?.waitForAbandonedStarts ??
-            this.core.config.shutdownOptions.waitForAbandonedStarts) === true,
-        abortPendingStarts:
-          (options?.abortPendingStarts ??
-            this.core.config.shutdownOptions.abortPendingStarts) === true,
-      };
+      const passOptions = this.resolvePassOptions(options);
 
       // A restart's stop phase expired a lapsed window itself, before its preflight
       // checks (see `restartAllComponentsOperation()`): the expiry logs through the
@@ -270,23 +246,7 @@ export class ShutdownPassRunner {
         return this.refuseShutdownPass(isRequestToStayDown);
       }
 
-      const pass: ShutdownPass = {
-        shutdownRequested: false,
-        isRestartStopPhase: !isRequestToStayDown,
-        cameUp: new Set(),
-        lateCleanupStops: new Set(),
-        stopOrder: [],
-        invalidOptionsRefusals: new Map(),
-        failedStops: new Set(),
-        unsettledFailedStops: new Set(),
-        keptForDependents: new Set(),
-        newStalls: new Set(),
-        notifyFailure: () => {},
-        options: passOptions,
-        requestingStarts: new Set(),
-        requestingComponents: new Set(),
-        deadline: undefined,
-      };
+      const pass = this.createPass(passOptions, isRequestToStayDown);
 
       if (isRequestToStayDown) {
         this.core.state.stayDownRequestCount++;
@@ -376,6 +336,83 @@ export class ShutdownPassRunner {
         );
       })
       .map((component) => this.core.registry.nameOf(component));
+  }
+
+  /**
+   * A pass's options: the caller's overrides over the manager's `shutdownOptions`, the
+   * one place the two meet. Throws for an invalid timeout.
+   */
+  private resolvePassOptions(
+    options: StopAllOptionsSnapshot | undefined,
+  ): ShutdownPassOptions {
+    return {
+      timeoutMS: resolveOperationTimeoutMS(
+        options?.timeoutMS,
+        this.core.config.shutdownOptions.timeoutMS,
+        'stopAllComponents timeoutMS',
+      ),
+      retryStalled:
+        (options?.retryStalled ??
+          this.core.config.shutdownOptions.retryStalled) !== false,
+      haltOnStall:
+        (options?.haltOnStall ??
+          this.core.config.shutdownOptions.haltOnStall) !== false,
+      allowStopWithPendingStarts:
+        (options?.allowStopWithPendingStarts ??
+          this.core.config.shutdownOptions.allowStopWithPendingStarts) === true,
+      waitForAbandonedStarts:
+        (options?.waitForAbandonedStarts ??
+          this.core.config.shutdownOptions.waitForAbandonedStarts) === true,
+      abortPendingStarts:
+        (options?.abortPendingStarts ??
+          this.core.config.shutdownOptions.abortPendingStarts) === true,
+    };
+  }
+
+  /**
+   * The logger exit's own pass, begun by a pass a component requested as it ends; see
+   * `shouldFollowWithOwnShutdown()`. Under the manager's `shutdownOptions`, with no
+   * requester, as the pass the exit hook begins. It skips the acceptance's escalation
+   * bookkeeping: it continues the exit's request rather than repeating it. Called inside
+   * the ending pass's latch release, so it takes the latch before anything else runs.
+   */
+  private beginLoggerExitFollowUpPass(): void {
+    const passOptions = this.resolvePassOptions(undefined);
+    const pass = this.createPass(passOptions, true);
+    this.core.state.stayDownRequestCount++;
+    observeRejection(
+      this.runShutdownPass('manual', passOptions, pass, true),
+      (error: unknown) => {
+        this.core.logger.warn(
+          'Logger exit shutdown failed: {{error.message}}',
+          { params: { error: toError(error) } },
+        );
+      },
+    );
+  }
+
+  /** A new pass record, before it takes the latch. */
+  private createPass(
+    passOptions: ShutdownPassOptions,
+    isRequestToStayDown: boolean,
+  ): ShutdownPass {
+    return {
+      shutdownRequested: false,
+      isRestartStopPhase: !isRequestToStayDown,
+      cameUp: new Set(),
+      lateCleanupStops: new Set(),
+      stopOrder: [],
+      invalidOptionsRefusals: new Map(),
+      failedStops: new Set(),
+      unsettledFailedStops: new Set(),
+      keptForDependents: new Set(),
+      newStalls: new Set(),
+      notifyFailure: () => {},
+      options: passOptions,
+      requestingStarts: new Set(),
+      requestingComponents: new Set(),
+      deadline: undefined,
+    };
   }
 
   /**
@@ -562,14 +599,28 @@ export class ShutdownPassRunner {
         stoppingComponents.delete(name);
       }
 
-      // In the order they stopped: one a pass waited for while it stopped another is
-      // reached by the loop after it. A name stopped before this pass keeps its place
-      // after the rest (a stable sort).
-      const { stopOrder } = pass;
-      const stopIndex = (name: string): number => {
-        const index = stopOrder.lastIndexOf(name);
-        return index === -1 ? Number.POSITIVE_INFINITY : index;
-      };
+      // Anything recorded stopped while the pass was active and still stopped - one a
+      // `shutdown-initiated` listener's unexpected-stop report took down before the stop
+      // list was known, say - was stopped while it ran too.
+      const stopPositions = new Map<string, number>();
+      for (const [position, name] of pass.stopOrder.entries()) {
+        stopPositions.set(name, position);
+      }
+      for (const name of stopPositions.keys()) {
+        if (
+          !excludedNames?.has(name) &&
+          this.core.state.componentStates.get(name) === 'stopped'
+        ) {
+          stoppedComponents.add(name);
+          stoppingComponents.delete(name);
+        }
+      }
+
+      // In the order they stopped, each at its last stop: one a pass waited for while it
+      // stopped another is reached by the loop after it. A name with no stop recorded
+      // keeps its place after the rest (a stable sort).
+      const stopIndex = (name: string): number =>
+        stopPositions.get(name) ?? Number.POSITIVE_INFINITY;
       return Array.from(stoppedComponents).sort(
         (left, right) => stopIndex(left) - stopIndex(right),
       );
@@ -2440,9 +2491,19 @@ export class ShutdownPassRunner {
         this.core.state.pendingStartAbortRequest = undefined;
         this.core.registry.updateStartedFlag();
 
-        this.core.loggerExit.finalizePendingLoggerExit(
-          pass.requestingStarts.size > 0 || pass.requestingComponents.size > 0,
-        );
+        // A pass a component requested can leave a logger exit waiting on it with that
+        // component's dependencies still up: the exit's own pass follows at once, taking
+        // the latch before anything else can run, and settles the exit when it ends.
+        if (
+          (pass.requestingStarts.size > 0 ||
+            pass.requestingComponents.size > 0) &&
+          this.core.loggerExit.shouldFollowWithOwnShutdown()
+        ) {
+          this.beginLoggerExitFollowUpPass();
+          return;
+        }
+
+        this.core.loggerExit.finalizePendingLoggerExit();
       });
     }
   }

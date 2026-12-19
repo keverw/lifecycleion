@@ -1820,7 +1820,7 @@ export class StartupOrchestration {
     for (;;) {
       const keptBefore = run.bulkStartup.keptLateStarts.size;
       refusedForDependents.clear();
-      let didStopAny = false;
+      const runningBefore = new Set(this.core.state.runningComponents);
       for (const name of componentsToRollback) {
         // A shutdown that began while the previous stop was awaited owns the rest of the
         // teardown: announcing or marking a rollback this loop will not run would mislead.
@@ -1873,9 +1873,7 @@ export class StartupOrchestration {
           rolledBackNames.delete(name);
           refusedForDependents.add(name);
         }
-        if (result.success) {
-          didStopAny = true;
-        } else {
+        if (!result.success) {
           this.core.logger
             .entity(name)
             .warn(
@@ -1889,9 +1887,13 @@ export class StartupOrchestration {
         }
       }
       // Another round only when it can reach something new: a late start kept up during
-      // this one, or a refused stop whose dependents this round stopped. A round that
-      // stopped nothing would be refused the same way again.
-      const canRetryRefused = refusedForDependents.size > 0 && didStopAny;
+      // this one, or a refused stop now that something went down during this round -
+      // stopped by it, or a dependent's earlier stop finishing late. A round in which
+      // nothing went down would be refused the same way again.
+      const didAnyGoDown = [...runningBefore].some(
+        (name) => !this.core.state.runningComponents.has(name),
+      );
+      const canRetryRefused = refusedForDependents.size > 0 && didAnyGoDown;
       if (
         run.bulkStartup.keptLateStarts.size === keptBefore &&
         !canRetryRefused

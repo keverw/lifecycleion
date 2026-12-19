@@ -33,7 +33,3 @@ In simulated mode, when `process.exit` reappears before commit, the console can 
 ## `requestedCode` Leaves Out Getter-Folded Exit Codes
 
 An `endsProcessOnExit` getter that calls `exit(5)` while `logger.exit(7)` reads it folds its request into the exit (`recordModeReadRequests()` in `src/lib/logger/index.ts`), and the exit settles on 5, but the `requestedCode` handed to the `beforeExit` callback stays 7: that path does not set `_absorbedExitCode` as the listener path does. Design Scope supports these getter requests, so set it there too, with a test asserting `requestedCode`.
-
-## Escalation Callback Time Outside the Shutdown Budget
-
-A manual `stopAllComponents()` retry while the escalation window is armed runs `onForceShutdown()` before the pass reads its start time (`runShutdownPass()` in `internal/shutdown-pass.ts`), so a slow escalation callback is not counted against `timeoutMS`, and the result's `duration` leaves it out. Take the start time before the escalation handling, or report the escalation's time separately, alongside the [monotonic deadlines](monotonic-deadlines.md) change. Needs a test with a slow callback and a short `timeoutMS`.

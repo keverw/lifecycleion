@@ -21,7 +21,7 @@ No behavior changes. The existing tests are the safety net. These come before ne
 8. [shared-refusal-helpers.md](shared-refusal-helpers.md): three small simplifications in the adapters.
 9. [split-large-http-methods.md](split-large-http-methods.md): breaks up the three largest HTTP methods, easier once the threat-model trim and the refusal helpers above have removed code.
 10. [monotonic-deadlines.md](monotonic-deadlines.md): the lifecycle manager measures its deadlines with the monotonic clock instead of `Date.now()`, so a tiny budget cannot expire early and a wall-clock change cannot skew one. The one item in this section that changes behavior, slightly. Easier after the state machine.
-11. [lifecycle-review-followups.md](lifecycle-review-followups.md): bounds the stop tokens kept across failed force retries, releases timed-out shutdown passes a never-settling start keeps alive, keeps shutdown from rebuilding its protected set for every candidate, adds tests for the rare exit-hook branches, ties requester marks to one request (unless the deferred shutdown above removes them first), fixes a few narrow warning and logger reporting cases, and counts escalation callback time against the shutdown budget.
+11. [lifecycle-review-followups.md](lifecycle-review-followups.md): bounds the stop tokens kept across failed force retries, releases timed-out shutdown passes a never-settling start keeps alive, keeps shutdown from rebuilding its protected set for every candidate, adds tests for the rare exit-hook branches, ties requester marks to one request (unless the deferred shutdown above removes them first), and fixes a few narrow warning and logger reporting cases.
 
 ## Features
 
