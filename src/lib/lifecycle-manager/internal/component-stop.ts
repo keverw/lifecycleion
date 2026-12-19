@@ -506,13 +506,6 @@ export class ComponentStop {
   }
 
   /**
-   * Internal stop component method - bypasses bulk operation checks
-   * Implements individual component graceful -> force shutdown (global warning handled elsewhere).
-   * The public stop entry explicitly opts into bulk rechecks; bulk shutdown and
-   * cleanup call this internal entry under their own ownership. Keep that policy
-   * call-local instead of maintaining another per-claim registry to infer it.
-   */
-  /**
    * Every component with work a dependent's stop check counts, by name and kind: running,
    * starting, a start still pending, or a stall recorded since `stallsBeforeStartup` -
    * what a startup rollback compares across a round to tell whether a stop it was refused
@@ -535,6 +528,13 @@ export class ComponentStop {
     return byName;
   }
 
+  /**
+   * Internal stop component method - bypasses bulk operation checks
+   * Implements individual component graceful -> force shutdown (global warning handled elsewhere).
+   * The public stop entry explicitly opts into bulk rechecks; bulk shutdown and
+   * cleanup call this internal entry under their own ownership. Keep that policy
+   * call-local instead of maintaining another per-claim registry to infer it.
+   */
   public stopComponentInternal(
     name: string,
     options?: StopOptionsSnapshot,
