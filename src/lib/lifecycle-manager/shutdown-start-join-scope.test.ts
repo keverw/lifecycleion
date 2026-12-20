@@ -1,6 +1,6 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { sleep } from '../sleep';
-import { deferred, Plain, setup } from './test-helpers';
+import { coreOf, deferred, Plain, setup } from './test-helpers';
 
 // A shutdown waits for a start in flight before stopping what that start uses, and only
 // for the starts that use it: an unrelated start does not hold up a dependency it does
@@ -120,6 +120,174 @@ test('a shutdown reads each dependency list a bounded number of times however ma
     expect(reads).toBeLessThan(components * 20);
   } finally {
     await Promise.all(starts);
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+// The second start fails a few microtasks into the end of the first database's stop:
+// swept, so the moment its join ends falls on every step of the loop's choice of the next
+// candidate.
+for (let depth = 0; depth <= 12; depth++) {
+  test(`a shutdown stops a dependency whose start settles as another dependency stops (${depth} microtasks)`, async () => {
+    const { logger, manager } = setup();
+    const gates: ReturnType<typeof deferred<void>>[] = [];
+    const databases: Plain[] = [];
+    const components: Plain[] = [];
+    for (let index = 1; index <= 3; index++) {
+      const database = new Plain(logger, `database-${index}`);
+      const worker = new Plain(logger, `worker-${index}`, [
+        `database-${index}`,
+      ]);
+      const gate = deferred();
+      gate.promise.catch(() => {});
+      worker.start = () => gate.promise;
+      gates.push(gate);
+      databases.push(database);
+      components.push(database, worker);
+    }
+    databases[0].stop = (): Promise<void> => {
+      let left = depth;
+      const step = (): void => {
+        if (left-- <= 0) {
+          gates[1].reject(new Error('worker-2 failed'));
+        } else {
+          queueMicrotask(step);
+        }
+      };
+      step();
+      return Promise.resolve();
+    };
+    for (const component of components) {
+      await manager.registerComponent(component);
+    }
+    for (let index = 1; index <= 3; index++) {
+      await manager.startComponent(`database-${index}`);
+    }
+    const starts = [1, 2, 3].map((index) =>
+      manager.startComponent(`worker-${index}`),
+    );
+    try {
+      const stopping = manager.stopAllComponents({ timeoutMS: 200 });
+      await sleep(10);
+      gates[0].reject(new Error('worker-1 failed'));
+      await sleep(60);
+      const databaseState = manager.getComponentStatus('database-2')?.state;
+      await stopping;
+      expect(manager.getComponentStatus('database-1')?.state).toBe('stopped');
+      expect(databaseState).toBe('stopped');
+    } finally {
+      gates[2].resolve();
+      await Promise.all(starts);
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+test('a shutdown subscribes to start settlements a bounded number of times as starts settle one by one', async () => {
+  const { logger, manager } = setup();
+  const count = 60;
+  const gates: ReturnType<typeof deferred<void>>[] = [];
+  const components: Plain[] = [];
+  for (let index = 0; index < count; index++) {
+    const worker = new Plain(logger, `worker-${index}`, [`database-${index}`]);
+    const gate = deferred();
+    gate.promise.catch(() => {});
+    worker.start = () => gate.promise;
+    gates.push(gate);
+    components.push(new Plain(logger, `database-${index}`), worker);
+  }
+  for (const component of components) {
+    await manager.registerComponent(component);
+  }
+  for (let index = 0; index < count; index++) {
+    await manager.startComponent(`database-${index}`);
+  }
+  const starts = gates.map((_, index) =>
+    manager.startComponent(`worker-${index}`),
+  );
+  const race = spyOn(Promise, 'race');
+  try {
+    const stopping = manager.stopAllComponents({ timeoutMS: 5000 });
+    for (const gate of gates) {
+      await sleep(0);
+      gate.reject(new Error('start failed'));
+    }
+    const result = await stopping;
+    expect(result.success).toBe(true);
+    expect(race.mock.calls.length).toBeLessThan(count * 10);
+  } finally {
+    race.mockRestore();
+    await Promise.all(starts);
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown whose budget runs out during the warning phase begins no start join', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const workerStart = deferred();
+  worker.start = () => workerStart.promise;
+  let passRef: WeakRef<object> | undefined;
+  // Spends the shutdown's budget while it warns.
+  database.onShutdownWarning = (): void => {
+    const pass = coreOf(manager).state.activeShutdownPass;
+    if (pass) {
+      passRef = new WeakRef(pass);
+    }
+    const until = Date.now() + 60;
+    while (Date.now() < until) {
+      // Busy.
+    }
+  };
+  for (const component of [database, worker]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('database');
+  const starting = manager.startComponent('worker');
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    expect(result.code).toBe('shutdown_timeout');
+    await sleep(20);
+    Bun.gc(true);
+    await sleep(0);
+    Bun.gc(true);
+    expect(passRef).toBeDefined();
+    // Nothing waits on the pending start for the pass, so the pass is released.
+    expect(passRef?.deref()).toBeUndefined();
+  } finally {
+    workerStart.resolve();
+    await starting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown keeps up a dependency that a pending start gains during the warning phase', async () => {
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker');
+  let workerDependencies: string[] = [];
+  worker.getDependencies = () => workerDependencies;
+  const workerStart = deferred();
+  worker.start = () => workerStart.promise;
+  database.onShutdownWarning = (): void => {
+    workerDependencies = ['database'];
+  };
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startComponent('database');
+  const starting = manager.startComponent('worker');
+  try {
+    const result = await manager.stopAllComponents({ timeoutMS: 100 });
+    expect(result.success).toBe(false);
+    expect(manager.getComponentStatus('database')?.state).toBe('running');
+  } finally {
+    workerStart.resolve();
+    await starting;
     await manager.stopAllComponents();
     await logger.close();
   }
