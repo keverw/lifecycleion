@@ -519,6 +519,49 @@ test('an exit forced from inside a requested pass begins no exit shutdown after 
   }
 });
 
+test('no follow-up shutdown runs after an exit forced from inside a requested pass, once its requester settles', async () => {
+  const { logger, manager, db, x, handle } = exitHookSetup({
+    repeatedShutdownRequestPolicy: {
+      forceAfterCount: 1,
+      withinMS: 10_000,
+      onForceShutdown: () => {
+        logger.exit(1);
+      },
+    },
+  });
+  const startGate = deferred();
+  x.start = (): Promise<void> => {
+    void handle().stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return startGate.promise;
+  };
+  manager.once('lifecycle-manager:shutdown-completed', () => {
+    sendSignal(manager, 'SIGINT');
+  });
+  await manager.registerComponent(db);
+  await manager.registerComponent(x);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('x');
+  try {
+    for (let i = 0; i < 200 && !logger.didExit; i++) {
+      await sleep(5);
+    }
+    expect(logger.didExit).toBe(true);
+    let passesAfterExit = 0;
+    manager.on('lifecycle-manager:shutdown-initiated', () => {
+      passesAfterExit++;
+    });
+    startGate.reject(new Error('bad config'));
+    await starting;
+    await sleep(30);
+    expect(passesAfterExit).toBe(0);
+  } finally {
+    startGate.resolve();
+    await starting;
+    await logger.close();
+  }
+});
+
 test('the exit shutdown that follows a requested pass reads no logger getter as it takes over', async () => {
   const { logger, manager, db, x, handle, dbStateAtExit } = exitHookSetup();
   const startGate = deferred();

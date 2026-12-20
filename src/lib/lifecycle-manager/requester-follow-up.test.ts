@@ -376,3 +376,69 @@ for (let depth = 0; depth <= 60; depth += 3) {
     }
   });
 }
+
+test('no follow-up runs once the requested pass itself stopped what a requesting stop kept up', async () => {
+  const { logger, manager } = setup();
+  // A stall from before: its first forced stop fails, a second would succeed.
+  const broken = new Plain(logger, 'broken');
+  broken.stop = (): Promise<void> => Promise.reject(new Error('stop failed'));
+  broken.onShutdownForce = (): void => {
+    broken.forceCalls++;
+    if (broken.forceCalls === 1) {
+      throw new Error('force failed');
+    }
+  };
+  const db = new Plain(logger, 'db');
+  const app = new Plain(logger, 'app', ['db']);
+  const appGate = deferred();
+  app.stop = function (this: Plain): Promise<void> {
+    void this.lifecycle.stopAllComponents({
+      retryStalled: false,
+      timeoutMS: 400,
+    });
+    return appGate.promise;
+  };
+  // Unrelated, and still starting as the pass waits.
+  const other = new Plain(logger, 'other');
+  const otherStart = deferred();
+  otherStart.promise.catch(() => {});
+  other.start = () => otherStart.promise;
+  for (const component of [broken, db, app, other]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('broken');
+  await manager.startComponent('db');
+  await manager.startComponent('app');
+  const { release } = claimReports();
+  let passes = 0;
+  manager.on('lifecycle-manager:shutdown-initiated', () => {
+    passes++;
+  });
+  try {
+    await manager.stopComponent('broken');
+    expect(manager.getComponentStatus('broken')?.state).toBe('stalled');
+    expect(broken.forceCalls).toBe(1);
+    const otherStarting = manager.startComponent('other');
+    const appStopping = manager.stopComponent('app');
+    await sleep(20);
+    // Released while the pass waits on `other`, which it then stops `db` for.
+    appGate.resolve();
+    await sleep(30);
+    const dbState = manager.getComponentStatus('db')?.state;
+    otherStart.reject(new Error('start failed'));
+    await otherStarting;
+    await appStopping;
+    await sleep(40);
+    expect(dbState).toBe('stopped');
+    expect(passes).toBe(1);
+    // Left as the caller asked.
+    expect(broken.forceCalls).toBe(1);
+    expect(manager.getComponentStatus('broken')?.state).toBe('stalled');
+  } finally {
+    release();
+    appGate.resolve();
+    otherStart.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

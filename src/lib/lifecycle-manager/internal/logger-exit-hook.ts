@@ -126,6 +126,9 @@ export class LoggerExitHook {
   // 'proceed' until its sink cleanup settles - read from that exit itself, so neither the
   // logger's shared getters nor its events decide it. See `isLoggerExitInProgress()`.
   private proceededSimulatedExit: unknown = null;
+  // How many logger exits have been told to proceed, simulated or not: a shutdown that
+  // would follow a component-requested pass is not begun once one has proceeded since.
+  private proceededExits = 0;
   // Held while a forced logger exit logs that it is exiting, so a sink that exits from
   // that line waits instead of re-entering the forced branch without bound.
   private isProceedingForcedExit = false;
@@ -426,6 +429,11 @@ export class LoggerExitHook {
     });
   }
 
+  /** How many logger exits have been told to proceed, simulated or not. */
+  public get proceededExitCount(): number {
+    return this.proceededExits;
+  }
+
   /** When the exit in hand was requested, or `undefined` when none is in hand. */
   public get leadRequestedAt(): number | undefined {
     return this.lead?.requestedAt;
@@ -651,6 +659,7 @@ export class LoggerExitHook {
       isUnreadable = true;
     }
 
+    this.proceededExits++;
     if (doesEndProcess) {
       this.isProcessExitCommitted = true;
       this.committedExit = exit;
