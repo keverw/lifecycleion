@@ -605,3 +605,39 @@ test('an exit behind a requested pass that timed out waits one shutdown budget i
     await logger.close();
   }
 });
+
+test('an exit whose budget a requested pass spent begins no shutdown after it', async () => {
+  const { logger, manager, db, x, handle } = exitHookSetup({
+    shutdownOptions: { timeoutMS: 80 },
+  });
+  const stuck = new Plain(logger, 'stuck');
+  const stuckStop = deferred();
+  stuck.stop = () => stuckStop.promise;
+  let initiated = 0;
+  manager.on('lifecycle-manager:shutdown-initiated', () => {
+    initiated++;
+  });
+  x.start = async (): Promise<void> => {
+    const request = handle().stopAllComponents({ timeoutMS: 200 });
+    logger.error('fatal', { exitCode: 1 });
+    await request;
+  };
+  for (const component of [db, x, stuck]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('db');
+  await manager.startComponent('stuck');
+  try {
+    await manager.startComponent('x');
+    for (let i = 0; i < 100 && !logger.didExit; i++) {
+      await sleep(5);
+    }
+    expect(logger.didExit).toBe(true);
+    await sleep(50);
+    // Only the requested pass: none for the exit, none after it.
+    expect(initiated).toBe(1);
+  } finally {
+    stuckStop.resolve();
+    await logger.close();
+  }
+});

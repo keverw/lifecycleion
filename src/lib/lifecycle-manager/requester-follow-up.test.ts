@@ -196,6 +196,9 @@ test('the follow-up waits for a requesting start the manager gave up on to finis
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
   Object.defineProperty(app, 'startupTimeoutMS', { value: 30 });
+  // Its late start is its own to clean up: the manager's settlement ends at the timeout,
+  // with `start()` still running.
+  Object.defineProperty(app, 'ownsLateStartCleanup', { value: true });
   const rawDone = deferred();
   let dbStateWhileRunning: string | undefined;
   app.start = async function (this: Plain): Promise<void> {
@@ -294,3 +297,82 @@ test('a follow-up retries a requester left stalled with nothing else running', a
     await logger.close();
   }
 });
+
+for (const refused of [
+  'a missing component',
+  'a component already running',
+  'the requester already starting',
+] as const) {
+  test(`a start refused after the requested pass ended does not cancel the follow-up (${refused})`, async () => {
+    const { logger, manager } = setup();
+    const db = new Plain(logger, 'db');
+    const app = new Plain(logger, 'app', ['db']);
+    const appDone = deferred();
+    app.start = async function (this: Plain): Promise<void> {
+      await this.lifecycle.stopAllComponents();
+      await appDone.promise;
+      throw new Error('bad config');
+    };
+    await manager.registerComponent(db);
+    await manager.registerComponent(app);
+    await manager.startComponent('db');
+    const { release } = claimReports();
+    try {
+      const appStarting = manager.startComponent('app');
+      await sleep(20);
+      const name =
+        refused === 'a missing component'
+          ? 'missing'
+          : refused === 'a component already running'
+            ? 'db'
+            : 'app';
+      const refusal = await manager.startComponent(name);
+      expect(refusal.success).toBe(false);
+      appDone.resolve();
+      await appStarting;
+      await sleep(20);
+      expect(manager.getComponentStatus('db')?.state).toBe('stopped');
+    } finally {
+      release();
+      appDone.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+// `app`'s stop asks for a shutdown without awaiting it and settles a few microtasks
+// later: swept, so it settles before and after the pass's last look at what it kept up.
+for (let depth = 0; depth <= 60; depth += 3) {
+  test(`dependencies a requesting stop kept up are stopped when it settles as the pass ends (${depth} microtasks)`, async () => {
+    const { logger, manager } = setup();
+    const db = new Plain(logger, 'db');
+    const app = new Plain(logger, 'app', ['db']);
+    app.stop = function (this: Plain): Promise<void> {
+      void this.lifecycle.stopAllComponents();
+      return new Promise((resolve) => {
+        let left = depth;
+        const step = (): void => {
+          if (left-- <= 0) {
+            resolve();
+          } else {
+            queueMicrotask(step);
+          }
+        };
+        step();
+      });
+    };
+    await manager.registerComponent(db);
+    await manager.registerComponent(app);
+    await manager.startAllComponents();
+    try {
+      await manager.stopComponent('app');
+      await sleep(30);
+      expect(manager.getComponentStatus('app')?.state).toBe('stopped');
+      expect(manager.getComponentStatus('db')?.state).toBe('stopped');
+    } finally {
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}

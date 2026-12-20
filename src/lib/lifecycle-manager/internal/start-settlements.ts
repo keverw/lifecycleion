@@ -35,7 +35,6 @@ export class StartSettlements {
     name: string,
     claim: symbol,
   ): { settlement: StartSettlement; finishSettlement: () => void } {
-    this.core.state.startAttemptsPublished++;
     let resolveSettlement!: () => void;
     let resolveRawStart!: () => void;
     let resolveRawStartSettled!: () => void;
@@ -129,6 +128,7 @@ export class StartSettlements {
     component: BaseComponent,
     startAttemptToken: string,
   ): StartSettlement | undefined {
+    this.core.state.startAttemptsBegun++;
     for (const other of this.core.state.startSettlementsByName.get(name) ??
       []) {
       if (other.token !== undefined) {

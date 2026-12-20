@@ -930,3 +930,113 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
     await logger.close();
   }
 });
+
+// Both late starts come up a few microtasks into the shutdown, so their cleanups begin
+// around the pass's last look for work in flight: swept across that window. Later, the
+// pass has answered before they come up, as it does not wait for starts it gave up on.
+for (let depth = 0; depth <= 13; depth++) {
+  test(`a shutdown waits for late start cleanups that begin as it decides it is done (${depth} microtasks)`, async () => {
+    const { logger, manager } = setup();
+    const startGate = deferred();
+    const stopGate = deferred();
+    for (const name of ['first', 'second']) {
+      const component = new Plain(logger, name);
+      Object.defineProperty(component, 'startupTimeoutMS', { value: 4 });
+      component.start = () => startGate.promise;
+      component.stop = () => stopGate.promise;
+      await manager.registerComponent(component);
+    }
+    const starts = ['first', 'second'].map((name) =>
+      manager.startComponent(name),
+    );
+    await sleep(20);
+    const { release } = claimReports();
+    try {
+      const stopping = manager.stopAllComponents({ timeoutMS: 250 });
+      let left = depth;
+      const step = (): void => {
+        if (left-- <= 0) {
+          startGate.resolve();
+        } else {
+          queueMicrotask(step);
+        }
+      };
+      step();
+      setTimeout(() => stopGate.resolve(), 15);
+      const result = await stopping;
+      expect(result.code).not.toBe('cleanup_incomplete');
+      expect(manager.getComponentStatus('first')?.state).not.toBe('running');
+      expect(manager.getComponentStatus('second')?.state).not.toBe('running');
+    } finally {
+      release();
+      startGate.resolve();
+      stopGate.resolve();
+      await Promise.all(starts);
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+test('a shutdown stops a dependency a late start cleanup gained and then released while an unrelated start is pending', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const slowDatabase = new Plain(logger, 'slow-db');
+  const other = new Plain(logger, 'other', ['slow-db']);
+  const otherStart = deferred();
+  other.start = () => otherStart.promise;
+  const workerStop = deferred();
+  worker.stop = () => workerStop.promise;
+  // Times out, then comes up during the shutdown: its cleanup gains `db` as it begins.
+  const lateDependencies: string[] = [];
+  const late = new Timed(logger, 'late', [], false);
+  late.getDependencies = () => lateDependencies;
+  const lateStart = deferred();
+  late.start = () => lateStart.promise;
+  const cleanupGate = deferred();
+  late.stop = (): Promise<void> => {
+    lateDependencies.push('db');
+    return cleanupGate.promise;
+  };
+  for (const component of [db, worker, slowDatabase, other, late]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('db');
+  await manager.startComponent('worker');
+  await manager.startComponent('slow-db');
+  const otherStarting = manager.startComponent('other');
+  const lateStarting = manager.startComponent('late');
+  await sleep(40);
+  const workerStopping = manager.stopComponent('worker');
+  await sleep(5);
+  const { release } = claimReports();
+  try {
+    const stopping = manager.stopAllComponents({ timeoutMS: 300 });
+    await sleep(10);
+    lateStart.resolve();
+    await sleep(10);
+    workerStop.resolve();
+    await sleep(30);
+    // Held by the cleanup meanwhile.
+    const dbStateDuringCleanup = manager.getComponentStatus('db')?.state;
+    cleanupGate.resolve();
+    await sleep(60);
+    // Before the deadline, with `other` still starting.
+    const dbState = manager.getComponentStatus('db')?.state;
+    await stopping;
+    expect(dbStateDuringCleanup).toBe('running');
+    expect(dbState).toBe('stopped');
+  } finally {
+    release();
+    otherStart.resolve();
+    lateStart.resolve();
+    cleanupGate.resolve();
+    workerStop.resolve();
+    await otherStarting;
+    await lateStarting;
+    await workerStopping;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
