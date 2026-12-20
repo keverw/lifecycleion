@@ -1369,7 +1369,9 @@ export class ShutdownPassRunner {
         let failureWaiters: (() => void)[] = [];
         // Woken only once there is a reason to end their waits - a failure that halts
         // the pass, or its deadline - checked once per batch of notices, so a settling
-        // start does not wake every wait to subscribe again.
+        // start does not wake every wait to subscribe again. The check reads caller code
+        // (`isComponentRunning()`) outside the pass's own error handling: one that throws
+        // wakes them all, and each looks again inside the pass, which answers the error.
         let isFailureCheckQueued = false;
         pass.notifyFailure = (): void => {
           if (isFailureCheckQueued || failureWaiters.length === 0) {
@@ -1378,7 +1380,14 @@ export class ShutdownPassRunner {
           isFailureCheckQueued = true;
           queueMicrotask(() => {
             isFailureCheckQueued = false;
-            if (!isPastDeadline() && findHaltingFailure() === undefined) {
+            let shouldWake: boolean;
+            try {
+              shouldWake =
+                isPastDeadline() || findHaltingFailure() !== undefined;
+            } catch {
+              shouldWake = true;
+            }
+            if (!shouldWake) {
               return;
             }
             const waiters = failureWaiters;
@@ -1516,6 +1525,11 @@ export class ShutdownPassRunner {
             }
             joinedStartWork++;
             for (const [index, startName] of startingAtPassStart.entries()) {
+              // Nor once the pass is over partway - its deadline passed, or a failure
+              // halted it: the starts not joined yet are not subscribed to.
+              if (isPastDeadline() || findHaltingFailure() !== undefined) {
+                break;
+              }
               const join = joinStart(index).finally(() => {
                 noteStartJoinFinished(startName);
               });
@@ -2197,9 +2211,50 @@ export class ShutdownPassRunner {
         // goes back once, to skips whose startup work has already ended.
         // Joins are counted from one decision to the next, so the retry's own waits
         // count as well as the joins after it.
+        // The skips to go back to, in shutdown order, so each goes before what it depends
+        // on. Besides the skips, a start in flight as the pass began that is stalled once
+        // its startup work has settled, and that the pass has not tried, is retried too:
+        // one whose automatic stop stalled after the loop passed it, or before the loop
+        // ever had it on its list, and a stall the loop skipped while its forced start was
+        // pending, which has since failed. So is one still running once its startup work
+        // has settled: its automatic stop was refused for a dependent still active then,
+        // and the pass stops it now that its dependents have had their turn.
+        const findReleasedSkips = (): string[] =>
+          shutdownOrder.filter(
+            (name) =>
+              !attemptedStopNames.has(name) &&
+              ((currentStarts.has(name) &&
+                isRunningByRecord(this.core, name) &&
+                !isStartStillInProgress(name)) ||
+                ((startProtectedSkips.has(name) ||
+                  concurrentlyProtectedSkips.has(name)) &&
+                  (this.core.state.runningComponents.has(name) ||
+                    (shouldRetryStalled &&
+                      this.core.state.stalledComponents.has(name)))) ||
+                (shouldRetryStalled &&
+                  currentStarts.has(name) &&
+                  this.core.state.stalledComponents.has(name) &&
+                  !isStartStillInProgress(name))),
+          );
         let didTryMore = true;
         let joinedAtLastDecision = -1;
         while (!isHalted && !isPastDeadline()) {
+          // What is eligible already goes first, before the joins below wait on every
+          // start: the stop loop joins only the starts that use each component, so a
+          // start that came up mid-pass, or a stall it can retry, is not held up by an
+          // unrelated start that may take the rest of the budget. Repeated while that
+          // tries something new.
+          const eligible = findReleasedSkips();
+          if (eligible.length > 0) {
+            const attemptedBefore = attemptedStopNames.size;
+            isHalted = await runStopLoop(eligible);
+            if (isHalted) {
+              break;
+            }
+            if (attemptedStopNames.size > attemptedBefore) {
+              continue;
+            }
+          }
           await joinStarts();
           await joinRunningStarts();
           // A return that reached a component another caller is stopping skipped that
@@ -2220,31 +2275,7 @@ export class ShutdownPassRunner {
             break;
           }
           joinedAtLastDecision = joinedStartWork;
-          // In shutdown order, so each goes before what it depends on. Besides the
-          // skips, a start in flight as the pass began that is stalled once its startup
-          // work has settled, and that the pass has not tried, is retried too: one whose
-          // automatic stop stalled after the loop passed it, or before the loop ever had
-          // it on its list, and a stall the loop skipped while its forced start was
-          // pending, which has since failed. So is one still running once its startup
-          // work has settled: its automatic stop was refused for a dependent still
-          // active then, and the pass stops it now that its dependents have had their
-          // turn.
-          const releasedSkips = shutdownOrder.filter(
-            (name) =>
-              !attemptedStopNames.has(name) &&
-              ((currentStarts.has(name) &&
-                isRunningByRecord(this.core, name) &&
-                !isStartStillInProgress(name)) ||
-                ((startProtectedSkips.has(name) ||
-                  concurrentlyProtectedSkips.has(name)) &&
-                  (this.core.state.runningComponents.has(name) ||
-                    (shouldRetryStalled &&
-                      this.core.state.stalledComponents.has(name)))) ||
-                (shouldRetryStalled &&
-                  currentStarts.has(name) &&
-                  this.core.state.stalledComponents.has(name) &&
-                  !isStartStillInProgress(name))),
-          );
+          const releasedSkips = findReleasedSkips();
           if (releasedSkips.length === 0) {
             // Startup work can begin while a concurrent stop is waited for - a late
             // start it let come up: joined on the next round before the pass answers.
