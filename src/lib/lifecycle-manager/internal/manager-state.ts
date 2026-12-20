@@ -186,6 +186,14 @@ export interface ShutdownPass {
    */
   notifyFailure: () => void;
 
+  /**
+   * Tells the pass that `name`'s state, stall, or late-start cleanup changed: a stop
+   * another caller ran settled, say, or a start came up or failed. The pass looks again,
+   * once it is waiting, at what that may have released. Records the name only: it runs
+   * no caller code, wherever the change was made.
+   */
+  notifyChange: (name: string) => void;
+
   /** The options the pass runs with. */
   readonly options: ShutdownPassOptions;
 
@@ -297,6 +305,30 @@ export class InvokingStarts implements Iterable<StartSettlement> {
  * `LoggerExitHook`, the stall details on `StopOutcomes`), and configuration that never
  * changes lives in the frozen `ManagerConfig`.
  */
+/**
+ * A map that reports each key it sets or deletes, after the write: the manager's state
+ * maps, so a shutdown pass hears of every change to them from one place.
+ */
+export class ChangeReportingMap<V> extends Map<string, V> {
+  constructor(private readonly onChange: (key: string) => void) {
+    super();
+  }
+
+  public override set(key: string, value: V): this {
+    super.set(key, value);
+    this.onChange(key);
+    return this;
+  }
+
+  public override delete(key: string): boolean {
+    const didDelete = super.delete(key);
+    if (didDelete) {
+      this.onChange(key);
+    }
+    return didDelete;
+  }
+}
+
 export class LifecycleManagerState {
   // Component management
   public componentEntries: BaseComponent[] = [];
@@ -311,8 +343,15 @@ export class LifecycleManagerState {
   public componentsByName = new Map<string, BaseComponent>();
 
   public runningComponents: Set<string> = new Set();
-  public componentStates: Map<string, ComponentState> = new Map();
-  public stalledComponents: Map<string, ComponentStallInfo> = new Map();
+  // Each write tells an active shutdown pass which component changed, so it can look
+  // again at what that change may have released without polling.
+  public componentStates: Map<string, ComponentState> = new ChangeReportingMap(
+    (name) => this.activeShutdownPass?.notifyChange(name),
+  );
+  public stalledComponents: Map<string, ComponentStallInfo> =
+    new ChangeReportingMap((name) =>
+      this.activeShutdownPass?.notifyChange(name),
+    );
 
   // State tracking for individual components
   public componentTimestamps: Map<

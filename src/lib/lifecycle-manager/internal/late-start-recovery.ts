@@ -2,7 +2,7 @@ import { observeRejection } from '../../internal/promise-reactions';
 import { reportCallbackError } from '../../safe-handle-callback';
 import { toError } from '../../to-error';
 import type { ManagerCore } from './manager-core';
-import type { StartSettlement } from './manager-state';
+import { ChangeReportingMap, type StartSettlement } from './manager-state';
 import { isFailedStop } from './stop-outcomes';
 import { observeVoidHookResult } from './void-hook-result';
 
@@ -24,7 +24,11 @@ export class LateStartRecovery {
   // Each component whose late start's cleanup is stopping it now, with a promise that
   // settles once that cleanup has ended. A shutdown pass waits for one before stopping
   // anything that component depends on.
-  private readonly cleanupsInProgress = new Map<string, Promise<void>>();
+  // A change to it is reported to an active shutdown pass, which looks again at what the
+  // cleanup held up.
+  private readonly cleanupsInProgress = new ChangeReportingMap<Promise<void>>(
+    (name) => this.core.state.activeShutdownPass?.notifyChange(name),
+  );
 
   /** The late-start cleanups stopping a component now, by component name. */
   public get activeCleanups(): ReadonlyMap<string, Promise<void>> {

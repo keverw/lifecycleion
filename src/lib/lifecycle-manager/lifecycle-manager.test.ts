@@ -4139,6 +4139,8 @@ describe('LifecycleManager - Bulk Operations', () => {
       ).state.activeShutdownPass = {
         shutdownRequested: false,
         isRestartStopPhase: false,
+        notifyFailure: () => {},
+        notifyChange: () => {},
       };
 
       const result = await startPromise;

@@ -1,0 +1,268 @@
+import { expect, test } from 'bun:test';
+import { sleep } from '../sleep';
+import { claimReports, coreOf, deferred, Plain, setup } from './test-helpers';
+
+// A shutdown that would wait on a start in flight first goes back to what no pending
+// start uses: a skipped dependency another caller's stop has released, or a stall to
+// retry. It looks again whenever something changes, not only when a start settles, and
+// goes back to each component once.
+
+// `worker` uses `database` and another caller is stopping it behind `workerStop`;
+// `other` uses `slow-database` and stays starting behind `otherStart`.
+async function concurrentStopAndPendingStart(): Promise<{
+  logger: ReturnType<typeof setup>['logger'];
+  manager: ReturnType<typeof setup>['manager'];
+  database: Plain;
+  workerStop: ReturnType<typeof deferred<void>>;
+  otherStart: ReturnType<typeof deferred<void>>;
+  workerStopping: Promise<unknown>;
+  otherStarting: Promise<unknown>;
+}> {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const worker = new Plain(logger, 'worker', ['database']);
+  const slowDatabase = new Plain(logger, 'slow-database');
+  const other = new Plain(logger, 'other', ['slow-database']);
+  const workerStop = deferred();
+  worker.stop = () => workerStop.promise;
+  const otherStart = deferred();
+  other.start = () => otherStart.promise;
+  for (const component of [database, worker, slowDatabase, other]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('database');
+  await manager.startComponent('worker');
+  await manager.startComponent('slow-database');
+  const otherStarting = manager.startComponent('other');
+  const workerStopping = manager.stopComponent('worker');
+  await sleep(5);
+  return {
+    logger,
+    manager,
+    database,
+    workerStop,
+    otherStart,
+    workerStopping,
+    otherStarting,
+  };
+}
+
+test('a shutdown stops a dependency another caller released while it waits on an unrelated start', async () => {
+  const setupResult = await concurrentStopAndPendingStart();
+  const { logger, manager, workerStop, otherStart } = setupResult;
+  try {
+    const stopping = manager.stopAllComponents({ timeoutMS: 300 });
+    await sleep(30);
+    workerStop.resolve();
+    await sleep(100);
+    // Before the deadline, with `other` still starting.
+    const databaseState = manager.getComponentStatus('database')?.state;
+    await stopping;
+    expect(databaseState).toBe('stopped');
+    expect(manager.getComponentStatus('slow-database')?.state).toBe('running');
+  } finally {
+    workerStop.resolve();
+    otherStart.resolve();
+    await setupResult.workerStopping;
+    await setupResult.otherStarting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a refused stop of a component gone back to while waiting halts the shutdown', async () => {
+  const setupResult = await concurrentStopAndPendingStart();
+  const { logger, manager, database, workerStop, otherStart } = setupResult;
+  Object.defineProperty(database, 'shutdownGracefulTimeoutMS', {
+    configurable: true,
+    value: Number.NaN,
+  });
+  const { release } = claimReports();
+  try {
+    const stopping = manager.stopAllComponents({
+      timeoutMS: 300,
+      haltOnStall: true,
+    });
+    await sleep(30);
+    workerStop.resolve();
+    const result = await stopping;
+    // Halted at the refusal, well before the deadline. With `other` still starting the
+    // pass reports cleanup in progress, the refusal's error kept.
+    expect(result.durationMS).toBeLessThan(250);
+    expect(result.code).toBe('cleanup_incomplete');
+    expect(result.error).toBeDefined();
+    expect(result.reason).toContain('Failed to stop: database');
+    expect(manager.getComponentStatus('slow-database')?.state).toBe('running');
+  } finally {
+    release();
+    workerStop.resolve();
+    otherStart.resolve();
+    await setupResult.workerStopping;
+    await setupResult.otherStarting;
+    Object.defineProperty(database, 'shutdownGracefulTimeoutMS', {
+      configurable: true,
+      value: 1000,
+    });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown tries a component gone back to while waiting once', async () => {
+  const setupResult = await concurrentStopAndPendingStart();
+  const { logger, manager, database, workerStop, otherStart } = setupResult;
+  database.stop = () => Promise.reject(new Error('stop failed'));
+  database.onShutdownForce = (): void => {
+    database.forceCalls++;
+    if (database.forceCalls === 1) {
+      throw new Error('force failed');
+    }
+  };
+  const { release } = claimReports();
+  try {
+    const stopping = manager.stopAllComponents({
+      timeoutMS: 2000,
+      haltOnStall: false,
+    });
+    await sleep(30);
+    workerStop.resolve();
+    await sleep(100);
+    // `slow-database` is stopped once `other` settles, and the pass goes back to
+    // what it skipped: not to `database`, which it has tried.
+    otherStart.resolve();
+    await stopping;
+    expect(database.forceCalls).toBe(1);
+    expect(manager.getComponentStatus('database')?.state).toBe('stalled');
+  } finally {
+    release();
+    workerStop.resolve();
+    otherStart.resolve();
+    await setupResult.workerStopping;
+    await setupResult.otherStarting;
+    await manager.stopAllComponents({ retryStalled: true });
+    await logger.close();
+  }
+});
+
+test('a shutdown checks availability a bounded number of times as independent starts settle one by one', async () => {
+  const { logger, manager } = setup();
+  const count = 100;
+  const gates: ReturnType<typeof deferred<void>>[] = [];
+  for (let index = 0; index < count; index++) {
+    const component = new Plain(logger, `service-${index}`);
+    const gate = deferred();
+    gate.promise.catch(() => {});
+    component.start = () => gate.promise;
+    gates.push(gate);
+    await manager.registerComponent(component);
+  }
+  const starts = gates.map((_, index) =>
+    manager.startComponent(`service-${index}`),
+  );
+  await sleep(5);
+  const internals = manager as unknown as {
+    isComponentRunning: (name: string) => boolean;
+  };
+  const original = internals.isComponentRunning;
+  let calls = 0;
+  internals.isComponentRunning = (name: string): boolean => {
+    calls++;
+    return original.call(manager, name);
+  };
+  try {
+    const stopping = manager.stopAllComponents({ timeoutMS: 5000 });
+    for (const gate of gates) {
+      await sleep(0);
+      gate.reject(new Error('start failed'));
+    }
+    const result = await stopping;
+    expect(result.success).toBe(true);
+    expect(calls).toBeLessThan(count * 10);
+  } finally {
+    internals.isComponentRunning = original;
+    await Promise.all(starts);
+    await logger.close();
+  }
+});
+
+// The failure check throws while the pass is stopping `database-1`, with only the
+// join of `worker-2` waiting, whose start has just failed: the check runs a few
+// microtasks later, swept, so the join's work settles before and after its wait
+// resumes. The pass answers with the error the check threw.
+for (let depth = 0; depth <= 12; depth++) {
+  test(`a failure check error is answered when the work its waiter awaited settles first (${depth} microtasks)`, async () => {
+    const { logger, manager } = setup();
+    const gates: ReturnType<typeof deferred<void>>[] = [];
+    const components: Plain[] = [];
+    for (let index = 1; index <= 2; index++) {
+      const worker = new Plain(logger, `worker-${index}`, [
+        `database-${index}`,
+      ]);
+      const gate = deferred();
+      gate.promise.catch(() => {});
+      worker.start = () => gate.promise;
+      gates.push(gate);
+      components.push(new Plain(logger, `database-${index}`), worker);
+    }
+    const internals = manager as unknown as {
+      isComponentRunning: (name: string) => boolean;
+    };
+    const original = internals.isComponentRunning;
+    const core = coreOf(manager);
+    let throws = 1;
+    components[0].stop = async (): Promise<void> => {
+      const pass = core.state.activeShutdownPass;
+      internals.isComponentRunning = (name: string): boolean => {
+        if (pass?.unsettledFailedStops.has('marker') && throws-- > 0) {
+          pass.unsettledFailedStops.delete('marker');
+          throw new Error('override exploded');
+        }
+        return original.call(manager, name);
+      };
+      gates[1].reject(new Error('worker-2 failed'));
+      let left = depth;
+      const step = (): void => {
+        if (left-- <= 0) {
+          pass?.unsettledFailedStops.add('marker');
+          pass?.notifyFailure();
+        } else {
+          queueMicrotask(step);
+        }
+      };
+      step();
+      await sleep(20);
+    };
+    for (const component of components) {
+      await manager.registerComponent(component);
+    }
+    await manager.startComponent('database-1');
+    await manager.startComponent('database-2');
+    const starts = [1, 2].map((index) =>
+      manager.startComponent(`worker-${index}`),
+    );
+    await sleep(5);
+    const { release } = claimReports();
+    try {
+      const stopping = manager.stopAllComponents({
+        timeoutMS: 500,
+        haltOnStall: true,
+      });
+      await sleep(10);
+      gates[0].resolve();
+      const result = await stopping;
+      // The check threw, and the pass answers with that error.
+      expect(throws).toBe(0);
+      expect(result.code).toBe('operation_crashed');
+      expect(result.error?.message).toBe('override exploded');
+    } finally {
+      internals.isComponentRunning = original;
+      release();
+      for (const gate of gates) {
+        gate.resolve();
+      }
+      await Promise.all(starts);
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
