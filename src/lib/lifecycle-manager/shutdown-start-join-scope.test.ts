@@ -333,8 +333,13 @@ test('a failure check whose isComponentRunning() override throws ends the shutdo
     const pass = coreOf(manager).state.activeShutdownPass;
     expect(pass).not.toBeNull();
     pass?.unsettledFailedStops.add('database');
-    internals.isComponentRunning = (): never => {
-      throw new Error('override exploded');
+    // Throws once only: the pass answers with that error, not by asking again.
+    let throws = 1;
+    internals.isComponentRunning = (name: string): boolean => {
+      if (throws-- > 0) {
+        throw new Error('override exploded');
+      }
+      return original.call(manager, name);
     };
     pass?.notifyFailure();
     const result = await stopping;
@@ -342,6 +347,7 @@ test('a failure check whose isComponentRunning() override throws ends the shutdo
     await sleep(10);
     expect(uncaught).toEqual([]);
     expect(result.code).toBe('operation_crashed');
+    expect(result.error?.message).toBe('override exploded');
   } finally {
     internals.isComponentRunning = original;
     process.off('uncaughtException', onUncaught);
@@ -456,6 +462,178 @@ for (const shouldFailFirst of [false, true]) {
       otherStart.resolve();
       await starting;
       await otherStarting;
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+// The stall that cuts the join setup short clears a few microtasks later, as a timed-out
+// stop that finishes late does: swept, so it clears at every step of the loop's choice.
+for (let depth = 0; depth <= 12; depth++) {
+  test(`a shutdown keeps a dependency up for a pending start after a stall that cut its join setup short clears (${depth} microtasks)`, async () => {
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+    const database = new Plain(logger, 'database');
+    const worker = new Plain(logger, 'worker', ['database']);
+    const workerStart = deferred();
+    worker.start = () => workerStart.promise;
+    for (const component of [database, worker]) {
+      await manager.registerComponent(component);
+    }
+    await manager.startComponent('database');
+    const starting = manager.startComponent('worker');
+    await sleep(5);
+    const core = coreOf(manager);
+    database.onShutdownWarning = (): void => {
+      // A stall recorded during the warnings, which halts the pass, and clears
+      // `depth` microtasks after the warning phase ends.
+      const pass = core.state.activeShutdownPass;
+      const stall = {
+        name: 'database',
+        phase: 'force',
+        reason: 'error',
+        startedAt: Date.now(),
+        stalledAt: Date.now(),
+      };
+      core.state.stalledComponents.set(
+        'other',
+        stall as unknown as Parameters<
+          typeof core.state.stalledComponents.set
+        >[1],
+      );
+      pass?.newStalls.add('other');
+      void Promise.resolve().then(() => {
+        let left = depth;
+        const step = (): void => {
+          if (left-- <= 0) {
+            core.state.stalledComponents.delete('other');
+          } else {
+            queueMicrotask(step);
+          }
+        };
+        step();
+      });
+    };
+    try {
+      const result = await manager.stopAllComponents({
+        timeoutMS: 200,
+        haltOnStall: true,
+      });
+      expect(result.success).toBe(false);
+      // `worker` is still starting: what it uses stays up.
+      expect(manager.getComponentStatus('worker')?.state).toBe('starting');
+      expect(manager.getComponentStatus('database')?.state).toBe('running');
+    } finally {
+      core.state.stalledComponents.delete('other');
+      workerStart.resolve();
+      await starting;
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+// Its stop fails and its first force fails: only the pass's retry stops it.
+function failUntilRetried(component: Plain): void {
+  component.stop = () => Promise.reject(new Error('stop failed'));
+  component.onShutdownForce = (): void => {
+    component.forceCalls++;
+    if (component.forceCalls === 1) {
+      throw new Error('force failed');
+    }
+  };
+}
+
+for (const order of ['slow pair first', 'slow pair last'] as const) {
+  test(`a shutdown retries a stall while a pending start holds up an unrelated dependency (${order})`, async () => {
+    const { logger, manager } = setup();
+    const database = new Plain(logger, 'database');
+    const worker = new Plain(logger, 'worker', ['database']);
+    const slowDatabase = new Plain(logger, 'slow-database');
+    const slowWorker = new Plain(logger, 'slow-worker', ['slow-database']);
+    const workerStart = deferred();
+    worker.start = () => workerStart.promise;
+    const slowStart = deferred();
+    slowWorker.start = () => slowStart.promise;
+    failUntilRetried(worker);
+    const pairs = [
+      [slowDatabase, slowWorker],
+      [database, worker],
+    ];
+    if (order === 'slow pair last') {
+      pairs.reverse();
+    }
+    for (const component of pairs.flat()) {
+      await manager.registerComponent(component);
+    }
+    await manager.startComponent('database');
+    await manager.startComponent('slow-database');
+    const starting = manager.startComponent('worker');
+    const slowStarting = manager.startComponent('slow-worker');
+    const { release } = claimReports();
+    try {
+      const stopping = manager.stopAllComponents({
+        timeoutMS: 400,
+        retryStalled: true,
+        haltOnStall: false,
+      });
+      await sleep(20);
+      workerStart.resolve();
+      await sleep(150);
+      // Before the deadline, with `slow-worker` still starting.
+      const workerState = manager.getComponentStatus('worker')?.state;
+      const databaseState = manager.getComponentStatus('database')?.state;
+      await stopping;
+      expect(workerState).toBe('stopped');
+      expect(databaseState).toBe('stopped');
+      expect(manager.getComponentStatus('slow-database')?.state).toBe(
+        'running',
+      );
+    } finally {
+      release();
+      slowStart.resolve();
+      await starting;
+      await slowStarting;
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+
+  test(`a shutdown retries a stall that arises while it waits on an unrelated start after its stop loop (${order})`, async () => {
+    const { logger, manager } = setup();
+    const quick = new Plain(logger, 'quick');
+    const slow = new Plain(logger, 'slow');
+    const quickStart = deferred();
+    quick.start = () => quickStart.promise;
+    const slowStart = deferred();
+    slow.start = () => slowStart.promise;
+    failUntilRetried(quick);
+    for (const component of order === 'slow pair first'
+      ? [slow, quick]
+      : [quick, slow]) {
+      await manager.registerComponent(component);
+    }
+    const quickStarting = manager.startComponent('quick');
+    const slowStarting = manager.startComponent('slow');
+    const { release } = claimReports();
+    try {
+      const stopping = manager.stopAllComponents({
+        timeoutMS: 400,
+        retryStalled: true,
+        haltOnStall: false,
+      });
+      await sleep(20);
+      quickStart.resolve();
+      await sleep(150);
+      // Before the deadline, with `slow` still starting.
+      const quickState = manager.getComponentStatus('quick')?.state;
+      await stopping;
+      expect(quickState).toBe('stopped');
+    } finally {
+      release();
+      slowStart.resolve();
+      await quickStarting;
+      await slowStarting;
       await manager.stopAllComponents();
       await logger.close();
     }

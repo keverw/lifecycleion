@@ -1286,7 +1286,10 @@ export class ShutdownPassRunner {
         // together at the first join; `finishedStartJoins` holds those whose join is over.
         const startJoins = new Map<string, Promise<void>>();
         const finishedStartJoins = new Set<string>();
-        let startJoinsBegun: Promise<void> | null = null;
+        // The yield for a synchronous requester's settlement, taken once, before the
+        // first join begins.
+        let requesterYield: Promise<void> | null = null;
+        let didBeginStartJoins = false;
         // One notice shared by every wait for the next start join to end, renewed each
         // time one does, so a wait subscribes once rather than to every pending join.
         let finishedJoinCount = 0;
@@ -1370,9 +1373,11 @@ export class ShutdownPassRunner {
         // Woken only once there is a reason to end their waits - a failure that halts
         // the pass, or its deadline - checked once per batch of notices, so a settling
         // start does not wake every wait to subscribe again. The check reads caller code
-        // (`isComponentRunning()`) outside the pass's own error handling: one that throws
-        // wakes them all, and each looks again inside the pass, which answers the error.
+        // (`isComponentRunning()`) outside the pass's own error handling: an error it
+        // throws is kept, and every wait is woken to throw it inside the pass, which
+        // answers it as any other.
         let isFailureCheckQueued = false;
+        let failureCheckError: { error: unknown } | null = null;
         pass.notifyFailure = (): void => {
           if (isFailureCheckQueued || failureWaiters.length === 0) {
             return;
@@ -1384,7 +1389,8 @@ export class ShutdownPassRunner {
             try {
               shouldWake =
                 isPastDeadline() || findHaltingFailure() !== undefined;
-            } catch {
+            } catch (error) {
+              failureCheckError ??= { error };
               shouldWake = true;
             }
             if (!shouldWake) {
@@ -1412,6 +1418,9 @@ export class ShutdownPassRunner {
             },
           );
           while (!isDone) {
+            if (failureCheckError !== null) {
+              throw failureCheckError.error;
+            }
             // Past its deadline the pass waits on nothing more either.
             if (isPastDeadline() || findHaltingFailure() !== undefined) {
               return true;
@@ -1510,35 +1519,46 @@ export class ShutdownPassRunner {
         // Begins every start join at once, after a synchronous requester's settlement
         // drains: one may reject immediately after asking to exit, and must not be
         // joined while its hook awaits this pass.
-        const beginStartJoins = (): Promise<void> => {
-          startJoinsBegun ??= (async () => {
-            // A pass past its deadline has answered: it begins no wait that would hold
-            // it on a start that may never settle.
-            if (isPastDeadline()) {
-              return;
-            }
-            if ([...requestingStarts].some((start) => !start.didSettle)) {
-              await sleep(0);
-              if (isPastDeadline()) {
-                return;
-              }
-            }
+        const beginStartJoins = async (): Promise<void> => {
+          // A pass past its deadline has answered: it begins no wait that would hold
+          // it on a start that may never settle.
+          if (isPastDeadline()) {
+            return;
+          }
+          requesterYield ??= [...requestingStarts].some(
+            (start) => !start.didSettle,
+          )
+            ? sleep(0)
+            : Promise.resolve();
+          await requesterYield;
+          if (
+            isPastDeadline() ||
+            startJoins.size === startingAtPassStart.length
+          ) {
+            return;
+          }
+          if (!didBeginStartJoins) {
+            didBeginStartJoins = true;
             joinedStartWork++;
-            for (const [index, startName] of startingAtPassStart.entries()) {
-              // Nor once the pass is over partway - its deadline passed, or a failure
-              // halted it: the starts not joined yet are not subscribed to.
-              if (isPastDeadline() || findHaltingFailure() !== undefined) {
-                break;
-              }
-              const join = joinStart(index).finally(() => {
-                noteStartJoinFinished(startName);
-              });
-              // Awaited by whichever join needs it, which reports its failure.
-              void join.catch(() => {});
-              startJoins.set(startName, join);
+          }
+          for (const [index, startName] of startingAtPassStart.entries()) {
+            if (startJoins.has(startName)) {
+              continue;
             }
-          })();
-          return startJoinsBegun;
+            // Nor once the pass is over partway - its deadline passed, or a failure
+            // halted it: the starts not joined yet are not subscribed to. A failure that
+            // clears again lets the pass go on, and the next call joins them: a start
+            // with no join is never counted as joined.
+            if (isPastDeadline() || findHaltingFailure() !== undefined) {
+              break;
+            }
+            const join = joinStart(index).finally(() => {
+              noteStartJoinFinished(startName);
+            });
+            // Awaited by whichever join needs it, which reports its failure.
+            void join.catch(() => {});
+            startJoins.set(startName, join);
+          }
         };
         // Whether every start that uses `name` has been joined, so the loop can stop it
         // now: none of them uses it, or each join is over. A lookup of the uses recorded
@@ -1555,7 +1575,7 @@ export class ShutdownPassRunner {
           await beginStartJoins();
           const starts =
             name === undefined
-              ? [...startJoins.keys()]
+              ? startingAtPassStart
               : (startsUsing.get(name) ?? []);
           for (const startName of starts) {
             await startJoins.get(startName);
@@ -1568,6 +1588,7 @@ export class ShutdownPassRunner {
         // or halted - or when no join is left to wait for.
         const waitForReadyCandidate = async (
           findReady: () => number,
+          isListed: (name: string) => boolean,
         ): Promise<number> => {
           for (;;) {
             if (isPastDeadline()) {
@@ -1577,12 +1598,21 @@ export class ShutdownPassRunner {
             // Read with no wait between this look and the next, so a join that ends
             // while the joins begin, or while the last stop ran, is never missed.
             const position = findReady();
-            if (
-              position !== -1 ||
-              isPastDeadline() ||
-              finishedStartJoins.size === startJoins.size
-            ) {
+            if (position !== -1 || isPastDeadline()) {
               return position;
+            }
+            // Nothing on the list is ready: what else has its joins over goes first.
+            // Looked at again if a join ended meanwhile, as it can during those stops.
+            const joinsBefore = finishedJoinCount;
+            const retried = await runEligibleRetries(isListed);
+            if (retried.isHalted) {
+              return -1;
+            }
+            if (retried.didTry || finishedJoinCount !== joinsBefore) {
+              continue;
+            }
+            if (finishedStartJoins.size === startJoins.size) {
+              return -1;
             }
             if (await waitUnlessHalted(nextJoinFinished)) {
               return -1;
@@ -1761,6 +1791,62 @@ export class ShutdownPassRunner {
             concurrentlyProtectedSkips.add(name);
           }
         };
+        // The skips to go back to, in shutdown order, so each goes before what it depends
+        // on. Besides the skips, a start in flight as the pass began that is stalled once
+        // its startup work has settled, and that the pass has not tried, is retried too:
+        // one whose automatic stop stalled after the loop passed it, or before the loop
+        // ever had it on its list, and a stall the loop skipped while its forced start was
+        // pending, which has since failed. So is one still running once its startup work
+        // has settled: its automatic stop was refused for a dependent still active then,
+        // and the pass stops it now that its dependents have had their turn.
+        const findReleasedSkips = (): string[] =>
+          shutdownOrder.filter(
+            (name) =>
+              !attemptedStopNames.has(name) &&
+              ((currentStarts.has(name) &&
+                isRunningByRecord(this.core, name) &&
+                !isStartStillInProgress(name)) ||
+                ((startProtectedSkips.has(name) ||
+                  concurrentlyProtectedSkips.has(name)) &&
+                  (this.core.state.runningComponents.has(name) ||
+                    (shouldRetryStalled &&
+                      this.core.state.stalledComponents.has(name)))) ||
+                (shouldRetryStalled &&
+                  currentStarts.has(name) &&
+                  this.core.state.stalledComponents.has(name) &&
+                  !isStartStillInProgress(name))),
+          );
+        // While the pass would otherwise wait on starts, the skips and stall retries
+        // whose start joins are all over go now - a start that came up mid-pass, a stall
+        // its automatic stop left, a dependency only it held - rather than after starts
+        // that do not use them. Not one still on the list of the loop running (`isListed`):
+        // that loop reaches it. Each has its joins over, so the stop loop runs them without
+        // waiting on a start. Whether the pass halted, and whether a stop was tried.
+        let isRunningRetries = false;
+        const runEligibleRetries = async (
+          isListed: (name: string) => boolean,
+        ): Promise<{ isHalted: boolean; didTry: boolean }> => {
+          if (isRunningRetries) {
+            return { isHalted: false, didTry: false };
+          }
+          const eligible = findReleasedSkips().filter(
+            (name) => !isListed(name) && areStartJoinsDone(name),
+          );
+          if (eligible.length === 0) {
+            return { isHalted: false, didTry: false };
+          }
+          const attemptedBefore = attemptedStopNames.size;
+          isRunningRetries = true;
+          try {
+            const didHalt = await runStopLoop(eligible);
+            return {
+              isHalted: didHalt,
+              didTry: attemptedStopNames.size > attemptedBefore,
+            };
+          } finally {
+            isRunningRetries = false;
+          }
+        };
         // Returns true when the pass must stop here: its deadline passed, or a failure
         // halted it under `haltOnStall`. A deadline is logged once, when it fires: the
         // loop can reach it after the pass has answered, and is silent then.
@@ -1798,6 +1884,14 @@ export class ShutdownPassRunner {
           };
           const namesLeft = (): string[] =>
             names.filter((_, at) => at >= cursor && !taken.has(at));
+          const positionOf = new Map<string, number>();
+          for (const [at, listed] of names.entries()) {
+            positionOf.set(listed, at);
+          }
+          const isListed = (listed: string): boolean => {
+            const at = positionOf.get(listed);
+            return at !== undefined && at >= cursor && !taken.has(at);
+          };
           for (;;) {
             while (cursor < names.length && taken.has(cursor)) {
               cursor++;
@@ -1809,7 +1903,7 @@ export class ShutdownPassRunner {
               ? cursor
               : findReady();
             if (position === -1) {
-              position = await waitForReadyCandidate(findReady);
+              position = await waitForReadyCandidate(findReady, isListed);
             }
             if (position === -1) {
               position = cursor;
@@ -1878,10 +1972,14 @@ export class ShutdownPassRunner {
               return true;
             }
             if (currentStarts.has(name) || startupDependencies.has(name)) {
-              await joinStarts(name);
-              if (isPastDeadline() || haltForJoinedFailure()) {
-                return true;
-              }
+              // Until every start that uses it is joined: one whose join setup a failure
+              // cut short is joined once that failure has cleared.
+              do {
+                await joinStarts(name);
+                if (isPastDeadline() || haltForJoinedFailure()) {
+                  return true;
+                }
+              } while (!areStartJoinsDone(name));
             }
             if (
               currentStarts.has(name) &&
@@ -2211,49 +2309,34 @@ export class ShutdownPassRunner {
         // goes back once, to skips whose startup work has already ended.
         // Joins are counted from one decision to the next, so the retry's own waits
         // count as well as the joins after it.
-        // The skips to go back to, in shutdown order, so each goes before what it depends
-        // on. Besides the skips, a start in flight as the pass began that is stalled once
-        // its startup work has settled, and that the pass has not tried, is retried too:
-        // one whose automatic stop stalled after the loop passed it, or before the loop
-        // ever had it on its list, and a stall the loop skipped while its forced start was
-        // pending, which has since failed. So is one still running once its startup work
-        // has settled: its automatic stop was refused for a dependent still active then,
-        // and the pass stops it now that its dependents have had their turn.
-        const findReleasedSkips = (): string[] =>
-          shutdownOrder.filter(
-            (name) =>
-              !attemptedStopNames.has(name) &&
-              ((currentStarts.has(name) &&
-                isRunningByRecord(this.core, name) &&
-                !isStartStillInProgress(name)) ||
-                ((startProtectedSkips.has(name) ||
-                  concurrentlyProtectedSkips.has(name)) &&
-                  (this.core.state.runningComponents.has(name) ||
-                    (shouldRetryStalled &&
-                      this.core.state.stalledComponents.has(name)))) ||
-                (shouldRetryStalled &&
-                  currentStarts.has(name) &&
-                  this.core.state.stalledComponents.has(name) &&
-                  !isStartStillInProgress(name))),
-          );
         let didTryMore = true;
         let joinedAtLastDecision = -1;
         while (!isHalted && !isPastDeadline()) {
-          // What is eligible already goes first, before the joins below wait on every
-          // start: the stop loop joins only the starts that use each component, so a
-          // start that came up mid-pass, or a stall it can retry, is not held up by an
-          // unrelated start that may take the rest of the budget. Repeated while that
-          // tries something new.
-          const eligible = findReleasedSkips();
-          if (eligible.length > 0) {
-            const attemptedBefore = attemptedStopNames.size;
-            isHalted = await runStopLoop(eligible);
-            if (isHalted) {
+          // The starts are waited for one join at a time: as each ends, what it lets go
+          // goes before the next is waited for, so an unrelated start that may take the
+          // rest of the budget does not hold it up.
+          for (;;) {
+            const joinsBefore = finishedJoinCount;
+            const retried = await runEligibleRetries(() => false);
+            if (retried.isHalted) {
+              isHalted = true;
               break;
             }
-            if (attemptedStopNames.size > attemptedBefore) {
+            await beginStartJoins();
+            // Looked at again if that tried a stop, or a join ended meanwhile.
+            if (retried.didTry || finishedJoinCount !== joinsBefore) {
               continue;
             }
+            if (
+              isPastDeadline() ||
+              finishedStartJoins.size === startJoins.size ||
+              (await waitUnlessHalted(nextJoinFinished))
+            ) {
+              break;
+            }
+          }
+          if (isHalted) {
+            break;
           }
           await joinStarts();
           await joinRunningStarts();
