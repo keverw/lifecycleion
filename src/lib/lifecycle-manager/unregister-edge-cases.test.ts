@@ -2,6 +2,7 @@
 import { describe, test, expect } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
+import { sleep } from '../sleep';
 import { LifecycleManager } from './lifecycle-manager';
 import { claimReports, coreOf, deferred, Plain, setup } from './test-helpers';
 import type { ComponentLifecycleRef, ComponentOperationResult } from './types';
@@ -562,4 +563,32 @@ test('an unregister whose stop failed does not report a replacement as stopped',
   expect(result.success).toBe(false);
   expect(result.code).toBe('component_not_found');
   expect(result.wasStopped).toBe(false);
+});
+
+test('a shutdown that begins during an unregister stop leaves the component stopped and still registered', async () => {
+  const { logger, manager } = setup();
+  const a = new Plain(logger, 'a');
+  const stopGate = deferred();
+  a.stop = () => stopGate.promise;
+  await manager.registerComponent(a);
+  await manager.registerComponent(new Plain(logger, 'b'));
+  await manager.startAllComponents();
+  try {
+    const unregistering = manager.unregisterComponent('a', {
+      stopIfRunning: true,
+    });
+    await sleep(5);
+    const stopping = manager.stopAllComponents();
+    await sleep(5);
+    stopGate.resolve();
+    const result = await unregistering;
+    expect(result.code).toBe('bulk_operation_in_progress');
+    expect(result.wasStopped).toBe(true);
+    expect(result.wasRegistered).toBe(true);
+    expect(manager.getComponentStatus('a')?.state).toBe('stopped');
+    await stopping;
+  } finally {
+    stopGate.resolve();
+    await logger.close();
+  }
 });

@@ -17,6 +17,12 @@ for (const timing of ['synchronously', 'after an await'] as const) {
       };
     }
     let dbStateInCleanup: string | undefined;
+    // What the requested pass warned: the follow-up shutdown after `app` settles
+    // stops `db`, and warns it first.
+    let warnedByRequestedPass: string[] | undefined;
+    manager.once('lifecycle-manager:shutdown-completed', () => {
+      warnedByRequestedPass = [...warned];
+    });
     app.start = async function (this: Plain): Promise<void> {
       if (timing === 'after an await') {
         await sleep(1);
@@ -32,7 +38,10 @@ for (const timing of ['synchronously', 'after an await'] as const) {
       const result = await manager.startAllComponents();
       expect(result.success).toBe(false);
       expect(dbStateInCleanup).toBe('running');
-      expect(warned).toEqual(['unrelated']);
+      expect(warnedByRequestedPass).toEqual(['unrelated']);
+      await sleep(20);
+      expect(manager.getComponentStatus('db')?.state).toBe('stopped');
+      expect(warned).toEqual(['unrelated', 'db']);
     } finally {
       await manager.stopAllComponents();
       await logger.close();

@@ -57,18 +57,25 @@ export function seedRegistry(
   const names = new Map(
     components.map((component) => [component.getName(), component]),
   );
-  Object.assign((manager as unknown as { state: object }).state, {
+  const state = (
+    manager as unknown as { state: { componentStates: Map<string, string> } }
+  ).state;
+  Object.assign(state, {
     componentEntries: components,
     components,
     componentsByName: names,
     registeredNames: new WeakMap(
       components.map((component) => [component, component.getName()]),
     ),
-    componentStates:
-      options.states ??
-      new Map([...names.keys()].map((name) => [name, 'running'])),
     runningComponents: options.running ?? new Set(names.keys()),
   });
+  // Refilled rather than replaced: the manager's own map reports each change to an
+  // active shutdown pass.
+  state.componentStates.clear();
+  for (const [name, componentState] of options.states ??
+    [...names.keys()].map((name) => [name, 'running'] as const)) {
+    state.componentStates.set(name, componentState);
+  }
 }
 
 export function deferred<T = void>(): {

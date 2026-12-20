@@ -566,3 +566,42 @@ test('the exit shutdown that follows a requested pass reads no logger getter as 
     await logger.close();
   }
 });
+
+test('an exit behind a requested pass that timed out waits one shutdown budget in all', async () => {
+  const { logger, manager, db, x, handle } = exitHookSetup({
+    shutdownOptions: { timeoutMS: 200 },
+  });
+  // Its stop outlasts both passes.
+  const stuck = new Plain(logger, 'stuck');
+  const stuckStop = deferred();
+  stuck.stop = () => stuckStop.promise;
+  let exitedAt: number | undefined;
+  logger.on<{ eventType: string }>('logger', ({ eventType }) => {
+    if (eventType === 'exit-process' && exitedAt === undefined) {
+      exitedAt = Date.now();
+    }
+  });
+  x.start = (): Promise<void> => {
+    void handle().stopAllComponents();
+    logger.error('fatal', { exitCode: 1 });
+    return sleep(20);
+  };
+  for (const component of [db, x, stuck]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('db');
+  await manager.startComponent('stuck');
+  try {
+    const requestedAt = Date.now();
+    await manager.startComponent('x');
+    for (let i = 0; i < 200 && exitedAt === undefined; i++) {
+      await sleep(5);
+    }
+    expect(logger.didExit).toBe(true);
+    // One budget from the exit, with room for a slow runner: not a second full one.
+    expect((exitedAt ?? Infinity) - requestedAt).toBeLessThan(320);
+  } finally {
+    stuckStop.resolve();
+    await logger.close();
+  }
+});

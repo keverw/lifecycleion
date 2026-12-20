@@ -23,6 +23,9 @@ interface LoggerExitLead {
   // Set when a later exit of the logger took the lead from this one, whose own exit the
   // logger had already committed: nothing this one answers can reach the logger again.
   isSuperseded: boolean;
+  // When the exit was requested: the shutdown that follows a requested pass gets only
+  // what is left of one budget from then.
+  readonly requestedAt: number;
 }
 
 /**
@@ -266,6 +269,7 @@ export class LoggerExitHook {
           exit,
           resolve: null,
           isSuperseded: false,
+          requestedAt: Date.now(),
         };
         const isInHand = (): boolean => this.lead === lead;
         const releaseExit = (): void => {
@@ -439,6 +443,11 @@ export class LoggerExitHook {
    * not the logger's getters: called as the ending pass releases the latch, where caller
    * code could begin another shutdown ahead of the one this answer begins.
    */
+  /** When the exit in hand was requested, or `undefined` when none is in hand. */
+  public get leadRequestedAt(): number | undefined {
+    return this.lead?.requestedAt;
+  }
+
   public shouldFollowWithOwnShutdown(): boolean {
     const lead = this.lead;
 
