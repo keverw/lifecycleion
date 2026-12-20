@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 import type { ComponentLifecycleRef } from './types';
 
@@ -268,8 +269,9 @@ for (const timeoutMS of [undefined, 100, 0]) {
     expect(shutdownResult?.code).not.toBe('shutdown_timeout');
     expect(databaseStateAtReturn).toBe('running');
     expect(manager.getComponentStatus('worker')?.state).toBe('stopped');
-    expect(manager.getComponentStatus('database')?.state).toBe('running');
-    expect((await manager.stopAllComponents()).success).toBe(true);
+    // Kept up for the start, then stopped by the follow-up shutdown once it settled.
+    await sleep(20);
+    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
   });
 }
 
@@ -303,7 +305,9 @@ for (const timeoutMS of [undefined, 100, 0]) {
     expect(shutdownResult?.code).not.toBe('shutdown_timeout');
     expect(databaseStateAtReturn).toBe('running');
     expect(manager.getComponentStatus('worker')?.state).toBe('stopped');
-    expect((await manager.stopAllComponents()).success).toBe(true);
+    // Kept up for the start, then stopped by the follow-up shutdown once it settled.
+    await sleep(20);
+    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
   });
 }
 

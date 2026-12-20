@@ -431,6 +431,10 @@ export class LifecycleManagerState {
   // Bumped each time a component is marked running, so a shutdown pass can tell
   // whether anything came up since it last looked without scanning the running set.
   public runningComponentsMarked = 0;
+  // Bumped each time a start attempt publishes its settlement - every start, individual
+  // or bulk, as it is accepted - so a requester's follow-up shutdown can tell that a
+  // start began after its pass ended, finished or not.
+  public startAttemptsPublished = 0;
   // Each component instance with a `start()` call still running, or one whose late
   // start's recovery has not yet decided whether to stop it. Keyed by the instance, not
   // its registration, and shared by every manager: an instance held here cannot be

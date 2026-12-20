@@ -373,29 +373,30 @@ export class ShutdownPassRunner {
    * The logger exit's own pass, begun by a pass a component requested as it ends; see
    * `shouldFollowWithOwnShutdown()`. Under the manager's `shutdownOptions`, with no
    * requester, as the pass the exit hook begins, but with only what is left of their
-   * `timeoutMS` since the exit was requested. It skips the acceptance's escalation
+   * `timeoutMS` since the exit was requested. Returns whether it began one: none once
+   * that is spent. It skips the acceptance's escalation
    * counting: it continues the exit's request rather than repeating it. It still spends
    * a post-failure window the ending pass armed, as every pass start does, so that
    * window's expiry cannot end the cycle while this pass runs and drop a press counted
    * against it. Called inside the ending pass's latch release, so it takes the latch
    * before anything else runs.
    */
-  private beginLoggerExitFollowUpPass(): void {
-    this.core.shutdownEscalation.consumeRepeatedShutdownArmedWindow();
+  private beginLoggerExitFollowUpPass(): boolean {
     const resolvedOptions = this.resolvePassOptions(undefined);
-    // The exit waits one budget in all, counted from its request: this pass gets what
-    // the requested pass before it left, at least a millisecond. Without a budget, none.
+    // This pass gets what is left of the manager's budget since the exit was requested,
+    // and none is begun once that is spent: the exit proceeds. Without a budget, no
+    // limit. The requested pass before it ran under its own options.
     const requestedAt = this.core.loggerExit.leadRequestedAt;
-    const passOptions =
-      resolvedOptions.timeoutMS > 0 && requestedAt !== undefined
-        ? {
-            ...resolvedOptions,
-            timeoutMS: Math.max(
-              1,
-              resolvedOptions.timeoutMS - (Date.now() - requestedAt),
-            ),
-          }
-        : resolvedOptions;
+    let passOptions = resolvedOptions;
+    if (resolvedOptions.timeoutMS > 0 && requestedAt !== undefined) {
+      const remainingMS =
+        resolvedOptions.timeoutMS - (Date.now() - requestedAt);
+      if (remainingMS <= 0) {
+        return false;
+      }
+      passOptions = { ...resolvedOptions, timeoutMS: remainingMS };
+    }
+    this.core.shutdownEscalation.consumeRepeatedShutdownArmedWindow();
     const pass = this.createPass(passOptions, true);
     this.core.state.stayDownRequestCount++;
     observeRejection(
@@ -407,6 +408,7 @@ export class ShutdownPassRunner {
         );
       },
     );
+    return true;
   }
 
   /**
@@ -431,6 +433,11 @@ export class ShutdownPassRunner {
       if (!settlement.didSettle) {
         requesterWork.push(settlement.promise);
       }
+      // A start the manager gave up on may still be running its `start()`, still using
+      // what was kept up for it.
+      if (settlement.rawStartPending) {
+        requesterWork.push(settlement.rawStartSettled);
+      }
     }
     for (const [name, component] of state.componentsByName) {
       const componentState = state.componentStates.get(name);
@@ -448,46 +455,45 @@ export class ShutdownPassRunner {
       return;
     }
     const stayDownRequestsAtEnd = state.stayDownRequestCount;
-    const runningMarksAtEnd = state.runningComponentsMarked;
+    // Any start accepted since the pass ended, finished or still pending, is a startup
+    // the caller wants: the requesters' own starts were all accepted before it.
+    const startAttemptsAtEnd = state.startAttemptsPublished;
+    const shouldFollowUp = (): boolean =>
+      !this.isShuttingDown &&
+      !state.isStarting &&
+      state.stayDownRequestCount === stayDownRequestsAtEnd &&
+      state.startAttemptsPublished === startAttemptsAtEnd &&
+      (state.runningComponents.size > 0 || state.stalledComponents.size > 0);
     void Promise.allSettled(requesterWork).then(() => {
-      // A requesting start that succeeded marked its own component running: the only
-      // marks since the pass ended that are not a startup the caller wants.
-      let requesterMarks = 0;
-      for (const settlement of pass.requestingStarts) {
-        if (state.runningComponents.has(settlement.name)) {
-          requesterMarks++;
-        }
-      }
-      if (
-        this.isShuttingDown ||
-        state.isStarting ||
-        state.stayDownRequestCount !== stayDownRequestsAtEnd ||
-        state.runningComponentsMarked - runningMarksAtEnd > requesterMarks ||
-        state.runningComponents.size === 0
-      ) {
+      if (!shouldFollowUp()) {
         return;
       }
       this.core.dispatcher.withTransition(() => {
-        if (this.isShuttingDown || state.isStarting) {
+        if (!shouldFollowUp()) {
           return;
         }
         this.core.shutdownEscalation.consumeRepeatedShutdownArmedWindow();
         const passOptions = this.resolvePassOptions(undefined);
         const followUp = this.createPass(passOptions, true);
         state.stayDownRequestCount++;
+        // No requester: the flag the logger exit's own pass uses for that. It takes the
+        // latch before its first await, so the line below - caller code, through the
+        // logger's sinks - cannot begin a shutdown ahead of it.
+        const running = this.runShutdownPass(
+          'manual',
+          passOptions,
+          followUp,
+          true,
+        );
         this.core.logger.info(
           'Stopping what a component-requested shutdown kept up for it',
         );
-        // No requester: the flag the logger exit's own pass uses for that.
-        observeRejection(
-          this.runShutdownPass('manual', passOptions, followUp, true),
-          (error: unknown) => {
-            this.core.logger.warn(
-              'Follow-up shutdown failed: {{error.message}}',
-              { params: { error: toError(error) } },
-            );
-          },
-        );
+        observeRejection(running, (error: unknown) => {
+          this.core.logger.warn(
+            'Follow-up shutdown failed: {{error.message}}',
+            { params: { error: toError(error) } },
+          );
+        });
       });
     });
   }
@@ -2000,9 +2006,8 @@ export class ShutdownPassRunner {
                 roots.push(settlement.name);
               }
             }
-            // From the pass's own reads (`readDependenciesOnce`): a scheduling hint
-            // only. The join itself reads them fresh, so a dependency added since still
-            // holds the stop.
+            // Read fresh, as the join reads them, so a dependency the work gained
+            // mid-pass holds its component here too - each list once per change.
             for (const root of roots) {
               held.add(root);
               walkDependencies(
@@ -2014,7 +2019,7 @@ export class ShutdownPassRunner {
                   held.add(dependency);
                   return 'enter';
                 },
-                readDependenciesOnce,
+                readDependencies,
               );
             }
             heldByRunningWork = held;
@@ -2606,11 +2611,13 @@ export class ShutdownPassRunner {
             if (changedNames.size > 0 || dirtyRetries.size > 0) {
               continue;
             }
-            if (
-              isPastDeadline() ||
-              !hasWorkInFlight() ||
-              (await waitUnlessHalted(nextChange))
-            ) {
+            if (isPastDeadline() || !hasWorkInFlight()) {
+              return false;
+            }
+            // Counted as a join that waited, so the final rounds go back to the skips
+            // once more after it.
+            joinedStartWork++;
+            if (await waitUnlessHalted(nextChange)) {
               return false;
             }
           }
@@ -2662,8 +2669,18 @@ export class ShutdownPassRunner {
           if (isHalted) {
             break;
           }
+          // Work that began as the scheduler finished - a late start's cleanup, say - is
+          // waited for by the scheduler again, one change at a time, never joined here
+          // one after another.
+          if (hasWorkInFlight() && !isPastDeadline()) {
+            // Unless a failure halted the pass, which waits on nothing more.
+            if (haltAfterLoop()) {
+              isHalted = true;
+              break;
+            }
+            continue;
+          }
           await joinStarts();
-          await joinRunningStarts();
           // A return that reached a component another caller is stopping skipped that
           // component's dependencies: wait for that stop, as after the loop, and count
           // the wait so the return is made again once it settles.
@@ -3135,7 +3152,7 @@ export class ShutdownPassRunner {
         const answered = failureCheckError as { error: unknown } | null;
         const answeredError = answered?.error;
         observeRejection(pendingShutdownOperation, (error: unknown) => {
-          if (answered !== null && error === answeredError) {
+          if (answered !== null && Object.is(error, answeredError)) {
             return;
           }
           this.core.logger.warn(
@@ -3157,9 +3174,9 @@ export class ShutdownPassRunner {
         if (
           (pass.requestingStarts.size > 0 ||
             pass.requestingComponents.size > 0) &&
-          this.core.loggerExit.shouldFollowWithOwnShutdown()
+          this.core.loggerExit.shouldFollowWithOwnShutdown() &&
+          this.beginLoggerExitFollowUpPass()
         ) {
-          this.beginLoggerExitFollowUpPass();
           return;
         }
 

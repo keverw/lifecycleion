@@ -35,6 +35,7 @@ export class StartSettlements {
     name: string,
     claim: symbol,
   ): { settlement: StartSettlement; finishSettlement: () => void } {
+    this.core.state.startAttemptsPublished++;
     let resolveSettlement!: () => void;
     let resolveRawStart!: () => void;
     let resolveRawStartSettled!: () => void;

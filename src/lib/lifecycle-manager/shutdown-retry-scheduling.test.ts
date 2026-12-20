@@ -707,11 +707,7 @@ test('a shutdown stops a dependency a late start cleanup released while another 
   await sleep(5);
   const { release } = claimReports();
   try {
-    // Waits for the timed-out starts, and the cleanups they lead to.
-    const stopping = manager.stopAllComponents({
-      timeoutMS: 400,
-      waitForAbandonedStarts: true,
-    });
+    const stopping = manager.stopAllComponents({ timeoutMS: 400 });
     await sleep(10);
     // Both come up: the manager's cleanup stops each, the first one's stop hung.
     starts[0].resolve();
@@ -860,6 +856,77 @@ test('a shutdown looks up a stopped chain a bounded number of times while an unr
     running.has = has;
     independentStart.resolve();
     await starting;
+    await logger.close();
+  }
+});
+
+test('a shutdown stops an independent dependency while a late start cleanup holds one it gained mid-pass', async () => {
+  const { logger, manager } = setup();
+  const otherDatabase = new Plain(logger, 'other-database');
+  const database = new Plain(logger, 'database');
+  // Gains `database` as its cleanup begins, after the pass has read its list.
+  const lateDependencies: string[] = [];
+  const late = new Timed(logger, 'late', [], false);
+  late.getDependencies = () => lateDependencies;
+  const lateStart = deferred();
+  late.start = () => lateStart.promise;
+  const lateStop = deferred();
+  late.stop = (): Promise<void> => {
+    lateDependencies.push('database');
+    return lateStop.promise;
+  };
+  const worker = new Plain(logger, 'worker', ['database']);
+  const workerStart = deferred();
+  workerStart.promise.catch(() => {});
+  worker.start = () => workerStart.promise;
+  const otherWorker = new Plain(logger, 'other-worker', ['other-database']);
+  const otherWorkerStart = deferred();
+  otherWorkerStart.promise.catch(() => {});
+  otherWorker.start = () => otherWorkerStart.promise;
+  for (const component of [
+    otherDatabase,
+    database,
+    late,
+    worker,
+    otherWorker,
+  ]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('other-database');
+  await manager.startComponent('database');
+  const lateStarting = manager.startComponent('late');
+  await sleep(40);
+  const workerStarting = manager.startComponent('worker');
+  const otherWorkerStarting = manager.startComponent('other-worker');
+  await sleep(5);
+  const { release } = claimReports();
+  try {
+    const stopping = manager.stopAllComponents({
+      timeoutMS: 400,
+      haltOnStall: false,
+    });
+    await sleep(20);
+    lateStart.resolve();
+    await sleep(20);
+    workerStart.reject(new Error('start failed'));
+    await sleep(20);
+    otherWorkerStart.reject(new Error('start failed'));
+    await sleep(100);
+    const otherDatabaseState =
+      manager.getComponentStatus('other-database')?.state;
+    const databaseState = manager.getComponentStatus('database')?.state;
+    lateStop.resolve();
+    await stopping;
+    expect(databaseState).toBe('running');
+    expect(otherDatabaseState).toBe('stopped');
+  } finally {
+    release();
+    lateStart.resolve();
+    lateStop.resolve();
+    await lateStarting;
+    await workerStarting;
+    await otherWorkerStarting;
+    await manager.stopAllComponents();
     await logger.close();
   }
 });

@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// `app`'s `start()` asks for a shutdown and awaits it; `db` holds an interval until it
-// stops. The process exits on its own only once the follow-up pass has stopped `db`.
+// `app`'s `start()` asks for a shutdown and awaits it, then throws or returns; `db`
+// holds an interval until it stops. The process exits on its own only once the follow-up pass has stopped `db`.
 test('Node and Bun exit once a requesting start has settled', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'requester-follow-up-'));
   try {
@@ -25,10 +25,13 @@ test('Node and Bun exit once a requesting start has settled', async () => {
         start() { this.timer = setInterval(() => {}, 1000); }
         stop() { clearInterval(this.timer); }
       }
+      const mode = process.argv[2];
       class App extends BaseComponent {
         async start() {
           await this.lifecycle.stopAllComponents();
-          throw new Error('bad config');
+          if (mode === 'throws') {
+            throw new Error('bad config');
+          }
         }
         stop() {}
       }
@@ -42,12 +45,14 @@ test('Node and Bun exit once a requesting start has settled', async () => {
     const bundle = join(dir, 'fixture.mjs');
     await writeFile(bundle, await build.outputs[0].text());
     for (const runtime of ['node', process.execPath]) {
-      const result = spawnSync(runtime, [bundle], {
-        encoding: 'utf8',
-        timeout: 10_000,
-      });
-      expect(result.error, runtime).toBeUndefined();
-      expect(result.status, `${runtime}\n${result.stderr}`).toBe(0);
+      for (const mode of ['throws', 'returns']) {
+        const result = spawnSync(runtime, [bundle, mode], {
+          encoding: 'utf8',
+          timeout: 10_000,
+        });
+        expect(result.error, `${runtime}: ${mode}`).toBeUndefined();
+        expect(result.status, `${runtime}: ${mode}\n${result.stderr}`).toBe(0);
+      }
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

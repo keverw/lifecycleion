@@ -426,6 +426,11 @@ export class LoggerExitHook {
     });
   }
 
+  /** When the exit in hand was requested, or `undefined` when none is in hand. */
+  public get leadRequestedAt(): number | undefined {
+    return this.lead?.requestedAt;
+  }
+
   /**
    * Whether a shutdown pass that just ended, one a component requested itself, must be
    * followed at once by a shutdown of this exit's own before the exit is settled.
@@ -443,11 +448,6 @@ export class LoggerExitHook {
    * not the logger's getters: called as the ending pass releases the latch, where caller
    * code could begin another shutdown ahead of the one this answer begins.
    */
-  /** When the exit in hand was requested, or `undefined` when none is in hand. */
-  public get leadRequestedAt(): number | undefined {
-    return this.lead?.requestedAt;
-  }
-
   public shouldFollowWithOwnShutdown(): boolean {
     const lead = this.lead;
 
