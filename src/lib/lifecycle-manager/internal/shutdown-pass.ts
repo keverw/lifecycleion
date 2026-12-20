@@ -1347,9 +1347,15 @@ export class ShutdownPassRunner {
         // Each check reads only the stalls recorded and the failed stops met during the
         // pass, and drops those since resolved: a clean pass does no work here per
         // component.
-        // An error the queued failure check below caught from caller code: thrown by
-        // the pass's next check, and by its last, so the pass answers it.
+        // An error the queued failure check below caught from caller code. Thrown inside
+        // the pass by `throwSavedCheckError()`: first thing in every wait and every
+        // halting check, and once more as the pass ends, so the pass answers it.
         let failureCheckError: { error: unknown } | null = null;
+        const throwSavedCheckError = (): void => {
+          if (failureCheckError !== null) {
+            throw failureCheckError.error;
+          }
+        };
         const scanForHaltingFailure = (): string | undefined => {
           // A pass past its deadline is over: it halts for nothing more. The clock is
           // read too, as continuations can run past the deadline before its timer does.
@@ -1391,11 +1397,7 @@ export class ShutdownPassRunner {
         // The scan reads live state through caller code (`isComponentRunning()`), which
         // can run past the deadline: a failure found then is not the pass's to halt for.
         const findHaltingFailure = (): string | undefined => {
-          // A check made outside the pass's error handling - the queued one below -
-          // that threw: answered by the pass at its next check.
-          if (failureCheckError !== null) {
-            throw failureCheckError.error;
-          }
+          throwSavedCheckError();
           const failure = scanForHaltingFailure();
           return failure !== undefined && isPastDeadline()
             ? undefined
@@ -1452,6 +1454,7 @@ export class ShutdownPassRunner {
             },
           );
           while (!isDone) {
+            throwSavedCheckError();
             // Past its deadline the pass waits on nothing more either.
             if (isPastDeadline() || findHaltingFailure() !== undefined) {
               return true;
@@ -2464,9 +2467,7 @@ export class ShutdownPassRunner {
         }
         // A failure check that threw after the pass's last check - its waiter's work
         // settled first, say - is still the pass's to answer.
-        if (failureCheckError !== null) {
-          throw failureCheckError.error;
-        }
+        throwSavedCheckError();
       };
 
       pendingShutdownOperation = shutdownOperation();
