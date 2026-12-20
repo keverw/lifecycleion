@@ -295,17 +295,6 @@ export class InvokingStarts implements Iterable<StartSettlement> {
 }
 
 /**
- * Everything `LifecycleManager` changes after construction: the registry, per-component
- * status and attempt bookkeeping, the startup and shutdown latches, escalation, and
- * signal integration.
- *
- * Plain fields, owned by no subsystem in particular: the manager and its subsystems
- * read and write them in place, so every read stays live. Bookkeeping only one
- * subsystem touches lives on that subsystem instead (the logger exit's flags on
- * `LoggerExitHook`, the stall details on `StopOutcomes`), and configuration that never
- * changes lives in the frozen `ManagerConfig`.
- */
-/**
  * A map that reports each key it sets or deletes, after the write: the manager's state
  * maps, so a shutdown pass hears of every change to them from one place.
  */
@@ -329,6 +318,17 @@ export class ChangeReportingMap<V> extends Map<string, V> {
   }
 }
 
+/**
+ * Everything `LifecycleManager` changes after construction: the registry, per-component
+ * status and attempt bookkeeping, the startup and shutdown latches, escalation, and
+ * signal integration.
+ *
+ * Plain fields, owned by no subsystem in particular: the manager and its subsystems
+ * read and write them in place, so every read stays live. Bookkeeping only one
+ * subsystem touches lives on that subsystem instead (the logger exit's flags on
+ * `LoggerExitHook`, the stall details on `StopOutcomes`), and configuration that never
+ * changes lives in the frozen `ManagerConfig`.
+ */
 export class LifecycleManagerState {
   // Component management
   public componentEntries: BaseComponent[] = [];

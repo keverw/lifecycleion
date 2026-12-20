@@ -47,6 +47,7 @@ export class StartSettlements {
         this.deleteStartSettlement(claim);
       }
       resolveSettlement();
+      this.core.state.activeShutdownPass?.notifyChange(name);
       // A stall recorded while this start was still settling - a rollback's stop, say -
       // halts a shutdown only now, so a pass waiting on other work rechecks.
       this.core.state.activeShutdownPass?.notifyFailure();
@@ -76,6 +77,10 @@ export class StartSettlements {
       settleRawStart: (didFulfill = true) => {
         settlement.rawStartPending = false;
         this.deleteRunningStart(settlement);
+        // What a pending raw start held up can be released with no state of the
+        // component changing - a timed-out start that rejects late, say: the shutdown
+        // pass looks again.
+        this.core.state.activeShutdownPass?.notifyChange(name);
         // A late start the manager will clean up stays blocked until its recovery has
         // taken the component, so a retry cannot slip in between. One that rejected
         // leaves recovery nothing to stop, and so does one whose instance is no longer

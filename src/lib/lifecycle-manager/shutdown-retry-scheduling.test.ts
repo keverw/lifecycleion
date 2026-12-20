@@ -266,3 +266,265 @@ for (let depth = 0; depth <= 12; depth++) {
     }
   });
 }
+
+test('a shutdown stops a dependency released through an already stopped link while an unrelated start is pending', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'database');
+  const middle = new Plain(logger, 'middle', ['database']);
+  const worker = new Plain(logger, 'worker', ['middle']);
+  const other = new Plain(logger, 'other');
+  const workerStop = deferred();
+  // `worker` asks for the shutdown itself, so the pass does not wait for its stop:
+  // `database` is released only when that stop ends, through the already stopped
+  // `middle` between them.
+  worker.stop = function (this: Plain): Promise<void> {
+    void this.lifecycle.stopAllComponents({
+      timeoutMS: 400,
+      haltOnStall: false,
+    });
+    return workerStop.promise;
+  };
+  const otherStart = deferred();
+  other.start = () => otherStart.promise;
+  for (const component of [database, middle, worker, other]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('database');
+  await manager.startComponent('middle');
+  await manager.startComponent('worker');
+  await manager.stopComponent('middle', {
+    allowStopWithRunningDependents: true,
+  });
+  const otherStarting = manager.startComponent('other');
+  const workerStopping = manager.stopComponent('worker');
+  await sleep(5);
+  try {
+    await sleep(30);
+    workerStop.resolve();
+    await sleep(100);
+    // Before the deadline, with `other` still starting.
+    const databaseState = manager.getComponentStatus('database')?.state;
+    expect(databaseState).toBe('stopped');
+    expect(manager.getComponentStatus('other')?.state).not.toBe('stopped');
+  } finally {
+    workerStop.resolve();
+    otherStart.resolve();
+    await workerStopping;
+    await otherStarting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+// A component with its own options, for the timed-out starts below.
+class Timed extends Plain {
+  constructor(
+    logger: ReturnType<typeof setup>['logger'],
+    name: string,
+    dependencies: string[],
+    doesOwnLateStartCleanup: boolean,
+  ) {
+    super(logger, name, dependencies);
+    Object.defineProperty(this, 'startupTimeoutMS', { value: 20 });
+    Object.defineProperty(this, 'ownsLateStartCleanup', {
+      value: doesOwnLateStartCleanup,
+    });
+  }
+}
+
+for (const variant of [
+  { ownsLateStartCleanup: false, isFulfilled: false },
+  { ownsLateStartCleanup: true, isFulfilled: false },
+  { ownsLateStartCleanup: true, isFulfilled: true },
+] as const) {
+  test(`a shutdown stops a dependency a timed-out start releases as its start settles late, while an unrelated start is pending (${variant.ownsLateStartCleanup ? 'owns its cleanup, ' : ''}${variant.isFulfilled ? 'fulfills' : 'rejects'})`, async () => {
+    const { logger, manager } = setup();
+    const database = new Plain(logger, 'database');
+    const worker = new Timed(
+      logger,
+      'worker',
+      ['database'],
+      variant.ownsLateStartCleanup,
+    );
+    const slowDatabase = new Plain(logger, 'slow-database');
+    const other = new Plain(logger, 'other', ['slow-database']);
+    const workerStart = deferred();
+    workerStart.promise.catch(() => {});
+    worker.start = () => workerStart.promise;
+    const otherStart = deferred();
+    other.start = () => otherStart.promise;
+    for (const component of [database, worker, slowDatabase, other]) {
+      await manager.registerComponent(component);
+    }
+    await manager.startComponent('database');
+    await manager.startComponent('slow-database');
+    const workerStarting = manager.startComponent('worker');
+    const otherStarting = manager.startComponent('other');
+    // `worker` times out, its `start()` still pending.
+    await sleep(40);
+    const { release } = claimReports();
+    try {
+      const stopping = manager.stopAllComponents({ timeoutMS: 400 });
+      await sleep(30);
+      if (variant.isFulfilled) {
+        workerStart.resolve();
+      } else {
+        workerStart.reject(new Error('late start failed'));
+      }
+      await sleep(120);
+      // Before the deadline, with `other` still starting.
+      const databaseState = manager.getComponentStatus('database')?.state;
+      await stopping;
+      expect(databaseState).toBe('stopped');
+      expect(manager.getComponentStatus('slow-database')?.state).toBe(
+        'running',
+      );
+    } finally {
+      release();
+      workerStart.resolve();
+      otherStart.resolve();
+      await workerStarting;
+      await otherStarting;
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+test('a shutdown stops an independent dependency while a late start cleanup holds another', async () => {
+  const { logger, manager } = setup();
+  // Registered first, so it comes after `database` in shutdown order.
+  const otherDatabase = new Plain(logger, 'other-database');
+  const database = new Plain(logger, 'database');
+  // Times out, then comes up during the shutdown: the manager's cleanup stops it, and
+  // that stop is held, which holds `database` up.
+  const late = new Timed(logger, 'late', ['database'], false);
+  const lateStart = deferred();
+  late.start = () => lateStart.promise;
+  const lateStop = deferred();
+  late.stop = () => lateStop.promise;
+  // Pending as the shutdown begins; each fails during it.
+  const worker = new Plain(logger, 'worker', ['database']);
+  const workerStart = deferred();
+  workerStart.promise.catch(() => {});
+  worker.start = () => workerStart.promise;
+  const otherWorker = new Plain(logger, 'other-worker', ['other-database']);
+  const otherWorkerStart = deferred();
+  otherWorkerStart.promise.catch(() => {});
+  otherWorker.start = () => otherWorkerStart.promise;
+  for (const component of [
+    otherDatabase,
+    database,
+    late,
+    worker,
+    otherWorker,
+  ]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('other-database');
+  await manager.startComponent('database');
+  const lateStarting = manager.startComponent('late');
+  await sleep(40);
+  const workerStarting = manager.startComponent('worker');
+  const otherWorkerStarting = manager.startComponent('other-worker');
+  await sleep(5);
+  const { release } = claimReports();
+  try {
+    const stopping = manager.stopAllComponents({
+      timeoutMS: 400,
+      haltOnStall: false,
+    });
+    await sleep(20);
+    lateStart.resolve();
+    await sleep(20);
+    workerStart.reject(new Error('start failed'));
+    await sleep(20);
+    otherWorkerStart.reject(new Error('start failed'));
+    await sleep(100);
+    // Before the deadline, with the cleanup of `late` still holding `database`.
+    const otherDatabaseState =
+      manager.getComponentStatus('other-database')?.state;
+    const databaseState = manager.getComponentStatus('database')?.state;
+    lateStop.resolve();
+    await stopping;
+    expect(databaseState).toBe('running');
+    expect(otherDatabaseState).toBe('stopped');
+  } finally {
+    release();
+    lateStart.resolve();
+    lateStop.resolve();
+    await lateStarting;
+    await workerStarting;
+    await otherWorkerStarting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a failure check error saved while the pass awaits a stop answers before the deadline', async () => {
+  const { logger, manager } = setup();
+  const gates: ReturnType<typeof deferred<void>>[] = [];
+  const components: Plain[] = [];
+  for (let index = 1; index <= 2; index++) {
+    const worker = new Plain(logger, `worker-${index}`, [`database-${index}`]);
+    const gate = deferred();
+    gate.promise.catch(() => {});
+    worker.start = () => gate.promise;
+    gates.push(gate);
+    components.push(new Plain(logger, `database-${index}`), worker);
+  }
+  const internals = manager as unknown as {
+    isComponentRunning: (name: string) => boolean;
+  };
+  const original = internals.isComponentRunning;
+  const core = coreOf(manager);
+  const databaseStop = deferred();
+  // Throws once, while the pass awaits this stop with `worker-2`'s join waiting; the
+  // stop then outlasts the deadline.
+  components[0].stop = (): Promise<void> => {
+    const pass = core.state.activeShutdownPass;
+    let throws = 1;
+    internals.isComponentRunning = (name: string): boolean => {
+      if (pass?.unsettledFailedStops.has('marker') && throws-- > 0) {
+        pass.unsettledFailedStops.delete('marker');
+        throw new Error('override exploded');
+      }
+      return original.call(manager, name);
+    };
+    pass?.unsettledFailedStops.add('marker');
+    pass?.notifyFailure();
+    return databaseStop.promise;
+  };
+  for (const component of components) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('database-1');
+  await manager.startComponent('database-2');
+  const starts = [1, 2].map((index) =>
+    manager.startComponent(`worker-${index}`),
+  );
+  await sleep(5);
+  const { release } = claimReports();
+  try {
+    const stopping = manager.stopAllComponents({
+      timeoutMS: 200,
+      haltOnStall: true,
+    });
+    await sleep(10);
+    gates[0].reject(new Error('worker-1 failed'));
+    const result = await stopping;
+    expect(result.code).toBe('operation_crashed');
+    expect(result.error?.message).toBe('override exploded');
+    expect(result.durationMS).toBeLessThan(150);
+  } finally {
+    internals.isComponentRunning = original;
+    release();
+    databaseStop.resolve();
+    for (const gate of gates) {
+      gate.resolve();
+    }
+    await Promise.all(starts);
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

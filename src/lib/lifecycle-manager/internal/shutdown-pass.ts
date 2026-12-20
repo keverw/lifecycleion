@@ -507,6 +507,15 @@ export class ShutdownPassRunner {
     let isPastDeadline = (): boolean => hasTimedOut;
     let timeoutHandle: NodeJS.Timeout | undefined;
     let pendingShutdownOperation: Promise<void> | null = null;
+    // An error a failure check caught from caller code outside the pass's own error
+    // handling. Saving it ends the pass at once, as its deadline would
+    // (`failedCheck`), and the operation throws it too at its next check.
+    let failureCheckError: { error: unknown } | null = null;
+    let rejectFailedCheck: (error: unknown) => void = () => {};
+    const failedCheck = new Promise<never>((_, reject) => {
+      rejectFailedCheck = reject;
+    });
+    observeRejection(failedCheck, () => {});
     // The pass's warning phase, once begun. A pass that times out during it still
     // waits for its outcomes, which its own timer bounds by the same deadline, so its
     // events come before `shutdown-completed`.
@@ -1291,8 +1300,6 @@ export class ShutdownPassRunner {
         // first join begins.
         let requesterYield: Promise<void> | null = null;
         let didBeginStartJoins = false;
-        // How many start joins have ended: readiness changes only then.
-        let finishedJoinCount = 0;
         // The one notice every wait of the scheduler subscribes to: renewed after each
         // change that can release work - a start join ending, or a change the manager's
         // state reports (`notifyChange()`): a stop or a start settling, a stall recorded
@@ -1303,7 +1310,10 @@ export class ShutdownPassRunner {
           wakeOnChange = resolve;
         });
         let isChangeNoticeQueued = false;
+        // How many changes have been noted: readiness can differ after each.
+        let changeCount = 0;
         const noteChange = (): void => {
+          changeCount++;
           if (isChangeNoticeQueued) {
             return;
           }
@@ -1318,7 +1328,8 @@ export class ShutdownPassRunner {
           });
         };
         // What to look at again for a skip or a stall to retry: the components a change
-        // named, and what each depends on, which its change can release; and those a
+        // named, and what each depends on, which its change can release - down the chain
+        // through any link already down, which reports no change of its own; and those a
         // start join that ended used. Everything, the first time.
         const changedNames = new Set<string>();
         const dirtyRetries = new Set<string>();
@@ -1336,7 +1347,6 @@ export class ShutdownPassRunner {
             );
             dirtyRetries.add(component);
           }
-          finishedJoinCount++;
           noteChange();
         };
         // The component whose failure halts the pass under `haltOnStall`: a concurrent
@@ -1347,10 +1357,9 @@ export class ShutdownPassRunner {
         // Each check reads only the stalls recorded and the failed stops met during the
         // pass, and drops those since resolved: a clean pass does no work here per
         // component.
-        // An error the queued failure check below caught from caller code. Thrown inside
-        // the pass by `throwSavedCheckError()`: first thing in every wait and every
-        // halting check, and once more as the pass ends, so the pass answers it.
-        let failureCheckError: { error: unknown } | null = null;
+        // The saved check error (`failureCheckError`), thrown inside the pass by
+        // `throwSavedCheckError()`: first thing in every wait and every halting check,
+        // and once more as the operation ends.
         const throwSavedCheckError = (): void => {
           if (failureCheckError !== null) {
             throw failureCheckError.error;
@@ -1426,7 +1435,10 @@ export class ShutdownPassRunner {
               shouldWake =
                 isPastDeadline() || findHaltingFailure() !== undefined;
             } catch (error) {
-              failureCheckError ??= { error };
+              if (failureCheckError === null) {
+                failureCheckError = { error };
+                rejectFailedCheck(error);
+              }
               shouldWake = true;
             }
             if (!shouldWake) {
@@ -1620,10 +1632,12 @@ export class ShutdownPassRunner {
         // all over yet. Looked for again once the joins have begun and after each change,
         // until one is ready; when none is, what else is eligible is added to the list
         // (`addEligible`) before the loop waits. -1 when the pass is over - past its
-        // deadline or halted - or when no join is left to wait for.
+        // deadline or halted - or when nothing is left to wait for: no join, and no
+        // startup work holding a candidate (`isAnyHeld`).
         const waitForReadyCandidate = async (
           findReady: () => number,
           addEligible: () => boolean,
+          isAnyHeld: () => boolean,
         ): Promise<number> => {
           for (;;) {
             if (isPastDeadline()) {
@@ -1639,7 +1653,9 @@ export class ShutdownPassRunner {
             if (addEligible()) {
               continue;
             }
-            if (finishedStartJoins.size === startJoins.size) {
+            // Nothing left to wait for: no join pending, and none passed by for startup
+            // work that is still running.
+            if (finishedStartJoins.size === startJoins.size && !isAnyHeld()) {
               return -1;
             }
             if (await waitUnlessHalted(nextChange)) {
@@ -1894,9 +1910,23 @@ export class ShutdownPassRunner {
           }
           for (const changed of changedNames) {
             dirtyRetries.add(changed);
-            for (const dependency of readDependenciesOnce(changed)) {
-              dirtyRetries.add(dependency);
-            }
+            // A running link stops on its own and reports that change, so the walk goes
+            // no further past it.
+            const seen = new Set<string>([changed]);
+            walkDependencies(
+              changed,
+              (dependency) => {
+                if (seen.has(dependency)) {
+                  return 'skip';
+                }
+                seen.add(dependency);
+                dirtyRetries.add(dependency);
+                return this.core.state.runningComponents.has(dependency)
+                  ? 'skip'
+                  : 'enter';
+              },
+              readDependenciesOnce,
+            );
           }
           changedNames.clear();
           const candidates = isEveryRetryDirty
@@ -1942,17 +1972,32 @@ export class ShutdownPassRunner {
           // Where the next look for a ready candidate resumes: the ones before it were
           // not ready, and stay so until another start join ends.
           let scanFrom = 0;
-          let scannedAtJoinCount = -1;
+          let scannedAtChange = -1;
+          // Whether the last look passed one by only for startup work still running on
+          // it: a late start's cleanup, or another running `start()`.
+          let didPassHeld = false;
+          // Ready: every start join that uses it over, and no startup work the loop would
+          // wait for before stopping it still running - so a component held that way
+          // waits its turn while one after it goes. What holds it holds everything it
+          // depends on too, so reverse dependency order is kept.
+          const isReady = (candidate: string): boolean =>
+            areStartJoinsDone(candidate) && !isHeldByRunningWork(candidate);
           const findReady = (): number => {
-            if (scannedAtJoinCount !== finishedJoinCount) {
-              scannedAtJoinCount = finishedJoinCount;
+            if (scannedAtChange !== changeCount) {
+              scannedAtChange = changeCount;
               scanFrom = cursor;
+              didPassHeld = false;
             }
             for (let at = Math.max(scanFrom, cursor); at < names.length; at++) {
-              if (!taken.has(at) && areStartJoinsDone(names[at])) {
-                scanFrom = at;
-                return at;
+              if (taken.has(at) || !areStartJoinsDone(names[at])) {
+                continue;
               }
+              if (isHeldByRunningWork(names[at])) {
+                didPassHeld = true;
+                continue;
+              }
+              scanFrom = at;
+              return at;
             }
             scanFrom = names.length;
             return -1;
@@ -1975,7 +2020,7 @@ export class ShutdownPassRunner {
             }
             if (eligible.length > 0) {
               // Ready already: looked for from the cursor again.
-              scannedAtJoinCount = -1;
+              scannedAtChange = -1;
             }
             return eligible.length > 0;
           };
@@ -1986,11 +2031,13 @@ export class ShutdownPassRunner {
             if (cursor >= names.length) {
               break;
             }
-            let position = areStartJoinsDone(names[cursor])
-              ? cursor
-              : findReady();
+            let position = isReady(names[cursor]) ? cursor : findReady();
             if (position === -1) {
-              position = await waitForReadyCandidate(findReady, addEligible);
+              position = await waitForReadyCandidate(
+                findReady,
+                addEligible,
+                () => didPassHeld,
+              );
             }
             if (position === -1) {
               position = cursor;
@@ -2473,7 +2520,11 @@ export class ShutdownPassRunner {
       pendingShutdownOperation = shutdownOperation();
 
       if (timeoutPromise) {
-        await Promise.race([pendingShutdownOperation, timeoutPromise]);
+        await Promise.race([
+          pendingShutdownOperation,
+          timeoutPromise,
+          failedCheck,
+        ]);
         // Only a pass that timed out can answer with the phase still running: otherwise
         // the operation already awaited it, and no extra turn is spent here. A failure
         // of the phase is the operation's own, answered through it.
@@ -2484,7 +2535,7 @@ export class ShutdownPassRunner {
           );
         }
       } else {
-        await pendingShutdownOperation;
+        await Promise.race([pendingShutdownOperation, failedCheck]);
       }
 
       const stalledComponents = collectStalledComponents(stallCandidateNames);
@@ -2873,12 +2924,23 @@ export class ShutdownPassRunner {
         clearTimeout(timeoutHandle);
       }
 
-      if (hasTimedOut && pendingShutdownOperation !== null) {
+      if (
+        (hasTimedOut || failureCheckError !== null) &&
+        pendingShutdownOperation !== null
+      ) {
         // The public timeout remains an early return, and the operation it raced cannot
         // be canceled. Per-component `stopping` state continues to prevent overlap, but
         // the process-wide shutdown latch must be released so logger.exit() and a later
-        // shutdown/escalation are not held forever by a stop() that never settles.
+        // shutdown/escalation are not held forever by a stop() that never settles. A
+        // pass a saved check error ended early answers that error: the operation
+        // throwing it again later is no new failure.
+        // Written by the queued check's closure, which narrowing does not see.
+        const answered = failureCheckError as { error: unknown } | null;
+        const answeredError = answered?.error;
         observeRejection(pendingShutdownOperation, (error: unknown) => {
+          if (!hasTimedOut && error === answeredError) {
+            return;
+          }
           this.core.logger.warn(
             'Shutdown operation failed after the global timeout: {{error.message}}',
             { params: { error: toError(error) } },
