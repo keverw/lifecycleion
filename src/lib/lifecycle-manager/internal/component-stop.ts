@@ -944,6 +944,9 @@ export class ComponentStop {
         return this.answerStopCrash(name, claim, startedAt, error);
       }
     } finally {
+      // Whether this attempt began a stop at all: one refused first - not running,
+      // invalid options - is no work settling.
+      const didTakeClaim = this.core.state.claimsTaken.has(claim);
       this.core.claims.release(name, claim);
       stops.delete(settled);
       if (stops.size === 0 && this.stopsInFlight.get(name) === stops) {
@@ -954,7 +957,9 @@ export class ComponentStop {
       // retry that outlasts each pass would otherwise follow itself for good.
       if (!isPassStop) {
         this.stopsOutsidePassesInFlight--;
-        this.core.shutdownPass.noteWorkSettled();
+        if (didTakeClaim) {
+          this.core.shutdownPass.noteWorkSettled();
+        }
       }
     }
   }

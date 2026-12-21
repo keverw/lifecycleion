@@ -441,6 +441,9 @@ export class LifecycleManagerState {
   // included): a shutdown pass compares it at its last look and as it ends, to arm its
   // follow-up shutdown.
   public settledWorkCount = 0;
+  // Bumped as a stall ends, in a recorded stop or as its component is unregistered: a
+  // follow-up shutdown or rollback resume kept only for stalls runs on these alone.
+  public endedStallCount = 0;
   // Each component instance with a `start()` call still running, or one whose late
   // start's recovery has not yet decided whether to stop it. Keyed by the instance, not
   // its registration, and shared by every manager: an instance held here cannot be

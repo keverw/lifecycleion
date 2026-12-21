@@ -574,10 +574,16 @@ export class UnregistrationOperations {
       this.core.componentMetadata.clearReports(component);
       // Its commit's validated list belongs to this registration only.
       this.core.state.committedDependencyReads.delete(component);
-      this.core.state.stalledComponents.delete(name);
+      // A stall that ends here may free what a follow-up shutdown or rollback resume
+      // kept up for it.
+      const didEndStall = this.core.state.stalledComponents.delete(name);
       this.core.state.runningComponents.delete(name);
       this.core.state.componentClaims.delete(name);
       this.core.startSettlements.releaseStartSettlements(name);
+      if (didEndStall) {
+        this.core.state.endedStallCount++;
+        this.core.shutdownPass.noteWorkSettled();
+      }
       // `registeredNames` keeps this entry: work still in flight - a broadcast that
       // captured the instance, a late-stop monitor - can still name it without asking the
       // component. A later registration of the same instance reads its name fresh and

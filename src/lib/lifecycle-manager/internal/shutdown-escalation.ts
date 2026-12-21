@@ -424,11 +424,10 @@ export class ShutdownEscalation {
    */
   private answerShutdownSignalDuringPass(method: ShutdownSignal): void {
     return this.core.dispatcher.withTransition(() => {
-      // A pass can run without a cycle: a restart's stop phase does not seed one, a
-      // manual stop does not either, and a stale or expired cycle is cleared under a
-      // running pass. The first signal then is where the operator's shutdown actually
-      // begins, so it seeds the cycle - the same as a signal that starts a pass - rather
-      // than counting as press one. A pass that has a live cycle keeps it, and this
+      // A pass can run without a cycle: a restart's stop phase does not seed one, and a
+      // stale or expired cycle is cleared under a running pass. The first signal then is
+      // where the operator's shutdown actually begins, so it seeds the cycle - the same
+      // as a signal that starts a pass - rather than counting as press one. A pass that has a live cycle keeps it, and this
       // signal counts against it.
       //
       // A window armed under this pass that has already lapsed is expired first, so the

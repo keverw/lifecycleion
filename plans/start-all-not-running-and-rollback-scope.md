@@ -4,7 +4,7 @@ Status: not started. Two new options, not fixes. Do it after PR #35 has merged, 
 
 ## What It Is Now
 
-`startAllComponents()` refuses with `partial_state` whenever any component is already running ("Call stopAllComponents() first to ensure clean state"). A component registered after startup is started on its own, through `registerComponent(component, { autoStart: true })` or `startComponent(name)`. There is no bulk call that starts only what is not running yet.
+`startAllComponents()` succeeds without starting anything when every component it would start is already running, and refuses with `partial_state` when only some are ("Call stopAllComponents() first to ensure clean state"). A component registered after startup is started on its own, through `registerComponent(component, { autoStart: true })` or `startComponent(name)`. There is no bulk call that starts only what is not running yet.
 
 A failed bulk startup rolls back what that startup started. Since nothing else can be running when a bulk startup begins, "what this startup started" and "everything still running" are the same set today, apart from components something else starts while the startup runs.
 

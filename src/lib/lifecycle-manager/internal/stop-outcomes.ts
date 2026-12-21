@@ -275,7 +275,9 @@ export class StopOutcomes {
       }
       this.core.state.activeShutdownPass?.stopOrder.push(name);
       this.core.state.runningComponents.delete(name);
-      this.core.state.stalledComponents.delete(name);
+      if (this.core.state.stalledComponents.delete(name)) {
+        this.core.state.endedStallCount++;
+      }
       this.core.shutdownPass.noteWorkSettled();
       // The stop is over, so no earlier attempt of it is left to finish it.
       this.core.state.stalledStopEarlierTokens.delete(name);
@@ -328,6 +330,7 @@ export class StopOutcomes {
     const { error } = options;
 
     return this.core.dispatcher.withTransition(() => {
+      const wasStalled = this.core.state.stalledComponents.has(name);
       this.core.state.stalledComponents.set(name, stallInfo);
       const pass = this.core.state.activeShutdownPass;
       pass?.newStalls.add(name);
@@ -344,6 +347,12 @@ export class StopOutcomes {
       }
 
       this.core.registry.updateStartedFlag();
+      // A component that newly stalls wakes the follow-up shutdown once, which retries
+      // it under its options. A retry that fails again finds it stalled and wakes
+      // nothing, so a stall that never clears cannot follow itself for good.
+      if (!wasStalled) {
+        this.core.shutdownPass.noteWorkSettled();
+      }
     });
   }
 

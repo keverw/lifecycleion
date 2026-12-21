@@ -158,6 +158,10 @@ export class StartupOrchestration {
     readonly names: string[];
     readonly stayDownRequests: number;
     readonly startAttempts: number;
+    readonly shutdownToken: string;
+    // Kept only for stalls: the count of ended stalls it waits to change (`null` when
+    // kept for work in flight), so other work settling later does not run it.
+    readonly endedStalls: number | null;
   } | null = null;
   private isRollbackResumeQueued = false;
   private isResumingRollback = false;
@@ -1960,11 +1964,13 @@ export class StartupOrchestration {
     this.pendingRollbackResume =
       leftUp.length > 0 &&
       !hasShutdownBegun() &&
-      this.core.shutdownPass.hasWorkInFlight()
+      this.rollbackWorkLeft() !== 'none'
         ? {
             names: leftUp,
             stayDownRequests: this.core.state.stayDownRequestCount,
             startAttempts: this.core.state.startAttemptsBegun,
+            shutdownToken: this.core.state.shutdownToken,
+            endedStalls: this.endedStallsToWaitFor(false),
           }
         : null;
   }
@@ -2155,9 +2161,10 @@ export class StartupOrchestration {
    * startup order, each refused while something depending on it is still active, and
    * looked at again if more work settled meanwhile. One whose stop fails is left as it
    * is. Not while a bulk startup is running, which puts it off until it ends, nor once a
-   * shutdown is running or a request to stay down or any start has begun since the
-   * rollback, checked again before each stop: the shutdown owns the rest, and a start
-   * is a startup the caller wants.
+   * shutdown - a restart's stop phase included - or a request to stay down or any start
+   * has begun since the rollback, checked again before each stop: the shutdown owns the
+   * rest, and a start is a startup the caller wants. Kept only for stalls, it runs once
+   * a stall ends, not as other work settles.
    */
   private async resumeRollback(): Promise<void> {
     const resume = this.pendingRollbackResume;
@@ -2169,13 +2176,20 @@ export class StartupOrchestration {
       this.pendingRollbackResume !== resume ||
       this.core.shutdownPass.isShuttingDown ||
       state.stayDownRequestCount !== resume.stayDownRequests ||
-      state.startAttemptsBegun !== resume.startAttempts;
+      state.startAttemptsBegun !== resume.startAttempts ||
+      state.shutdownToken !== resume.shutdownToken;
     if (isSuperseded()) {
       this.pendingRollbackResume = null;
       return;
     }
     if (state.isStarting) {
       state.startupEndWaiters.add(this.resumeRollbackLater);
+      return;
+    }
+    if (
+      resume.endedStalls !== null &&
+      state.endedStallCount === resume.endedStalls
+    ) {
       return;
     }
     this.isResumingRollback = true;
@@ -2215,19 +2229,41 @@ export class StartupOrchestration {
       return;
     }
     const remaining = names.filter((name) => state.runningComponents.has(name));
-    const isWorkLeft =
-      this.isRollbackRecheckWanted ||
-      this.core.shutdownPass.hasWorkInFlight() ||
-      this.core.componentStop.hasAnyStopInFlight() ||
-      state.stalledComponents.size > 0;
-    if (remaining.length === 0 || !isWorkLeft) {
+    if (
+      remaining.length === 0 ||
+      (!this.isRollbackRecheckWanted && this.rollbackWorkLeft() === 'none')
+    ) {
       this.pendingRollbackResume = null;
       return;
     }
-    this.pendingRollbackResume = { ...resume, names: remaining };
+    this.pendingRollbackResume = {
+      ...resume,
+      names: remaining,
+      endedStalls: this.endedStallsToWaitFor(this.isRollbackRecheckWanted),
+    };
     // Work that settled while this ran - a dependent's stop - is looked at again.
     if (this.isRollbackRecheckWanted) {
       this.noteWorkSettled();
     }
+  }
+
+  // Work whose settling may let what a rollback left up go: a start, a late start's
+  // cleanup or a stop still running, or else only a stall that may yet recover.
+  private rollbackWorkLeft(): 'work' | 'stalls' | 'none' {
+    if (
+      this.core.shutdownPass.hasWorkInFlight() ||
+      this.core.componentStop.hasAnyStopInFlight()
+    ) {
+      return 'work';
+    }
+    return this.core.state.stalledComponents.size > 0 ? 'stalls' : 'none';
+  }
+
+  // The ended-stall count a resume kept only for stalls waits to change, or `null`
+  // when work in flight (or a recheck already wanted) lets any settling run it.
+  private endedStallsToWaitFor(isRecheckWanted: boolean): number | null {
+    return !isRecheckWanted && this.rollbackWorkLeft() === 'stalls'
+      ? this.core.state.endedStallCount
+      : null;
   }
 }

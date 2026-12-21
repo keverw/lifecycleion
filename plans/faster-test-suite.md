@@ -24,6 +24,9 @@ Most of that time is waiting, not computing: lifecycle manager tests wait out ti
    - process-wide state such as signal handlers, `process.exitCode`, or environment variables. Each worker is its own process, so this only matters for files that already relied on running alone, which `--isolate` should surface;
    - timing assumptions that break when the machine is busy: fixed sleeps that expect a timer to have fired. Gate these on events instead, as the macOS CI fixes already did;
    - the Playwright browser tests, which may need a lower worker count or their own run.
+
+   Known timing-sensitive tests to look at first: the warning-deadline test in `shutdown-deadline-clock.test.ts` (it once answered `timeout` instead of `failed` on a busy reviewer machine, then passed five reruns), and the tightest bounds in `shutdown-retry-scheduling.test.ts` and `shutdown-halt-waits.test.ts`.
+
 4. **Switch the scripts.** `test` and `test:ci` use `--parallel`, with the timings file committed and refreshed now and then (or regenerated in CI and cached). Keep a plain `bun run test:serial` for debugging a single failure.
 5. **CI.** Decide whether one parallel job per OS is enough, or whether `--shard` across jobs is worth it. Check the macOS runner separately, since it has fewer cores and was the source of most timing flakes.
 6. **Shorten the slowest tests** found in step 1 where a smaller timeout still proves the same thing.
