@@ -121,6 +121,12 @@ export interface ShutdownPass {
   readonly isRestartStopPhase: boolean;
 
   /**
+   * A follow-up shutdown the manager ran on its own, for what an earlier pass kept up
+   * for work still running (`armFollowUpShutdown()`): its events say so.
+   */
+  readonly isFollowUp: boolean;
+
+  /**
    * Every component marked running while this pass is active. A start in flight as the
    * pass began counts as stopped by it only if it came up here or a stop ran on it; read
    * from this record rather than inferred from `startedAt`, which a frozen or coarse
@@ -432,18 +438,15 @@ export class LifecycleManagerState {
   // whether anything came up since it last looked without scanning the running set.
   public runningComponentsMarked = 0;
   // Bumped each time a start attempt begins - every start, individual or bulk, once its
-  // checks have passed and it records its attempt, not one refused before that - so a
-  // requester's follow-up shutdown can tell that a start began after its pass ended,
-  // finished or not.
+  // checks have passed and it records its attempt, not one refused before that - and
+  // as a restart's stop takes its claim, so a follow-up shutdown or rollback resume can tell
+  // that a start the caller wants began after it was armed, finished or not.
   public startAttemptsBegun = 0;
   // Bumped each time a start, a late-start cleanup or a stop no shutdown pass runs
   // settles, and each time a component's stop is recorded (a stall that resolved late
   // included): a shutdown pass compares it at its last look and as it ends, to arm its
   // follow-up shutdown.
   public settledWorkCount = 0;
-  // Bumped as a stall ends, in a recorded stop or as its component is unregistered: a
-  // follow-up shutdown or rollback resume kept only for stalls runs on these alone.
-  public endedStallCount = 0;
   // Each component instance with a `start()` call still running, or one whose late
   // start's recovery has not yet decided whether to stop it. Keyed by the instance, not
   // its registration, and shared by every manager: an instance held here cannot be

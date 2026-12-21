@@ -192,6 +192,8 @@ export class StopOutcomes {
           Date.now() - stallInfo.stalledAt,
         );
         this.core.signals.detachSignalsAfterLastStop();
+        // A follow-up shutdown or rollback resume waiting on this stall looks again.
+        this.core.shutdownPass.noteWorkSettled(name);
         return false;
       }
 
@@ -275,10 +277,8 @@ export class StopOutcomes {
       }
       this.core.state.activeShutdownPass?.stopOrder.push(name);
       this.core.state.runningComponents.delete(name);
-      if (this.core.state.stalledComponents.delete(name)) {
-        this.core.state.endedStallCount++;
-      }
-      this.core.shutdownPass.noteWorkSettled();
+      this.core.state.stalledComponents.delete(name);
+      this.core.shutdownPass.noteWorkSettled(name);
       // The stop is over, so no earlier attempt of it is left to finish it.
       this.core.state.stalledStopEarlierTokens.delete(name);
       // A forced start that reported an unexpected stop and has not answered yet - its
@@ -351,7 +351,7 @@ export class StopOutcomes {
       // it under its options. A retry that fails again finds it stalled and wakes
       // nothing, so a stall that never clears cannot follow itself for good.
       if (!wasStalled) {
-        this.core.shutdownPass.noteWorkSettled();
+        this.core.shutdownPass.noteWorkSettled(name);
       }
     });
   }

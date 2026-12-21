@@ -56,14 +56,15 @@ export type ShutdownPassAcceptance =
 
 /** What a follow-up shutdown runs under, and what it checks before it runs. */
 interface PendingFollowUp {
+  // The arming pass's method: the follow-up finishes that shutdown, and says so.
+  readonly method: ShutdownMethod;
   readonly options: ShutdownPassOptions;
   readonly stayDownRequests: number;
   readonly startAttempts: number;
   readonly proceededExits: number;
-  // Armed only for stalls - no work in flight - the count of ended stalls it waits to
-  // change, so other work settling later does not run it. `null` when armed for work
-  // in flight.
-  readonly endedStalls: number | null;
+  // The components whose work or stall it waits on, as the pass ended: only their
+  // settling wakes it, not work an operator begins later on another component.
+  readonly waitingOn: ReadonlySet<string>;
 }
 
 /**
@@ -81,11 +82,21 @@ export class ShutdownPassRunner {
   // The follow-up shutdown the last pass armed, if any (`armFollowUpShutdown()`).
   private pendingFollowUp: PendingFollowUp | null = null;
   private followUpCheckQueuedFor: PendingFollowUp | null = null;
-  // The record a startup-end waiter was added for: one per record, bound to it, so a
-  // waiter left from a replaced record cannot run the newer one.
-  private followUpStartupWaiterFor: PendingFollowUp | null = null;
+  // The record a bulk startup put off, run as it ends only if it is still the pending
+  // one: a newer record has not been woken, and waits for its own work.
+  private followUpPutOff: PendingFollowUp | null = null;
+  // Bound once, so the startup's waiter set holds it once however often it is added.
+  private readonly runPutOffFollowUp: () => void;
 
-  constructor(private readonly core: ManagerCore) {}
+  constructor(private readonly core: ManagerCore) {
+    this.runPutOffFollowUp = (): void => {
+      const followUp = this.followUpPutOff;
+      this.followUpPutOff = null;
+      if (followUp !== null && this.pendingFollowUp === followUp) {
+        this.tryFollowUp();
+      }
+    };
+  }
 
   /** The shutdown latch: set exactly while a shutdown pass is running. */
   public get isShuttingDown(): boolean {
@@ -113,15 +124,41 @@ export class ShutdownPassRunner {
   }
 
   /**
-   * Called as any start attempt that began, late-start cleanup or stop no shutdown runs
-   * settles, as a stop is recorded, and as a component that was not stalled stalls:
-   * counted for the pass's last look, and the armed follow-up shutdown, if any, is
-   * checked once per timer turn.
+   * Every component with startup or stop work still running - a shutdown pass's own
+   * stops included - or a stall: what a follow-up shutdown or rollback resume waits on.
    */
-  public noteWorkSettled(): void {
+  public namesWithWorkOrStall(): Set<string> {
+    const { state } = this.core;
+    const names = new Set<string>(state.stalledComponents.keys());
+    for (const start of state.runningStarts) {
+      names.add(start.name);
+    }
+    for (const name of this.core.lateStartRecovery.activeCleanups.keys()) {
+      names.add(name);
+    }
+    for (const name of this.core.componentStop.namesWithStopsInFlight()) {
+      names.add(name);
+    }
+    for (const settlement of this.core.startSettlements
+      .currentStartSettlements()
+      .values()) {
+      if (!settlement.didSettle) {
+        names.add(settlement.name);
+      }
+    }
+    return names;
+  }
+
+  /**
+   * Called as any start attempt that began, late-start cleanup or stop no shutdown runs
+   * settles, as a stop is recorded, as a component that was not stalled stalls, and as
+   * a stall ends: counted for the pass's last look, and the armed follow-up shutdown -
+   * when it waits on `name` - is checked once per timer turn.
+   */
+  public noteWorkSettled(name: string): void {
     this.core.state.settledWorkCount++;
-    this.queueFollowUpCheck();
-    this.core.startup.noteWorkSettled();
+    this.queueFollowUpCheck(name);
+    this.core.startup.noteWorkSettled(name);
   }
 
   public async stopAllComponentsOperation(
@@ -472,9 +509,8 @@ export class ShutdownPassRunner {
    * or as it stalls a component that was not stalled, not as a stall retry fails again:
    * a stall retry that outlasts each pass would otherwise follow itself for good. So the
    * pass arms one follow-up - when such work is still in flight as it ends, or some
-   * settled after its last look - and each time such work settles after that, the
-   * manager runs one
-   * follow-up shutdown under the same options, with a fresh budget and no requester. It
+   * settled after its last look - and each time work of a component it waited on
+   * settles after that, the manager runs one follow-up shutdown under the same options, with a fresh budget and no requester. It
    * keeps up what work still in flight uses, and arms the next follow-up as it ends. A
    * bulk startup running then - a rollback that handed its teardown to the pass, a
    * restart's startup phase - puts it off until that startup ends, when the checks are
@@ -487,6 +523,7 @@ export class ShutdownPassRunner {
    * reached it and cancels that startup.
    */
   private armFollowUpShutdown(
+    method: ShutdownMethod,
     pass: ShutdownPass,
     settledWorkAtLastLook: number,
     proceededExitsAtPassStart: number,
@@ -497,27 +534,21 @@ export class ShutdownPassRunner {
     // Any stop still running counts here, this pass's own included: one that completes
     // late is recorded, and that wakes the follow-up, as does a first stall. A stall
     // retry failing again wakes nothing. A stall counts too: its stop may finish late.
+    const waitingOn = this.namesWithWorkOrStall();
     if (
       (pass.isRestartStopPhase && !pass.shutdownRequested) ||
-      (!hasSettledSinceLastLook &&
-        !this.hasWorkInFlight() &&
-        !this.core.componentStop.hasAnyStopInFlight() &&
-        state.stalledComponents.size === 0)
+      (!hasSettledSinceLastLook && waitingOn.size === 0)
     ) {
       this.pendingFollowUp = null;
       return;
     }
     this.pendingFollowUp = {
+      method,
       options: pass.options,
       stayDownRequests: state.stayDownRequestCount,
       startAttempts: state.startAttemptsBegun,
       proceededExits: proceededExitsAtPassStart,
-      endedStalls:
-        hasSettledSinceLastLook ||
-        this.hasWorkInFlight() ||
-        this.core.componentStop.hasAnyStopInFlight()
-          ? null
-          : state.endedStallCount,
+      waitingOn,
     };
     if (hasSettledSinceLastLook) {
       this.queueFollowUpCheck();
@@ -527,9 +558,13 @@ export class ShutdownPassRunner {
   // One timer turn after the work settled, so the caller awaiting it sees its answer
   // first: a start or shutdown it begins then is the caller's, and the checks decline.
   // Bound to the record it was queued for: a newer pass's record queues its own.
-  private queueFollowUpCheck(): void {
+  private queueFollowUpCheck(name?: string): void {
     const followUp = this.pendingFollowUp;
-    if (followUp === null || this.followUpCheckQueuedFor === followUp) {
+    if (
+      followUp === null ||
+      this.followUpCheckQueuedFor === followUp ||
+      (name !== undefined && !followUp.waitingOn.has(name))
+    ) {
       return;
     }
     this.followUpCheckQueuedFor = followUp;
@@ -555,22 +590,19 @@ export class ShutdownPassRunner {
     ) {
       return 'declined';
     }
-    // Kept only for stalls: waits for one to end, not for other work.
-    if (
-      followUp.endedStalls !== null &&
-      state.endedStallCount === followUp.endedStalls
-    ) {
-      return 'idle';
-    }
-    // Nothing up to stop now: kept for work still running, which may bring some up.
+    // Nothing up to stop now: kept while work it waits on still runs, which may bring
+    // some up.
     if (
       state.runningComponents.size === 0 &&
       state.stalledComponents.size === 0
     ) {
-      return this.hasWorkInFlight() ||
-        this.core.componentStop.hasAnyStopInFlight()
-        ? 'idle'
-        : 'declined';
+      const current = this.namesWithWorkOrStall();
+      for (const name of followUp.waitingOn) {
+        if (current.has(name)) {
+          return 'idle';
+        }
+      }
+      return 'declined';
     }
     return state.isStarting ? 'startup' : 'none';
   }
@@ -581,20 +613,15 @@ export class ShutdownPassRunner {
       return;
     }
     const block = this.followUpBlock(followUp);
-    if (block === 'startup' && this.followUpStartupWaiterFor !== followUp) {
-      this.followUpStartupWaiterFor = followUp;
-      this.core.state.startupEndWaiters.add(() => {
-        if (this.followUpStartupWaiterFor === followUp) {
-          this.followUpStartupWaiterFor = null;
-        }
-        if (this.pendingFollowUp === followUp) {
-          this.tryFollowUp();
-        }
-      });
+    if (block === 'startup') {
+      this.followUpPutOff = followUp;
+      this.core.state.startupEndWaiters.add(this.runPutOffFollowUp);
     }
     if (block !== 'none') {
       if (block === 'declined') {
         this.pendingFollowUp = null;
+        this.followUpPutOff = null;
+        this.core.state.startupEndWaiters.delete(this.runPutOffFollowUp);
       }
       return;
     }
@@ -620,12 +647,17 @@ export class ShutdownPassRunner {
         this.core.shutdownEscalation.resetRepeatedShutdownRequestState();
       }
       const passOptions = followUp.options;
-      const pass = this.createPass(passOptions, true);
+      const pass = this.createPass(passOptions, true, true);
       this.core.state.stayDownRequestCount++;
       // No requester: the flag the logger exit's own pass uses for that. It takes the
       // latch before its first await, so the line below - caller code, through the
       // logger's sinks - cannot begin a shutdown ahead of it.
-      const running = this.runShutdownPass('manual', passOptions, pass, true);
+      const running = this.runShutdownPass(
+        followUp.method,
+        passOptions,
+        pass,
+        true,
+      );
       this.core.logger.info(
         'Stopping what a shutdown kept up for work still running as it ended',
       );
@@ -641,10 +673,12 @@ export class ShutdownPassRunner {
   private createPass(
     passOptions: ShutdownPassOptions,
     isRequestToStayDown: boolean,
+    isFollowUp = false,
   ): ShutdownPass {
     return {
       shutdownRequested: false,
       isRestartStopPhase: !isRequestToStayDown,
+      isFollowUp,
       cameUp: new Set(),
       lateCleanupStops: new Set(),
       stopOrder: [],
@@ -753,9 +787,18 @@ export class ShutdownPassRunner {
     // it decided it was done, or as its deadline fired or a saved check error ended it.
     // Work that settled after that may have left what the pass kept up for it, for the
     // follow-up shutdown.
+    // A pass that halts looks for the last time as it decides to: what settles after
+    // that - a stall that clears during the result handoff, say - it never acts on.
     let settledWorkAtLastLook = this.core.state.settledWorkCount;
+    let hasHalted = false;
     const noteLastLook = (): void => {
-      settledWorkAtLastLook = this.core.state.settledWorkCount;
+      if (!hasHalted) {
+        settledWorkAtLastLook = this.core.state.settledWorkCount;
+      }
+    };
+    const noteHalt = (): void => {
+      noteLastLook();
+      hasHalted = true;
     };
     // A logger exit that proceeds while the pass runs, or once it ends, stops what is
     // left itself: no follow-up shutdown comes after it.
@@ -932,6 +975,7 @@ export class ShutdownPassRunner {
       this.core.lifecycleEvents.lifecycleManagerShutdownInitiated(
         method,
         isDuringStartup,
+        pass.isFollowUp,
       );
 
       // Get shutdown order (reverse topological order)
@@ -2414,6 +2458,7 @@ export class ShutdownPassRunner {
               for (const skipped of [name, ...namesLeft()]) {
                 haltSkippedNames.add(skipped);
               }
+              noteHalt();
               this.core.logger.warn(
                 'Halting shutdown after component stop failure (haltOnStall=true)',
                 { params: { componentName: failure } },
@@ -2667,6 +2712,7 @@ export class ShutdownPassRunner {
                 for (const skipped of namesLeft()) {
                   haltSkippedNames.add(skipped);
                 }
+                noteHalt();
                 this.core.logger.warn(
                   'Halting shutdown after component stop failure (haltOnStall=true)',
                   { params: { componentName: name } },
@@ -2736,6 +2782,7 @@ export class ShutdownPassRunner {
           if (failure === undefined) {
             return false;
           }
+          noteHalt();
           this.core.logger.warn(
             'Halting shutdown after component stop failure (haltOnStall=true)',
             { params: { componentName: failure } },
@@ -3245,6 +3292,7 @@ export class ShutdownPassRunner {
           ...copyShutdownResult(result),
           method,
           duringStartup: isDuringStartup,
+          isFollowUp: pass.isFollowUp,
         });
 
         // "Completed" means the manager finished waiting and a shutdown result
@@ -3318,12 +3366,14 @@ export class ShutdownPassRunner {
           this.core.lifecycleEvents.lifecycleManagerShutdownInitiated(
             method,
             isDuringStartup,
+            pass.isFollowUp,
           );
         }
         this.core.lifecycleEvents.lifecycleManagerShutdownCompleted({
           ...copyShutdownResult(result),
           method,
           duringStartup: isDuringStartup,
+          isFollowUp: pass.isFollowUp,
         });
 
         // After the completed event, in the same order as a stalled or timed-out pass,
@@ -3388,6 +3438,7 @@ export class ShutdownPassRunner {
           // Its budget is spent: the exit proceeds now, with no shutdown after it.
         } else {
           this.armFollowUpShutdown(
+            method,
             pass,
             settledWorkAtLastLook,
             proceededExitsAtPassStart,

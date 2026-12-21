@@ -480,11 +480,17 @@ test('stop rechecks dependency getter changes without a registration change', as
 test('shutdown promptly reports an unresolved bulk-timed-out start with nothing running', async () => {
   const { logger, manager } = setup();
   const worker = new Plain(logger, 'worker');
-  worker.start = () => new Promise<void>(() => {});
+  let didEnterStart = false;
+  worker.start = () => {
+    didEnterStart = true;
+    return new Promise<void>(() => {});
+  };
   await manager.registerComponent(worker);
-  expect((await manager.startAllComponents({ timeoutMS: 5 })).code).toBe(
+  expect((await manager.startAllComponents({ timeoutMS: 50 })).code).toBe(
     'startup_timeout',
   );
+  // A genuinely pending start: the budget did not run out before the hook was called.
+  expect(didEnterStart).toBe(true);
   expect(manager.getRunningComponentNames()).toEqual([]);
   try {
     const result = await manager.stopAllComponents({ timeoutMS: 1000 });

@@ -138,10 +138,17 @@ export interface LifecycleManagerEventMap {
   'lifecycle-manager:shutdown-initiated': {
     method: ShutdownMethod;
     duringStartup: boolean;
+    /**
+     * A follow-up shutdown the manager ran on its own, under the method of the
+     * shutdown it follows, for what that one kept up for work still running.
+     */
+    isFollowUp: boolean;
   };
   'lifecycle-manager:shutdown-completed': ShutdownResult & {
     method: ShutdownMethod;
     duringStartup: boolean;
+    /** See `lifecycle-manager:shutdown-initiated`. */
+    isFollowUp: boolean;
   };
   /** Failed/timed-out shutdown left escalation armed briefly for follow-up force presses. */
   'lifecycle-manager:shutdown-escalation-armed': {
@@ -449,10 +456,12 @@ export class LifecycleManagerEvents {
   public lifecycleManagerShutdownInitiated(
     method: ShutdownMethod,
     isDuringStartup: boolean,
+    isFollowUp: boolean,
   ): void {
     this.emit('lifecycle-manager:shutdown-initiated', {
       method,
       duringStartup: isDuringStartup,
+      isFollowUp,
     });
   }
 
@@ -460,6 +469,7 @@ export class LifecycleManagerEvents {
     input: ShutdownResult & {
       method: ShutdownMethod;
       duringStartup: boolean;
+      isFollowUp: boolean;
     },
   ): void {
     this.emit('lifecycle-manager:shutdown-completed', input);

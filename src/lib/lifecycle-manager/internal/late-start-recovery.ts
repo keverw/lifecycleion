@@ -211,7 +211,7 @@ export class LateStartRecovery {
             this.cleanupsInProgress.delete(name);
           }
           endCleanup();
-          this.core.shutdownPass.noteWorkSettled();
+          this.core.shutdownPass.noteWorkSettled(name);
         };
         if (settlement) {
           // Cleanup now holds the registry latch; shutdown joins its stop rather

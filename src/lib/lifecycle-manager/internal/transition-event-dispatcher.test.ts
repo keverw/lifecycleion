@@ -93,6 +93,7 @@ test('shutdown initiation interrupts a listener before its shutdown work while s
         dispatcher.emit('lifecycle-manager:shutdown-initiated', {
           method: 'manual',
           duringStartup: false,
+          isFollowUp: false,
         });
         order.push('shutdown-work');
       });

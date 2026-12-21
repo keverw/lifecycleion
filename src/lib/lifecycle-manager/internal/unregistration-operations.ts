@@ -581,8 +581,7 @@ export class UnregistrationOperations {
       this.core.state.componentClaims.delete(name);
       this.core.startSettlements.releaseStartSettlements(name);
       if (didEndStall) {
-        this.core.state.endedStallCount++;
-        this.core.shutdownPass.noteWorkSettled();
+        this.core.shutdownPass.noteWorkSettled(name);
       }
       // `registeredNames` keeps this entry: work still in flight - a broadcast that
       // captured the instance, a late-stop monitor - can still name it without asking the

@@ -284,6 +284,11 @@ export class ComponentStop {
     return this.stopsInFlight.size > 0;
   }
 
+  /** The components with a stop still under the net, a shutdown pass's included. */
+  public namesWithStopsInFlight(): IterableIterator<string> {
+    return this.stopsInFlight.keys();
+  }
+
   /**
    * Settles once every stop attempt of `name` under way now has settled and released
    * its claim, or `undefined` when none is. A shutdown pass awaits this for a component
@@ -944,22 +949,17 @@ export class ComponentStop {
         return this.answerStopCrash(name, claim, startedAt, error);
       }
     } finally {
-      // Whether this attempt began a stop at all: one refused first - not running,
-      // invalid options - is no work settling.
-      const didTakeClaim = this.core.state.claimsTaken.has(claim);
+      // Its outcome, not its release, wakes a follow-up shutdown: a recorded stop, or a
+      // first stall (`StopOutcomes`). A stop refused before it began changed nothing,
+      // and one that fails again on a stalled component would only retry the stall.
       this.core.claims.release(name, claim);
       stops.delete(settled);
       if (stops.size === 0 && this.stopsInFlight.get(name) === stops) {
         this.stopsInFlight.delete(name);
       }
       markSettled();
-      // A pass's own stop settling is not work a follow-up shutdown waits on: a stall
-      // retry that outlasts each pass would otherwise follow itself for good.
       if (!isPassStop) {
         this.stopsOutsidePassesInFlight--;
-        if (didTakeClaim) {
-          this.core.shutdownPass.noteWorkSettled();
-        }
       }
     }
   }
@@ -1476,9 +1476,7 @@ export class ComponentStop {
       startedAt: preparation.startedAt,
       gracefulTimedOut: false,
     });
-    if (stopContext) {
-      stopContext.claimed = true;
-    }
+    this.noteContextClaimed(stopContext);
     this.core.unexpectedStops.clearUnexpectedStopHandler(component, 'stop');
     this.core.logger.entity(name).info('Graceful shutdown started');
     this.core.lifecycleEvents.componentStopping(name);
@@ -1870,9 +1868,7 @@ export class ComponentStop {
       startedAt: context.startedAt,
       gracefulTimedOut: context.gracefulTimedOut,
     });
-    if (stopContext) {
-      stopContext.claimed = true;
-    }
+    this.noteContextClaimed(stopContext);
     if (priorStall) {
       this.core.logger
         .entity(name)
@@ -2303,5 +2299,18 @@ export class ComponentStop {
         params: { error: toError(error) },
       });
     });
+  }
+
+  // A restart's stop that takes its claim begins a start the caller wants: a follow-up
+  // shutdown or rollback resume still pending stands down rather than stop it
+  // mid-restart. Not a restart refused before its stop began.
+  private noteContextClaimed(stopContext?: IndividualStopContext): void {
+    if (stopContext === undefined) {
+      return;
+    }
+    if (!stopContext.claimed && stopContext.operation === 'restart') {
+      this.core.state.startAttemptsBegun++;
+    }
+    stopContext.claimed = true;
   }
 }
