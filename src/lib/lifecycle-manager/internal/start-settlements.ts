@@ -48,6 +48,7 @@ export class StartSettlements {
       }
       resolveSettlement();
       this.core.state.activeShutdownPass?.notifyChange(name);
+      this.core.shutdownPass.noteWorkSettled();
       // A stall recorded while this start was still settling - a rollback's stop, say -
       // halts a shutdown only now, so a pass waiting on other work rechecks.
       this.core.state.activeShutdownPass?.notifyFailure();
@@ -95,6 +96,7 @@ export class StartSettlements {
         }
         resolveRawStart();
         resolveRawStartSettled();
+        this.core.shutdownPass.noteWorkSettled();
       },
       rawStartSettled: new Promise<void>((resolve) => {
         resolveRawStartSettled = resolve;
@@ -128,7 +130,6 @@ export class StartSettlements {
     component: BaseComponent,
     startAttemptToken: string,
   ): StartSettlement | undefined {
-    this.core.state.startAttemptsBegun++;
     for (const other of this.core.state.startSettlementsByName.get(name) ??
       []) {
       if (other.token !== undefined) {
@@ -139,6 +140,9 @@ export class StartSettlements {
     if (settlement) {
       settlement.component = component;
       settlement.token = startAttemptToken;
+      // Counted only once an attempt is recorded: what a follow-up shutdown reads as a
+      // start the caller began after its pass ended.
+      this.core.state.startAttemptsBegun++;
     }
     return settlement;
   }

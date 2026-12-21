@@ -715,8 +715,10 @@ test('a pass past its deadline does not halt or log for a failure recorded after
   Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 5000 });
   other.start = () => otherStart.promise;
   Object.defineProperty(other, 'startupTimeoutMS', { value: 0 });
+  const extra = new Plain(logger, 'extra');
   await manager.registerComponent(worker);
   await manager.registerComponent(other);
+  await manager.registerComponent(extra);
   const otherStarting = manager.startComponent('other');
   const workerStarting = manager.startComponent('worker');
   try {
@@ -726,6 +728,8 @@ test('a pass past its deadline does not halt or log for a failure recorded after
     });
     setTimeout(() => workerStart.resolve(), 10);
     expect((await shutdown).code).toBe('shutdown_timeout');
+    // A start begun since cancels the follow-up shutdown, which would log a halt.
+    await manager.startComponent('extra');
     workerStop.reject(new Error('stop failed'));
     await workerStarting;
     expect(manager.getStalledComponentNames()).toEqual(['worker']);

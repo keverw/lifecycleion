@@ -436,6 +436,11 @@ export class LifecycleManagerState {
   // requester's follow-up shutdown can tell that a start began after its pass ended,
   // finished or not.
   public startAttemptsBegun = 0;
+  // Bumped each time a start, a late-start cleanup or a stop no shutdown pass runs
+  // settles, and each time a component's stop is recorded (a stall that resolved late
+  // included): a shutdown pass compares it at its last look and as it ends, to arm its
+  // follow-up shutdown.
+  public settledWorkCount = 0;
   // Each component instance with a `start()` call still running, or one whose late
   // start's recovery has not yet decided whether to stop it. Keyed by the instance, not
   // its registration, and shared by every manager: an instance held here cannot be

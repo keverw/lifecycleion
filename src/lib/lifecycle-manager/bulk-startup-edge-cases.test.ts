@@ -198,6 +198,9 @@ test('a bulk startup refused on a component its late-startup cleanup is stopping
 
   await manager.startAllComponents();
   await manager.stopAllComponents({ timeoutMS: 0 });
+  // A start begun since cancels the follow-up shutdown, which would stop `t` itself.
+  await manager.registerComponent(new Plain(logger, 'extra'));
+  await manager.startComponent('extra');
 
   // The second startup is still on `p` when `t`'s first start finishes late and its
   // cleanup starts stopping it.

@@ -1209,7 +1209,8 @@ test('a shutdown that timed out while joining a start does not walk a late clean
   late.start = () => lateGate.promise;
   Object.defineProperty(late, 'startupTimeoutMS', { value: 10 });
   late.stop = () => new Promise<void>((resolve) => setTimeout(resolve, 60));
-  for (const component of [database, first, late]) {
+  const other = new Plain(logger, 'other');
+  for (const component of [database, first, late, other]) {
     await manager.registerComponent(component);
   }
   await manager.startComponent('database');
@@ -1220,6 +1221,8 @@ test('a shutdown that timed out while joining a start does not walk a late clean
   try {
     const result = await manager.stopAllComponents({ timeoutMS: 30 });
     expect(result.code).toBe('shutdown_timeout');
+    // A start begun since cancels the follow-up shutdown, which would read them anew.
+    await manager.startComponent('other');
     let reads = 0;
     const original = late.getDependencies.bind(late);
     late.getDependencies = () => {

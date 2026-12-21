@@ -1,7 +1,18 @@
 import { expect, test } from 'bun:test';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
+import type { LifecycleManager } from './lifecycle-manager';
 import type { ComponentLifecycleRef } from './types';
+
+// The next shutdown's result, as `lifecycle-manager:shutdown-completed` reports it: the
+// follow-up shutdown a pass arms runs on its own once the work it left settles.
+function nextShutdownResult(
+  manager: LifecycleManager,
+): Promise<{ success: boolean }> {
+  return new Promise((resolve) => {
+    manager.once('lifecycle-manager:shutdown-completed', resolve);
+  });
+}
 
 for (const timeoutMS of [0, 1000]) {
   for (const hasLateTimeout of [false, true]) {
@@ -41,14 +52,15 @@ for (const timeoutMS of [0, 1000]) {
           expect((await shutdown).code).toBe('cleanup_incomplete');
           expect(manager.getComponentStatus('database')?.state).toBe('running');
         }
+        const followUp = nextShutdownResult(manager);
         start.resolve();
         await stopping.promise;
         expect(order).toEqual(['worker']);
         expect(manager.getComponentStatus('database')?.state).toBe('running');
         stop.resolve();
-        const result = hasLateTimeout
-          ? await manager.stopAllComponents({ timeoutMS: 0 })
-          : await shutdown;
+        // Without its own timeout the pass waits; with one, the follow-up it armed
+        // finishes the job once the late start settles.
+        const result = hasLateTimeout ? await followUp : await shutdown;
         expect(result.success).toBe(true);
         expect(order).toEqual(['worker', 'database']);
         expect(manager.getRunningComponentNames()).toEqual([]);
@@ -123,9 +135,9 @@ for (const timeoutMS of [0, 1000]) {
       expect(result.success).toBe(false);
       expect(manager.getComponentStatus('database')?.state).toBe('running');
       expect(result.timedOut).toBeUndefined();
+      const finishing = nextShutdownResult(manager);
       gate.resolve();
       await cleanupEntered.promise;
-      const finishing = manager.stopAllComponents({ timeoutMS: 1000 });
       cleanupGate.resolve();
       expect((await finishing).success).toBe(true);
       expect(manager.getRunningComponentNames()).toEqual([]);

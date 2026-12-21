@@ -263,10 +263,21 @@ export class ComponentStop {
   // Every stop attempt still under the net, by component, each as a promise that
   // settles once its claim is released: what `settledStops()` hands a shutdown pass.
   private readonly stopsInFlight = new Map<string, Set<Promise<void>>>();
+  // How many of them no shutdown pass runs (`hasStopsInFlight()`).
+  private stopsOutsidePassesInFlight = 0;
   // The `onStopHookEntered` of each stop that has one, by its claim, while it runs.
   private readonly stopHookObservers = new Map<symbol, () => void>();
 
   constructor(private readonly core: ManagerCore) {}
+
+  /**
+   * Whether a stop that no shutdown pass runs is still under the net: a start's
+   * automatic stop, an individual stop, a rollback's. A pass's own stops are its own
+   * work, not work a follow-up shutdown waits on.
+   */
+  public hasStopsInFlight(): boolean {
+    return this.stopsOutsidePassesInFlight > 0;
+  }
 
   /**
    * Settles once every stop attempt of `name` under way now has settled and released
@@ -542,29 +553,33 @@ export class ComponentStop {
     passDeadline?: StopPassDeadline,
   ): Promise<ComponentOperationResult> {
     const onStopHookEntered = stopContext?.onStopHookEntered;
-    return this.withComponentStopNet(name, async (claim) => {
-      if (onStopHookEntered === undefined) {
-        return await this.stopComponentAttempt(
-          name,
-          options,
-          claim,
-          stopContext,
-          passDeadline,
-        );
-      }
-      this.stopHookObservers.set(claim, onStopHookEntered);
-      try {
-        return await this.stopComponentAttempt(
-          name,
-          options,
-          claim,
-          stopContext,
-          passDeadline,
-        );
-      } finally {
-        this.stopHookObservers.delete(claim);
-      }
-    });
+    return this.withComponentStopNet(
+      name,
+      passDeadline !== undefined,
+      async (claim) => {
+        if (onStopHookEntered === undefined) {
+          return await this.stopComponentAttempt(
+            name,
+            options,
+            claim,
+            stopContext,
+            passDeadline,
+          );
+        }
+        this.stopHookObservers.set(claim, onStopHookEntered);
+        try {
+          return await this.stopComponentAttempt(
+            name,
+            options,
+            claim,
+            stopContext,
+            passDeadline,
+          );
+        } finally {
+          this.stopHookObservers.delete(claim);
+        }
+      },
+    );
   }
 
   /**
@@ -602,8 +617,10 @@ export class ComponentStop {
     name: string,
     passDeadline?: StopPassDeadline,
   ): Promise<ComponentOperationResult> {
-    return this.withComponentStopNet(name, (claim) =>
-      this.retryStalledComponentAttempt(name, claim, passDeadline),
+    return this.withComponentStopNet(
+      name,
+      passDeadline !== undefined,
+      (claim) => this.retryStalledComponentAttempt(name, claim, passDeadline),
     );
   }
 
@@ -894,6 +911,7 @@ export class ComponentStop {
    */
   private async withComponentStopNet(
     name: string,
+    isPassStop: boolean,
     run: (claim: symbol) => Promise<ComponentOperationResult>,
   ): Promise<ComponentOperationResult> {
     const startedAt = Date.now();
@@ -908,6 +926,9 @@ export class ComponentStop {
       this.stopsInFlight.set(name, stops);
     }
     stops.add(settled);
+    if (!isPassStop) {
+      this.stopsOutsidePassesInFlight++;
+    }
 
     // Released once this attempt settles, however it settled, so no claim - nor the
     // `previousState` it records - outlives the attempt that took it.
@@ -924,6 +945,12 @@ export class ComponentStop {
         this.stopsInFlight.delete(name);
       }
       markSettled();
+      // A pass's own stop settling is not work a follow-up shutdown waits on: a stall
+      // retry that outlasts each pass would otherwise follow itself for good.
+      if (!isPassStop) {
+        this.stopsOutsidePassesInFlight--;
+        this.core.shutdownPass.noteWorkSettled();
+      }
     }
   }
 

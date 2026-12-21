@@ -276,6 +276,7 @@ export class StopOutcomes {
       this.core.state.activeShutdownPass?.stopOrder.push(name);
       this.core.state.runningComponents.delete(name);
       this.core.state.stalledComponents.delete(name);
+      this.core.shutdownPass.noteWorkSettled();
       // The stop is over, so no earlier attempt of it is left to finish it.
       this.core.state.stalledStopEarlierTokens.delete(name);
       // A forced start that reported an unexpected stop and has not answered yet - its

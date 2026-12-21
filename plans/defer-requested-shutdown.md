@@ -24,7 +24,7 @@ Today the shutdown runs while that start is still running. The pass cannot wait 
 - the logger exit hook's no-requester mark (`isLoggerExitShutdownCall`)
 - the guess that any handle call made while the start is pending, from a timer for example, is the start's own
 
-The pass's result also reports them as still running, for example `Shutdown is still in progress for: app, db`. A second pass has to clean up after it: once every requester still running as the pass ended has settled, the manager runs one follow-up shutdown that stops what was kept up (`armFollowUpShutdown()` in `internal/shutdown-pass.ts`, which also covers start work a pass did not wait for, and waits out a bulk startup running then), and a logger exit behind such a pass runs its own (`beginLoggerExitFollowUpPass()`). The caller still sees two shutdowns where it asked for one.
+The pass's result also reports them as still running, for example `Shutdown is still in progress for: app, db`. A second pass has to clean up after it: once a requester still running as the pass ended settles, the manager runs one follow-up shutdown that stops what was kept up (`armFollowUpShutdown()` in `internal/shutdown-pass.ts`, armed by any pass that leaves components up for startup or stop work, run each time such work settles, and put off while a bulk startup runs), and a logger exit behind such a pass runs its own (`beginLoggerExitFollowUpPass()`). The caller still sees two shutdowns where it asked for one.
 
 ## Proposal
 

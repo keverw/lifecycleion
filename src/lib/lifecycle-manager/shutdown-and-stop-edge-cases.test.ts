@@ -1760,9 +1760,13 @@ test('a timed-out pass logs its deadline once, not again when its stop loop ends
   await manager.registerComponent(first);
   await manager.registerComponent(slow);
   await manager.startAllComponents();
+  const other = new Plain(logger, 'other');
+  await manager.registerComponent(other);
   try {
     const result = await manager.stopAllComponents({ timeoutMS: 20 });
     expect(result.timedOut).toBe(true);
+    // A start begun since cancels the follow-up shutdown, which would stop `first`.
+    await manager.startComponent('other');
     await stopEntered.promise;
     const loggedByPass = sink.logs.length;
 
