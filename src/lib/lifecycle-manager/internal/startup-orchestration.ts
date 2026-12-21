@@ -161,6 +161,8 @@ export class StartupOrchestration {
   } | null = null;
   private isRollbackResumeQueued = false;
   private isResumingRollback = false;
+  // Set when work settles while a resume runs, which then looks again as it ends.
+  private isRollbackRecheckWanted = false;
   // Bound once, so the startup's waiter set holds it once however often it is added.
   private readonly resumeRollbackLater: () => void;
 
@@ -175,6 +177,10 @@ export class StartupOrchestration {
    * resume belongs to is picked up again, once per timer turn.
    */
   public noteWorkSettled(): void {
+    if (this.isResumingRollback) {
+      this.isRollbackRecheckWanted = true;
+      return;
+    }
     if (this.pendingRollbackResume === null || this.isRollbackResumeQueued) {
       return;
     }
@@ -2143,13 +2149,15 @@ export class StartupOrchestration {
 
   /**
    * A rollback leaves up what work still running uses - a timed-out start's `start()`, a
-   * late start's cleanup, a stop of a dependent - so it would stay up for good once that
-   * work settles. Each time some settles, what the rollback left up is stopped as the
-   * manager's own automatic stop does, in reverse startup order, each refused while
-   * something depending on it is still active. Not while a bulk startup is running,
-   * which puts it off until it ends, nor once a shutdown is running or a request to
-   * stay down or any start has begun since the rollback: the shutdown stops them, and a
-   * start is a startup the caller wants.
+   * late start's cleanup, a stop of a dependent, a stall that may yet recover - so it
+   * would stay up for good once that work settles. Each time some settles, what the
+   * rollback left up is stopped as the manager's own automatic stop does, in reverse
+   * startup order, each refused while something depending on it is still active, and
+   * looked at again if more work settled meanwhile. One whose stop fails is left as it
+   * is. Not while a bulk startup is running, which puts it off until it ends, nor once a
+   * shutdown is running or a request to stay down or any start has begun since the
+   * rollback, checked again before each stop: the shutdown owns the rest, and a start
+   * is a startup the caller wants.
    */
   private async resumeRollback(): Promise<void> {
     const resume = this.pendingRollbackResume;
@@ -2157,11 +2165,12 @@ export class StartupOrchestration {
       return;
     }
     const { state } = this.core;
-    if (
+    const isSuperseded = (): boolean =>
+      this.pendingRollbackResume !== resume ||
       this.core.shutdownPass.isShuttingDown ||
       state.stayDownRequestCount !== resume.stayDownRequests ||
-      state.startAttemptsBegun !== resume.startAttempts
-    ) {
+      state.startAttemptsBegun !== resume.startAttempts;
+    if (isSuperseded()) {
       this.pendingRollbackResume = null;
       return;
     }
@@ -2170,39 +2179,54 @@ export class StartupOrchestration {
       return;
     }
     this.isResumingRollback = true;
-    const settledBefore = state.settledWorkCount;
+    this.isRollbackRecheckWanted = false;
+    const names = [...resume.names];
     try {
       for (const name of resume.names) {
+        if (isSuperseded()) {
+          if (this.pendingRollbackResume === resume) {
+            this.pendingRollbackResume = null;
+          }
+          return;
+        }
         const componentState = state.componentStates.get(name);
         // One another stop already has is left to it: its settling looks again.
         if (
-          this.pendingRollbackResume !== resume ||
-          this.core.shutdownPass.isShuttingDown ||
-          state.startAttemptsBegun !== resume.startAttempts ||
           !state.runningComponents.has(name) ||
           componentState === 'stopping' ||
           componentState === 'force-stopping'
         ) {
           continue;
         }
-        await this.core.componentStop.stopComponentAutomatically(name);
+        const result =
+          await this.core.componentStop.stopComponentAutomatically(name);
+        // A stop that failed for any reason but active dependents is not tried again.
+        if (!result.success && result.code !== 'has_running_dependents') {
+          names.splice(names.indexOf(name), 1);
+        }
       }
     } finally {
       this.isResumingRollback = false;
     }
-    if (this.pendingRollbackResume !== resume) {
+    if (isSuperseded()) {
+      if (this.pendingRollbackResume === resume) {
+        this.pendingRollbackResume = null;
+      }
       return;
     }
-    const remaining = resume.names.filter((name) =>
-      state.runningComponents.has(name),
-    );
-    if (remaining.length === 0 || !this.core.shutdownPass.hasWorkInFlight()) {
+    const remaining = names.filter((name) => state.runningComponents.has(name));
+    const isWorkLeft =
+      this.isRollbackRecheckWanted ||
+      this.core.shutdownPass.hasWorkInFlight() ||
+      this.core.componentStop.hasAnyStopInFlight() ||
+      state.stalledComponents.size > 0;
+    if (remaining.length === 0 || !isWorkLeft) {
       this.pendingRollbackResume = null;
       return;
     }
     this.pendingRollbackResume = { ...resume, names: remaining };
     // Work that settled while this ran - a dependent's stop - is looked at again.
-    if (state.settledWorkCount !== settledBefore) {
+    if (this.isRollbackRecheckWanted) {
       this.noteWorkSettled();
     }
   }

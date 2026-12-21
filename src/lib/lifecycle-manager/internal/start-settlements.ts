@@ -48,7 +48,10 @@ export class StartSettlements {
       }
       resolveSettlement();
       this.core.state.activeShutdownPass?.notifyChange(name);
-      this.core.shutdownPass.noteWorkSettled();
+      // Only an attempt that began: a start refused before it recorded one did no work.
+      if (settlement.token !== undefined) {
+        this.core.shutdownPass.noteWorkSettled();
+      }
       // A stall recorded while this start was still settling - a rollback's stop, say -
       // halts a shutdown only now, so a pass waiting on other work rechecks.
       this.core.state.activeShutdownPass?.notifyFailure();

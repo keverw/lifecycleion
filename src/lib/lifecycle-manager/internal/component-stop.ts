@@ -279,6 +279,11 @@ export class ComponentStop {
     return this.stopsOutsidePassesInFlight > 0;
   }
 
+  /** Whether any component's stop is still under the net, a shutdown pass's included. */
+  public hasAnyStopInFlight(): boolean {
+    return this.stopsInFlight.size > 0;
+  }
+
   /**
    * Settles once every stop attempt of `name` under way now has settled and released
    * its claim, or `undefined` when none is. A shutdown pass awaits this for a component

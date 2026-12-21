@@ -26,11 +26,12 @@ No behavior changes. The existing tests are the safety net. These come before ne
 ## Features
 
 12. [start-all-wait-for-pending-starts.md](start-all-wait-for-pending-starts.md): an opt-in wait for starts already running. Easier on top of the state machine.
-13. [total-timeout.md](total-timeout.md): a deadline for a whole request, retries included.
-14. [event-meta.md](event-meta.md): timestamps and sequence numbers on lifecycle events.
-15. [is-plain-record.md](is-plain-record.md): publish an existing helper.
-16. [clear-site-data.md](clear-site-data.md): honor `Clear-Site-Data: "cookies"` in the cookie jar.
-17. [react-native-target.md](react-native-target.md): the largest feature here, and the only one that needs testing on a device. Easier after the HTTP refactors above.
+13. [start-all-not-running-and-rollback-scope.md](start-all-not-running-and-rollback-scope.md): an opt-in bulk startup that starts only what is not running, and a `rollbackScope` choosing whether a failed one stops only what it started or everything still running. Pairs with the plan above.
+14. [total-timeout.md](total-timeout.md): a deadline for a whole request, retries included.
+15. [event-meta.md](event-meta.md): timestamps and sequence numbers on lifecycle events.
+16. [is-plain-record.md](is-plain-record.md): publish an existing helper.
+17. [clear-site-data.md](clear-site-data.md): honor `Clear-Site-Data: "cookies"` in the cookie jar.
+18. [react-native-target.md](react-native-target.md): the largest feature here, and the only one that needs testing on a device. Easier after the HTTP refactors above.
 
 ## Waiting on a Decision
 
