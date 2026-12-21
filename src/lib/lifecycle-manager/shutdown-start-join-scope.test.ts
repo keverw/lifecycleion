@@ -370,8 +370,14 @@ test('a shutdown halted before its start joins begin subscribes to no pending st
   const stuck = new Stalls(logger, 'stuck');
   const stuckStart = deferred();
   stuck.start = () => stuckStart.promise;
-  // Subscriptions to the pending start's settlement made once the warnings began.
+  // Subscriptions to the pending start's settlement made once the warnings began, and
+  // before the pass completed: the follow-up shutdown armed as it ends waits for that
+  // start too.
   let subscriptions = 0;
+  let isPassRunning = true;
+  manager.once('lifecycle-manager:shutdown-completed', () => {
+    isPassRunning = false;
+  });
   database.onShutdownWarning = async (): Promise<void> => {
     const promise = coreOf(manager)
       .startSettlements.currentStartSettlements()
@@ -381,7 +387,9 @@ test('a shutdown halted before its start joins begin subscribes to no pending st
       Reflect.defineProperty(promise, 'then', {
         configurable: true,
         value: (...args: Parameters<typeof then>) => {
-          subscriptions++;
+          if (isPassRunning) {
+            subscriptions++;
+          }
           return then(...args);
         },
       });

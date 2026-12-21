@@ -2415,7 +2415,18 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
             })
           ).success,
         ).toBe(true);
-        await sleep(60);
+        const isLogged = (): boolean =>
+          arraySink.logs.some(
+            (entry) =>
+              entry.message ===
+              'Force shutdown failed after graceful stop completed',
+          );
+        // Waits for the line rather than for the rejection's own timer, which a loaded
+        // runner can run late.
+        for (let waited = 0; !isLogged() && waited < 2000; waited += 10) {
+          await sleep(10);
+        }
+        await sleep(10);
         expect(unhandled).toHaveLength(0);
         expect(
           arraySink.logs.filter(

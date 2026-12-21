@@ -2041,6 +2041,11 @@ export class StartupOrchestration {
       this.core.state.activeBulkStartup = null;
       this.core.state.deferredAutoStartNames.clear();
       this.core.state.unexpectedStopsDuringStartup.clear();
+      const startupEndWaiters = Array.from(this.core.state.startupEndWaiters);
+      this.core.state.startupEndWaiters.clear();
+      for (const waiter of startupEndWaiters) {
+        this.core.dispatcher.afterNotifications(waiter);
+      }
 
       if (shouldDetach) {
         this.core.signals.detachSignalsIfIdle(input.detachReason);

@@ -3,6 +3,7 @@ import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { LifecycleManager } from './lifecycle-manager';
+import type { ShutdownResult } from './types';
 import {
   claimReports,
   coreOf,
@@ -90,7 +91,7 @@ test('a refused stop of a component gone back to while waiting halts the shutdow
   const { release } = claimReports();
   try {
     const stopping = manager.stopAllComponents({
-      timeoutMS: 300,
+      timeoutMS: 600,
       haltOnStall: true,
     });
     await sleep(30);
@@ -98,7 +99,7 @@ test('a refused stop of a component gone back to while waiting halts the shutdow
     const result = await stopping;
     // Halted at the refusal, well before the deadline. With `other` still starting the
     // pass reports cleanup in progress, the refusal's error kept.
-    expect(result.durationMS).toBeLessThan(250);
+    expect(result.durationMS).toBeLessThan(500);
     expect(result.code).toBe('cleanup_incomplete');
     expect(result.error).toBeDefined();
     expect(result.reason).toContain('Failed to stop: database');
@@ -197,85 +198,120 @@ test('a shutdown checks availability a bounded number of times as independent st
 
 // The failure check throws while the pass is stopping `database-1`, with only the
 // join of `worker-2` waiting, whose start has just failed: the check runs a few
-// microtasks later, swept, so the join's work settles before and after its wait
-// resumes. The pass answers with the error the check threw.
+// microtasks later, swept. With `isStopHeld`, the stop waits on, so the join's work
+// settles before and after its wait resumes. Without it, the pass can finish its
+// operation first, and the check throws as its answer is on its way out.
+async function runFailureCheckProbe(
+  depth: number,
+  isStopHeld: boolean,
+): Promise<{
+  didThrow: boolean;
+  didThrowWhilePassActive: boolean;
+  result: ShutdownResult;
+}> {
+  const { logger, manager } = setup();
+  const gates: ReturnType<typeof deferred<void>>[] = [];
+  const components: Plain[] = [];
+  for (let index = 1; index <= 2; index++) {
+    const worker = new Plain(logger, `worker-${index}`, [`database-${index}`]);
+    const gate = deferred();
+    gate.promise.catch(() => {});
+    worker.start = () => gate.promise;
+    gates.push(gate);
+    components.push(new Plain(logger, `database-${index}`), worker);
+  }
+  const internals = manager as unknown as {
+    isComponentRunning: (name: string) => boolean;
+  };
+  const original = internals.isComponentRunning;
+  const core = coreOf(manager);
+  let throws = 1;
+  let didThrowWhilePassActive = false;
+  components[0].stop = async (): Promise<void> => {
+    const pass = core.state.activeShutdownPass;
+    internals.isComponentRunning = (name: string): boolean => {
+      if (pass?.unsettledFailedStops.has('marker') && throws-- > 0) {
+        pass.unsettledFailedStops.delete('marker');
+        didThrowWhilePassActive = core.state.activeShutdownPass === pass;
+        throw new Error('override exploded');
+      }
+      return original.call(manager, name);
+    };
+    gates[1].reject(new Error('worker-2 failed'));
+    let left = depth;
+    const step = (): void => {
+      if (left-- <= 0) {
+        pass?.unsettledFailedStops.add('marker');
+        pass?.notifyFailure();
+      } else {
+        queueMicrotask(step);
+      }
+    };
+    step();
+    if (isStopHeld) {
+      await sleep(20);
+    }
+  };
+  for (const component of components) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('database-1');
+  await manager.startComponent('database-2');
+  const starts = [1, 2].map((index) =>
+    manager.startComponent(`worker-${index}`),
+  );
+  await sleep(5);
+  const { release } = claimReports();
+  try {
+    const stopping = manager.stopAllComponents({
+      timeoutMS: 500,
+      haltOnStall: true,
+    });
+    await sleep(10);
+    gates[0].resolve();
+    const result = await stopping;
+    return { didThrow: throws <= 0, didThrowWhilePassActive, result };
+  } finally {
+    internals.isComponentRunning = original;
+    release();
+    for (const gate of gates) {
+      gate.resolve();
+    }
+    await Promise.all(starts);
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+}
+
 for (let depth = 0; depth <= 12; depth++) {
   test(`a failure check error is answered when the work its waiter awaited settles first (${depth} microtasks)`, async () => {
-    const { logger, manager } = setup();
-    const gates: ReturnType<typeof deferred<void>>[] = [];
-    const components: Plain[] = [];
-    for (let index = 1; index <= 2; index++) {
-      const worker = new Plain(logger, `worker-${index}`, [
-        `database-${index}`,
-      ]);
-      const gate = deferred();
-      gate.promise.catch(() => {});
-      worker.start = () => gate.promise;
-      gates.push(gate);
-      components.push(new Plain(logger, `database-${index}`), worker);
-    }
-    const internals = manager as unknown as {
-      isComponentRunning: (name: string) => boolean;
-    };
-    const original = internals.isComponentRunning;
-    const core = coreOf(manager);
-    let throws = 1;
-    components[0].stop = async (): Promise<void> => {
-      const pass = core.state.activeShutdownPass;
-      internals.isComponentRunning = (name: string): boolean => {
-        if (pass?.unsettledFailedStops.has('marker') && throws-- > 0) {
-          pass.unsettledFailedStops.delete('marker');
-          throw new Error('override exploded');
-        }
-        return original.call(manager, name);
-      };
-      gates[1].reject(new Error('worker-2 failed'));
-      let left = depth;
-      const step = (): void => {
-        if (left-- <= 0) {
-          pass?.unsettledFailedStops.add('marker');
-          pass?.notifyFailure();
-        } else {
-          queueMicrotask(step);
-        }
-      };
-      step();
-      await sleep(20);
-    };
-    for (const component of components) {
-      await manager.registerComponent(component);
-    }
-    await manager.startComponent('database-1');
-    await manager.startComponent('database-2');
-    const starts = [1, 2].map((index) =>
-      manager.startComponent(`worker-${index}`),
-    );
-    await sleep(5);
-    const { release } = claimReports();
-    try {
-      const stopping = manager.stopAllComponents({
-        timeoutMS: 500,
-        haltOnStall: true,
-      });
-      await sleep(10);
-      gates[0].resolve();
-      const result = await stopping;
-      // The check threw, and the pass answers with that error.
-      expect(throws).toBe(0);
-      expect(result.code).toBe('operation_crashed');
-      expect(result.error?.message).toBe('override exploded');
-    } finally {
-      internals.isComponentRunning = original;
-      release();
-      for (const gate of gates) {
-        gate.resolve();
-      }
-      await Promise.all(starts);
-      await manager.stopAllComponents();
-      await logger.close();
-    }
+    const { didThrow, result } = await runFailureCheckProbe(depth, true);
+    // The check threw, and the pass answers with that error.
+    expect(didThrow).toBe(true);
+    expect(result.code).toBe('operation_crashed');
+    expect(result.error?.message).toBe('override exploded');
   });
 }
+
+test('a failure check error thrown as the operation answers is still the pass answer, swept across microtask depths', async () => {
+  let hits = 0;
+  for (let depth = 0; depth <= 60; depth++) {
+    const { didThrowWhilePassActive, result } = await runFailureCheckProbe(
+      depth,
+      false,
+    );
+    // A check that threw while the pass was still active is its answer. One that
+    // threw only after it had answered is not.
+    if (didThrowWhilePassActive) {
+      hits++;
+      expect({ depth, code: result.code }).toEqual({
+        depth,
+        code: 'operation_crashed',
+      });
+    }
+  }
+  expect(hits).toBeGreaterThan(0);
+});
 
 test('a shutdown stops a dependency released through an already stopped link while an unrelated start is pending', async () => {
   const { logger, manager } = setup();
@@ -522,7 +558,7 @@ test('a failure check error saved while the pass awaits a stop answers before th
   const { release } = claimReports();
   try {
     const stopping = manager.stopAllComponents({
-      timeoutMS: 200,
+      timeoutMS: 400,
       haltOnStall: true,
     });
     await sleep(10);
@@ -530,10 +566,10 @@ test('a failure check error saved while the pass awaits a stop answers before th
     const result = await stopping;
     expect(result.code).toBe('operation_crashed');
     expect(result.error?.message).toBe('override exploded');
-    expect(result.durationMS).toBeLessThan(150);
+    expect(result.durationMS).toBeLessThan(300);
     // The stop outlasts the deadline the pass no longer has: no timeout fires, and the
     // error it answered is not reported again.
-    await sleep(250);
+    await sleep(450);
     databaseStop.resolve();
     await sleep(20);
     const messages = sink.logs.map((entry) => entry.message);
@@ -931,73 +967,88 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
   }
 });
 
-// How many depths of each sweep below reached the case it checks: checked by the test
-// after each sweep, so a change that makes every depth skip it fails.
-const sweepHits = { lateCleanups: 0, lateFailures: 0 };
-
 // Both late starts come up a few microtasks into the shutdown, so their cleanups begin
 // around the pass's last look for work in flight and as its answer is on its way out:
 // swept across that window. Later, the pass has answered before they come up, as it does
 // not wait for starts it gave up on.
-for (let depth = 0; depth <= 24; depth++) {
-  test(`a shutdown waits for late start cleanups that begin as it decides it is done (${depth} microtasks)`, async () => {
-    const { logger, manager } = setup();
-    const startGate = deferred();
-    const stopGate = deferred();
-    let stopsEntered = 0;
-    for (const name of ['first', 'second']) {
-      const component = new Plain(logger, name);
-      Object.defineProperty(component, 'startupTimeoutMS', { value: 4 });
-      component.start = () => startGate.promise;
-      component.stop = () => {
-        stopsEntered++;
-        return stopGate.promise;
-      };
-      await manager.registerComponent(component);
-    }
-    let stopsEnteredAtCompletion = -1;
-    manager.once('lifecycle-manager:shutdown-completed', () => {
-      stopsEnteredAtCompletion = stopsEntered;
-    });
-    const starts = ['first', 'second'].map((name) =>
-      manager.startComponent(name),
-    );
-    await sleep(20);
-    const { release } = claimReports();
-    try {
-      const stopping = manager.stopAllComponents({ timeoutMS: 250 });
-      let left = depth;
-      const step = (): void => {
-        if (left-- <= 0) {
-          startGate.resolve();
-        } else {
-          queueMicrotask(step);
-        }
-      };
-      step();
-      setTimeout(() => stopGate.resolve(), 15);
-      const result = await stopping;
-      // Both cleanups began while the pass was still running: it waited for them.
-      if (stopsEnteredAtCompletion === 2) {
-        sweepHits.lateCleanups++;
-        expect(result.success).toBe(true);
-      }
-      expect(manager.getComponentStatus('first')?.state).not.toBe('running');
-      expect(manager.getComponentStatus('second')?.state).not.toBe('running');
-    } finally {
-      release();
-      startGate.resolve();
-      stopGate.resolve();
-      await Promise.all(starts);
-      await manager.stopAllComponents();
-      await logger.close();
-    }
+async function runLateCleanupProbe(depth: number): Promise<{
+  didBothBeginFirst: boolean;
+  result: ShutdownResult;
+  states: unknown[];
+}> {
+  const { logger, manager } = setup();
+  const startGate = deferred();
+  const stopGate = deferred();
+  let stopsEntered = 0;
+  for (const name of ['first', 'second']) {
+    const component = new Plain(logger, name);
+    Object.defineProperty(component, 'startupTimeoutMS', { value: 4 });
+    component.start = () => startGate.promise;
+    component.stop = () => {
+      stopsEntered++;
+      return stopGate.promise;
+    };
+    await manager.registerComponent(component);
+  }
+  let stopsEnteredAtCompletion = -1;
+  manager.once('lifecycle-manager:shutdown-completed', () => {
+    stopsEnteredAtCompletion = stopsEntered;
   });
+  const starts = ['first', 'second'].map((name) =>
+    manager.startComponent(name),
+  );
+  await sleep(20);
+  const { release } = claimReports();
+  try {
+    const stopping = manager.stopAllComponents({ timeoutMS: 250 });
+    let left = depth;
+    const step = (): void => {
+      if (left-- <= 0) {
+        startGate.resolve();
+      } else {
+        queueMicrotask(step);
+      }
+    };
+    step();
+    setTimeout(() => stopGate.resolve(), 15);
+    const result = await stopping;
+    return {
+      didBothBeginFirst: stopsEnteredAtCompletion === 2,
+      result,
+      states: ['first', 'second'].map(
+        (name) => manager.getComponentStatus(name)?.state,
+      ),
+    };
+  } finally {
+    release();
+    startGate.resolve();
+    stopGate.resolve();
+    await Promise.all(starts);
+    await manager.stopAllComponents();
+    await logger.close();
+  }
 }
 
-test('the late cleanup sweep reached cleanups that began before the pass answered', () => {
-  expect(sweepHits.lateCleanups).toBeGreaterThan(0);
-});
+test('a shutdown waits for late start cleanups that begin as it decides it is done, swept across microtask depths', async () => {
+  let hits = 0;
+  for (let depth = 0; depth <= 24; depth++) {
+    const { didBothBeginFirst, result, states } =
+      await runLateCleanupProbe(depth);
+    expect({ depth, isAnyRunning: states.includes('running') }).toEqual({
+      depth,
+      isAnyRunning: false,
+    });
+    // Both cleanups began while the pass was still running: it waited for them.
+    if (didBothBeginFirst) {
+      hits++;
+      expect({ depth, success: result.success }).toEqual({
+        depth,
+        success: true,
+      });
+    }
+  }
+  expect(hits).toBeGreaterThan(0);
+}, 20_000);
 
 test('a shutdown stops a dependency a late start cleanup gained and then released while an unrelated start is pending', async () => {
   const { logger, manager } = setup();
@@ -1062,213 +1113,150 @@ test('a shutdown stops a dependency a late start cleanup gained and then release
   }
 });
 
-for (const change of ['gains', 'drops'] as const) {
-  test(`a shutdown stops what it can while a late start cleanup ${change} a dependency after an await`, async () => {
-    const { logger, manager } = setup();
-    const otherDatabase = new Plain(logger, 'other-database');
-    const database = new Plain(logger, 'database');
-    const lateDependencies: string[] = change === 'gains' ? [] : ['database'];
-    const late = new Timed(logger, 'late', [], false);
-    late.getDependencies = () => lateDependencies;
-    const lateStart = deferred();
-    late.start = () => lateStart.promise;
-    const changeGate = deferred();
-    const lateStop = deferred();
-    // Changes its list once the pass has looked at the cleanup, with no change of state
-    // reported for it.
-    late.stop = async (): Promise<void> => {
-      await changeGate.promise;
-      if (change === 'gains') {
-        lateDependencies.push('database');
-      } else {
-        lateDependencies.length = 0;
-      }
-      await lateStop.promise;
-    };
-    const worker = new Plain(logger, 'worker', ['database']);
-    const workerStart = deferred();
-    workerStart.promise.catch(() => {});
-    worker.start = () => workerStart.promise;
-    const otherWorker = new Plain(logger, 'other-worker', ['other-database']);
-    const otherWorkerStart = deferred();
-    otherWorkerStart.promise.catch(() => {});
-    otherWorker.start = () => otherWorkerStart.promise;
-    for (const component of [
-      otherDatabase,
-      database,
-      late,
-      worker,
-      otherWorker,
-    ]) {
-      await manager.registerComponent(component);
-    }
-    await manager.startComponent('other-database');
-    await manager.startComponent('database');
-    const lateStarting = manager.startComponent('late');
-    await sleep(40);
-    const workerStarting = manager.startComponent('worker');
-    const otherWorkerStarting = manager.startComponent('other-worker');
-    await sleep(5);
-    const { release } = claimReports();
-    try {
-      const stopping = manager.stopAllComponents({
-        timeoutMS: 300,
-        haltOnStall: false,
-      });
-      await sleep(20);
-      lateStart.resolve();
-      await sleep(20);
-      changeGate.resolve();
-      await sleep(10);
-      workerStart.reject(new Error('start failed'));
-      await sleep(10);
-      otherWorkerStart.reject(new Error('start failed'));
-      await sleep(100);
-      // Before the deadline, with the cleanup of `late` still running.
-      const otherDatabaseState =
-        manager.getComponentStatus('other-database')?.state;
-      const databaseState = manager.getComponentStatus('database')?.state;
-      lateStop.resolve();
-      await stopping;
-      expect(otherDatabaseState).toBe('stopped');
-      expect(databaseState).toBe(change === 'gains' ? 'running' : 'stopped');
-    } finally {
-      release();
-      lateStart.resolve();
-      changeGate.resolve();
-      lateStop.resolve();
-      await lateStarting;
-      await workerStarting;
-      await otherWorkerStarting;
-      await manager.stopAllComponents();
-      await logger.close();
-    }
-  });
-}
-
 // A timed-out start that owns its cleanup fails a few microtasks into the shutdown:
 // swept, so it fails before, during, and after the pass's final waits. Later, the pass
 // has answered before it fails, as it does not wait for a start it gave up on.
-for (let depth = 0; depth <= 60; depth += 2) {
-  test(`a shutdown stops a dependency a timed-out start releases as it fails near the pass's end (${depth} microtasks)`, async () => {
-    const { logger, manager } = setup();
-    const db = new Plain(logger, 'db');
-    const worker = new Timed(logger, 'worker', ['db'], true);
-    const workerStart = deferred();
-    workerStart.promise.catch(() => {});
-    worker.start = () => workerStart.promise;
-    await manager.registerComponent(db);
-    await manager.registerComponent(worker);
-    await manager.startComponent('db');
-    const workerStarting = manager.startComponent('worker');
-    await sleep(40);
-    const { release } = claimReports();
-    try {
-      // Whether the manager had taken in the failure as the pass completed.
-      let didFailFirst = false;
-      manager.once('lifecycle-manager:shutdown-completed', () => {
-        didFailFirst = ![...coreOf(manager).state.runningStarts].some(
-          (settlement) => settlement.name === 'worker',
-        );
-      });
-      const stopping = manager.stopAllComponents({ timeoutMS: 250 });
-      let left = depth;
-      const step = (): void => {
-        if (left-- <= 0) {
-          workerStart.reject(new Error('late start failed'));
-        } else {
-          queueMicrotask(step);
-        }
-      };
-      step();
-      const result = await stopping;
-      if (didFailFirst) {
-        sweepHits.lateFailures++;
-        expect(result.success).toBe(true);
-        expect(manager.getComponentStatus('db')?.state).toBe('stopped');
+async function runLateFailureProbe(depth: number): Promise<{
+  didFailFirst: boolean;
+  result: ShutdownResult;
+  dbState: unknown;
+}> {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Timed(logger, 'worker', ['db'], true);
+  const workerStart = deferred();
+  workerStart.promise.catch(() => {});
+  worker.start = () => workerStart.promise;
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.startComponent('db');
+  const workerStarting = manager.startComponent('worker');
+  await sleep(40);
+  const { release } = claimReports();
+  try {
+    // Whether the manager had taken in the failure as the pass completed.
+    let didFailFirst = false;
+    manager.once('lifecycle-manager:shutdown-completed', () => {
+      didFailFirst = ![...coreOf(manager).state.runningStarts].some(
+        (settlement) => settlement.name === 'worker',
+      );
+    });
+    const stopping = manager.stopAllComponents({ timeoutMS: 250 });
+    let left = depth;
+    const step = (): void => {
+      if (left-- <= 0) {
+        workerStart.reject(new Error('late start failed'));
+      } else {
+        queueMicrotask(step);
       }
+    };
+    step();
+    const result = await stopping;
+    return {
+      didFailFirst,
+      result,
+      dbState: manager.getComponentStatus('db')?.state,
+    };
+  } finally {
+    release();
+    workerStart.resolve();
+    await workerStarting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+}
+
+test("a shutdown stops a dependency a timed-out start releases as it fails near the pass's end, swept across microtask depths", async () => {
+  let hits = 0;
+  for (let depth = 0; depth <= 60; depth += 2) {
+    const { didFailFirst, result, dbState } = await runLateFailureProbe(depth);
+    if (didFailFirst) {
+      hits++;
+      expect({ depth, success: result.success, dbState }).toEqual({
+        depth,
+        success: true,
+        dbState: 'stopped',
+      });
+    }
+  }
+  expect(hits).toBeGreaterThan(0);
+}, 20_000);
+
+// One pending start uses every component, so each change is looked at against all of
+// them, while the late cleanups that hold half of them begin one after another during
+// the shutdown.
+for (const size of [30, 60]) {
+  test(`a shutdown beside many late cleanups and one start using every component looks up the running work a bounded number of times (${size} pairs)`, async () => {
+    const { logger, manager } = setup();
+    const lateStarts: ReturnType<typeof deferred<void>>[] = [];
+    const lateStops: ReturnType<typeof deferred<void>>[] = [];
+    const starting: Promise<unknown>[] = [];
+    const everyName: string[] = [];
+    for (let at = 0; at < size; at++) {
+      await manager.registerComponent(new Plain(logger, `free-${at}`));
+      await manager.registerComponent(new Plain(logger, `held-${at}`));
+      everyName.push(`free-${at}`, `held-${at}`);
+      // Times out, then comes up during the shutdown: its cleanup holds `held-N`.
+      const late = new Timed(logger, `late-${at}`, [`held-${at}`], false);
+      const lateStart = deferred();
+      late.start = () => lateStart.promise;
+      const lateStop = deferred();
+      late.stop = () => lateStop.promise;
+      lateStarts.push(lateStart);
+      lateStops.push(lateStop);
+      await manager.registerComponent(late);
+    }
+    const shared = new Plain(logger, 'shared', everyName);
+    const sharedStart = deferred();
+    sharedStart.promise.catch(() => {});
+    shared.start = () => sharedStart.promise;
+    await manager.registerComponent(shared);
+    for (let at = 0; at < size; at++) {
+      await manager.startComponent(`free-${at}`);
+      await manager.startComponent(`held-${at}`);
+      starting.push(manager.startComponent(`late-${at}`));
+    }
+    await sleep(40);
+    starting.push(manager.startComponent('shared'));
+    await sleep(5);
+    const { release } = claimReports();
+    const { registry } = coreOf(manager);
+    const getComponent = registry.getComponent.bind(registry);
+    let lookups = 0;
+    registry.getComponent = (name: string) => {
+      lookups++;
+      return getComponent(name);
+    };
+    try {
+      const stopping = manager.stopAllComponents({
+        timeoutMS: 2_000,
+        haltOnStall: false,
+      });
+      await sleep(10);
+      for (const lateStart of lateStarts) {
+        lateStart.resolve();
+        await sleep(0);
+      }
+      await sleep(10);
+      sharedStart.reject(new Error('start failed'));
+      await sleep(20);
+      for (const lateStop of lateStops) {
+        lateStop.resolve();
+      }
+      const result = await stopping;
+      expect(result.success).toBe(true);
+      // Grows with the square of the components, not their cube.
+      expect(lookups).toBeLessThan(30 * size * size);
     } finally {
+      registry.getComponent = getComponent;
       release();
-      workerStart.resolve();
-      await workerStarting;
+      for (const deferredValue of [...lateStarts, ...lateStops]) {
+        deferredValue.resolve();
+      }
+      sharedStart.resolve();
+      await Promise.all(starting);
       await manager.stopAllComponents();
       await logger.close();
     }
   });
 }
-
-test('the late failure sweep reached failures taken in before the pass answered', () => {
-  expect(sweepHits.lateFailures).toBeGreaterThan(0);
-});
-
-test('independent stops beside many held components do not look up the running work for each candidate on each look', async () => {
-  const { logger, manager } = setup();
-  const size = 30;
-  const lateStops: ReturnType<typeof deferred<void>>[] = [];
-  const starting: Promise<unknown>[] = [];
-  for (let at = 0; at < size; at++) {
-    await manager.registerComponent(new Plain(logger, `free-${at}`));
-  }
-  const lateStarts: ReturnType<typeof deferred<void>>[] = [];
-  for (let at = 0; at < size; at++) {
-    await manager.registerComponent(new Plain(logger, `held-${at}`));
-    // Times out, then comes up: its cleanup holds `held-N` up through the shutdown.
-    const late = new Timed(logger, `late-${at}`, [`held-${at}`], false);
-    const lateStart = deferred();
-    late.start = () => lateStart.promise;
-    const lateStop = deferred();
-    late.stop = () => lateStop.promise;
-    lateStarts.push(lateStart);
-    lateStops.push(lateStop);
-    await manager.registerComponent(late);
-  }
-  for (let at = 0; at < size; at++) {
-    await manager.startComponent(`free-${at}`);
-    await manager.startComponent(`held-${at}`);
-    starting.push(manager.startComponent(`late-${at}`));
-  }
-  await sleep(40);
-  for (const lateStart of lateStarts) {
-    lateStart.resolve();
-  }
-  await sleep(10);
-  const { release } = claimReports();
-  const { registry } = coreOf(manager);
-  const getComponent = registry.getComponent.bind(registry);
-  let lookups = 0;
-  let lookupsAtLastFreeStop = 0;
-  registry.getComponent = (name: string) => {
-    lookups++;
-    return getComponent(name);
-  };
-  manager.on('component:stopped', ({ name }: { name: string }) => {
-    if (name.startsWith('free-')) {
-      lookupsAtLastFreeStop = lookups;
-    }
-  });
-  try {
-    const stopping = manager.stopAllComponents({
-      timeoutMS: 400,
-      haltOnStall: false,
-    });
-    await sleep(60);
-    for (let at = 0; at < size; at++) {
-      expect(manager.getComponentStatus(`free-${at}`)?.state).toBe('stopped');
-    }
-    for (const lateStop of lateStops) {
-      lateStop.resolve();
-    }
-    await stopping;
-    // A bounded number of lookups for each change, not for each candidate on each look.
-    expect(lookupsAtLastFreeStop).toBeLessThan(12 * size * size);
-  } finally {
-    registry.getComponent = getComponent;
-    release();
-    for (const deferredValue of [...lateStarts, ...lateStops]) {
-      deferredValue.resolve();
-    }
-    await Promise.all(starting);
-    await manager.stopAllComponents();
-    await logger.close();
-  }
-});

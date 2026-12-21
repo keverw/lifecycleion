@@ -470,6 +470,9 @@ export class LifecycleManagerState {
 
   // State flags
   public isStarting = false;
+  // Called once each as a bulk startup releases its latch: work that a running startup
+  // only put off, such as a requester's follow-up shutdown.
+  public readonly startupEndWaiters = new Set<() => void>();
   public autoAttachedSignalsDuringStartup = false;
   // Auto-starts inherited from a restart gap, accepted during initial ordering, or
   // queued for a follow-up batch. Removed when their batch freezes its order; those

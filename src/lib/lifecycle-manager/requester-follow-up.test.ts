@@ -5,6 +5,18 @@ import { ArraySink } from '../logger/sinks/array';
 import { LifecycleManager } from './lifecycle-manager';
 import { claimReports, deferred, Plain, setup } from './test-helpers';
 
+// Polls until nothing is running, so a loaded runner gets time for the follow-up
+// shutdown to finish rather than a fixed wait.
+async function waitUntilNothingRuns(manager: LifecycleManager): Promise<void> {
+  for (
+    let waited = 0;
+    manager.getRunningComponentNames().length > 0 && waited < 2000;
+    waited += 10
+  ) {
+    await sleep(10);
+  }
+}
+
 // A component that asks for a shutdown from its own `start()` or `stop()` keeps its
 // dependencies up while that pass runs. Once it has settled, a follow-up pass stops them.
 
@@ -234,7 +246,7 @@ test('a log sink that asks for a shutdown on the follow-up line finds it already
   const sink = new ArraySink();
   const write = sink.write.bind(sink);
   sink.write = (entry) => {
-    if (entry.message.includes('component-requested shutdown kept up')) {
+    if (entry.message.includes('shutdown kept up for work still running')) {
       const request = created.manager?.stopAllComponents();
       if (request) {
         sinkRequests.push(request);
@@ -438,6 +450,133 @@ test('no follow-up runs once the requested pass itself stopped what a requesting
     release();
     appGate.resolve();
     otherStart.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+for (const via of ['startAllComponents', 'restartAllComponents'] as const) {
+  for (const from of ['handle', 'manager'] as const) {
+    for (const isAwaited of [true, false]) {
+      test(`a shutdown a stop requests during a startup rollback leaves nothing running (${via}, ${from}, ${isAwaited ? 'awaited' : 'not awaited'})`, async () => {
+        const { logger, manager } = setup();
+        const db = new Plain(logger, 'db');
+        const app = new Plain(logger, 'app', ['db']);
+        const broken = new Plain(logger, 'broken', ['app']);
+        let shouldFail = via === 'startAllComponents';
+        broken.start = (): Promise<void> => {
+          if (shouldFail) {
+            isRollingBack = true;
+            return Promise.reject(new Error('bad config'));
+          }
+          return Promise.resolve();
+        };
+        let request: Promise<unknown> | undefined;
+        let isRollingBack = false;
+        app.stop = async function (this: Plain): Promise<void> {
+          if (!isRollingBack) {
+            return;
+          }
+          request =
+            from === 'handle'
+              ? this.lifecycle.stopAllComponents()
+              : manager.stopAllComponents();
+          if (isAwaited) {
+            await request;
+          }
+        };
+        for (const component of [db, app, broken]) {
+          await manager.registerComponent(component);
+        }
+        const { release } = claimReports();
+        try {
+          if (via === 'restartAllComponents') {
+            await manager.startAllComponents();
+            shouldFail = true;
+          }
+          const result =
+            via === 'startAllComponents'
+              ? await manager.startAllComponents()
+              : await manager.restartAllComponents();
+          expect(result.success).toBe(false);
+          expect(request).toBeDefined();
+          await request;
+          await waitUntilNothingRuns(manager);
+          expect(manager.getRunningComponentNames()).toEqual([]);
+        } finally {
+          release();
+          isRollingBack = false;
+          await manager.stopAllComponents();
+          await logger.close();
+        }
+      });
+    }
+  }
+}
+
+for (const outcome of ['resolves', 'rejects'] as const) {
+  test(`dependencies a shutdown kept up for a timed-out start are stopped once that start ${outcome}`, async () => {
+    const { logger, manager } = setup();
+    const db = new Plain(logger, 'db');
+    const worker = new Plain(logger, 'worker', ['db']);
+    Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+    const workerStart = deferred();
+    workerStart.promise.catch(() => {});
+    worker.start = () => workerStart.promise;
+    await manager.registerComponent(db);
+    await manager.registerComponent(worker);
+    await manager.startComponent('db');
+    const { release } = claimReports();
+    try {
+      const workerStarting = manager.startComponent('worker');
+      await sleep(30);
+      const result = await manager.stopAllComponents();
+      expect(result.code).toBe('cleanup_incomplete');
+      expect(manager.getComponentStatus('db')?.state).toBe('running');
+      if (outcome === 'resolves') {
+        workerStart.resolve();
+      } else {
+        workerStart.reject(new Error('late start failed'));
+      }
+      await workerStarting;
+      await waitUntilNothingRuns(manager);
+      expect(manager.getRunningComponentNames()).toEqual([]);
+    } finally {
+      release();
+      workerStart.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+test('no follow-up stops a component started after a shutdown kept dependencies up for a timed-out start', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const other = new Plain(logger, 'other');
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+  const workerStart = deferred();
+  workerStart.promise.catch(() => {});
+  worker.start = () => workerStart.promise;
+  for (const component of [db, worker, other]) {
+    await manager.registerComponent(component);
+  }
+  await manager.startComponent('db');
+  const { release } = claimReports();
+  try {
+    const workerStarting = manager.startComponent('worker');
+    await sleep(30);
+    await manager.stopAllComponents();
+    await manager.startComponent('other');
+    workerStart.reject(new Error('late start failed'));
+    await workerStarting;
+    await sleep(30);
+    expect(manager.getComponentStatus('other')?.state).toBe('running');
+    expect(manager.getComponentStatus('db')?.state).toBe('running');
+  } finally {
+    release();
+    workerStart.resolve();
     await manager.stopAllComponents();
     await logger.close();
   }

@@ -63,7 +63,7 @@ for (const timeoutMS of [0, 1000]) {
   }
 }
 
-test('an expired shutdown does not resume stopping dependencies after startup settles', async () => {
+test('an expired shutdown leaves its dependencies to one follow-up shutdown once startup settles', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker', ['database']);
@@ -77,11 +77,18 @@ test('an expired shutdown does not resume stopping dependencies after startup se
     const result = await manager.stopAllComponents({ timeoutMS: 10 });
     expect(result.code).toBe('shutdown_timeout');
     expect(manager.getComponentStatus('database')?.state).toBe('running');
+    let followUps = 0;
+    manager.on('lifecycle-manager:shutdown-completed', () => {
+      followUps++;
+    });
     gate.resolve();
     await starting;
-    await Promise.resolve();
-    expect(manager.getComponentStatus('database')?.state).toBe('running');
-    expect((await manager.stopAllComponents()).success).toBe(true);
+    for (let waited = 0; followUps === 0 && waited < 2000; waited += 10) {
+      await sleep(10);
+    }
+    await sleep(10);
+    expect(followUps).toBe(1);
+    expect(manager.getRunningComponentNames()).toEqual([]);
   } finally {
     gate.resolve();
     await starting;
@@ -387,7 +394,14 @@ test('shutdown requested after a start hook yields is bounded by its deadline', 
     expect(result.code).toBe('shutdown_in_progress');
     expect(databaseStateAtReturn).toBe('running');
     expect(manager.getComponentStatus('worker')?.state).toBe('stopped');
-    expect((await manager.stopAllComponents()).success).toBe(true);
+    // The follow-up shutdown armed as the pass ended stops what it kept up.
+    for (
+      let waited = 0;
+      manager.getRunningComponentNames().length > 0 && waited < 2000;
+      waited += 10
+    ) {
+      await sleep(10);
+    }
     expect(manager.getRunningComponentNames()).toEqual([]);
   } finally {
     await manager.stopAllComponents();

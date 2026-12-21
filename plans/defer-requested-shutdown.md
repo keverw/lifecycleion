@@ -24,7 +24,7 @@ Today the shutdown runs while that start is still running. The pass cannot wait 
 - the logger exit hook's no-requester mark (`isLoggerExitShutdownCall`)
 - the guess that any handle call made while the start is pending, from a timer for example, is the start's own
 
-The pass's result also reports them as still running, for example `Shutdown is still in progress for: app, db`. A second pass has to clean up after it: once every requester still running as the pass ended has settled, the manager runs one follow-up shutdown that stops what was kept up (`armRequesterFollowUp()` in `internal/shutdown-pass.ts`), and a logger exit behind such a pass runs its own (`beginLoggerExitFollowUpPass()`). The caller still sees two shutdowns where it asked for one.
+The pass's result also reports them as still running, for example `Shutdown is still in progress for: app, db`. A second pass has to clean up after it: once every requester still running as the pass ended has settled, the manager runs one follow-up shutdown that stops what was kept up (`armFollowUpShutdown()` in `internal/shutdown-pass.ts`, which also covers start work a pass did not wait for, and waits out a bulk startup running then), and a logger exit behind such a pass runs its own (`beginLoggerExitFollowUpPass()`). The caller still sees two shutdowns where it asked for one.
 
 ## Proposal
 
@@ -101,7 +101,7 @@ These stay, because other paths still need them:
 - The requester exemption for a `stop()` or `onShutdownForce()` that requests its own shutdown, and the dependencies kept up for it. Deferring does not apply there: the request comes from a stop the pass would otherwise wait for.
 - Late warnings, which also cover dependencies released mid-pass by a held stall or an abandoned start, and the kept-up dependencies of a requesting stop.
 - The logger exit hook's `isLoggerExitShutdownCall` mark, which still keeps an exit logged from `stop()` or `onShutdownForce()` from counting that hook as its requester.
-- The requester follow-up shutdown (`armRequesterFollowUp()`) and the logger exit's follow-up (`beginLoggerExitFollowUpPass()`), for a requesting `stop()` or `onShutdownForce()`, which still keeps its dependencies up. For a request from `start()` neither is needed any more: the deferred shutdown runs once that start has settled, so it stops everything itself. Drop the `start()` cases from their tests (`requester-follow-up.test.ts`, `requester-follow-up.integration.test.ts`, `logger-exit-from-hook.test.ts`).
+- The requester side of the follow-up shutdown (`armFollowUpShutdown()`) and the logger exit's follow-up (`beginLoggerExitFollowUpPass()`), for a requesting `stop()` or `onShutdownForce()`, which still keeps its dependencies up. For a request from `start()` neither is needed any more: the deferred shutdown runs once that start has settled, so it stops everything itself. Drop the `start()` cases from their tests (`requester-follow-up.test.ts`, `requester-follow-up.integration.test.ts`, `logger-exit-from-hook.test.ts`).
 
 ## Docs
 

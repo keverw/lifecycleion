@@ -1128,15 +1128,19 @@ test('a shutdown that timed out while joining a start reads no dependencies once
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker', ['database']);
+  const other = new Plain(logger, 'other');
   const gate = deferred();
   worker.start = () => gate.promise;
   await manager.registerComponent(database);
   await manager.registerComponent(worker);
+  await manager.registerComponent(other);
   await manager.startComponent('database');
   const starting = manager.startComponent('worker');
   try {
     const result = await manager.stopAllComponents({ timeoutMS: 20 });
     expect(result.code).toBe('shutdown_timeout');
+    // A start begun since cancels the follow-up shutdown, which would read them anew.
+    await manager.startComponent('other');
     let reads = 0;
     for (const component of [database, worker]) {
       const original = component.getDependencies.bind(component);
