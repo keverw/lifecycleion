@@ -1506,6 +1506,13 @@ export class ShutdownPassRunner {
           warningExcluded.add(name);
           protectDependencies(name, warningExcluded);
         }
+        // Up only until its automatic stop: warned just before this pass stops it, if
+        // that stop is refused for a dependent.
+        for (const name of runningComponentsToStop) {
+          if (this.core.componentAccess.isLateStartCleanupPending(name)) {
+            warningExcluded.add(name);
+          }
+        }
         // These dependencies are already known to remain available this pass.
         // Do not ask them to drain before deciding to preserve them.
         // Skipped when setup has already spent the budget.

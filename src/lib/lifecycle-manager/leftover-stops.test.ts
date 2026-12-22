@@ -821,6 +821,53 @@ test('a component left up after its signals failed to attach can be reached agai
   }
 });
 
+for (const shutdownWarningTimeoutMS of [0, 50]) {
+  test(`a component left up for a dependent as a shutdown begins is warned before it is stopped (timeout: ${shutdownWarningTimeoutMS})`, async () => {
+    const { logger, manager } = setup({
+      attachSignalsOnStart: true,
+      shutdownWarningTimeoutMS,
+    });
+    const base = new Plain(logger, 'base');
+    const user = new Plain(logger, 'user', ['base']);
+    const calls: string[] = [];
+    Object.assign(base, {
+      onShutdownWarning: () => {
+        calls.push('warned');
+      },
+    });
+    base.stop = () => {
+      calls.push('stopped');
+      return Promise.resolve();
+    };
+    user.start = () => sleep(20);
+    manager.attachSignals = fail;
+    await manager.registerComponent(base);
+    await manager.registerComponent(user);
+    const { release } = claimReports();
+    let userStart: Promise<unknown> | undefined;
+    let shutdown: Promise<{ success: boolean }> | undefined;
+    manager.once('component:started', () => {
+      userStart = manager.startComponent('user', {
+        allowNonRunningDependencies: true,
+      });
+      shutdown = manager.stopAllComponents();
+    });
+    try {
+      expect((await manager.startComponent('base')).code).toBe(
+        'signal_attach_failed',
+      );
+      await userStart;
+      expect((await shutdown)?.success).toBe(true);
+      expect(calls).toEqual(['warned', 'stopped']);
+      expect(manager.getRunningComponentNames()).toEqual([]);
+    } finally {
+      await manager.stopAllComponents();
+      release();
+      await logger.close();
+    }
+  });
+}
+
 test('signals are attached and announced before a started listener runs', async () => {
   const { logger, manager } = setup({ attachSignalsOnStart: true });
   const events: string[] = [];

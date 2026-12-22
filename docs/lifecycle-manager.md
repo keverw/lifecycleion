@@ -614,7 +614,7 @@ Startup rollback likewise preserves dependencies of independent work and pending
 The shutdown process has three phases:
 
 1. **Global Warning Phase** (manager-level timeout)
-   - Calls `onShutdownWarning()` on the components running as the pass begins, and on stalled components it will retry (stalled when it began, with `retryStalled` on and an `onShutdownForce()` to run). Dependencies the pass keeps up are left out: those of a requesting start or stop until they are released, and those of an abandoned start it does not wait for or a held stall. The dependencies of a start the pass waits for are warned with everything else. A component that finishes starting or stalls during the pass gets no warning
+   - Calls `onShutdownWarning()` on the components running as the pass begins, and on stalled components it will retry (stalled when it began, with `retryStalled` on and an `onShutdownForce()` to run). Dependencies the pass keeps up are left out: those of a requesting start or stop until they are released, and those of an abandoned start it does not wait for or a held stall. A component the manager is about to stop on its own is left out too, and is warned just before the pass stops it if it is left up for a dependent instead. The dependencies of a start the pass waits for are warned with everything else. A component that finishes starting or stalls during the pass gets no warning
    - Best for quick, non-blocking prep (stop accepting new work)
    - Avoid long-running persistence here, treat it as best-effort and minimal
    - Non-blocking - components continue running and there is no cancellation signal
