@@ -816,6 +816,7 @@ test('a component left up after its signals failed to attach can be reached agai
     expect((await manager.startAllComponents()).success).toBe(true);
   } finally {
     await manager.stopAllComponents();
+    manager.detachSignals();
     release();
     await logger.close();
   }
