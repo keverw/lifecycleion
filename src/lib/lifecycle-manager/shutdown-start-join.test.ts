@@ -134,7 +134,13 @@ for (const timeoutMS of [0, 1000]) {
       gate.resolve();
       await cleanupEntered.promise;
       cleanupGate.resolve();
-      await sleep(20);
+      for (
+        let waited = 0;
+        manager.getRunningComponentNames().length > 0 && waited < 2000;
+        waited += 10
+      ) {
+        await sleep(10);
+      }
       expect(manager.getRunningComponentNames()).toEqual([]);
     } finally {
       gate.resolve();
