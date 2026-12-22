@@ -834,48 +834,125 @@ test('a listener that reattaches from a detach cleanup report follows signals-de
 });
 
 describe('signals while a timed-out start is still pending', () => {
-  test('stay attached so a stalled late-start cleanup can still be reached', async () => {
-    const { logger, manager } = setup({
-      attachSignalsBeforeStartup: true,
-      detachSignalsOnStop: true,
-    });
+  // Attached by the caller, not by `attachSignalsOnStart`. They come off as `db`, the last
+  // component up, stops.
+  async function stopAllBesideLateStart(
+    manager: LifecycleManager,
+    logger: Logger,
+    component: LateStart,
+  ): Promise<void> {
+    await manager.registerComponent(new Plain(logger, 'db'));
+    await manager.registerComponent(component);
+    manager.attachSignals();
+    await manager.startComponent('db');
+    expect((await manager.startComponent('late')).code).toBe(
+      'component_startup_timeout',
+    );
+    expect(manager.getSignalStatus().isAttached).toBe(true);
+    expect((await manager.stopComponent('db')).success).toBe(true);
+    expect(manager.getSignalStatus().isAttached).toBe(false);
+  }
+
+  test('come off as nothing is left, and are back for a late start whose cleanup stalls', async () => {
+    const { logger, manager } = setup({ detachSignalsOnStop: true });
     const signals = fakeSignals(manager);
     const component = new LateStart(logger);
-    await manager.registerComponent(component);
-
-    const result = await manager.startComponent('late');
-    expect(result.code).toBe('component_startup_timeout');
-    // Nothing is running, but the abandoned start may still come up.
-    expect(signals.isAttached()).toBe(true);
+    await stopAllBesideLateStart(manager, logger, component);
 
     component.gate.resolve();
     await sleep(120);
 
     expect(manager.getComponentStatus('late')?.state).toBe('stalled');
     expect(signals.isAttached()).toBe(true);
+    expect(signals.detachCalls()).toBe(1);
+  });
+
+  test('come off again once the late start is cleaned up', async () => {
+    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const signals = fakeSignals(manager);
+    const component = new LateStart(logger);
+    let wasAttachedInStop = false;
+    component.stop = () => {
+      wasAttachedInStop = signals.isAttached();
+      return Promise.resolve();
+    };
+    await stopAllBesideLateStart(manager, logger, component);
+
+    component.gate.resolve();
+    await sleep(20);
+
+    expect(wasAttachedInStop).toBe(true);
+    expect(signals.isAttached()).toBe(false);
+  });
+
+  test('are back for a late start when the automatic detach threw after taking them off', async () => {
+    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const signals = fakeSignals(manager);
+    const detach = manager.detachSignals.bind(manager);
+    manager.detachSignals = () => {
+      detach();
+      throw new Error('listener removal failed');
+    };
+    const { release } = claimReports();
+    try {
+      const component = new LateStart(logger);
+      await stopAllBesideLateStart(manager, logger, component);
+      component.gate.resolve();
+      await sleep(120);
+
+      expect(manager.getComponentStatus('late')?.state).toBe('stalled');
+      expect(signals.isAttached()).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
+  test('stay off for a late start once the caller has detached them', async () => {
+    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const component = new LateStart(logger);
+    try {
+      await stopAllBesideLateStart(manager, logger, component);
+      manager.detachSignals();
+
+      component.gate.resolve();
+      await sleep(120);
+
+      expect(manager.getComponentStatus('late')?.state).toBe('stalled');
+      expect(manager.getSignalStatus().isAttached).toBe(false);
+    } finally {
+      manager.detachSignals();
+    }
+  });
+
+  test('stay attached while another component is stalled', async () => {
+    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const signals = fakeSignals(manager);
+    const stuck = new LateStart(logger, 'stuck');
+    stuck.gate.resolve();
+    await manager.registerComponent(stuck);
+    await manager.registerComponent(new LateStart(logger));
+    manager.attachSignals();
+    await manager.startComponent('stuck');
+    await manager.startComponent('late');
+    await manager.stopAllComponents({ haltOnStall: false });
+
+    expect(manager.getStalledComponentNames()).toEqual(['stuck']);
+    expect(signals.isAttached()).toBe(true);
     expect(signals.detachCalls()).toBe(0);
   });
 
-  test('come off once the abandoned start rejects', async () => {
-    const { logger, manager } = setup({
-      attachSignalsBeforeStartup: true,
-      detachSignalsOnStop: true,
-    });
+  test('come off after a failed shutdown that left only the start', async () => {
+    const { logger, manager } = setup({ detachSignalsOnStop: true });
     const signals = fakeSignals(manager);
-    const component = new LateStart(logger);
-    await manager.registerComponent(component);
-
+    await manager.registerComponent(new Plain(logger, 'db'));
+    await manager.registerComponent(new LateStart(logger));
+    manager.attachSignals();
+    await manager.startComponent('db');
     await manager.startComponent('late');
     expect(signals.isAttached()).toBe(true);
 
-    component.gate.reject(new Error('late failure'));
-    await sleep(20);
-
-    expect(manager.getComponentStatus('late')?.state).toBe(
-      'starting-timed-out',
-    );
+    expect((await manager.stopAllComponents()).code).toBe('cleanup_incomplete');
     expect(signals.isAttached()).toBe(false);
-    expect(signals.detachCalls()).toBe(1);
   });
 });
 

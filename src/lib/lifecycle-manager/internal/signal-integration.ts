@@ -15,11 +15,13 @@ import type {
 import { runSignalBroadcast } from './component-inspection';
 import type { ManagerConfig } from './manager-config';
 import type { ManagerCore } from './manager-core';
+import type { StartSettlement } from './manager-state';
 import {
   crashedSignalBroadcastResult,
   failedSignalCallbackResult,
   settleOperation,
 } from './operation-policy';
+import { isReleasedStart } from './start-settlements';
 import { observeVoidHookResult } from './void-hook-result';
 
 type SignalRequestKind = SignalBroadcastResult['signal'];
@@ -133,6 +135,12 @@ export class SignalIntegration {
   // Set as an `attachSignalsOnStart` attach fails, until an attach succeeds or signals are detached: see
   // `isAutoAttachRetryDue()`.
   private didAutoAttachFail = false;
+  /**
+   * The given-up starts still pending as `detachSignalsOnStop` detached. One that comes up
+   * after all attaches signals again before its cleanup stops it, so a stall of that stop
+   * can be retried or forced with Ctrl+C. Emptied by any attach, and by a caller's detach.
+   */
+  private startsDetachedBeside = new Set<StartSettlement>();
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -146,6 +154,7 @@ export class SignalIntegration {
       // A new attach supersedes a detach that was still waiting to run.
       this.isSignalDetachDeferred = false;
       this.deferredDetachLogMessage = undefined;
+      this.startsDetachedBeside.clear();
 
       // Check if already attached (not just if instance exists)
       if (this.core.state.processSignalManager?.getStatus().isAttached) {
@@ -183,6 +192,7 @@ export class SignalIntegration {
   public detach(): void {
     // Going without signals is the caller's choice from here.
     this.didAutoAttachFail = false;
+    this.startsDetachedBeside.clear();
     this.core.dispatcher.withTransition(() => {
       if (!this.core.state.processSignalManager?.getStatus().isAttached) {
         return; // Not attached
@@ -367,13 +377,15 @@ export class SignalIntegration {
    * unregister that clears the last stall runs this again.
    *
    * Nor while anything transient is in flight - a startup or shutdown latch, a
-   * component starting or stopping, a late-startup cleanup or the timed-out start it
-   * waits on - since each of those can
+   * component starting or stopping, a late-startup cleanup - since each of those can
    * still leave something running or stalled. A shutdown pass in particular still needs
-   * SIGINT/SIGTERM for escalation, and decides once it ends, running a detach it
-   * deferred only after a clean pass. The detach is deferred rather than dropped, with
-   * the line it logs, and whichever of those ends runs it again through
-   * {@link runDeferredSignalDetach}.
+   * SIGINT/SIGTERM for escalation, and decides once it ends. The detach is deferred
+   * rather than dropped, with the line it logs, and whichever of those ends runs it again
+   * through {@link runDeferredSignalDetach}.
+   *
+   * A start the manager gave up on does not hold it back: it may never settle, and
+   * attached signals read a terminal's stdin, which keeps the process alive. If it comes
+   * up after all, {@link reattachForLateStart} puts them back.
    */
   public detachSignalsIfIdle(
     trigger: string,
@@ -400,13 +412,22 @@ export class SignalIntegration {
 
       this.isSignalDetachDeferred = false;
       this.deferredDetachLogMessage = undefined;
+      const pendingLateStarts =
+        this.core.lateStartRecovery.startsAwaitingCleanup();
       // Detached before the line is logged, not after: logging runs the caller's sinks,
       // and one that starts a startup from here attached nothing - the handlers were still
       // up - so detaching after it pulled them out from under that startup. Worded in the
       // past, and only on success: a failed detach has already said so. Nor once a
       // `signals-detached` listener has attached them again - a startup it began with
       // `attachSignalsBeforeStartup` - where the line would contradict the state.
-      if (this.autoDetachSignals(trigger)) {
+      const didDetach = this.autoDetachSignals(trigger);
+      // A detach that throws can still have taken them off.
+      if (
+        this.core.state.processSignalManager?.getStatus().isAttached !== true
+      ) {
+        this.startsDetachedBeside = new Set(pendingLateStarts);
+      }
+      if (didDetach) {
         this.core.dispatcher.afterNotifications(() => {
           if (
             this.core.state.processSignalManager?.getStatus().isAttached !==
@@ -424,7 +445,7 @@ export class SignalIntegration {
    * operations that held it has ended, logging the line it was deferred with. Nothing
    * when none is deferred: nothing asked for one, or an attach since superseded it.
    *
-   * `isEndingShutdownPass` is for a clean shutdown pass, which runs this before it
+   * `isEndingShutdownPass` is for an ending shutdown pass, which runs this before it
    * releases its own latch.
    */
   public runDeferredSignalDetach(
@@ -436,6 +457,24 @@ export class SignalIntegration {
         logMessage: this.deferredDetachLogMessage,
         isEndingShutdownPass: options.isEndingShutdownPass,
       });
+    }
+  }
+
+  /**
+   * Attaches signals again for a given-up start that came up after `detachSignalsOnStop`
+   * detached beside it, however they were attached before. A failure is logged and
+   * reported; the cleanup goes on without them.
+   */
+  public reattachForLateStart(settlement: StartSettlement): void {
+    if (!this.startsDetachedBeside.has(settlement)) {
+      return;
+    }
+    const attach = this.autoAttachSignals('late start');
+    if (attach.outcome === 'failed') {
+      reportCallbackError(
+        'lifecycle-manager signal attach for a late start',
+        attach.error,
+      );
     }
   }
 
@@ -464,8 +503,7 @@ export class SignalIntegration {
     if (
       this.core.state.isStarting ||
       (this.core.shutdownPass.isShuttingDown && !isEndingShutdownPass) ||
-      this.core.state.pendingBulkStartupCleanup.size > 0 ||
-      this.core.lateStartRecovery.hasAbandonedStartAwaitingCleanup()
+      this.core.state.pendingBulkStartupCleanup.size > 0
     ) {
       return true;
     }
@@ -481,7 +519,7 @@ export class SignalIntegration {
     // state alone no longer says `starting`. The attempt runs the detach again as it
     // ends.
     for (const settlement of this.core.state.runningStarts) {
-      if (settlement.wasAbandoned !== true) {
+      if (!isReleasedStart(settlement)) {
         return true;
       }
     }

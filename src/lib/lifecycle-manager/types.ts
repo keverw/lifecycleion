@@ -465,8 +465,8 @@ export interface StopAllOptions {
    * Applies whether it was given up on before the pass began or while the pass waited on
    * it, and to an earlier start of a component that a retry has since replaced.
    * The wait is bounded by `timeoutMS`: when it runs out, the pass answers
-   * `shutdown_timeout`, and a follow-up without this option stops what it kept up. With
-   * `timeoutMS: 0` it lasts until `start()` settles. Once it does, its late cleanup
+   * `shutdown_timeout`, and a follow-up shutdown, which never uses this option, stops
+   * what it kept up. With `timeoutMS: 0` it lasts until `start()` settles. Once it does, its late cleanup
    * stops it and the pass goes on to its dependencies. allowStopWithPendingStarts takes
    * precedence: with it enabled, starts are not waited for at all.
    * restartAllComponents always disables this, including when configured globally.

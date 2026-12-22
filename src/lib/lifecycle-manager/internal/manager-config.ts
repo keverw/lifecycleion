@@ -9,6 +9,7 @@ import {
   resolveTimeoutMS,
   toTimerDelayMS,
 } from '../../internal/timer-limits';
+import { DEFAULT_SHUTDOWN_TIMEOUT_MS } from '../constants';
 import type {
   LifecycleManagerOptions,
   RepeatedShutdownRequestPolicy,
@@ -108,7 +109,7 @@ export function resolveManagerConfig(
   );
   const shutdownTimeoutMS = resolveTimeoutMS(
     requestedShutdownOptions?.timeoutMS,
-    30000,
+    DEFAULT_SHUTDOWN_TIMEOUT_MS,
     'shutdownOptions.timeoutMS',
   );
   const shouldRetryStalled = configFlag(

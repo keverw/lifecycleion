@@ -959,12 +959,18 @@ export class ComponentStop {
     dependent: string,
     component: BaseComponent,
   ): boolean {
+    // A shutdown pass under `waitForAbandonedStarts` keeps up what such a start uses, so
+    // a stop the manager makes beside it does too.
+    const passOptions = this.core.state.activeShutdownPass?.options;
+    const isWaitedFor =
+      passOptions?.waitForAbandonedStarts === true &&
+      !passOptions.allowStopWithPendingStarts;
     const settlements =
       this.core.state.startSettlementsByName.get(dependent) ?? [];
     for (const settlement of settlements) {
       if (
         isStartUnfinished(settlement) &&
-        !isReleasedStart(settlement) &&
+        (isWaitedFor || !isReleasedStart(settlement)) &&
         settlement.component === component &&
         this.core.startSettlements.isCurrentStartAttempt(
           dependent,
@@ -976,10 +982,10 @@ export class ComponentStop {
       }
     }
     // A start a newer attempt replaced can still be running, using its dependencies.
-    return this.core.startSettlements.isRunningStartHolding(
-      dependent,
-      component,
-    );
+    return isWaitedFor
+      ? this.core.startSettlements.runningStartCallOf(dependent, component) !==
+          undefined
+      : this.core.startSettlements.isRunningStartHolding(dependent, component);
   }
 
   /**

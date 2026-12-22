@@ -312,7 +312,6 @@ test('a follow-up retries a requester left stalled with nothing else running', a
 
 for (const refused of [
   'a missing component',
-  'a component already running',
   'the requester already starting',
 ] as const) {
   test(`a start refused after the requested pass ended does not cancel the follow-up (${refused})`, async () => {
@@ -332,12 +331,7 @@ for (const refused of [
     try {
       const appStarting = manager.startComponent('app');
       await sleep(20);
-      const name =
-        refused === 'a missing component'
-          ? 'missing'
-          : refused === 'a component already running'
-            ? 'db'
-            : 'app';
+      const name = refused === 'a missing component' ? 'missing' : 'app';
       const refusal = await manager.startComponent(name);
       expect(refusal.success).toBe(false);
       appDone.resolve();

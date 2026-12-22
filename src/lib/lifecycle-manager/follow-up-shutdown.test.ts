@@ -1961,3 +1961,111 @@ test('stopping rollback leftovers reads no getter of a component a dependent sti
     await logger.close();
   }
 });
+
+for (const shouldWait of [false, true]) {
+  test(`a shutdown that runs out of budget before it stops anything is followed at once beside a given-up start (waitForAbandonedStarts: ${shouldWait})`, async () => {
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 60 });
+    const db = new Plain(logger, 'db');
+    // Outlasts the budget in every pass that has only the caller's.
+    db.onShutdownWarning = () => new Promise<void>(() => {});
+    const { component: worker, start } = timedOutWorker(logger, 'worker', [
+      'db',
+    ]);
+    await manager.registerComponent(db);
+    await manager.registerComponent(worker);
+    try {
+      await manager.startComponent('db');
+      await manager.startComponent('worker');
+      expect(
+        (
+          await manager.stopAllComponents({
+            timeoutMS: 10,
+            waitForAbandonedStarts: shouldWait,
+          })
+        ).code,
+      ).toBe('shutdown_timeout');
+      await waitUntilNothingRuns(manager);
+      expect(manager.getRunningComponentNames()).toEqual([]);
+    } finally {
+      start.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+test('a follow-up does not wait for an abandoned start its shutdown would have waited for', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const { component: worker, start } = timedOutWorker(logger, 'worker', ['db']);
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: 400 });
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  const codes: (string | undefined)[] = [];
+  manager.on(
+    'lifecycle-manager:shutdown-completed',
+    (result: { code?: string }) => {
+      codes.push(result.code);
+    },
+  );
+  try {
+    await manager.startComponent('db');
+    void manager.startComponent('worker');
+    await manager.stopAllComponents({
+      timeoutMS: 200,
+      waitForAbandonedStarts: true,
+    });
+    await waitUntilNothingRuns(manager);
+    await sleep(20);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+    expect(codes).toEqual(['shutdown_timeout', 'cleanup_incomplete']);
+  } finally {
+    start.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+for (const didStop of [false, true]) {
+  test(`a follow-up that ran out of a full budget is followed at once only if it stopped something (${didStop})`, async () => {
+    const { logger, manager } = setup();
+    const { component: worker, start } = timedOutWorker(logger, 'worker', []);
+    await manager.registerComponent(new Plain(logger, 'db'));
+    await manager.registerComponent(worker);
+    try {
+      await manager.startComponent('db');
+      await manager.startComponent('worker');
+      const { shutdownPass, state } = coreOf(manager);
+      const runner = shutdownPass as unknown as {
+        createPass: (
+          options: object,
+          isRequestToStayDown: boolean,
+          isFollowUp: boolean,
+        ) => { stopOrder: string[] };
+        armFollowUpShutdown: (...args: unknown[]) => void;
+      };
+      const pass = runner.createPass(
+        { timeoutMS: 30_000, haltOnStall: true, retryStalled: true },
+        true,
+        true,
+      );
+      if (didStop) {
+        pass.stopOrder.push('other');
+      }
+      // As the pass ends at its deadline.
+      runner.armFollowUpShutdown(
+        'manual',
+        pass,
+        state.settledWorkCount,
+        0,
+        true,
+      );
+      await sleep(30);
+      expect(manager.isComponentRunning('db')).toBe(!didStop);
+    } finally {
+      start.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}

@@ -1,6 +1,9 @@
 // Keep this file scoped to lifecycle-manager strings that are reused in more
 // than one branch/path. One-off messages stay inline in the main class.
 
+/** The default `shutdownOptions.timeoutMS`. */
+export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 30_000;
+
 export const LIFECYCLE_MANAGER_MESSAGE_BULK_OPERATION_IN_PROGRESS =
   'Cannot unregister during bulk operation';
 export const LIFECYCLE_MANAGER_MESSAGE_COMPONENT_NOT_FOUND =

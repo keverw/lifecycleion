@@ -53,13 +53,17 @@ test.each([0, 100])(
       // Up only to be stopped, it is no target of the warning, whose timeout passes here.
       // Zero-deadline shutdown still joins that cleanup before it can finish.
       await sleep(shutdownWarningTimeoutMS + 20);
-      expect(warningSelectedEvents).toBe(0);
-      expect(warningCalls).toBe(0);
-      expect(warningCompletedEvents).toBe(0);
-      expect(warningSkippedEvents).toBe(0);
+      const expectNoWarning = (): void => {
+        expect(warningSelectedEvents).toBe(0);
+        expect(warningCalls).toBe(0);
+        expect(warningCompletedEvents).toBe(0);
+        expect(warningSkippedEvents).toBe(0);
+      };
+      expectNoWarning();
       expect(manager.getComponentStatus('component')?.state).toBe('stopping');
       finishStop.resolve();
       expect((await shutdown)?.success).toBe(true);
+      expectNoWarning();
     } finally {
       finishStop.resolve();
       expect((await startup).code).toBe('signal_attach_failed');

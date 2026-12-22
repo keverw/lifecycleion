@@ -6,7 +6,10 @@ import { reportCallbackError } from '../../safe-handle-callback';
 import { sleep } from '../../sleep';
 import { describeError, toError } from '../../to-error';
 import type { BaseComponent } from '../base-component';
-import { LIFECYCLE_MANAGER_MESSAGE_UNKNOWN_ERROR } from '../constants';
+import {
+  DEFAULT_SHUTDOWN_TIMEOUT_MS,
+  LIFECYCLE_MANAGER_MESSAGE_UNKNOWN_ERROR,
+} from '../constants';
 import type {
   ComponentOperationResult,
   ComponentStallInfo,
@@ -498,9 +501,8 @@ export class ShutdownPassRunner {
    * pass arms one follow-up - when such work is still in flight as it ends, or some
    * settled after its last look - and each time work of a component it waited on
    * settles after that, the manager runs one follow-up shutdown under the same options
-   * (but for a waited-out `waitForAbandonedStarts`, below), with a fresh budget and no
-   * requester. It
-   * keeps up what work still in flight uses, and arms the next follow-up as it ends. A
+   * but `waitForAbandonedStarts`, with a fresh budget and no requester. It keeps up what
+   * work still in flight uses, and arms the next follow-up as it ends. A
    * bulk startup running then - a rollback that handed its teardown to the pass, a
    * restart's startup phase - puts it off until that startup ends, when the checks are
    * made again. Not when another shutdown is running then, which arms its own, nor once
@@ -519,13 +521,17 @@ export class ShutdownPassRunner {
     didTimeOut: boolean,
   ): void {
     const { state } = this.core;
-    // A pass that waited out its budget on a start the manager gave up on has done what
-    // `waitForAbandonedStarts` asks. The start may never settle to wake a follow-up, so
-    // one runs at once, without the option, and stops what the wait kept up.
-    const didWaitOutAbandonedStart =
+    // A pass can run out of budget beside a start the manager gave up on, which may never
+    // settle to wake a follow-up, with components it never reached still up. One runs at
+    // once then, with enough budget to reach them. A follow-up that had that much already
+    // is itself followed so only if it stopped something: a pass that gets nowhere is not
+    // repeated for good.
+    const { timeoutMS } = pass.options;
+    const shouldFollowAtOnce =
       didTimeOut &&
-      pass.options.waitForAbandonedStarts &&
-      !pass.options.allowStopWithPendingStarts &&
+      (!pass.isFollowUp ||
+        timeoutMS < DEFAULT_SHUTDOWN_TIMEOUT_MS ||
+        pass.stopOrder.length > 0) &&
       [...state.runningStarts].some((start) => isReleasedStart(start));
     const hasSettledSinceLastLook =
       state.settledWorkCount !== settledWorkAtLastLook;
@@ -542,15 +548,20 @@ export class ShutdownPassRunner {
     }
     this.pendingFollowUp = {
       method,
-      options: didWaitOutAbandonedStart
-        ? { ...pass.options, waitForAbandonedStarts: false }
-        : pass.options,
+      options: {
+        ...pass.options,
+        // The caller's wait is over: nobody waits on a follow-up.
+        waitForAbandonedStarts: false,
+        timeoutMS: shouldFollowAtOnce
+          ? Math.max(timeoutMS, DEFAULT_SHUTDOWN_TIMEOUT_MS)
+          : timeoutMS,
+      },
       stayDownRequests: state.stayDownRequestCount,
       startAttempts: state.startAttemptsBegun,
       proceededExits: proceededExitsAtPassStart,
       waitingOn,
     };
-    if (hasSettledSinceLastLook || didWaitOutAbandonedStart) {
+    if (hasSettledSinceLastLook || shouldFollowAtOnce) {
       this.queueFollowUpCheck();
     }
   }
@@ -1872,9 +1883,10 @@ export class ShutdownPassRunner {
             isStartStillInProgress(startName) ||
             this.core.state.stalledComponents.has(startName)
           ) {
-            if (!canReleaseStartupDependencies(startName)) {
-              joinProtectedStarts.add(startName);
-            }
+            // One that releases its dependencies now can still come up before they are
+            // stopped, and its cleanup then holds them: `refreshProtectedDependencies()`
+            // judges each again at every stop.
+            joinProtectedStarts.add(startName);
             // The override releases dependencies, not ownership or accounting of
             // unfinished startup. Existing late-completion handling remains responsible.
             stoppingComponents.add(startName);
@@ -3288,13 +3300,12 @@ export class ShutdownPassRunner {
         // emitted, and one that attaches again is not undone afterwards. Only a detach
         // that was deferred - by this pass's own stops, or by a refused or aborted startup
         // - and that no attach has superseded since: a pass that stopped nothing leaves
-        // handlers someone attached alone. Only after a clean pass: a failed one keeps
-        // them, so the operator's next Ctrl+C still reaches escalation.
-        if (isSuccess) {
-          this.core.signals.runDeferredSignalDetach('shutdown', {
-            isEndingShutdownPass: true,
-          });
-        }
+        // handlers someone attached alone. A failed pass that left anything running,
+        // stalled or in flight keeps them, so the operator's next Ctrl+C still reaches
+        // escalation; one that left only a start the manager gave up on does not.
+        this.core.signals.runDeferredSignalDetach('shutdown', {
+          isEndingShutdownPass: true,
+        });
 
         this.core.lifecycleEvents.lifecycleManagerShutdownCompleted({
           ...copyShutdownResult(result),

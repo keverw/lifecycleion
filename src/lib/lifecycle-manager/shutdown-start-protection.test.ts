@@ -129,3 +129,112 @@ test('a self-cleaning timed-out start left pending stays reported across shutdow
     await logger.close();
   }
 });
+
+test('a start seen to fulfill before its dependency is stopped is cleaned up first', async () => {
+  const outOfOrder: number[] = [];
+  let fulfilledFirst = 0;
+  // Swept, so the start fulfills at every point around the dependency's stop.
+  for (let depth = 0; depth <= 16; depth++) {
+    const { logger, manager } = setup();
+    const db = new Plain(logger, 'db');
+    const worker = new Plain(logger, 'worker', ['db']);
+    const gate = deferred();
+    const closed = deferred();
+    const events: string[] = [];
+    Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
+    worker.start = () => gate.promise;
+    worker.stop = async () => {
+      await closed.promise;
+      events.push('worker');
+    };
+    db.stop = () => {
+      events.push('db');
+      return Promise.resolve();
+    };
+    await manager.registerComponent(db);
+    await manager.registerComponent(worker);
+    try {
+      await manager.startComponent('db');
+      await manager.startComponent('worker');
+      // Added after the manager's own reaction to the same promise.
+      void gate.promise.then(() => events.push('fulfilled'));
+      const shutdown = manager.stopAllComponents({ timeoutMS: 1000 });
+      for (let i = 0; i < depth; i++) {
+        await Promise.resolve();
+      }
+      gate.resolve();
+      for (let i = 0; i < 30; i++) {
+        await Promise.resolve();
+      }
+      closed.resolve();
+      await shutdown;
+      if (events.indexOf('fulfilled') < events.indexOf('db')) {
+        fulfilledFirst++;
+        if (events.join() !== 'fulfilled,worker,db') {
+          outOfOrder.push(depth);
+        }
+      }
+    } finally {
+      gate.resolve();
+      closed.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  }
+  expect(fulfilledFirst).toBeGreaterThan(0);
+  expect(outOfOrder).toEqual([]);
+});
+
+for (const dbTimeoutMS of [0, 15]) {
+  test(`waitForAbandonedStarts keeps a dependency that comes back up during the pass until the start has settled (its startup timeout: ${dbTimeoutMS})`, async () => {
+    const { logger, manager } = setup();
+    const db = new Plain(logger, 'db');
+    const app = new Plain(logger, 'app', ['db']);
+    const reconnected = deferred();
+    const appStart = deferred();
+    const events: string[] = [];
+    let starts = 0;
+    db.start = () => (starts++ === 0 ? Promise.resolve() : reconnected.promise);
+    db.stop = () => {
+      events.push('db stopped');
+      return Promise.resolve();
+    };
+    app.start = async () => {
+      await appStart.promise;
+      events.push('app started');
+    };
+    app.stop = () => {
+      events.push('app stopped');
+      return Promise.resolve();
+    };
+    Object.defineProperty(db, 'startupTimeoutMS', { value: dbTimeoutMS });
+    Object.defineProperty(app, 'startupTimeoutMS', { value: 30 });
+    await manager.registerComponent(db);
+    await manager.registerComponent(app);
+    try {
+      await manager.startComponent('db');
+      const appStarting = manager.startComponent('app');
+      (
+        db as unknown as { reportUnexpectedStop: () => boolean }
+      ).reportUnexpectedStop();
+      const dbStarting = manager.startComponent('db');
+      expect((await appStarting).code).toBe('component_startup_timeout');
+      const shutdown = manager.stopAllComponents({
+        waitForAbandonedStarts: true,
+        timeoutMS: 2000,
+      });
+      reconnected.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(events).toEqual([]);
+      appStart.resolve();
+      expect((await shutdown).success).toBe(true);
+      await dbStarting;
+      expect(events).toEqual(['app started', 'app stopped', 'db stopped']);
+    } finally {
+      reconnected.resolve();
+      appStart.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}

@@ -81,7 +81,8 @@ export class LeftoverStops {
   /**
    * Runs `stop`, a stop the manager makes of `name`, so that a late start left up ends
    * as its own cleanup would leave it - `starting-timed-out` or `failed`, with its error -
-   * whichever stop reaches it: this class's, a shutdown's or a rollback's.
+   * whichever stop reaches it: this class's, a shutdown's or a rollback's. One that finds
+   * another stop already running leaves the outcome to that stop.
    */
   public stopAsCleanup<T>(name: string, stop: () => Promise<T>): Promise<T> {
     const leftover = this.leftovers.get(name);
@@ -89,16 +90,18 @@ export class LeftoverStops {
       leftover !== undefined && this.isSameRun(name, leftover)
         ? leftover.cleanupOutcome
         : undefined;
-    if (outcome === undefined) {
+    if (outcome === undefined || this.core.claims.isInFlight(name)) {
       return stop();
     }
     const { state } = this.core;
     state.lateStartCleanupOutcomes.set(name, outcome);
     return stop().finally(() => {
-      // Kept for a stall, whose stop may still finish late.
+      // Kept for a stall, whose stop may still finish late, and for another stop that
+      // took the component first.
       if (
         state.lateStartCleanupOutcomes.get(name) === outcome &&
-        !state.stalledComponents.has(name)
+        !state.stalledComponents.has(name) &&
+        !this.core.claims.isInFlight(name)
       ) {
         state.lateStartCleanupOutcomes.delete(name);
       }
@@ -135,20 +138,16 @@ export class LeftoverStops {
 
   /**
    * The caller asked to start a component that is up: this run of it is theirs now, not
-   * a leftover. Taking a late start over also cancels a pending follow-up shutdown, as
-   * starting it would, so that does not stop it either.
+   * a leftover. That cancels a pending follow-up shutdown, as starting one that is down
+   * does, so that does not stop it either.
    */
   public keep(name: string): void {
-    // Only a refused stop's mark outlives the shutdown a follow-up finishes.
-    const leftover = this.leftovers.get(name);
     // The caller's own run from here, so the timeout it came up after is over.
     if (this.isLateStart(name)) {
       this.core.state.componentErrors.set(name, null);
     }
     this.leftovers.delete(name);
-    if (leftover?.rollback === null && this.isSameRun(name, leftover)) {
-      this.core.shutdownPass.cancelFollowUp();
-    }
+    this.core.shutdownPass.cancelFollowUp();
   }
 
   /** A bulk startup found everything up and succeeded: that cancels a follow-up too. */
@@ -156,6 +155,7 @@ export class LeftoverStops {
     for (const name of names) {
       this.keep(name);
     }
+    // With nothing registered, too.
     this.core.shutdownPass.cancelFollowUp();
   }
 

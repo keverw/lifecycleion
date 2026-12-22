@@ -487,7 +487,7 @@ test('keeping one rollback leftover leaves the others to be stopped', async () =
   }
 });
 
-test('startComponent() on a rollback leftover a shutdown took over leaves its follow-up in place', async () => {
+test('startComponent() on a rollback leftover a shutdown took over cancels its follow-up', async () => {
   const { manager, workerStart, end } = await leaveRollbackUp();
   try {
     expect((await manager.stopAllComponents({ timeoutMS: 20 })).code).toBe(
@@ -496,14 +496,14 @@ test('startComponent() on a rollback leftover a shutdown took over leaves its fo
     // At once, before the manager has dropped the mark the shutdown voided.
     await manager.startComponent('a');
     workerStart.reject(new Error('late failure'));
-    await waitFor(() => manager.getRunningComponentNames().length === 0);
-    expect(manager.getRunningComponentNames()).toEqual([]);
+    await sleep(40);
+    expect(manager.isComponentRunning('a')).toBe(true);
   } finally {
     await end();
   }
 });
 
-test('startComponent() on an ordinary running component leaves a pending follow-up shutdown in place', async () => {
+test('startComponent() on an ordinary running component cancels a pending follow-up shutdown', async () => {
   const { logger, manager } = setup();
   const base = new Plain(logger, 'base');
   const user = new Plain(logger, 'user', ['base']);
@@ -521,8 +521,9 @@ test('startComponent() on an ordinary running component leaves a pending follow-
       'component_already_running',
     );
     userStop.resolve();
-    await waitFor(() => !manager.isComponentRunning('base'));
-    expect(manager.getRunningComponentNames()).toEqual([]);
+    await waitFor(() => manager.getStalledComponentNames().length === 0);
+    await sleep(40);
+    expect(manager.getRunningComponentNames()).toEqual(['base']);
   } finally {
     userStop.resolve();
     await manager.stopAllComponents();
@@ -676,6 +677,8 @@ for (const cause of ['shutdown', 'signals'] as const) {
     'checkComponentHealth',
     'checkAllHealth',
   ] as const) {
+    // For `signals`, the asynchronous calls check the component only once its stop has
+    // begun, so there `getValue()` and the two starts are what test the time before it.
     test(`a started listener's ${call}() does not reach a component about to be stopped (${cause})`, async () => {
       const { logger, manager } = setup({
         attachSignalsOnStart: cause === 'signals',
@@ -748,6 +751,67 @@ for (const cause of ['shutdown', 'signals'] as const) {
       }
     });
   }
+}
+
+for (const passes of [1, 2]) {
+  test(`a late start left up keeps its timeout error however many shutdowns ask it to stop (${passes})`, async () => {
+    const { logger, manager } = setup();
+    const late = new Plain(logger, 'late');
+    const user = new Plain(logger, 'user', ['late']);
+    const lateStart = deferred();
+    const userStart = deferred();
+    const lateStop = deferred();
+    let didStart = false;
+    let stopCalls = 0;
+    late.start = () => {
+      if (didStart) {
+        return lateStart.promise;
+      }
+      didStart = true;
+      return Promise.resolve();
+    };
+    late.stop = () => {
+      stopCalls++;
+      return lateStop.promise;
+    };
+    user.start = () => userStart.promise;
+    setTimeoutOf(late, 'startupTimeoutMS', 20);
+    await manager.registerComponent(late);
+    await manager.registerComponent(user);
+    try {
+      await manager.startComponent('late');
+      const userStarting = manager.startComponent('user');
+      (
+        late as unknown as { reportUnexpectedStop: () => boolean }
+      ).reportUnexpectedStop();
+      expect((await manager.startComponent('late')).code).toBe(
+        'component_startup_timeout',
+      );
+      lateStart.resolve();
+      await waitFor(() => manager.isComponentRunning('late'));
+      userStart.resolve();
+      expect((await userStarting).success).toBe(true);
+      for (let pass = 0; pass < passes; pass++) {
+        expect((await manager.stopAllComponents({ timeoutMS: 30 })).code).toBe(
+          'shutdown_timeout',
+        );
+      }
+      lateStop.resolve();
+      await waitFor(
+        () => manager.getComponentStatus('late')?.state !== 'stopping',
+      );
+      const status = manager.getComponentStatus('late');
+      expect(stopCalls).toBe(1);
+      expect(status?.state).toBe('starting-timed-out');
+      expect(status?.lastError?.name).toBe('ComponentStartTimeoutError');
+    } finally {
+      lateStart.resolve();
+      userStart.resolve();
+      lateStop.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
 }
 
 for (const cause of ['shutdown', 'signals'] as const) {
@@ -847,6 +911,10 @@ for (const shutdownWarningTimeoutMS of [0, 50]) {
       calls.push('stopped');
       return Promise.resolve();
     };
+    user.stop = () => {
+      calls.push('user stopped');
+      return Promise.resolve();
+    };
     user.start = () => sleep(20);
     manager.attachSignals = fail;
     await manager.registerComponent(base);
@@ -866,7 +934,7 @@ for (const shutdownWarningTimeoutMS of [0, 50]) {
       );
       await userStart;
       expect((await shutdown)?.success).toBe(true);
-      expect(calls).toEqual(['warned', 'stopped']);
+      expect(calls).toEqual(['user stopped', 'warned', 'stopped']);
       expect(manager.getRunningComponentNames()).toEqual([]);
     } finally {
       await manager.stopAllComponents();

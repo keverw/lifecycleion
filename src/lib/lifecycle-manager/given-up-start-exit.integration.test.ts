@@ -13,9 +13,13 @@ type Mode =
   | 'rollback-beside'
   | 'requester'
   | 'wait-abandoned'
+  | 'warning-timeout'
   | 'forced-stall';
 
-function run(mode: Mode): Promise<{
+function run(
+  mode: Mode,
+  isInTerminal = false,
+): Promise<{
   code: number | null;
   signal: NodeJS.Signals | null;
   output: string;
@@ -33,10 +37,13 @@ function run(mode: Mode): Promise<{
       stop() {}
     }
     const mode = ${JSON.stringify(mode)};
-    const manager = new LifecycleManager({ logger, shutdownWarningTimeoutMS: -1 });
+    const manager = new LifecycleManager({ logger, shutdownWarningTimeoutMS: mode === 'warning-timeout' ? 100 : -1, attachSignalsOnStart: true, detachSignalsOnStop: true });
     const app = new Hung(logger, { name: 'app', dependencies: ['db'], startupTimeoutMS: 100 });
     const failing = new Hung(logger, { name: 'failing' });
-    await manager.registerComponent(new Database(logger, { name: 'db' }));
+    const db = new Database(logger, { name: 'db' });
+    // Outlasts the budget below, so the shutdown ends before it stops anything.
+    if (mode === 'warning-timeout') db.onShutdownWarning = () => new Promise(() => {});
+    await manager.registerComponent(db);
     if (mode === 'rollback-beside') {
       // Fails the startup with the app's own start still within its timeout.
       failing.start = async () => {
@@ -72,12 +79,17 @@ function run(mode: Mode): Promise<{
         if (mode !== 'short-budget') await starting;
         const options = {
           'short-budget': { timeoutMS: 20 },
+          'warning-timeout': { timeoutMS: 20 },
           'wait-abandoned': { timeoutMS: 20, waitForAbandonedStarts: true },
         }[mode];
         console.log((await manager.stopAllComponents(options)).code);
       }
     }
+    if (${isInTerminal}) console.log('in a terminal: ' + process.stdin.isTTY);
   `;
+  if (isInTerminal) {
+    return runInTerminal(script);
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['-e', script], {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -92,6 +104,33 @@ function run(mode: Mode): Promise<{
       resolve({ code, signal, output: output.trim() });
     });
   });
+}
+
+// Attached signals read a terminal's stdin, which keeps a process alive by itself.
+async function runInTerminal(
+  script: string,
+): Promise<Awaited<ReturnType<typeof run>>> {
+  let output = '';
+  const decoder = new TextDecoder();
+  const child = Bun.spawn([process.execPath, '-e', script], {
+    terminal: {
+      data: (_terminal, data) => {
+        output += decoder.decode(data, { stream: true });
+      },
+    },
+  });
+  const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  try {
+    await child.exited;
+    return {
+      code: child.exitCode,
+      signal: child.signalCode,
+      output: output.trim().replaceAll('\r\n', '\n'),
+    };
+  } finally {
+    clearTimeout(timer);
+    child.terminal?.close();
+  }
 }
 
 const cases: [Mode, string, string][] = [
@@ -114,6 +153,11 @@ const cases: [Mode, string, string][] = [
     'shutdown_timeout',
   ],
   [
+    'warning-timeout',
+    'a shutdown that ran out of budget before it stopped anything',
+    'shutdown_timeout',
+  ],
+  [
     'forced-stall',
     'a shutdown beside it as the forced start of a stall',
     'cleanup_incomplete',
@@ -124,4 +168,22 @@ for (const [mode, description, output] of cases) {
   test(`a start() that never settles does not keep the process alive after ${description}`, async () => {
     expect(await run(mode)).toEqual({ code: 0, signal: null, output });
   }, 30_000);
+}
+
+for (const [mode, description, output] of cases) {
+  // Left stalled, which keeps the signals attached, for Ctrl+C to retry or force it.
+  if (mode === 'forced-stall') {
+    continue;
+  }
+  test.skipIf(process.platform === 'win32')(
+    `a start() that never settles does not keep the process alive in a terminal after ${description}`,
+    async () => {
+      expect(await run(mode, true)).toEqual({
+        code: 0,
+        signal: null,
+        output: `${output}\nin a terminal: true`,
+      });
+    },
+    30_000,
+  );
 }

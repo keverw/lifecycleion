@@ -276,6 +276,9 @@ export class LateStartRecovery {
           // Checked if its cleanup leaves it up for its dependents, below.
           this.core.state.componentsAwaitingSignalCheck.add(name);
         });
+        if (settlement) {
+          this.core.signals.reattachForLateStart(settlement);
+        }
         this.core.logger
           .entity(name)
           .warn(
@@ -386,9 +389,8 @@ export class LateStartRecovery {
         ) {
           this.core.state.lateStartCleanupOutcomes.delete(name);
         }
-        // Whichever way the late start ended - rejected, superseded, or cleaned up - the
-        // pending start held a detach back (`hasAbandonedStartAwaitingCleanup()`), so the
-        // deferred one runs now. It does nothing unless one was deferred.
+        // Its cleanup held a detach back, so the deferred one runs now. It does nothing
+        // unless one was deferred.
         try {
           this.core.signals.runDeferredSignalDetach('late startup cleanup');
         } catch (error) {
@@ -409,41 +411,21 @@ export class LateStartRecovery {
   }
 
   /**
-   * Whether a timed-out start of a current registration is still pending, with late
-   * cleanup waiting on it (`monitorLateStartupCompletion()`). Its component reads
-   * `starting-timed-out`, not in flight, yet a late `start()` brings it up and the
-   * cleanup's stop of it can stall - and a stall the operator cannot reach with Ctrl+C,
-   * because the handlers came off while the start was still pending, is what keeping them
-   * attached for a stall exists to prevent. A start superseded by a newer attempt, or
-   * whose component was unregistered or replaced, leaves nothing for cleanup to stop.
+   * The given-up starts whose late cleanup has yet to begin, and would stop them if they
+   * come up (`monitorLateStartupCompletion()`): the current attempt's, and one a newer attempt
+   * replaced. One whose component was unregistered or replaced leaves nothing to stop.
    */
-  public hasAbandonedStartAwaitingCleanup(): boolean {
-    for (const settlement of this.core.state.startSettlements.values()) {
-      if (
-        settlement.isAwaitingLateStart === true &&
-        this.core.startSettlements.isCurrentStartAttempt(
-          settlement.name,
-          settlement.component,
-          settlement.token,
-        )
-      ) {
-        return true;
-      }
-    }
-    // One a newer attempt replaced: withdrawn from the name's settlements, but its
-    // `start()` is still running and its own recovery may still have to stop it.
-    for (const settlement of this.core.state.runningStarts) {
-      if (
+  public startsAwaitingCleanup(): StartSettlement[] {
+    const { startSettlements, runningStarts } = this.core.state;
+    return [
+      ...new Set([...startSettlements.values(), ...runningStarts]),
+    ].filter(
+      (settlement) =>
         settlement.isAwaitingLateStart === true &&
         settlement.component !== undefined &&
         this.core.registry.getComponent(settlement.name) ===
-          settlement.component
-      ) {
-        return true;
-      }
-    }
-
-    return false;
+          settlement.component,
+    );
   }
 
   /**
