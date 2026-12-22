@@ -23,7 +23,7 @@ test('rolling back a start for a failed signal attach does not stop a dependency
   let workerStart: Promise<unknown> | undefined;
   manager.once('component:started', () => {
     workerStart = manager.startComponent('worker', {
-      allowNonRunningDependencies: false,
+      allowNonRunningDependencies: true,
     });
   });
   try {

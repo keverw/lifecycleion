@@ -68,7 +68,10 @@ test('a start that completes after shutdown answered is left up beside a depende
   let workerStart: Promise<unknown> | undefined;
   manager.on('component:started', ({ name }: { name: string }) => {
     if (name === 'database') {
-      workerStart ??= manager.startComponent('worker');
+      // Refused without the option: `database` is about to be stopped.
+      workerStart ??= manager.startComponent('worker', {
+        allowNonRunningDependencies: true,
+      });
     }
   });
   const starting = manager.startComponent('database');

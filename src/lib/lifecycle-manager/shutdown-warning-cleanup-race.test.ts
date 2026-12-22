@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import type { LifecycleManagerEventMap } from './events';
 import { Logger } from '../logger';
 import { LifecycleManager } from './lifecycle-manager';
+import { sleep } from '../sleep';
 import { deferred, Plain } from './test-helpers';
 
 test.each([0, 100])(
-  'shutdown warning does not enter automatic attachment cleanup after target selection (timeout: %s)',
+  'shutdown warning leaves out a component whose signals failed to attach (timeout: %s)',
   async (shutdownWarningTimeoutMS) => {
     const logger = new Logger({ sinks: [], callProcessExit: false });
     const manager = new LifecycleManager({
@@ -16,7 +16,6 @@ test.each([0, 100])(
     const component = new Plain(logger, 'component');
     const stopEntered = deferred();
     const finishStop = deferred();
-    const warningSkipped = deferred();
     let warningCalls = 0;
     let warningSelectedEvents = 0;
     let warningCompletedEvents = 0;
@@ -40,18 +39,9 @@ test.each([0, 100])(
     manager.on('component:shutdown-warning', () => {
       warningSelectedEvents++;
     });
-    manager.on<LifecycleManagerEventMap['component:shutdown-warning-skipped']>(
-      'component:shutdown-warning-skipped',
-      ({ name, reason, state }) => {
-        expect({ name, reason, state }).toEqual({
-          name: 'component',
-          reason: 'component_not_available',
-          state: 'stopping',
-        });
-        warningSkippedEvents++;
-        warningSkipped.resolve();
-      },
-    );
+    manager.on('component:shutdown-warning-skipped', () => {
+      warningSkippedEvents++;
+    });
     manager.on('component:shutdown-warning-completed', () => {
       warningCompletedEvents++;
     });
@@ -60,13 +50,13 @@ test.each([0, 100])(
     try {
       await stopEntered.promise;
       expect(manager.getComponentStatus('component')?.state).toBe('stopping');
-      // The warning is skipped without waiting for cleanup or invoking the hook.
+      // Up only to be stopped, it is no target of the warning, whose timeout passes here.
       // Zero-deadline shutdown still joins that cleanup before it can finish.
-      await warningSkipped.promise;
-      expect(warningSelectedEvents).toBe(1);
+      await sleep(shutdownWarningTimeoutMS + 20);
+      expect(warningSelectedEvents).toBe(0);
       expect(warningCalls).toBe(0);
       expect(warningCompletedEvents).toBe(0);
-      expect(warningSkippedEvents).toBe(1);
+      expect(warningSkippedEvents).toBe(0);
       expect(manager.getComponentStatus('component')?.state).toBe('stopping');
       finishStop.resolve();
       expect((await shutdown)?.success).toBe(true);

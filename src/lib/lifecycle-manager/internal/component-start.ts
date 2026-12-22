@@ -231,7 +231,7 @@ export class ComponentStart {
   // net settles them: a crash the net answers for one owes `component:start-failed`.
   private readonly announcedStarts = new Set<symbol>();
 
-  // The start attempt of each component that came up after a shutdown began, until its
+  // The start attempt of each component that came up only to be stopped again, until its
   // automatic stop has answered: see `isStopDue()`.
   private readonly stopsDue = new Map<string, string>();
 
@@ -325,8 +325,9 @@ export class ComponentStart {
   }
 
   /**
-   * Whether `name` came up after a shutdown began and is up only until its automatic
-   * stop: a start must not answer it as running, nor list it as started.
+   * Whether `name` came up after a shutdown began, or without the signals it needs, and
+   * is up only until its automatic stop: a start must not answer it as running, nor list
+   * it as started, and no message, value read or health check may enter it.
    */
   public isStopDue(name: string): boolean {
     const token = this.stopsDue.get(name);
@@ -677,8 +678,7 @@ export class ComponentStart {
       return {
         success: false,
         componentName: name,
-        reason:
-          'Component finished starting after shutdown began and is stopping',
+        reason: 'Component is up only until the manager stops it again',
         code: 'component_already_stopping',
         status: this.statusOf(name),
       };
@@ -901,10 +901,14 @@ export class ComponentStart {
 
       const signalAttachFailure = this.completeStart(run);
       if (signalAttachFailure !== undefined) {
-        return await this.core.signals.rollBackStartForSignalAttach(
-          name,
-          signalAttachFailure.attachError,
-        );
+        try {
+          return await this.core.signals.rollBackStartForSignalAttach(
+            name,
+            signalAttachFailure.attachError,
+          );
+        } finally {
+          this.clearStopDue(run);
+        }
       }
 
       const startedResult: ComponentOperationResult = {
@@ -2221,12 +2225,13 @@ export class ComponentStart {
   }
 
   /**
-   * Mark a resolved start running and announce it, then attach signals for the first
-   * component up where configured. Answers `{ attachError }` when that attach failed,
+   * Mark a resolved start running, attach signals for the first component up where
+   * configured, and announce it. Answers `{ attachError }` when that attach failed,
    * which the attempt rolls back, and `undefined` when the start is complete.
    */
   private completeStart(run: StartRun): { attachError: Error } | undefined {
     const { name } = run;
+    let attachError: Error | undefined;
 
     this.core.dispatcher.withTransition(() => {
       // Update state. The previous run's error goes with it: `lastError` on a component
@@ -2237,60 +2242,68 @@ export class ComponentStart {
       // A successful forceStalled start creates a new run. Any late stop
       // promise from the previous stalled run must no longer own state.
       this.markStartRunning(name, run.preparation.flags.forceStalled);
-      // Its signal check runs below, once the transition ends.
-      this.core.state.componentsAwaitingSignalCheck.add(name);
 
       this.core.logger.entity(name).success('Component started');
       const status = this.statusOf(name);
       this.core.lifecycleEvents.componentStarted(name, status);
+
+      // Before the queued `started` event reaches its listeners, so none is told that a
+      // component about to be stopped again can be used. The event still goes out:
+      // observers see an ordinary start followed by a stop. `signals-attached` is a
+      // control event, delivered at once, so its listeners run ahead of `started`'s.
+      attachError = this.attachSignalsForFirstComponent(name);
+      if (attachError !== undefined) {
+        this.stopsDue.set(name, run.startAttemptToken);
+      }
     });
-    // `attachSignalsOnStart` attaches once a component is actually up, not before. A
-    // process configured to handle signals must not stay up without them, so a failed
-    // attach takes this component back down and fails the start - after its `started`
-    // event, so observers see an ordinary start followed by a stop.
-    //
+
+    return attachError === undefined ? undefined : { attachError };
+  }
+
+  /**
+   * `attachSignalsOnStart`: attaches once a component is actually up, not before. A
+   * process configured to handle signals must not stay up without them, so a failed
+   * attach, whose error this answers, takes the component back down and fails its start.
+   */
+  private attachSignalsForFirstComponent(name: string): Error | undefined {
     // For the first component up, not the first counted as running: a start rolled
     // back for a failed attach is still counted as running while it is stopped again,
     // and a start finishing in that window came up without handlers. Another component
     // already up means handlers were attached, or deliberately detached since.
     // `autoAttachSignals()` is a no-op when they are already attached.
     //
-    // Only if it is still up: this runs after `component:started`, and a listener
-    // there may have had it report an unexpected stop or begin stopping it. Attaching
-    // now would leave handlers on an idle manager, or roll back a stop already owned.
+    // Only if it is still up: the log above runs caller code, which may have had it
+    // report an unexpected stop or begin stopping it.
     //
     // Handlers already attached are checked first, and the scan stops at the first other
     // component up: a bulk startup runs this for every component it starts.
-    this.core.state.componentsAwaitingSignalCheck.delete(name);
     if (
-      this.core.config.attachSignalsOnStart &&
-      this.core.state.processSignalManager?.getStatus().isAttached !== true &&
-      // Or stalled: a `started` listener's stop that failed leaves it the manager's to
-      // stop, which a shutdown signal retries.
-      (this.core.registry.isComponentUp(name) ||
-        this.core.state.stalledComponents.has(name)) &&
-      !this.isAnotherComponentUp(name)
+      !this.core.config.attachSignalsOnStart ||
+      this.core.state.processSignalManager?.getStatus().isAttached === true ||
+      !(
+        this.core.registry.isComponentUp(name) ||
+        this.core.state.stalledComponents.has(name)
+      ) ||
+      this.isAnotherComponentUp(name)
     ) {
-      const signalAttach = this.core.signals.autoAttachSignals(
-        'first component start',
-      );
-
-      if (signalAttach.outcome === 'failed') {
-        return { attachError: signalAttach.error };
-      }
+      return undefined;
     }
+    const signalAttach = this.core.signals.autoAttachSignals(
+      'first component start',
+    );
 
-    return undefined;
+    return signalAttach.outcome === 'failed' ? signalAttach.error : undefined;
   }
 
   /**
-   * Whether a dependency can be started on: up, and not a timed-out start whose late
-   * cleanup marked it running only to stop it - that stop does not check for dependents.
+   * Whether a dependency can be started on: up, and not only until the manager stops it
+   * again - a timed-out start's late cleanup, or a stop due - as nothing reaches it then.
    */
   private isDependencyUp(name: string): boolean {
     return (
       this.core.registry.isComponentUp(name) &&
-      !this.core.state.pendingBulkStartupCleanup.has(name)
+      !this.core.state.pendingBulkStartupCleanup.has(name) &&
+      !this.isStopDue(name)
     );
   }
 

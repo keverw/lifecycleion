@@ -657,6 +657,190 @@ for (const request of ['startComponent', 'startAllComponents'] as const) {
   }
 }
 
+// A component up only until the manager stops it again: a start that finished after a
+// shutdown gave up on it, or one whose signals could not be attached.
+for (const cause of ['shutdown', 'signals'] as const) {
+  for (const call of [
+    'startComponent',
+    'startAllComponents',
+    'sendMessageToComponent',
+    'broadcastMessage',
+    'getValue',
+    'checkComponentHealth',
+    'checkAllHealth',
+  ] as const) {
+    test(`a started listener's ${call}() does not reach a component about to be stopped (${cause})`, async () => {
+      const { logger, manager } = setup({
+        attachSignalsOnStart: cause === 'signals',
+      });
+      const component = new Plain(logger, 'component');
+      const start = deferred();
+      let entries = 0;
+      const enter = (): void => {
+        entries++;
+      };
+      component.start = () => start.promise;
+      Object.assign(component, {
+        onMessage: enter,
+        healthCheck: () => {
+          enter();
+          return true;
+        },
+        getValue: () => {
+          enter();
+          return { found: true, value: 1 };
+        },
+      });
+      if (cause === 'signals') {
+        manager.attachSignals = fail;
+      }
+      await manager.registerComponent(component);
+      const { release } = claimReports();
+      let answer: unknown;
+      manager.on('component:started', () => {
+        answer = {
+          startComponent: () => manager.startComponent('component'),
+          startAllComponents: () => manager.startAllComponents(),
+          sendMessageToComponent: () =>
+            manager.sendMessageToComponent('component', 'hello'),
+          broadcastMessage: () => manager.broadcastMessage('hello'),
+          getValue: () => manager.getValue('component', 'key'),
+          checkComponentHealth: () => manager.checkComponentHealth('component'),
+          checkAllHealth: () => manager.checkAllHealth(),
+        }[call]();
+      });
+      try {
+        const starting = manager.startComponent('component');
+        if (cause === 'shutdown') {
+          await manager.stopAllComponents({ timeoutMS: 20 });
+        }
+        start.resolve();
+        expect((await starting).code).toBe(
+          cause === 'signals' ? 'signal_attach_failed' : 'shutdown_in_progress',
+        );
+        const result = (await answer) as { code?: string } | undefined;
+        expect(entries).toBe(0);
+        const code = {
+          startComponent: 'component_already_stopping',
+          startAllComponents: 'partial_state',
+          sendMessageToComponent: 'stopped',
+          getValue: 'stopped',
+          checkComponentHealth: 'stopped',
+          broadcastMessage: undefined,
+          checkAllHealth: undefined,
+        }[call];
+        if (code !== undefined) {
+          expect(result?.code).toBe(code);
+        }
+        expect(manager.isComponentRunning('component')).toBe(false);
+      } finally {
+        start.resolve();
+        await manager.stopAllComponents();
+        release();
+        await logger.close();
+      }
+    });
+  }
+}
+
+for (const cause of ['shutdown', 'signals'] as const) {
+  test(`a dependent does not start on a component about to be stopped (${cause})`, async () => {
+    const { logger, manager } = setup({
+      attachSignalsOnStart: cause === 'signals',
+    });
+    const base = new Plain(logger, 'base');
+    const user = new Plain(logger, 'user', ['base']);
+    const baseStart = deferred();
+    let userStarts = 0;
+    base.start = () => baseStart.promise;
+    user.start = () => {
+      userStarts++;
+      return Promise.resolve();
+    };
+    if (cause === 'signals') {
+      manager.attachSignals = fail;
+    }
+    await manager.registerComponent(base);
+    await manager.registerComponent(user);
+    const { release } = claimReports();
+    let userStart: Promise<{ code?: string }> | undefined;
+    manager.once('component:started', () => {
+      userStart = manager.startComponent('user');
+    });
+    try {
+      const starting = manager.startComponent('base');
+      if (cause === 'shutdown') {
+        await manager.stopAllComponents({ timeoutMS: 20 });
+      }
+      baseStart.resolve();
+      await starting;
+      expect((await userStart)?.code).toBe('dependency_not_running');
+      expect(userStarts).toBe(0);
+      expect(manager.getRunningComponentNames()).toEqual([]);
+    } finally {
+      baseStart.resolve();
+      await manager.stopAllComponents();
+      release();
+      await logger.close();
+    }
+  });
+}
+
+test('a component left up after its signals failed to attach can be reached again', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  const base = new Plain(logger, 'base');
+  const user = new Plain(logger, 'user', ['base']);
+  Object.assign(base, { getValue: () => ({ found: true, value: 1 }) });
+  let attaches = 0;
+  manager.attachSignals = () => {
+    if (attaches++ === 0) {
+      fail();
+    }
+  };
+  await manager.registerComponent(base);
+  await manager.registerComponent(user);
+  const { release } = claimReports();
+  let userStart: Promise<unknown> | undefined;
+  manager.once('component:started', () => {
+    userStart = manager.startComponent('user', {
+      allowNonRunningDependencies: true,
+    });
+  });
+  try {
+    expect((await manager.startComponent('base')).code).toBe(
+      'signal_attach_failed',
+    );
+    await userStart;
+    expect(manager.getRunningComponentNames().sort()).toEqual(['base', 'user']);
+    expect(manager.getValue('base', 'key').code).toBe('found');
+    expect((await manager.startAllComponents()).success).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    release();
+    await logger.close();
+  }
+});
+
+test('signals are attached and announced before a started listener runs', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  const events: string[] = [];
+  manager.on('component:started', () => {
+    events.push(`started, attached: ${manager.getSignalStatus().isAttached}`);
+  });
+  manager.on('lifecycle-manager:signals-attached', () => {
+    events.push('signals-attached');
+  });
+  await manager.registerComponent(new Plain(logger, 'component'));
+  try {
+    expect((await manager.startComponent('component')).success).toBe(true);
+    expect(events).toEqual(['signals-attached', 'started, attached: true']);
+  } finally {
+    await manager.stopAllComponents();
+    manager.detachSignals();
+    await logger.close();
+  }
+});
+
 test('a rollback leaves up a late start held by a stall from before the startup', async () => {
   const { logger, manager } = setup();
   const late = new Plain(logger, 'late');
