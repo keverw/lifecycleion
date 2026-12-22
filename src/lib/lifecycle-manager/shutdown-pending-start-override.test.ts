@@ -394,9 +394,10 @@ for (const isForceImmediate of [false, true]) {
       // Stalled and still starting: its unfinished start keeps it in progress.
       expect(result.code).toBe('cleanup_incomplete');
       expect(result.reason).toMatch(/still in progress for: .*\bworker\b/);
-      expect(result.stoppedComponents).not.toContain('database');
-      expect(manager.getComponentStatus('database')?.state).toBe('running');
-      expect(order).toEqual([]);
+      // The manager gave up on that start, and without retries or `haltOnStall` the
+      // stall holds nothing up either.
+      expect(manager.getComponentStatus('database')?.state).toBe('stopped');
+      expect(order).toEqual(['database']);
     } finally {
       start.reject(new Error('test releases abandoned start'));
       oldStop.resolve();
@@ -411,7 +412,7 @@ for (const isForceImmediate of [false, true]) {
 }
 
 for (const allowStopWithPendingStarts of [false, true]) {
-  test(`self-cleaning timed-out pending start honors dependency override: ${allowStopWithPendingStarts}`, async () => {
+  test(`a self-cleaning timed-out start holds nothing up, with the override or without (${allowStopWithPendingStarts})`, async () => {
     const { logger, manager } = setup();
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);
@@ -448,11 +449,9 @@ for (const allowStopWithPendingStarts of [false, true]) {
       });
       expect(result.code).toBe('cleanup_incomplete');
       expect(result.timedOut).not.toBe(true);
-      expect(databaseStops).toBe(allowStopWithPendingStarts ? 1 : 0);
+      expect(databaseStops).toBe(1);
       expect(workerStops).toBe(0);
-      expect(manager.getComponentStatus('database')?.state).toBe(
-        allowStopWithPendingStarts ? 'stopped' : 'running',
-      );
+      expect(manager.getComponentStatus('database')?.state).toBe('stopped');
       // The component owns its late cleanup; the manager must not add a stop.
       start.resolve();
       await new Promise((resolve) => setTimeout(resolve, 0));

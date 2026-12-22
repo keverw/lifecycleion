@@ -31,6 +31,7 @@ import type {
 import { abortHookSignal, createHookAbortController } from './hook-abort';
 import type { ManagerCore } from './manager-core';
 import { isStartUnfinished } from './manager-state';
+import { isReleasedStart } from './start-settlements';
 import {
   crashedComponentResult,
   isLinkedToAbort,
@@ -952,8 +953,8 @@ export class ComponentStop {
   }
 
   // An unfinished start of this registration, under its current attempt token, or any
-  // `start()` call of it still running. Looked up by name, and only for a component neither running nor starting: this runs
-  // every round of the registry read in `checkIndividualStopDependents()`.
+  // `start()` call of it still running, unless the manager gave up on it. Looked up by
+  // name, and only for a component neither running nor starting: this runs every round of the registry read in `checkIndividualStopDependents()`.
   private hasPendingStart(
     dependent: string,
     component: BaseComponent,
@@ -963,6 +964,7 @@ export class ComponentStop {
     for (const settlement of settlements) {
       if (
         isStartUnfinished(settlement) &&
+        !isReleasedStart(settlement) &&
         settlement.component === component &&
         this.core.startSettlements.isCurrentStartAttempt(
           dependent,
@@ -974,9 +976,9 @@ export class ComponentStop {
       }
     }
     // A start a newer attempt replaced can still be running, using its dependencies.
-    return (
-      this.core.startSettlements.runningStartCallOf(dependent, component) !==
-      undefined
+    return this.core.startSettlements.isRunningStartHolding(
+      dependent,
+      component,
     );
   }
 

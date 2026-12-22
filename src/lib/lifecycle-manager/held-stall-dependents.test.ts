@@ -448,7 +448,8 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
     const result = await shutdown;
     expect(result.success).toBe(true);
     expect(forceAttempts).toBe(3);
-    expect(order).toEqual(['worker', 'db']);
+    // The manager gave up on that forced start, so `db` did not wait for the retry.
+    expect(order).toEqual(['db', 'worker']);
   } finally {
     start.resolve();
     otherStop.resolve();
@@ -586,7 +587,8 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
     const result = await shutdown;
     expect(result.success).toBe(true);
     expect(forceAttempts).toBe(2);
-    expect(order).toEqual(['worker', 'db']);
+    // The manager gave up on that forced start, so `db` did not wait for the retry.
+    expect(order).toEqual(['db', 'worker']);
   } finally {
     otherStop.resolve();
     await concurrent;

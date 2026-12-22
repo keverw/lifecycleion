@@ -15,6 +15,20 @@ export function isGivenUp(settlement: StartSettlement): boolean {
 }
 
 /**
+ * Whether a start holds nothing up any more: its `start()` is still running, but the
+ * manager has given up on it and aborted its signal, and it may never settle. What it
+ * depends on is stopped as if it had ended, so a hung `start()` cannot keep the process
+ * alive. If it comes up after all, its late-start cleanup stops it, and holds what it
+ * depends on up while that runs.
+ */
+export function isReleasedStart(settlement: StartSettlement): boolean {
+  return (
+    settlement.rawStartPending &&
+    (isGivenUp(settlement) || settlement.isAwaitingLateStart === true)
+  );
+}
+
+/**
  * The start settlements: the record each start attempt publishes of its start, keyed by
  * its claim and by its component's name - whether `start()` itself has settled, whether
  * the attempt has, and the late-start cleanup it owns - and the reads made of them.
@@ -69,6 +83,8 @@ export class StartSettlements {
       abandon: () => {
         settlement.wasAbandoned = true;
         abandon();
+        // It holds nothing up from here, and may never settle to say so.
+        this.core.shutdownPass.noteWorkSettled(name);
       },
       abandoned: new Promise<void>((resolve) => {
         abandon = resolve;
@@ -312,6 +328,23 @@ export class StartSettlements {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Whether a `start()` call of `component` under `name` is still running that holds what
+   * it depends on up: any but one the manager gave up on (`isReleasedStart()`).
+   */
+  public isRunningStartHolding(
+    name: string,
+    component: BaseComponent,
+  ): boolean {
+    for (const settlement of this.core.state.runningStartsByName.get(name) ??
+      []) {
+      if (settlement.component === component && !isReleasedStart(settlement)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

@@ -1850,10 +1850,8 @@ export class StartupOrchestration {
         }
         // Retain dependency protection for independently started work, while allowing
         // this rollback to run under the startup latch it already owns.
-        const result = await this.core.componentStop.stopComponentInternal(
-          name,
-          undefined,
-          {
+        const result = await this.core.leftoverStops.stopAsCleanup(name, () =>
+          this.core.componentStop.stopComponentInternal(name, undefined, {
             operation: 'stop',
             claimed: false,
             isStartupRollback: true,
@@ -1861,7 +1859,7 @@ export class StartupOrchestration {
               ? new Map()
               : stallsBeforeStartup,
             hasShutdownBegun,
-          },
+          }),
         );
         // Refused because a shutdown began while the stop was being prepared - one of
         // its getters began it. Not a failed stop: that shutdown owns this component and

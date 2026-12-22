@@ -1,18 +1,7 @@
 import { expect, test } from 'bun:test';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
-import type { LifecycleManager } from './lifecycle-manager';
 import type { ComponentLifecycleRef } from './types';
-
-// The next shutdown's result, as `lifecycle-manager:shutdown-completed` reports it: the
-// follow-up shutdown a pass arms runs on its own once the work it left settles.
-function nextShutdownResult(
-  manager: LifecycleManager,
-): Promise<{ success: boolean }> {
-  return new Promise((resolve) => {
-    manager.once('lifecycle-manager:shutdown-completed', resolve);
-  });
-}
 
 for (const timeoutMS of [0, 1000]) {
   for (const hasLateTimeout of [false, true]) {
@@ -46,22 +35,29 @@ for (const timeoutMS of [0, 1000]) {
         if (hasLateTimeout) {
           expect((await starting).code).toBe('component_startup_timeout');
         }
-        expect(order).toEqual([]);
-        expect(manager.getComponentStatus('database')?.state).toBe('running');
-        if (hasLateTimeout) {
-          expect((await shutdown).code).toBe('cleanup_incomplete');
+        if (!hasLateTimeout) {
+          expect(order).toEqual([]);
           expect(manager.getComponentStatus('database')?.state).toBe('running');
         }
-        const followUp = nextShutdownResult(manager);
+        if (hasLateTimeout) {
+          // Given up on, the start no longer holds its dependency up. The pass still
+          // reports it, and its own cleanup stops it if it comes up after all.
+          expect((await shutdown).code).toBe('cleanup_incomplete');
+          expect(order).toEqual(['database']);
+          start.resolve();
+          await stopping.promise;
+          stop.resolve();
+          await sleep(20);
+          expect(order).toEqual(['database', 'worker']);
+          expect(manager.getRunningComponentNames()).toEqual([]);
+          return;
+        }
         start.resolve();
         await stopping.promise;
         expect(order).toEqual(['worker']);
         expect(manager.getComponentStatus('database')?.state).toBe('running');
         stop.resolve();
-        // Without its own timeout the pass waits; with one, the follow-up it armed
-        // finishes the job once the late start settles.
-        const result = hasLateTimeout ? await followUp : await shutdown;
-        expect(result.success).toBe(true);
+        expect((await shutdown).success).toBe(true);
         expect(order).toEqual(['worker', 'database']);
         expect(manager.getRunningComponentNames()).toEqual([]);
       } finally {
@@ -111,7 +107,7 @@ test('an expired shutdown leaves its dependencies to one follow-up shutdown once
 // A budget a slow runner cannot spend before the pass answers, so the test pins the
 // dependency it keeps up rather than the clock.
 for (const timeoutMS of [0, 1000]) {
-  test(`shutdown preserves dependencies of an already timed-out start (budget: ${timeoutMS})`, async () => {
+  test(`shutdown stops the dependencies of an already timed-out start (budget: ${timeoutMS})`, async () => {
     const { logger, manager } = setup();
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);
@@ -133,13 +129,12 @@ for (const timeoutMS of [0, 1000]) {
     try {
       const result = await manager.stopAllComponents({ timeoutMS });
       expect(result.success).toBe(false);
-      expect(manager.getComponentStatus('database')?.state).toBe('running');
+      expect(manager.getComponentStatus('database')?.state).toBe('stopped');
       expect(result.timedOut).toBeUndefined();
-      const finishing = nextShutdownResult(manager);
       gate.resolve();
       await cleanupEntered.promise;
       cleanupGate.resolve();
-      expect((await finishing).success).toBe(true);
+      await sleep(20);
       expect(manager.getRunningComponentNames()).toEqual([]);
     } finally {
       gate.resolve();
@@ -420,7 +415,7 @@ test('shutdown requested after a start hook yields is bounded by its deadline', 
   }
 });
 
-test('repeated shutdowns promptly protect dependencies of a never-settling timed-out start', async () => {
+test('repeated shutdowns promptly report a never-settling timed-out start and stop its dependencies', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker', ['database']);
@@ -441,7 +436,7 @@ test('repeated shutdowns promptly protect dependencies of a never-settling timed
       expect(result.success).toBe(false);
       expect(result.timedOut).toBeUndefined();
       expect(result.reason).toContain('Shutdown is still in progress for:');
-      expect(manager.getComponentStatus('database')?.state).toBe('running');
+      expect(manager.getComponentStatus('database')?.state).toBe('stopped');
       expect(manager.getComponentStatus('unrelated')?.state).toBe('stopped');
     }
   } finally {
@@ -524,9 +519,7 @@ for (const hasDependency of [false, true]) {
         expect(result.timedOut).toBeUndefined();
         expect(result.success).toBe(false);
         expect(result.reason).toContain('cache');
-        expect(manager.getComponentStatus('database')?.state).toBe(
-          hasDependency ? 'running' : 'stopped',
-        );
+        expect(manager.getComponentStatus('database')?.state).toBe('stopped');
         expect(manager.getComponentStatus('api')?.state).toBe('stopped');
       }
     } finally {
@@ -612,7 +605,7 @@ for (const hasDependency of [false, true]) {
   });
 }
 
-test('individual stop protects dependencies throughout optional late startup recovery', async () => {
+test('individual stop protects dependencies while an optional late start is being stopped', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
   const cache = new Plain(logger, 'cache', ['database']);
@@ -636,9 +629,6 @@ test('individual stop protects dependencies throughout optional late startup rec
   await manager.registerComponent(cache);
   await manager.startAllComponents();
   try {
-    expect((await manager.stopComponent('database')).code).toBe(
-      'has_running_dependents',
-    );
     startGate.resolve();
     await cleanupEntered.promise;
     expect((await manager.stopComponent('database')).code).toBe(
@@ -728,7 +718,7 @@ test('zero-deadline shutdown releases its latch when a live start times out and 
     expect(result.code).toBe('cleanup_incomplete');
     expect(result.timedOut).toBeUndefined();
     expect((await starting).code).toBe('component_startup_timeout');
-    expect(manager.getComponentStatus('database')?.state).toBe('running');
+    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
     const next = await manager.stopAllComponents({ timeoutMS: 0 });
     expect(next.code).toBe('cleanup_incomplete');
   } finally {

@@ -96,7 +96,7 @@ test('a force handler that stop() installs before failing runs at escalation', a
   }
 });
 
-test("a shutdown begun when a start owning its late cleanup times out does not warn that start's dependencies", async () => {
+test("a shutdown begun when a start owning its late cleanup times out warns that start's dependencies, and stops them", async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 50 });
   const db = new Plain(logger, 'db');
   let dbWarnings = 0;
@@ -128,7 +128,8 @@ test("a shutdown begun when a start owning its late cleanup times out does not w
     await manager.startComponent('api');
     expect(shutdown).toBeDefined();
     await shutdown;
-    expect(dbWarnings).toBe(0);
+    expect(dbWarnings).toBe(1);
+    expect(manager.isComponentRunning('db')).toBe(false);
   } finally {
     gate.resolve();
     await logger.close();

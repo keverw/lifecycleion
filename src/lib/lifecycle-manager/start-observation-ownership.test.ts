@@ -107,7 +107,7 @@ test('timeout keeps late cleanup when the raw start refuses later observations',
     expect((await manager.stopAllComponents({ timeoutMS: 0 })).code).toBe(
       'cleanup_incomplete',
     );
-    expect(manager.isComponentRunning('db')).toBe(true);
+    expect(manager.isComponentRunning('db')).toBe(false);
     const shutdown = manager.stopAllComponents({
       timeoutMS: 0,
       waitForAbandonedStarts: true,
@@ -165,7 +165,7 @@ test('shutdown observes an aborted start rejection after later observations are 
   }
 });
 
-test('failed raw-start observation protects dependencies and cleans up resources acquired later', async () => {
+test('a shutdown stops the dependencies of a start it cannot observe, and resources acquired later are cleaned up', async () => {
   const { logger, manager } = setup();
   const startGate = deferred();
   const stopGate = deferred();
@@ -207,8 +207,8 @@ test('failed raw-start observation protects dependencies and cleans up resources
       success: false,
       code: 'cleanup_incomplete',
     });
-    expect(unresolved.stoppedComponents).toEqual([]);
-    expect(manager.isComponentRunning('db')).toBe(true);
+    expect(unresolved.stoppedComponents).toEqual(['db']);
+    expect(manager.isComponentRunning('db')).toBe(false);
     expect(stopCalls).toBe(0);
 
     const shutdown = manager.stopAllComponents({
@@ -218,7 +218,6 @@ test('failed raw-start observation protects dependencies and cleans up resources
     startGate.resolve();
     await stopEntered.promise;
     expect(hasResources).toBe(true);
-    expect(manager.isComponentRunning('db')).toBe(true);
     stopGate.resolve();
     expect((await shutdown).success).toBe(true);
     expect(hasResources).toBe(false);
@@ -267,7 +266,48 @@ test('a late raw-start rejection releases failed-observation ownership without s
   }
 });
 
-test('a raw start whose constructor continues refusing observation remains protected', async () => {
+test('waitForAbandonedStarts keeps the dependencies of a start it cannot observe up until its cleanup has stopped it', async () => {
+  const { logger, manager } = setup();
+  const startGate = deferred();
+  const stopGate = deferred();
+  const stopEntered = deferred();
+  const component = new Plain(logger, 'api', ['db']);
+  Object.defineProperty(component, 'startupTimeoutMS', { value: 0 });
+  component.start = () =>
+    failSecondConstructorRead(
+      startGate.promise,
+      new Error('raw start observation failed'),
+    );
+  component.stop = async () => {
+    stopEntered.resolve();
+    await stopGate.promise;
+  };
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(component);
+  await manager.startComponent('db');
+  try {
+    expect((await manager.startComponent('api')).success).toBe(false);
+    const shutdown = manager.stopAllComponents({
+      timeoutMS: 0,
+      waitForAbandonedStarts: true,
+    });
+    await sleep(10);
+    expect(manager.isComponentRunning('db')).toBe(true);
+    startGate.resolve();
+    await stopEntered.promise;
+    expect(manager.isComponentRunning('db')).toBe(true);
+    stopGate.resolve();
+    expect((await shutdown).success).toBe(true);
+    expect(manager.isComponentRunning('db')).toBe(false);
+  } finally {
+    startGate.resolve();
+    stopGate.resolve();
+    await manager.stopAllComponents({ timeoutMS: 0 });
+    await logger.close();
+  }
+});
+
+test('a raw start whose constructor continues refusing observation stays reported, and holds nothing up', async () => {
   const { logger, manager } = setup();
   const gate = deferred();
   const failure = new Error('raw start observation refused');
@@ -287,20 +327,20 @@ test('a raw start whose constructor continues refusing observation remains prote
       success: false,
       code: 'cleanup_incomplete',
     });
-    expect(manager.isComponentRunning('db')).toBe(true);
+    expect(manager.isComponentRunning('db')).toBe(false);
     expect((await manager.unregisterComponent('api')).success).toBe(false);
     expect(
       (await manager.registerComponent(new Plain(logger, 'api'))).code,
     ).toBe('duplicate_name');
     const restart = await manager.restartAllComponents();
     expect(restart.success).toBe(false);
-    expect(manager.isComponentRunning('db')).toBe(true);
+    expect(manager.isComponentRunning('db')).toBe(false);
     const bounded = await manager.stopAllComponents({
       timeoutMS: 10,
       waitForAbandonedStarts: true,
     });
     expect(bounded).toMatchObject({ success: false, code: 'shutdown_timeout' });
-    expect(manager.isComponentRunning('db')).toBe(true);
+    expect(manager.isComponentRunning('db')).toBe(false);
   } finally {
     await logger.close();
   }

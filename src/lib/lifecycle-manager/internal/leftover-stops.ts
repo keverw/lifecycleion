@@ -78,6 +78,33 @@ export class LeftoverStops {
     );
   }
 
+  /**
+   * Runs `stop`, a stop the manager makes of `name`, so that a late start left up ends
+   * as its own cleanup would leave it - `starting-timed-out` or `failed`, with its error -
+   * whichever stop reaches it: this class's, a shutdown's or a rollback's.
+   */
+  public stopAsCleanup<T>(name: string, stop: () => Promise<T>): Promise<T> {
+    const leftover = this.leftovers.get(name);
+    const outcome =
+      leftover !== undefined && this.isSameRun(name, leftover)
+        ? leftover.cleanupOutcome
+        : undefined;
+    if (outcome === undefined) {
+      return stop();
+    }
+    const { state } = this.core;
+    state.lateStartCleanupOutcomes.set(name, outcome);
+    return stop().finally(() => {
+      // Kept for a stall, whose stop may still finish late.
+      if (
+        state.lateStartCleanupOutcomes.get(name) === outcome &&
+        !state.stalledComponents.has(name)
+      ) {
+        state.lateStartCleanupOutcomes.delete(name);
+      }
+    });
+  }
+
   /** Marks what a rollback left up, in the order the rollback stops them. */
   public addRollback(
     names: readonly string[],
@@ -114,6 +141,10 @@ export class LeftoverStops {
   public keep(name: string): void {
     // Only a refused stop's mark outlives the shutdown a follow-up finishes.
     const leftover = this.leftovers.get(name);
+    // The caller's own run from here, so the timeout it came up after is over.
+    if (this.isLateStart(name)) {
+      this.core.state.componentErrors.set(name, null);
+    }
     this.leftovers.delete(name);
     if (leftover?.rollback === null && this.isSameRun(name, leftover)) {
       this.core.shutdownPass.cancelFollowUp();
@@ -259,33 +290,20 @@ export class LeftoverStops {
     ) {
       return;
     }
-    const { cleanupOutcome } = leftover;
-    if (cleanupOutcome !== undefined) {
-      state.lateStartCleanupOutcomes.set(name, cleanupOutcome);
-    }
-    try {
-      const result = await this.core.componentStop.stopComponentInternal(
+    const result = await this.stopAsCleanup(name, () =>
+      this.core.componentStop.stopComponentInternal(
         name,
         undefined,
         stopContext,
-      );
-      // A stop that failed for any other reason is not tried again.
-      if (
-        result.code !== 'has_running_dependents' &&
-        result.code !== 'shutdown_in_progress' &&
-        result.code !== 'component_already_stopping'
-      ) {
-        this.drop(name, leftover);
-      }
-    } finally {
-      // Kept for a stall, whose stop may still finish late.
-      if (
-        cleanupOutcome !== undefined &&
-        state.lateStartCleanupOutcomes.get(name) === cleanupOutcome &&
-        !state.stalledComponents.has(name)
-      ) {
-        state.lateStartCleanupOutcomes.delete(name);
-      }
+      ),
+    );
+    // A stop that failed for any other reason is not tried again.
+    if (
+      result.code !== 'has_running_dependents' &&
+      result.code !== 'shutdown_in_progress' &&
+      result.code !== 'component_already_stopping'
+    ) {
+      this.drop(name, leftover);
     }
   }
 

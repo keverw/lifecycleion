@@ -425,10 +425,11 @@ export interface StopAllOptions {
    * Global shutdown timeout in milliseconds (default: 30000).
    * Zero disables the deadline, including while joining ordinary in-flight starts
    * and their cleanup. If an unresolved start times out during this wait, shutdown
-   * returns `cleanup_incomplete` and releases its latch, preserving dependencies.
-   * Cleanup already underway is still joined. Already timed-out unresolved starts
-   * and synchronous self-requesting start hooks are not joined; their dependencies
-   * stay protected unless allowStopWithPendingStarts is explicitly enabled. Neither is a
+   * stops its dependencies, returns `cleanup_incomplete` and releases its latch.
+   * Cleanup already underway is still joined. Already timed-out unresolved starts are
+   * not joined, and hold nothing up. Synchronous self-requesting start hooks are not
+   * joined either, but what they depend on stays up unless allowStopWithPendingStarts is
+   * explicitly enabled. Neither is a
    * start requesting through its component's own `lifecycle` handle, even after it has
    * yielded. A start() that yields and then awaits the manager's own stopAllComponents()
    * cannot be recognized as the requester: the pass joins it, so that wait lasts until
@@ -448,8 +449,9 @@ export interface StopAllOptions {
    */
   haltOnStall?: boolean | null;
   /**
-   * Allow stopping dependencies while start() remains unresolved (default: false).
-   * Skips waiting for those starts so the shutdown budget is available for stops.
+   * Also stop the dependencies of a start still within its timeout (default: false).
+   * Skips waiting for those starts so the shutdown budget is available for stops. Those
+   * of a start the manager has given up on are stopped with this option or without.
    * Does not cancel start(); unfinished work still produces cleanup_incomplete.
    * Cleanup already underway and other stop failures retain dependency protection.
    * restartAllComponents always disables this override, including when configured globally.
@@ -458,10 +460,12 @@ export interface StopAllOptions {
   /**
    * Wait for a start the manager has given up on - its `startupTimeoutMS` or a bulk
    * deadline passed, or its promise could not be observed - while its `start()` is still
-   * unresolved, instead of answering `cleanup_incomplete` at once (default: false).
+   * unresolved, keeping up what it depends on meanwhile, instead of stopping that beside
+   * it and answering `cleanup_incomplete` (default: false).
    * Applies whether it was given up on before the pass began or while the pass waited on
    * it, and to an earlier start of a component that a retry has since replaced.
-   * The wait is bounded by `timeoutMS` (`shutdown_timeout` when it runs out); with
+   * The wait is bounded by `timeoutMS`: when it runs out, the pass answers
+   * `shutdown_timeout`, and a follow-up without this option stops what it kept up. With
    * `timeoutMS: 0` it lasts until `start()` settles. Once it does, its late cleanup
    * stops it and the pass goes on to its dependencies. allowStopWithPendingStarts takes
    * precedence: with it enabled, starts are not waited for at all.

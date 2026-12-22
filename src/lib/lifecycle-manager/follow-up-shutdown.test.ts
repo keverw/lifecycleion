@@ -8,6 +8,7 @@ import {
   claimReports,
   coreOf,
   deferred,
+  failStartupBeside,
   fakeSignals,
   Plain,
   sendSignal,
@@ -30,13 +31,28 @@ async function waitUntilNothingRuns(manager: LifecycleManager): Promise<void> {
   }
 }
 
+// Its `start()` stays pending within its timeout until the test settles it, so what it
+// depends on is held up.
+function pendingWorker(
+  logger: Logger,
+  name: string,
+  dependencies: string[],
+): { component: Plain; start: ReturnType<typeof deferred<void>> } {
+  const worker = timedOutWorker(logger, name, dependencies);
+  Object.defineProperty(worker.component, 'startupTimeoutMS', { value: 0 });
+  return worker;
+}
+
 function timedOutWorker(
   logger: Logger,
   name: string,
   dependencies: string[],
 ): { component: Plain; start: ReturnType<typeof deferred<void>> } {
   const component = new Plain(logger, name, dependencies);
-  Object.defineProperty(component, 'startupTimeoutMS', { value: 10 });
+  Object.defineProperty(component, 'startupTimeoutMS', {
+    value: 10,
+    configurable: true,
+  });
   const start = deferred();
   start.promise.catch(() => {});
   component.start = () => start.promise;
@@ -75,8 +91,8 @@ test('an unrelated start that never settles does not keep up what a requester ke
       await sleep(10);
     }
     expect(manager.getComponentStatus('db')?.state).toBe('stopped');
-    // What the start still pending uses stays up for it.
-    expect(manager.getComponentStatus('worker-db')?.state).toBe('running');
+    // Nor does it keep up what it uses itself: the manager gave up on it.
+    expect(manager.getComponentStatus('worker-db')?.state).toBe('stopped');
     workerStart.reject(new Error('late start failed'));
     await workerStarting;
     await waitUntilNothingRuns(manager);
@@ -170,7 +186,7 @@ test('a start that settles between the deadline and the end of the pass leaves n
   }
 });
 
-test('repeated shutdowns beside a start that never settles add no waits on it, and one follow-up runs once it does', async () => {
+test('repeated shutdowns beside a start that never settles add no waits on it, and leave nothing for a follow-up', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const { component: worker, start: workerStart } = timedOutWorker(
@@ -212,7 +228,7 @@ test('repeated shutdowns beside a start that never settles add no waits on it, a
     await waitUntilNothingRuns(manager);
     await sleep(20);
     expect(manager.getRunningComponentNames()).toEqual([]);
-    expect(completions).toBe(1);
+    expect(completions).toBe(0);
   } finally {
     release();
     workerStart.resolve();
@@ -299,42 +315,9 @@ test('the follow-up shutdown runs under the options of the shutdown that armed i
   }
 });
 
-for (const outcome of ['resolves', 'rejects'] as const) {
-  test(`what a startup rollback kept up for a timed-out start is stopped once that start ${outcome}`, async () => {
-    const { logger, manager } = setup();
-    const db = new Plain(logger, 'db');
-    const { component: worker, start: workerStart } = timedOutWorker(
-      logger,
-      'worker',
-      ['db'],
-    );
-    await manager.registerComponent(db);
-    await manager.registerComponent(worker);
-    const { release } = claimReports();
-    try {
-      const result = await manager.startAllComponents();
-      expect(result.success).toBe(false);
-      expect(manager.getComponentStatus('db')?.state).toBe('running');
-      if (outcome === 'resolves') {
-        workerStart.resolve();
-      } else {
-        workerStart.reject(new Error('late start failed'));
-      }
-      await waitUntilNothingRuns(manager);
-      expect(manager.getRunningComponentNames()).toEqual([]);
-    } finally {
-      release();
-      workerStart.resolve();
-      await manager.stopAllComponents();
-      await logger.close();
-    }
-  });
-}
-
-test('a start begun after a rollback keeps what the rollback left up running', async () => {
+test('a startup rollback stops the dependencies of a start that timed out and never settles', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
-  const other = new Plain(logger, 'other');
   const { component: worker, start: workerStart } = timedOutWorker(
     logger,
     'worker',
@@ -342,6 +325,58 @@ test('a start begun after a rollback keeps what the rollback left up running', a
   );
   await manager.registerComponent(db);
   await manager.registerComponent(worker);
+  const { release } = claimReports();
+  try {
+    const result = await manager.startAllComponents();
+    expect(result.code).toBe('required_component_failed');
+    expect(result.startedComponents).toEqual([]);
+    expect(manager.getComponentStatus('db')?.state).toBe('stopped');
+  } finally {
+    release();
+    workerStart.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('what a startup rollback kept up for a start still within its timeout is stopped once that start fails', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const { component: worker, start: workerStart } = pendingWorker(
+    logger,
+    'worker',
+    ['db'],
+  );
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await failStartupBeside(logger, manager, ['worker']);
+  const { release } = claimReports();
+  try {
+    expect((await manager.startAllComponents()).success).toBe(false);
+    expect(manager.getComponentStatus('db')?.state).toBe('running');
+    workerStart.reject(new Error('start failed'));
+    await waitUntilNothingRuns(manager);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+  } finally {
+    release();
+    workerStart.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a start begun after a rollback keeps what the rollback left up running', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const other = new Plain(logger, 'other');
+  const { component: worker, start: workerStart } = pendingWorker(
+    logger,
+    'worker',
+    ['db'],
+  );
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await failStartupBeside(logger, manager, ['worker']);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
@@ -423,13 +458,14 @@ test('stopping rollback leftovers leaves a component another stop already has to
     dbStops++;
     return sleep(50);
   };
-  const { component: worker, start: workerStart } = timedOutWorker(
+  const { component: worker, start: workerStart } = pendingWorker(
     logger,
     'worker',
     ['db'],
   );
   await manager.registerComponent(db);
   await manager.registerComponent(worker);
+  await failStartupBeside(logger, manager, ['worker']);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
@@ -480,8 +516,8 @@ test("a shutdown's own stop that succeeds after its deadline has its dependencie
 
 test('a follow-up queued before another shutdown does not run that shutdown’s own follow-up early', async () => {
   const { logger, manager } = setup();
-  const first = timedOutWorker(logger, 'first', ['db-a']);
-  const second = timedOutWorker(logger, 'second', ['db-b']);
+  const first = pendingWorker(logger, 'first', ['db-a']);
+  const second = pendingWorker(logger, 'second', ['db-b']);
   for (const component of [
     new Plain(logger, 'db-a'),
     new Plain(logger, 'db-b'),
@@ -499,7 +535,7 @@ test('a follow-up queued before another shutdown does not run that shutdown’s 
       manager.startComponent('second'),
     ];
     await sleep(30);
-    await manager.stopAllComponents();
+    await manager.stopAllComponents({ timeoutMS: 20 });
     let completions = 0;
     manager.on('lifecycle-manager:shutdown-completed', () => {
       completions++;
@@ -507,7 +543,7 @@ test('a follow-up queued before another shutdown does not run that shutdown’s 
     first.start.reject(new Error('late start failed'));
     await starting[0];
     // Before the follow-up's timer turn: this shutdown stops `db-a` itself.
-    await manager.stopAllComponents();
+    await manager.stopAllComponents({ timeoutMS: 20 });
     await sleep(30);
     expect(completions).toBe(1);
     expect(manager.getComponentStatus('db-b')?.state).toBe('running');
@@ -632,7 +668,7 @@ test('a follow-up does not take the count of an escalation window that lapsed be
     dbStopEntered.resolve();
     return dbStop.promise;
   };
-  const { component: worker, start: workerStart } = timedOutWorker(
+  const { component: worker, start: workerStart } = pendingWorker(
     logger,
     'worker',
     ['db'],
@@ -646,11 +682,11 @@ test('a follow-up does not take the count of an escalation window that lapsed be
   try {
     const workerStarting = manager.startComponent('worker');
     await sleep(30);
-    const stopping = manager.stopAllComponents();
+    const stopping = manager.stopAllComponents({ timeoutMS: 60 });
     // One press during the first shutdown.
     await slowStopEntered.promise;
     sendSignal(manager, 'SIGINT');
-    expect((await stopping).code).toBe('cleanup_incomplete');
+    expect((await stopping).code).toBe('shutdown_timeout');
     workerStart.reject(new Error('late start failed'));
     await workerStarting;
     // The event loop is held past the window before either timer runs.
@@ -677,7 +713,7 @@ test('a follow-up does not take the count of an escalation window that lapsed be
 test('stopping rollback leftovers does not retry a stop that failed on its own', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
-  const { component: worker, start: workerStart } = timedOutWorker(
+  const { component: worker, start: workerStart } = pendingWorker(
     logger,
     'worker',
     ['db'],
@@ -698,6 +734,7 @@ test('stopping rollback leftovers does not retry a stop that failed on its own',
     }
     return stopInternal(name, ...rest);
   };
+  await failStartupBeside(logger, manager, ['worker']);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
@@ -738,7 +775,7 @@ test('stopping rollback leftovers leaves the rest to a shutdown that began while
     }
     return Promise.resolve();
   };
-  const { component: worker, start: workerStart } = timedOutWorker(
+  const { component: worker, start: workerStart } = pendingWorker(
     logger,
     'worker',
     ['a'],
@@ -746,6 +783,7 @@ test('stopping rollback leftovers leaves the rest to a shutdown that began while
   for (const component of [b, a, worker]) {
     await manager.registerComponent(component);
   }
+  await failStartupBeside(logger, manager, ['worker']);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
@@ -777,12 +815,12 @@ test('stopping rollback leftovers goes back to a component released while it awa
     dbAStopEntered.resolve();
     return dbAStop.promise;
   };
-  const workerA = timedOutWorker(logger, 'worker-a', ['db-a']);
-  Object.defineProperty(workerA.component, 'optional', { value: true });
-  const workerB = timedOutWorker(logger, 'worker-b', ['db-b']);
+  const workerA = pendingWorker(logger, 'worker-a', ['db-a']);
+  const workerB = pendingWorker(logger, 'worker-b', ['db-b']);
   for (const component of [dbA, dbB, workerA.component, workerB.component]) {
     await manager.registerComponent(component);
   }
+  await failStartupBeside(logger, manager, ['worker-a', 'worker-b']);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
@@ -814,7 +852,17 @@ test('what a rollback kept up for a late cleanup that stalled is stopped once th
   );
   const workerStop = deferred();
   worker.stop = () => workerStop.promise;
-  Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 20 });
+  Object.defineProperty(worker, 'optional', { value: true });
+  Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 60 });
+  // Fails the startup with the late start's cleanup still stopping it.
+  const failing = new Plain(logger, 'failing');
+  failing.start = async (): Promise<void> => {
+    workerStart.resolve();
+    await waitFor(
+      () => manager.getComponentStatus('worker')?.state === 'stopping',
+    );
+    throw new Error('bad config');
+  };
   Object.assign(worker, {
     onShutdownForce: (): void => {
       throw new Error('force failed');
@@ -822,10 +870,10 @@ test('what a rollback kept up for a late cleanup that stalled is stopped once th
   });
   await manager.registerComponent(db);
   await manager.registerComponent(worker);
+  await manager.registerComponent(failing);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
-    workerStart.resolve();
     for (
       let waited = 0;
       manager.getStalledComponentNames().length === 0 && waited < 2000;
@@ -1048,7 +1096,6 @@ test('stopping rollback leftovers yields to a restart whose stop phase ran while
   const bStopEntered = deferred();
   workerStart.promise.catch(() => {});
   worker.start = () => workerStart.promise;
-  Object.defineProperty(worker, 'startupTimeoutMS', { value: 15 });
   b.stop = () => {
     bStopEntered.resolve();
     return bStop.promise;
@@ -1062,6 +1109,7 @@ test('stopping rollback leftovers yields to a restart whose stop phase ran while
   for (const component of [a, bad, b, worker]) {
     await manager.registerComponent(component);
   }
+  await failStartupBeside(logger, manager, ['worker']);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
@@ -1151,7 +1199,7 @@ test('a follow-up does not take the count of an earlier cycle when post-failure 
     dbStopEntered.resolve();
     return dbStop.promise;
   };
-  const { component: worker, start: workerStart } = timedOutWorker(
+  const { component: worker, start: workerStart } = pendingWorker(
     logger,
     'worker',
     ['db'],
@@ -1165,11 +1213,11 @@ test('a follow-up does not take the count of an earlier cycle when post-failure 
   try {
     const workerStarting = manager.startComponent('worker');
     await sleep(30);
-    const stopping = manager.stopAllComponents();
+    const stopping = manager.stopAllComponents({ timeoutMS: 60 });
     // One press during the first shutdown.
     await slowStopEntered.promise;
     sendSignal(manager, 'SIGINT');
-    expect((await stopping).code).toBe('cleanup_incomplete');
+    expect((await stopping).code).toBe('shutdown_timeout');
     workerStart.reject(new Error('late start failed'));
     await workerStarting;
     await dbStopEntered.promise;
@@ -1661,14 +1709,11 @@ test('stopping rollback leftovers does not take a stop from a shutdown a stop ge
   };
   blocker.stop = fail;
   Object.assign(blocker, { onShutdownForce: fail });
-  const { component: worker, start: workerStart } = timedOutWorker(
+  const { component: worker, start: workerStart } = pendingWorker(
     logger,
     'worker',
     ['db'],
   );
-  Object.defineProperty(worker, 'optional', { value: true });
-  const broken = new Plain(logger, 'broken', ['db']);
-  broken.start = () => Promise.reject(new Error('bad config'));
   let isArmed = false;
   let didBeginShutdown = false;
   Object.defineProperty(db, 'shutdownGracefulTimeoutMS', {
@@ -1685,9 +1730,10 @@ test('stopping rollback leftovers does not take a stop from a shutdown a stop ge
     dbStops++;
     return Promise.resolve();
   };
-  for (const component of [db, blocker, worker, broken]) {
+  for (const component of [db, blocker, worker]) {
     await manager.registerComponent(component);
   }
+  await failStartupBeside(logger, manager, ['worker']);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
@@ -1884,12 +1930,8 @@ test('a restart refused before its stop began does not cancel the follow-up', as
 test('stopping rollback leftovers reads no getter of a component a dependent still holds', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
-  const first = timedOutWorker(logger, 'first', ['db']);
-  const second = timedOutWorker(logger, 'second', ['db']);
-  Object.defineProperty(first.component, 'optional', { value: true });
-  Object.defineProperty(second.component, 'optional', { value: true });
-  const broken = new Plain(logger, 'broken', ['db']);
-  broken.start = () => Promise.reject(new Error('bad config'));
+  const first = pendingWorker(logger, 'first', ['db']);
+  const second = pendingWorker(logger, 'second', ['db']);
   let reads = 0;
   Object.defineProperty(db, 'shutdownGracefulTimeoutMS', {
     get: (): number => {
@@ -1897,9 +1939,10 @@ test('stopping rollback leftovers reads no getter of a component a dependent sti
       return 1000;
     },
   });
-  for (const component of [db, first.component, second.component, broken]) {
+  for (const component of [db, first.component, second.component]) {
     await manager.registerComponent(component);
   }
+  await failStartupBeside(logger, manager, ['first', 'second']);
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);

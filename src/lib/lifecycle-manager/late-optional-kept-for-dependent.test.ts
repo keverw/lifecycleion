@@ -673,8 +673,8 @@ test('a startup that times out after a late optional start failed to attach sign
     expect(result.code).toBe('startup_timeout');
     expect(result.timedOut).toBe(true);
     expect(result.error?.message).toBe('attach exploded');
-    // Its dependent's start is still pending, so the rollback cannot stop it.
-    expect(result.startedComponents).toContain('optional');
+    // The manager gave up on its dependent's start, so the rollback stops it.
+    expect(result.startedComponents).toEqual([]);
   } finally {
     dependent.gate.resolve();
     await cleanUp(manager, logger);

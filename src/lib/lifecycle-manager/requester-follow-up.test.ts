@@ -203,7 +203,7 @@ test('no follow-up stops a component started after the pass a requesting stop as
   }
 });
 
-test('the follow-up waits for a requesting start the manager gave up on to finish its start()', async () => {
+test('the follow-up stops what a requesting start used once the manager gives up on it', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
@@ -215,7 +215,7 @@ test('the follow-up waits for a requesting start the manager gave up on to finis
   let dbStateWhileRunning: string | undefined;
   app.start = async function (this: Plain): Promise<void> {
     await this.lifecycle.stopAllComponents();
-    // Times out here, still using `db`.
+    // Times out here, with `start()` still running.
     await rawDone.promise;
     dbStateWhileRunning = manager.getComponentStatus('db')?.state;
     throw new Error('bad config');
@@ -229,7 +229,7 @@ test('the follow-up waits for a requesting start the manager gave up on to finis
     await sleep(60);
     rawDone.resolve();
     await sleep(40);
-    expect(dbStateWhileRunning).toBe('running');
+    expect(dbStateWhileRunning).toBe('stopped');
     expect(manager.getComponentStatus('db')?.state).toBe('stopped');
   } finally {
     release();
@@ -515,11 +515,10 @@ for (const via of ['startAllComponents', 'restartAllComponents'] as const) {
 }
 
 for (const outcome of ['resolves', 'rejects'] as const) {
-  test(`dependencies a shutdown kept up for a timed-out start are stopped once that start ${outcome}`, async () => {
+  test(`dependencies a shutdown kept up for a start that outlasted it are stopped once that start ${outcome}`, async () => {
     const { logger, manager } = setup();
     const db = new Plain(logger, 'db');
     const worker = new Plain(logger, 'worker', ['db']);
-    Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
     const workerStart = deferred();
     workerStart.promise.catch(() => {});
     worker.start = () => workerStart.promise;
@@ -530,8 +529,8 @@ for (const outcome of ['resolves', 'rejects'] as const) {
     try {
       const workerStarting = manager.startComponent('worker');
       await sleep(30);
-      const result = await manager.stopAllComponents();
-      expect(result.code).toBe('cleanup_incomplete');
+      const result = await manager.stopAllComponents({ timeoutMS: 20 });
+      expect(result.code).toBe('shutdown_timeout');
       expect(manager.getComponentStatus('db')?.state).toBe('running');
       if (outcome === 'resolves') {
         workerStart.resolve();
@@ -550,12 +549,11 @@ for (const outcome of ['resolves', 'rejects'] as const) {
   });
 }
 
-test('no follow-up stops a component started after a shutdown kept dependencies up for a timed-out start', async () => {
+test('no follow-up stops a component started after a shutdown kept dependencies up for a start that outlasted it', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const worker = new Plain(logger, 'worker', ['db']);
   const other = new Plain(logger, 'other');
-  Object.defineProperty(worker, 'startupTimeoutMS', { value: 10 });
   const workerStart = deferred();
   workerStart.promise.catch(() => {});
   worker.start = () => workerStart.promise;
@@ -567,7 +565,7 @@ test('no follow-up stops a component started after a shutdown kept dependencies 
   try {
     const workerStarting = manager.startComponent('worker');
     await sleep(30);
-    await manager.stopAllComponents();
+    await manager.stopAllComponents({ timeoutMS: 20 });
     await manager.startComponent('other');
     workerStart.reject(new Error('late start failed'));
     await workerStarting;

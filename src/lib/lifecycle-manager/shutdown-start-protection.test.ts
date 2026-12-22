@@ -74,7 +74,7 @@ test('an abort listener that settles a timed-out startup leaves no incomplete cl
   }
 });
 
-test('known protected dependencies do not receive shutdown warnings', async () => {
+test('the dependencies of a timed-out start are warned once and stopped', async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
   const database = new Plain(logger, 'database');
   const api = new Plain(logger, 'api', ['database']);
@@ -94,8 +94,8 @@ test('known protected dependencies do not receive shutdown warnings', async () =
       expect((await manager.stopAllComponents()).code).toBe(
         'cleanup_incomplete',
       );
-      expect(warnings).toBe(0);
-      expect(manager.getComponentStatus('database')?.state).toBe('running');
+      expect(warnings).toBe(1);
+      expect(manager.getComponentStatus('database')?.state).toBe('stopped');
     }
   } finally {
     gate.resolve();
@@ -105,7 +105,7 @@ test('known protected dependencies do not receive shutdown warnings', async () =
   }
 });
 
-test('a self-cleaning timed-out start left pending retains protection across shutdown passes', async () => {
+test('a self-cleaning timed-out start left pending stays reported across shutdown passes, and holds nothing up', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
   const api = new Plain(logger, 'api', ['database']);
@@ -121,10 +121,7 @@ test('a self-cleaning timed-out start left pending retains protection across shu
     expect((await manager.stopAllComponents()).code).toBe('cleanup_incomplete');
     await starting;
     expect((await manager.stopAllComponents()).code).toBe('cleanup_incomplete');
-    expect((await manager.stopComponent('database')).code).toBe(
-      'has_running_dependents',
-    );
-    expect(manager.getComponentStatus('database')?.state).toBe('running');
+    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
   } finally {
     gate.reject(new Error('aborted'));
     await new Promise((resolve) => setTimeout(resolve, 0));

@@ -218,3 +218,27 @@ export class Stalls extends Plain {
     throw new Error('force failed');
   }
 }
+
+/**
+ * Makes the next `startAllComponents()` fail with starts of `names` still running, each
+ * within its own timeout, so the rollback keeps up what they depend on. A required
+ * component placed ahead of them starts them on their own, then fails.
+ */
+export async function failStartupBeside(
+  logger: Logger,
+  manager: LifecycleManager,
+  names: string[],
+  options: { forceStalled?: boolean } = {},
+): Promise<void> {
+  const failing = new Plain(logger, 'failing-starter');
+  failing.start = () => {
+    for (const name of names) {
+      void manager.startComponent(name, {
+        ...options,
+        allowDuringBulkStartup: true,
+      });
+    }
+    return Promise.reject(new Error('bad config'));
+  };
+  await manager.insertComponentAt(failing, 'before', names[0]);
+}

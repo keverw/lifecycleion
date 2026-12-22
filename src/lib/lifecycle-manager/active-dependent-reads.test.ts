@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 
 test('stop reads only active dependency lists and finds a dependent activated during a read', async () => {
@@ -44,7 +45,36 @@ test('stop reads only active dependency lists and finds a dependent activated du
   }
 });
 
-test('pending timed-out dependent is described as pending startup work', async () => {
+test('a dependent whose start() is still running after it reported a stop is described as pending startup work', async () => {
+  const { logger, manager } = setup();
+  const database = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const gate = deferred();
+  worker.start = () => {
+    (
+      worker as unknown as { reportUnexpectedStop: () => void }
+    ).reportUnexpectedStop();
+    return gate.promise;
+  };
+  await manager.registerComponent(database);
+  await manager.registerComponent(worker);
+  await manager.startComponent('db');
+  const starting = manager.startComponent('worker');
+  await sleep(5);
+  try {
+    const result = await manager.stopComponent('db');
+    expect(result.code).toBe('has_running_dependents');
+    expect(result.reason).toContain('pending startup work: worker');
+    expect(result.reason).not.toContain('running dependents: worker');
+  } finally {
+    gate.resolve();
+    await starting;
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a dependent whose start timed out and never settles does not refuse a stop', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'db');
   const worker = new Plain(logger, 'worker', ['db']);
@@ -55,10 +85,7 @@ test('pending timed-out dependent is described as pending startup work', async (
   await manager.startComponent('db');
   await manager.startComponent('worker');
   try {
-    const result = await manager.stopComponent('db');
-    expect(result.code).toBe('has_running_dependents');
-    expect(result.reason).toContain('pending startup work: worker');
-    expect(result.reason).not.toContain('running dependents: worker');
+    expect((await manager.stopComponent('db')).success).toBe(true);
   } finally {
     await manager.unregisterComponent('worker');
     await manager.stopAllComponents();

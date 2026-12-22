@@ -142,7 +142,7 @@ test('pending startup cleanup outranks an invalid stop timeout in the pass resul
       'refused.shutdownGracefulTimeoutMS',
     );
     expect(result.reason).toContain('refused.shutdownGracefulTimeoutMS');
-    expect(manager.getComponentStatus('database')?.state).toBe('running');
+    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
     expect(reports).toEqual([]);
   } finally {
     release();

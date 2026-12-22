@@ -743,11 +743,11 @@ test('a shutdown stops a dependency a late start cleanup released while another 
   await sleep(5);
   const { release } = claimReports();
   try {
-    const stopping = manager.stopAllComponents({ timeoutMS: 400 });
-    await sleep(10);
     // Both come up: the manager's cleanup stops each, the first one's stop hung.
     starts[0].resolve();
     starts[1].resolve();
+    await sleep(10);
+    const stopping = manager.stopAllComponents({ timeoutMS: 400 });
     await sleep(10);
     // The ordinary start fails with both cleanups running; the second ends after.
     ordinaryStart.reject(new Error('start failed'));
