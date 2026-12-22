@@ -127,7 +127,39 @@ export class RestartOperations {
     number
   >();
 
+  // The `restartComponent()` calls that have yet to finish.
+  private readonly restarting = new Set<{ readonly name: string }>();
+
   constructor(private readonly core: ManagerCore) {}
+
+  /** Whether a `restartComponent()` of `name` has yet to finish. */
+  public isRestarting(name: string): boolean {
+    for (const restart of this.restarting) {
+      if (restart.name === name) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * `restartComponentOperation()`, counted in `isRestarting()` until it answers: what
+   * the manager's public `restartComponent()` runs.
+   */
+  public async restartComponent(
+    name: string,
+    options?: RestartComponentOptions | null,
+  ): Promise<ComponentOperationResult> {
+    const restart = { name };
+    this.restarting.add(restart);
+    try {
+      return await this.restartComponentOperation(name, options);
+    } finally {
+      this.restarting.delete(restart);
+      // One that did not start again no longer holds up what it depends on.
+      this.core.leftoverStops.recheck();
+    }
+  }
 
   public async restartAllComponentsOperation(
     options: RestartAllOptions | null | undefined,

@@ -443,8 +443,8 @@ export class LifecycleManagerState {
   public runningComponentsMarked = 0;
   // Bumped each time a start attempt begins - every start, individual or bulk, once its
   // checks have passed and it records its attempt, not one refused before that - and
-  // as a restart's stop takes its claim, so a follow-up shutdown or rollback leftover can tell
-  // that a start the caller wants began after it was armed, finished or not.
+  // as a restart's stop takes its claim, so a follow-up shutdown or rollback leftover can
+  // tell that a start the caller wants began after it was armed, finished or not.
   public startAttemptsBegun = 0;
   // Bumped each time a start or a late-start cleanup settles, a component's stop is
   // recorded (a stall that resolved late included), a component newly stalls, or a

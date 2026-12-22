@@ -129,6 +129,13 @@ export class ShutdownPassRunner {
     return names;
   }
 
+  /** Drops the pending follow-up shutdown, if any: what it would stop is wanted. */
+  public cancelFollowUp(): void {
+    this.pendingFollowUp = null;
+    this.followUpPutOff = null;
+    this.core.state.startupEndWaiters.delete(this.runPutOffFollowUp);
+  }
+
   /**
    * Called as any start attempt that began or late-start cleanup settles, as a stop is
    * recorded, as a component that was not stalled stalls, and as a stall ends: counted
@@ -599,9 +606,7 @@ export class ShutdownPassRunner {
     }
     if (block !== 'none') {
       if (block === 'declined') {
-        this.pendingFollowUp = null;
-        this.followUpPutOff = null;
-        this.core.state.startupEndWaiters.delete(this.runPutOffFollowUp);
+        this.cancelFollowUp();
       }
       return;
     }

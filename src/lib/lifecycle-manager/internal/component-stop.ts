@@ -447,6 +447,11 @@ export class ComponentStop {
     if (context.allowStopWithRunningDependents) {
       return undefined;
     }
+    // Nobody asked for this stop, so it holds off as a shutdown does: for a component
+    // that depends on `name` through ones already down as well. A caller's own stop
+    // checks only who depends on `name` directly.
+    const isManagerStop =
+      context.isAutomaticStop === true || context.isStartupRollback === true;
     // Re-read at each claim boundary: dependency getters can change their answers
     // without a registration-generation change, so prior reads cannot be reused.
     // A dependency getter can also register a new dependent. Use the settled
@@ -460,14 +465,23 @@ export class ComponentStop {
       undefined,
       undefined,
       // Refresh each round: a dependency getter can start an idle component.
-      () => [...this.readDependentWork(name, context).keys()],
+      // The manager's own stop follows chains, so it reads the inactive ones too, but
+      // only while something else is active.
+      () => {
+        const active = this.readDependentWork(name, context);
+        return isManagerStop && active.size > 0
+          ? this.core.state.components.filter(
+              (component) => this.core.registry.nameOf(component) !== name,
+            )
+          : [...active.keys()];
+      },
     );
     const activeWork = this.readDependentWork(name, context);
-    const dependents = this.core.state.components.filter(
-      (component) =>
-        activeWork.has(component) &&
-        (!this.core.registryReads.isReadCurrent(reads, component) ||
-          reads.get(component)?.includes(name) === true),
+    const dependents = this.findActiveDependents(
+      name,
+      activeWork,
+      reads,
+      isManagerStop,
     );
     if (dependents.length === 0) {
       return undefined;
@@ -581,7 +595,7 @@ export class ComponentStop {
    * A stop the manager runs on its own after a start - the component came up under a
    * shutdown, after its timeout, or past a failed signal attachment. Refused, as an
    * individual stop is, while anything depending on the component is active: running,
-   * stopping, starting or stalled. That work may still be using it, and a shutdown pass
+   * stopping, starting or stalled, directly or through components already down. That work may still be using it, and a shutdown pass
    * stops the component itself once its dependents are done, or with none running the
    * manager tries again as they end (`LeftoverStops`). Checked again right before
    * the claim, after the component's own getters have run.
@@ -835,6 +849,62 @@ export class ComponentStop {
   }
 
   /**
+   * The components with active work that depend on `name`, by the dependencies `reads`
+   * holds: directly, and with `shouldFollowInactive` also down a chain of inactive ones. One
+   * whose dependencies were not read counts as depending on it.
+   */
+  private findActiveDependents(
+    name: string,
+    activeWork: ReadonlyMap<BaseComponent, DependentWork>,
+    reads: ReadonlyMap<BaseComponent, string[]>,
+    shouldFollowInactive: boolean,
+  ): BaseComponent[] {
+    const { components } = this.core.state;
+    const isRead = (component: BaseComponent): boolean =>
+      this.core.registryReads.isReadCurrent(reads, component);
+    if (activeWork.size === 0) {
+      return [];
+    }
+    if (!shouldFollowInactive) {
+      return components.filter(
+        (component) =>
+          activeWork.has(component) &&
+          (!isRead(component) || reads.get(component)?.includes(name) === true),
+      );
+    }
+    const dependentsByName = new Map<string, BaseComponent[]>();
+    const found = new Set<BaseComponent>();
+    for (const component of components) {
+      if (!isRead(component)) {
+        if (activeWork.has(component)) {
+          found.add(component);
+        }
+        continue;
+      }
+      for (const dependency of reads.get(component) ?? []) {
+        const dependents = dependentsByName.get(dependency);
+        if (dependents === undefined) {
+          dependentsByName.set(dependency, [component]);
+        } else {
+          dependents.push(component);
+        }
+      }
+    }
+    const reached = new Set([name]);
+    // Grows as it is walked. An active component ends its chain: it already holds.
+    for (const link of reached) {
+      for (const component of dependentsByName.get(link) ?? []) {
+        if (activeWork.has(component)) {
+          found.add(component);
+        } else {
+          reached.add(this.core.registry.nameOf(component));
+        }
+      }
+    }
+    return components.filter((component) => found.has(component));
+  }
+
+  /**
    * What each committed component other than `name` is doing that keeps a stop of
    * `name` from removing a dependency it may rely on. Read afresh at each call: caller
    * code between two reads can start or register components.
@@ -855,7 +925,12 @@ export class ComponentStop {
       if (this.core.state.runningComponents.has(dependent)) {
         activity.set(component, 'running');
       } else if (
-        this.core.state.componentStates.get(dependent) === 'starting'
+        this.core.state.componentStates.get(dependent) === 'starting' ||
+        // Between a restart's stop and its start: down, but about to start again. A
+        // caller may still stop its dependency, the manager does not.
+        ((context.isAutomaticStop === true ||
+          context.isStartupRollback === true) &&
+          this.core.restart.isRestarting(dependent))
       ) {
         activity.set(component, 'starting');
       } else if (this.hasPendingStart(dependent, component)) {

@@ -582,6 +582,8 @@ export class UnregistrationOperations {
       if (didEndStall) {
         this.core.shutdownPass.noteWorkSettled(name);
       }
+      // Active components may have depended on a leftover only through this one.
+      this.core.leftoverStops.recheck();
       // `registeredNames` keeps this entry: work still in flight - a broadcast that
       // captured the instance, a late-stop monitor - can still name it without asking the
       // component. A later registration of the same instance reads its name fresh and

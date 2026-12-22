@@ -216,9 +216,7 @@ export class StartupPreflight {
         !this.core.state.isStarting;
       if (isStillAllRunning) {
         // Reported as started, so the caller counts on them from here.
-        for (const name of startedComponents) {
-          this.core.leftoverStops.keep(name);
-        }
+        this.core.leftoverStops.keepAll(startedComponents);
       }
       return {
         success: isStillAllRunning,

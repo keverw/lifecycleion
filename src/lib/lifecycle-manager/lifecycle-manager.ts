@@ -792,7 +792,7 @@ export class LifecycleManager
   ): Promise<ComponentOperationResult> {
     return settleOperation(
       'restartComponent',
-      () => this.core.restart.restartComponentOperation(name, options),
+      () => this.core.restart.restartComponent(name, options),
       (error, reason, code) =>
         crashedComponentResult(name, error, reason, code),
     );
