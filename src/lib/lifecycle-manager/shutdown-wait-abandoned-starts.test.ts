@@ -169,8 +169,9 @@ test('restartAllComponents does not wait for abandoned starts even when shutdown
     expect((await starting).code).toBe('component_startup_timeout');
     expect(restart.shutdownResult.code).toBe('cleanup_incomplete');
     expect(restart.startupResult.code).toBe('partial_state');
-    expect(order).toEqual(['database']);
-    expect(manager.getComponentStatus('database')?.state).toBe('stopped');
+    // A restart's stop phase always runs under `haltOnStall`.
+    expect(order).toEqual([]);
+    expect(manager.getComponentStatus('database')?.state).toBe('running');
   } finally {
     start.resolve();
     await starting;

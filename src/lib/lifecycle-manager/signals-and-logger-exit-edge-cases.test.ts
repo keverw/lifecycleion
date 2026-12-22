@@ -833,7 +833,7 @@ test('a listener that reattaches from a detach cleanup report follows signals-de
   }
 });
 
-describe('signals while a timed-out start is still pending', () => {
+describe('signals while a timed-out start is still pending, without haltOnStall', () => {
   // Attached by the caller, not by `attachSignalsOnStart`. They come off as `db`, the last
   // component up, stops.
   async function stopAllBesideLateStart(
@@ -854,7 +854,10 @@ describe('signals while a timed-out start is still pending', () => {
   }
 
   test('come off as nothing is left, and are back for a late start whose cleanup stalls', async () => {
-    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const { logger, manager } = setup({
+      detachSignalsOnStop: true,
+      shutdownOptions: { haltOnStall: false },
+    });
     const signals = fakeSignals(manager);
     const component = new LateStart(logger);
     await stopAllBesideLateStart(manager, logger, component);
@@ -868,7 +871,10 @@ describe('signals while a timed-out start is still pending', () => {
   });
 
   test('come off again once the late start is cleaned up', async () => {
-    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const { logger, manager } = setup({
+      detachSignalsOnStop: true,
+      shutdownOptions: { haltOnStall: false },
+    });
     const signals = fakeSignals(manager);
     const component = new LateStart(logger);
     let wasAttachedInStop = false;
@@ -886,7 +892,10 @@ describe('signals while a timed-out start is still pending', () => {
   });
 
   test('are back for a late start when the automatic detach threw after taking them off', async () => {
-    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const { logger, manager } = setup({
+      detachSignalsOnStop: true,
+      shutdownOptions: { haltOnStall: false },
+    });
     const signals = fakeSignals(manager);
     const detach = manager.detachSignals.bind(manager);
     manager.detachSignals = () => {
@@ -908,7 +917,10 @@ describe('signals while a timed-out start is still pending', () => {
   });
 
   test('stay off for a late start once the caller has detached them', async () => {
-    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const { logger, manager } = setup({
+      detachSignalsOnStop: true,
+      shutdownOptions: { haltOnStall: false },
+    });
     const component = new LateStart(logger);
     try {
       await stopAllBesideLateStart(manager, logger, component);
@@ -925,7 +937,10 @@ describe('signals while a timed-out start is still pending', () => {
   });
 
   test('stay attached while another component is stalled', async () => {
-    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const { logger, manager } = setup({
+      detachSignalsOnStop: true,
+      shutdownOptions: { haltOnStall: false },
+    });
     const signals = fakeSignals(manager);
     const stuck = new LateStart(logger, 'stuck');
     stuck.gate.resolve();
@@ -942,7 +957,10 @@ describe('signals while a timed-out start is still pending', () => {
   });
 
   test('come off after a failed shutdown that left only the start', async () => {
-    const { logger, manager } = setup({ detachSignalsOnStop: true });
+    const { logger, manager } = setup({
+      detachSignalsOnStop: true,
+      shutdownOptions: { haltOnStall: false },
+    });
     const signals = fakeSignals(manager);
     await manager.registerComponent(new Plain(logger, 'db'));
     await manager.registerComponent(new LateStart(logger));

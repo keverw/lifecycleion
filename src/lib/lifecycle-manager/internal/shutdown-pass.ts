@@ -34,7 +34,7 @@ import {
   resolveOperationTimeoutMS,
 } from './operation-policy';
 import { runShutdownWarningPhase } from './shutdown-warning';
-import { isGivenUp, isReleasedStart } from './start-settlements';
+import { isGivenUp, isHungStart } from './start-settlements';
 
 /** A shutdown request refused because a pass is already running. */
 export interface ShutdownPassRefusal {
@@ -104,6 +104,17 @@ export class ShutdownPassRunner {
   /** The shutdown latch: set exactly while a shutdown pass is running. */
   public get isShuttingDown(): boolean {
     return this.core.state.activeShutdownPass !== null;
+  }
+
+  /**
+   * Whether a stuck component keeps what it depends on up: the running pass's
+   * `haltOnStall`, or the manager's own with none running.
+   */
+  public get isHaltOnStallInEffect(): boolean {
+    return (
+      this.core.state.activeShutdownPass?.options ??
+      this.core.config.shutdownOptions
+    ).haltOnStall;
   }
 
   /**
@@ -532,7 +543,7 @@ export class ShutdownPassRunner {
       (!pass.isFollowUp ||
         timeoutMS < DEFAULT_SHUTDOWN_TIMEOUT_MS ||
         pass.stopOrder.length > 0) &&
-      [...state.runningStarts].some((start) => isReleasedStart(start));
+      [...state.runningStarts].some((start) => isHungStart(start));
     const hasSettledSinceLastLook =
       state.settledWorkCount !== settledWorkAtLastLook;
     // Any stop still running counts here, this pass's own included: one that completes
@@ -1070,11 +1081,13 @@ export class ShutdownPassRunner {
         );
       // Optional bulk-start failures are labeled failed, not starting-timed-out.
       // The settlement records whether late startup is still pending in either case.
-      // A start the manager gave up on holds nothing up, unless the pass waits for it.
+      // A start the manager gave up on holds nothing up without `haltOnStall`, unless the
+      // pass waits for it.
       const isReleased = (settlement: StartSettlement | undefined): boolean =>
+        !shouldHaltOnStall &&
         !shouldWaitForAbandonedStarts &&
         settlement !== undefined &&
-        isReleasedStart(settlement);
+        isHungStart(settlement);
       const timedOutStarts = new Set(
         startsToJoin.filter((settlement) =>
           this.isUnresolvedTimedOutStart(settlement),
@@ -1241,7 +1254,7 @@ export class ShutdownPassRunner {
         isStartUnfinished(currentStarts.get(name)) ||
         this.core.claims.isInFlight(name);
       // Whether that work holds what `name` depends on up. A start the manager gave up on
-      // is still in progress, and reported so, but holds nothing.
+      // is still in progress, and reported so, whether it holds anything or not.
       const isWorkHolding = (name: string): boolean =>
         this.core.claims.isInFlight(name) ||
         (isStartUnfinished(currentStarts.get(name)) &&
@@ -1486,12 +1499,31 @@ export class ShutdownPassRunner {
         for (const settlement of otherRunningStarts()) {
           runningStartComponents.add(settlement.name);
           protectDependencies(settlement.name, runningStartComponents);
+          // One the manager gave up on is not waited for, so what it holds up is known
+          // now to stay up: not asked to drain, as for a current one below.
+          if (
+            shouldHaltOnStall &&
+            !allowStopWithPendingStarts &&
+            !shouldWaitForAbandonedStarts &&
+            isGivenUp(settlement)
+          ) {
+            warningExcluded.add(settlement.name);
+            protectDependencies(settlement.name, warningExcluded);
+          }
         }
         for (const name of startingAtPassStart) {
           // Retain the join boundary even for released starts: warning callbacks
           // can let startup finish and begin cleanup before we reach its dependencies.
           protectDependencies(name, startupDependencies);
           const settlement = currentStarts.get(name);
+          if (
+            shouldHaltOnStall &&
+            settlement !== undefined &&
+            isSkippedTimedOutStart(settlement) &&
+            !canReleaseStartupDependencies(name)
+          ) {
+            protectDependencies(name, warningExcluded);
+          }
           // A start that requested this shutdown, synchronously or through its own
           // `lifecycle` handle, is not waited for and may still use its dependencies,
           // so they stay up: not asked to drain, as for a held stall below. Only while
@@ -1998,7 +2030,7 @@ export class ShutdownPassRunner {
         // it - every one when no name is given: waited for before `name` is stopped, so
         // a stop does not run beside it on the same instance or under it. Not one the
         // manager gave up on - before the pass or while it waits - unless the pass waits
-        // for abandoned starts: that one holds nothing up, and is reported in progress. Not with the override either, which stops without
+        // for abandoned starts: that one is reported in progress. Not with the override either, which stops without
         // waiting for pending starts.
         // A late start's cleanup that is stopping `name`, or a component depending on
         // it, runs beside the pass - its start may have come up mid-pass. Its stop ends
@@ -3302,7 +3334,8 @@ export class ShutdownPassRunner {
         // - and that no attach has superseded since: a pass that stopped nothing leaves
         // handlers someone attached alone. A failed pass that left anything running,
         // stalled or in flight keeps them, so the operator's next Ctrl+C still reaches
-        // escalation; one that left only a start the manager gave up on does not.
+        // escalation. One that left only a start the manager gave up on does so under
+        // `haltOnStall`.
         this.core.signals.runDeferredSignalDetach('shutdown', {
           isEndingShutdownPass: true,
         });

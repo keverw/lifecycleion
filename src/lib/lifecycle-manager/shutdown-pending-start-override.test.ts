@@ -412,8 +412,10 @@ for (const isForceImmediate of [false, true]) {
 }
 
 for (const allowStopWithPendingStarts of [false, true]) {
-  test(`a self-cleaning timed-out start holds nothing up, with the override or without (${allowStopWithPendingStarts})`, async () => {
-    const { logger, manager } = setup();
+  test(`without haltOnStall, a self-cleaning timed-out start holds nothing up (allowStopWithPendingStarts: ${allowStopWithPendingStarts})`, async () => {
+    const { logger, manager } = setup({
+      shutdownOptions: { haltOnStall: false },
+    });
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);
     const start = deferred();

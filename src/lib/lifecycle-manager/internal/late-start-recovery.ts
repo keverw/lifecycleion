@@ -389,8 +389,8 @@ export class LateStartRecovery {
         ) {
           this.core.state.lateStartCleanupOutcomes.delete(name);
         }
-        // Its cleanup held a detach back, so the deferred one runs now. It does nothing
-        // unless one was deferred.
+        // The start, or its cleanup, held a detach back, so the deferred one runs now. It
+        // does nothing unless one was deferred.
         try {
           this.core.signals.runDeferredSignalDetach('late startup cleanup');
         } catch (error) {

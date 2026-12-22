@@ -21,7 +21,7 @@ import {
   failedSignalCallbackResult,
   settleOperation,
 } from './operation-policy';
-import { isReleasedStart } from './start-settlements';
+import { isHungStart } from './start-settlements';
 import { observeVoidHookResult } from './void-hook-result';
 
 type SignalRequestKind = SignalBroadcastResult['signal'];
@@ -383,9 +383,10 @@ export class SignalIntegration {
    * rather than dropped, with the line it logs, and whichever of those ends runs it again
    * through {@link runDeferredSignalDetach}.
    *
-   * A start the manager gave up on does not hold it back: it may never settle, and
-   * attached signals read a terminal's stdin, which keeps the process alive. If it comes
-   * up after all, {@link reattachForLateStart} puts them back.
+   * A start the manager gave up on holds it back as a stall does, under `haltOnStall`.
+   * Without that it does not: it may never settle, and attached signals read a terminal's
+   * stdin, which keeps the process alive. If it comes up after all,
+   * {@link reattachForLateStart} puts them back.
    */
   public detachSignalsIfIdle(
     trigger: string,
@@ -503,7 +504,9 @@ export class SignalIntegration {
     if (
       this.core.state.isStarting ||
       (this.core.shutdownPass.isShuttingDown && !isEndingShutdownPass) ||
-      this.core.state.pendingBulkStartupCleanup.size > 0
+      this.core.state.pendingBulkStartupCleanup.size > 0 ||
+      (this.core.shutdownPass.isHaltOnStallInEffect &&
+        this.core.lateStartRecovery.startsAwaitingCleanup().length > 0)
     ) {
       return true;
     }
@@ -517,9 +520,16 @@ export class SignalIntegration {
     // A `start()` still running that the manager has not given up on - one that
     // reported an unexpected stop and is still finishing, say - can still come up: its
     // state alone no longer says `starting`. The attempt runs the detach again as it
-    // ends.
+    // ends. One it has given up on, of a component still registered, holds it back under
+    // `haltOnStall`, whoever cleans that start up; its settling runs the detach again.
     for (const settlement of this.core.state.runningStarts) {
-      if (!isReleasedStart(settlement)) {
+      if (
+        !isHungStart(settlement) ||
+        (this.core.shutdownPass.isHaltOnStallInEffect &&
+          settlement.component !== undefined &&
+          this.core.registry.getComponent(settlement.name) ===
+            settlement.component)
+      ) {
         return true;
       }
     }

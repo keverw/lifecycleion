@@ -6,7 +6,9 @@ import type { ComponentLifecycleRef } from './types';
 for (const timeoutMS of [0, 1000]) {
   for (const hasLateTimeout of [false, true]) {
     test(`shutdown joins startup and its cleanup before stopping dependencies (late timeout: ${hasLateTimeout}, budget: ${timeoutMS})`, async () => {
-      const { logger, manager } = setup();
+      const { logger, manager } = setup({
+        shutdownOptions: { haltOnStall: false },
+      });
       const database = new Plain(logger, 'database');
       const worker = new Plain(logger, 'worker', ['database']);
       const start = deferred();
@@ -107,8 +109,10 @@ test('an expired shutdown leaves its dependencies to one follow-up shutdown once
 // A budget a slow runner cannot spend before the pass answers, so the test pins the
 // dependency it keeps up rather than the clock.
 for (const timeoutMS of [0, 1000]) {
-  test(`shutdown stops the dependencies of an already timed-out start (budget: ${timeoutMS})`, async () => {
-    const { logger, manager } = setup();
+  test(`shutdown stops the dependencies of an already timed-out start without haltOnStall (budget: ${timeoutMS})`, async () => {
+    const { logger, manager } = setup({
+      shutdownOptions: { haltOnStall: false },
+    });
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);
     const gate = deferred();
@@ -421,8 +425,10 @@ test('shutdown requested after a start hook yields is bounded by its deadline', 
   }
 });
 
-test('repeated shutdowns promptly report a never-settling timed-out start and stop its dependencies', async () => {
-  const { logger, manager } = setup();
+test('repeated shutdowns promptly report a never-settling timed-out start and stop its dependencies without haltOnStall', async () => {
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker', ['database']);
   const unrelated = new Plain(logger, 'unrelated');
@@ -507,7 +513,9 @@ test('shutdown promptly reports an unresolved bulk-timed-out start with nothing 
 
 for (const hasDependency of [false, true]) {
   test(`shutdown promptly reports a hung optional start (dependency: ${hasDependency})`, async () => {
-    const { logger, manager } = setup();
+    const { logger, manager } = setup({
+      shutdownOptions: { haltOnStall: false },
+    });
     const database = new Plain(logger, 'database');
     const cache = new Plain(logger, 'cache', hasDependency ? ['database'] : []);
     const api = new Plain(logger, 'api', ['database']);
@@ -710,7 +718,9 @@ test('concurrent shutdown retains its established refusal reason', async () => {
 });
 
 test('zero-deadline shutdown releases its latch when a live start times out and never settles', async () => {
-  const { logger, manager } = setup();
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker', ['database']);
   worker.start = () => new Promise<void>(() => {});

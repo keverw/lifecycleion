@@ -425,9 +425,9 @@ export interface StopAllOptions {
    * Global shutdown timeout in milliseconds (default: 30000).
    * Zero disables the deadline, including while joining ordinary in-flight starts
    * and their cleanup. If an unresolved start times out during this wait, shutdown
-   * stops its dependencies, returns `cleanup_incomplete` and releases its latch.
+   * returns `cleanup_incomplete` and releases its latch.
    * Cleanup already underway is still joined. Already timed-out unresolved starts are
-   * not joined, and hold nothing up. Synchronous self-requesting start hooks are not
+   * not joined; `haltOnStall` decides whether what they depend on stays up. Synchronous self-requesting start hooks are not
    * joined either, but what they depend on stays up unless allowStopWithPendingStarts is
    * explicitly enabled. Neither is a
    * start requesting through its component's own `lifecycle` handle, even after it has
@@ -446,12 +446,16 @@ export interface StopAllOptions {
    * dependencies once it has settled - unless the component requested the pass through
    * its own `lifecycle` handle, when that stop may be awaiting the pass. Only that direct
    * request is recognized: a stop that awaits the pass indirectly is still waited for.
+   *
+   * It also keeps up what a stuck component depends on: a stalled one, or a start the
+   * manager gave up on whose `start()` is still pending, which may have come up. Such a
+   * start does not halt the pass. In `shutdownOptions` it also decides that for a failed
+   * startup's rollback and for stopComponent() beside such a start.
    */
   haltOnStall?: boolean | null;
   /**
-   * Also stop the dependencies of a start still within its timeout (default: false).
-   * Skips waiting for those starts so the shutdown budget is available for stops. Those
-   * of a start the manager has given up on are stopped with this option or without.
+   * Allow stopping dependencies while start() remains unresolved (default: false).
+   * Skips waiting for those starts so the shutdown budget is available for stops.
    * Does not cancel start(); unfinished work still produces cleanup_incomplete.
    * Cleanup already underway and other stop failures retain dependency protection.
    * restartAllComponents always disables this override, including when configured globally.
@@ -460,13 +464,12 @@ export interface StopAllOptions {
   /**
    * Wait for a start the manager has given up on - its `startupTimeoutMS` or a bulk
    * deadline passed, or its promise could not be observed - while its `start()` is still
-   * unresolved, keeping up what it depends on meanwhile, instead of stopping that beside
-   * it and answering `cleanup_incomplete` (default: false).
+   * unresolved, keeping up what it depends on meanwhile, instead of answering
+   * `cleanup_incomplete` (default: false).
    * Applies whether it was given up on before the pass began or while the pass waited on
    * it, and to an earlier start of a component that a retry has since replaced.
    * The wait is bounded by `timeoutMS`: when it runs out, the pass answers
-   * `shutdown_timeout`, and a follow-up shutdown, which never uses this option, stops
-   * what it kept up. With `timeoutMS: 0` it lasts until `start()` settles. Once it does, its late cleanup
+   * `shutdown_timeout`, and `haltOnStall` decides what stays up. With `timeoutMS: 0` it lasts until `start()` settles. Once it does, its late cleanup
    * stops it and the pass goes on to its dependencies. allowStopWithPendingStarts takes
    * precedence: with it enabled, starts are not waited for at all.
    * restartAllComponents always disables this, including when configured globally.

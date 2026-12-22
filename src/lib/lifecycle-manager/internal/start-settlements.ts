@@ -15,13 +15,17 @@ export function isGivenUp(settlement: StartSettlement): boolean {
 }
 
 /**
- * Whether a start holds nothing up any more: its `start()` is still running, but the
- * manager has given up on it and aborted its signal, and it may never settle. What it
- * depends on is stopped as if it had ended, so a hung `start()` cannot keep the process
- * alive. If it comes up after all, its late-start cleanup stops it, and holds what it
- * depends on up while that runs.
+ * Whether a start is hung: its `start()` is still running, but the manager has given up
+ * on it and aborted its signal, and it may never settle.
+ *
+ * Why it is treated like a stall rather than as stopped: JavaScript cannot end a running
+ * function, as a process manager kills a process, so the component may have come up and
+ * be using its dependencies. Until `start()` settles, it is assumed to be. It holds what it depends on up
+ * as a stall does: under `haltOnStall`. Without that, what it depends on is stopped as if
+ * it had ended. If it comes up after all, its late-start cleanup stops it, and holds what
+ * it depends on up while that runs, whatever the option.
  */
-export function isReleasedStart(settlement: StartSettlement): boolean {
+export function isHungStart(settlement: StartSettlement): boolean {
   return (
     settlement.rawStartPending &&
     (isGivenUp(settlement) || settlement.isAwaitingLateStart === true)
@@ -83,7 +87,8 @@ export class StartSettlements {
       abandon: () => {
         settlement.wasAbandoned = true;
         abandon();
-        // It holds nothing up from here, and may never settle to say so.
+        // Without `haltOnStall` it holds nothing up from here, and it may never settle to
+        // say so.
         this.core.shutdownPass.noteWorkSettled(name);
       },
       abandoned: new Promise<void>((resolve) => {
@@ -116,6 +121,10 @@ export class StartSettlements {
         resolveRawStart();
         resolveRawStartSettled();
         this.core.shutdownPass.noteWorkSettled(settlement.name);
+        // One with no late cleanup of the manager's to come held a detach back itself.
+        if (isGivenUp(settlement) && settlement.isAwaitingLateStart !== true) {
+          this.core.signals.runDeferredSignalDetach('late startup');
+        }
       },
       rawStartSettled: new Promise<void>((resolve) => {
         resolveRawStartSettled = resolve;
@@ -331,16 +340,16 @@ export class StartSettlements {
   }
 
   /**
-   * Whether a `start()` call of `component` under `name` is still running that holds what
-   * it depends on up: any but one the manager gave up on (`isReleasedStart()`).
+   * Whether a `start()` call of `component` under `name` is still running, leaving out
+   * one the manager gave up on (`isHungStart()`).
    */
-  public isRunningStartHolding(
+  public hasRunningStartWithinTimeout(
     name: string,
     component: BaseComponent,
   ): boolean {
     for (const settlement of this.core.state.runningStartsByName.get(name) ??
       []) {
-      if (settlement.component === component && !isReleasedStart(settlement)) {
+      if (settlement.component === component && !isHungStart(settlement)) {
         return true;
       }
     }

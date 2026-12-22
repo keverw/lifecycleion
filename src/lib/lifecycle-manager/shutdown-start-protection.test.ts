@@ -74,8 +74,11 @@ test('an abort listener that settles a timed-out startup leaves no incomplete cl
   }
 });
 
-test('the dependencies of a timed-out start are warned once and stopped', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+test('the dependencies of a timed-out start are warned once and stopped without haltOnStall', async () => {
+  const { logger, manager } = setup({
+    shutdownWarningTimeoutMS: 100,
+    shutdownOptions: { haltOnStall: false },
+  });
   const database = new Plain(logger, 'database');
   const api = new Plain(logger, 'api', ['database']);
   const gate = deferred();
@@ -105,8 +108,10 @@ test('the dependencies of a timed-out start are warned once and stopped', async 
   }
 });
 
-test('a self-cleaning timed-out start left pending stays reported across shutdown passes, and holds nothing up', async () => {
-  const { logger, manager } = setup();
+test('a self-cleaning timed-out start left pending stays reported across shutdown passes, and holds nothing up without haltOnStall', async () => {
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const database = new Plain(logger, 'database');
   const api = new Plain(logger, 'api', ['database']);
   const gate = deferred();

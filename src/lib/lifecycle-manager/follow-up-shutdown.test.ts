@@ -59,8 +59,10 @@ function timedOutWorker(
   return { component, start };
 }
 
-test('an unrelated start that never settles does not keep up what a requester kept up', async () => {
-  const { logger, manager } = setup();
+test('an unrelated start that never settles does not keep up what a requester kept up without haltOnStall', async () => {
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
   const workerDatabase = new Plain(logger, 'worker-db');
@@ -186,8 +188,10 @@ test('a start that settles between the deadline and the end of the pass leaves n
   }
 });
 
-test('repeated shutdowns beside a start that never settles add no waits on it, and leave nothing for a follow-up', async () => {
-  const { logger, manager } = setup();
+test('repeated shutdowns beside a start that never settles add no waits on it, and leave nothing for a follow-up without haltOnStall', async () => {
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const db = new Plain(logger, 'db');
   const { component: worker, start: workerStart } = timedOutWorker(
     logger,
@@ -315,8 +319,10 @@ test('the follow-up shutdown runs under the options of the shutdown that armed i
   }
 });
 
-test('a startup rollback stops the dependencies of a start that timed out and never settles', async () => {
-  const { logger, manager } = setup();
+test('a startup rollback stops the dependencies of a start that timed out and never settles without haltOnStall', async () => {
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const db = new Plain(logger, 'db');
   const { component: worker, start: workerStart } = timedOutWorker(
     logger,
@@ -1964,7 +1970,10 @@ test('stopping rollback leftovers reads no getter of a component a dependent sti
 
 for (const shouldWait of [false, true]) {
   test(`a shutdown that runs out of budget before it stops anything is followed at once beside a given-up start (waitForAbandonedStarts: ${shouldWait})`, async () => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 60 });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: 60,
+      shutdownOptions: { haltOnStall: false },
+    });
     const db = new Plain(logger, 'db');
     // Outlasts the budget in every pass that has only the caller's.
     db.onShutdownWarning = () => new Promise<void>(() => {});
@@ -1995,7 +2004,9 @@ for (const shouldWait of [false, true]) {
 }
 
 test('a follow-up does not wait for an abandoned start its shutdown would have waited for', async () => {
-  const { logger, manager } = setup();
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const db = new Plain(logger, 'db');
   const { component: worker, start } = timedOutWorker(logger, 'worker', ['db']);
   Object.defineProperty(worker, 'startupTimeoutMS', { value: 400 });

@@ -4,7 +4,9 @@ import { BaseComponent } from './base-component';
 import { deferred, Plain, setup } from './test-helpers';
 
 test('a start that times out during a finite shutdown pass does not consume its budget', async () => {
-  const { logger, manager } = setup();
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const database = new Plain(logger, 'database');
   const other = new Plain(logger, 'other');
   const worker = new Plain(logger, 'worker', ['database']);

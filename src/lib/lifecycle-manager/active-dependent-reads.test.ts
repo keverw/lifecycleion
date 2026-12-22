@@ -74,8 +74,10 @@ test('a dependent whose start() is still running after it reported a stop is des
   }
 });
 
-test('a dependent whose start timed out and never settles does not refuse a stop', async () => {
-  const { logger, manager } = setup();
+test('a dependent whose start timed out and never settles does not refuse a stop without haltOnStall', async () => {
+  const { logger, manager } = setup({
+    shutdownOptions: { haltOnStall: false },
+  });
   const database = new Plain(logger, 'db');
   const worker = new Plain(logger, 'worker', ['db']);
   worker.start = () => new Promise(() => {});
