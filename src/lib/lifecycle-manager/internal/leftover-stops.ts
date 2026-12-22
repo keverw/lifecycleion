@@ -39,9 +39,6 @@ export class LeftoverStops {
   // In the order they are stopped, dependents first where the caller knows it. One whose
   // dependent is stopped after it is reached by the next look.
   private readonly leftovers = new Map<string, Leftover>();
-  // The start attempt of each component whose caller asked to keep it up: that may come
-  // before the automatic stop it overrules is refused.
-  private readonly keptRuns = new WeakMap<BaseComponent, string | undefined>();
   private isLookQueued = false;
   private isLooking = false;
   // Set when something ends while a look runs, which then looks again.
@@ -58,16 +55,6 @@ export class LeftoverStops {
   /** Marks a component whose automatic stop was refused for its active dependents. */
   public addRefusedStop(name: string): void {
     const { state } = this.core;
-    const component = this.core.registry.getComponent(name);
-    if (
-      component !== undefined &&
-      this.keptRuns.has(component) &&
-      this.keptRuns.get(component) ===
-        state.componentStartAttemptTokens.get(name)
-    ) {
-      this.core.shutdownPass.cancelFollowUp();
-      return;
-    }
     const outcome = state.lateStartCleanupOutcomes.get(name);
     this.add(
       name,
@@ -79,6 +66,18 @@ export class LeftoverStops {
     );
   }
 
+  /**
+   * Whether `name` is a late start left up for its dependents. Its cleanup's rules
+   * still apply to it in a rollback: every stall holds it up, older than the startup
+   * or not. Not another refused automatic stop, such as after a failed signal attach.
+   */
+  public isLateStart(name: string): boolean {
+    const leftover = this.leftovers.get(name);
+    return (
+      leftover?.cleanupOutcome !== undefined && this.isSameRun(name, leftover)
+    );
+  }
+
   /** Marks what a rollback left up, in the order the rollback stops them. */
   public addRollback(
     names: readonly string[],
@@ -86,22 +85,23 @@ export class LeftoverStops {
   ): void {
     for (const name of names) {
       const earlier = this.leftovers.get(name);
+      // A refused automatic stop has its own reason to be stopped, whatever starts.
+      const refused =
+        earlier?.rollback === null && this.isSameRun(name, earlier)
+          ? earlier
+          : undefined;
+      const isLateStart = this.isLateStart(name);
       this.leftovers.delete(name);
-      // A late start already marked keeps its mark whole: its own reason to be stopped,
-      // whatever starts, and every stall holding it up, older than the startup or not.
-      if (earlier?.rollback === null && this.isSameRun(name, earlier)) {
-        this.leftovers.set(name, earlier);
-        this.recheck();
-        continue;
-      }
       this.add(
         name,
-        {
-          shutdownToken: this.core.state.shutdownToken,
-          startAttempts: this.core.state.startAttemptsBegun,
-        },
-        stallsBeforeStartup,
-        undefined,
+        refused === undefined
+          ? {
+              shutdownToken: this.core.state.shutdownToken,
+              startAttempts: this.core.state.startAttemptsBegun,
+            }
+          : null,
+        isLateStart ? new Map() : stallsBeforeStartup,
+        refused?.cleanupOutcome,
       );
     }
   }
@@ -112,16 +112,9 @@ export class LeftoverStops {
    * starting it would, so that does not stop it either.
    */
   public keep(name: string): void {
-    const component = this.core.registry.getComponent(name);
-    if (component !== undefined) {
-      this.keptRuns.set(
-        component,
-        this.core.state.componentStartAttemptTokens.get(name),
-      );
-    }
+    // Only a refused stop's mark outlives the shutdown a follow-up finishes.
     const leftover = this.leftovers.get(name);
     this.leftovers.delete(name);
-    // Only a late start's mark outlives the shutdown a follow-up finishes.
     if (leftover?.rollback === null && this.isSameRun(name, leftover)) {
       this.core.shutdownPass.cancelFollowUp();
     }

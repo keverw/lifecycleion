@@ -231,6 +231,10 @@ export class ComponentStart {
   // net settles them: a crash the net answers for one owes `component:start-failed`.
   private readonly announcedStarts = new Set<symbol>();
 
+  // The start attempt of each component that came up after a shutdown began, until its
+  // automatic stop has answered: see `isStopDue()`.
+  private readonly stopsDue = new Map<string, string>();
+
   constructor(private readonly core: ManagerCore) {}
 
   /**
@@ -318,6 +322,19 @@ export class ComponentStart {
         }
       }
     }
+  }
+
+  /**
+   * Whether `name` came up after a shutdown began and is up only until its automatic
+   * stop: a start must not answer it as running, nor list it as started.
+   */
+  public isStopDue(name: string): boolean {
+    const token = this.stopsDue.get(name);
+    return (
+      token !== undefined &&
+      token === this.core.state.componentStartAttemptTokens.get(name) &&
+      this.core.state.runningComponents.has(name)
+    );
   }
 
   /**
@@ -654,6 +671,19 @@ export class ComponentStart {
       };
     }
 
+    // Up only until the manager stops it: `component_already_running` would tell the
+    // caller it can be used.
+    if (this.isStopDue(name)) {
+      return {
+        success: false,
+        componentName: name,
+        reason:
+          'Component finished starting after shutdown began and is stopping',
+        code: 'component_already_stopping',
+        status: this.statusOf(name),
+      };
+    }
+
     // Check if already running: internal state, as the stop checks read it - the
     // overridable `isComponentRunning()` is caller code, and this runs right before
     // the claim.
@@ -843,11 +873,14 @@ export class ComponentStart {
         this.core.shutdownPass.isShuttingDown ||
         run.shutdownTokenAtStart !== this.core.state.shutdownToken
       ) {
-        const shutdownPass = this.markStartedUnderShutdown(run);
+        this.stopsDue.set(name, run.startAttemptToken);
         try {
+          const shutdownPass = this.markStartedUnderShutdown(run);
           return await this.stopStartedUnderShutdown(run, shutdownPass);
         } finally {
           this.core.state.componentsAwaitingSignalCheck.delete(name);
+          // Left up now, if it still is: for its active dependents, say.
+          this.clearStopDue(run);
         }
       }
 
@@ -2000,6 +2033,12 @@ export class ComponentStart {
     return this.shutdownDuringStartResult(run, shutdownPass, stopResult);
   }
 
+  private clearStopDue(run: StartRun): void {
+    if (this.stopsDue.get(run.name) === run.startAttemptToken) {
+      this.stopsDue.delete(run.name);
+    }
+  }
+
   /**
    * A start that resolved after a shutdown began, marked running and announced as
    * started so the attempt can send it through the stop pipeline. Answers the shutdown
@@ -2112,7 +2151,12 @@ export class ComponentStart {
         this.core.registry.getComponent(name) === component &&
         this.core.registry.isComponentUp(name)
       ) {
-        await this.core.componentStop.stopComponentAutomatically(name);
+        this.stopsDue.set(name, token);
+        try {
+          await this.core.componentStop.stopComponentAutomatically(name);
+        } finally {
+          this.clearStopDue(run);
+        }
       }
     })();
     observeRejection(deferredStop, (error: unknown) => {

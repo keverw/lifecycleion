@@ -602,50 +602,139 @@ test('a leftover is stopped once a restart of its dependent ends without startin
 });
 
 for (const request of ['startComponent', 'startAllComponents'] as const) {
-  test(`${request}() called as the automatic stop is refused keeps the component up`, async () => {
-    const { logger, manager } = setup();
-    const late = new Plain(logger, 'late');
-    const dependent = new Plain(logger, 'dependent', ['late']);
-    const lateStart = deferred();
-    late.start = () => lateStart.promise;
-    await manager.registerComponent(late);
-    await manager.registerComponent(dependent);
-    const { release } = claimReports();
-    let answer: Promise<{ success: boolean; code?: string }> | undefined;
-    try {
-      // Comes up after a shutdown that gave up waiting for it, so it is stopped at once.
-      const starting = manager.startComponent('late');
-      expect((await manager.stopAllComponents({ timeoutMS: 20 })).success).toBe(
-        false,
-      );
-      await manager.startComponent('dependent', {
-        allowNonRunningDependencies: true,
-      });
-      manager.on('component:started', (payload) => {
-        if ((payload as { name: string }).name === 'late') {
-          answer ??=
-            request === 'startComponent'
-              ? manager.startComponent('late')
-              : manager.startAllComponents();
+  for (const hasDependent of [false, true]) {
+    test(`${request}() does not report a start interrupted by a shutdown as up before its automatic stop (dependent: ${hasDependent})`, async () => {
+      const { logger, manager } = setup();
+      const late = new Plain(logger, 'late');
+      const dependent = new Plain(logger, 'dependent', ['late']);
+      const lateStart = deferred();
+      const cameUp = deferred();
+      late.start = () => lateStart.promise;
+      await manager.registerComponent(late);
+      if (hasDependent) {
+        await manager.registerComponent(dependent);
+      }
+      const { release } = claimReports();
+      try {
+        const starting = manager.startComponent('late');
+        expect((await manager.stopAllComponents({ timeoutMS: 20 })).code).toBe(
+          'shutdown_timeout',
+        );
+        if (hasDependent) {
+          await manager.startComponent('dependent', {
+            allowNonRunningDependencies: true,
+          });
         }
-      });
-      lateStart.resolve();
-      await starting;
-      const result = await answer;
-      expect(
-        request === 'startComponent' ? result?.code : result?.success,
-      ).toBe(request === 'startComponent' ? 'component_already_running' : true);
-      expect((await manager.stopComponent('dependent')).success).toBe(true);
-      await sleep(40);
-      expect(manager.isComponentRunning('late')).toBe(true);
-    } finally {
-      lateStart.resolve();
-      await manager.stopAllComponents();
-      release();
-      await logger.close();
-    }
-  });
+        manager.on('component:started', () => cameUp.resolve());
+        lateStart.resolve();
+        await cameUp.promise;
+        if (request === 'startComponent') {
+          expect((await manager.startComponent('late')).code).toBe(
+            'component_already_stopping',
+          );
+        } else {
+          const result = await manager.startAllComponents();
+          expect(result.code).toBe('partial_state');
+          expect(result.reason).toBe('Components are still stopping: late');
+          expect(result.startedComponents).not.toContain('late');
+        }
+        await starting;
+        expect(manager.isComponentRunning('late')).toBe(hasDependent);
+        if (hasDependent) {
+          // Left up for its dependent, it can be asked for again, and is kept.
+          expect((await manager.startAllComponents()).success).toBe(true);
+          await manager.stopComponent('dependent');
+          await sleep(40);
+          expect(manager.isComponentRunning('late')).toBe(true);
+        }
+      } finally {
+        lateStart.resolve();
+        await manager.stopAllComponents();
+        release();
+        await logger.close();
+      }
+    });
+  }
 }
+
+test('a rollback leaves up a late start held by a stall from before the startup', async () => {
+  const { logger, manager } = setup();
+  const late = new Plain(logger, 'late');
+  const stalled = new Plain(logger, 'stalled', ['late']);
+  const broken = new Plain(logger, 'broken');
+  const stalledStop = deferred();
+  const lateStart = deferred();
+  stalled.stop = () => stalledStop.promise;
+  Object.assign(stalled, { onShutdownForce: fail });
+  setTimeoutOf(stalled, 'shutdownGracefulTimeoutMS', 20);
+  late.start = () => lateStart.promise;
+  setTimeoutOf(late, 'startupTimeoutMS', 10);
+  Object.defineProperty(late, 'optional', { value: true });
+  broken.start = async (): Promise<void> => {
+    lateStart.resolve();
+    await waitFor(() => manager.isComponentRunning('late'));
+    await sleep(10);
+    fail();
+  };
+  const { release } = claimReports();
+  try {
+    for (const component of [late, stalled, broken]) {
+      await manager.registerComponent(component);
+    }
+    await manager.startComponent('stalled', {
+      allowNonRunningDependencies: true,
+    });
+    await manager.stopComponent('stalled');
+    expect(
+      (await manager.startAllComponents({ ignoreStalledComponents: true }))
+        .code,
+    ).toBe('required_component_failed');
+    expect(manager.getStalledComponentNames()).toEqual(['stalled']);
+    expect(manager.isComponentRunning('late')).toBe(true);
+    stalledStop.resolve();
+    await waitFor(() => !manager.isComponentRunning('late'));
+    expect(manager.getRunningComponentNames()).toEqual([]);
+  } finally {
+    stalledStop.resolve();
+    lateStart.resolve();
+    await manager.stopAllComponents();
+    release();
+    await logger.close();
+  }
+});
+
+test('a rollback stops a component whose signal attach failed despite a stall from before the startup', async () => {
+  const { logger, manager } = setup({ attachSignalsOnStart: true });
+  const base = new Plain(logger, 'base');
+  const stalled = new Plain(logger, 'stalled', ['base']);
+  const stalledStop = deferred();
+  stalled.stop = () => stalledStop.promise;
+  Object.assign(stalled, { onShutdownForce: fail });
+  setTimeoutOf(stalled, 'shutdownGracefulTimeoutMS', 20);
+  manager.attachSignals = () => {};
+  await manager.registerComponent(base);
+  await manager.registerComponent(stalled);
+  const { release } = claimReports();
+  try {
+    await manager.startComponent('stalled', {
+      allowNonRunningDependencies: true,
+    });
+    await manager.stopComponent('stalled');
+    manager.attachSignals = fail;
+    const result = await manager.startAllComponents({
+      ignoreStalledComponents: true,
+    });
+    expect(result.code).toBe('signal_attach_failed');
+    expect(result.startedComponents).toEqual([]);
+    expect(manager.isComponentRunning('base')).toBe(false);
+    expect(manager.getStalledComponentNames()).toEqual(['stalled']);
+  } finally {
+    stalledStop.resolve();
+    await manager.stopAllComponents();
+    release();
+    await logger.close();
+  }
+});
 
 test('a late start a rollback also left up still waits for a stall from before the startup', async () => {
   const { logger, manager } = setup();

@@ -112,7 +112,7 @@ export class StartupPreflight {
     // running" - listing it as started though its `start()` never ran - and a start of
     // it now would only be refused. Refused until the stop settles, as a partial state
     // is. A late start's cleanup marks its component running only so it can be stopped,
-    // so it is on its way down too.
+    // so it is on its way down too, as is a start that came up under a shutdown.
     const stillStartingNames: string[] = [];
     const stillStoppingNames = this.registeredNames().filter((name) => {
       const state = this.core.state.componentStates.get(name);
@@ -129,7 +129,8 @@ export class StartupPreflight {
       return (
         state === 'stopping' ||
         state === 'force-stopping' ||
-        this.core.state.pendingBulkStartupCleanup.has(name)
+        this.core.state.pendingBulkStartupCleanup.has(name) ||
+        this.core.componentStart.isStopDue(name)
       );
     });
 

@@ -321,7 +321,8 @@ export class StartupOrchestration {
       (name) =>
         this.core.state.runningComponents.has(name) &&
         this.core.state.componentStates.get(name) === 'running' &&
-        !this.core.state.pendingBulkStartupCleanup.has(name),
+        !this.core.state.pendingBulkStartupCleanup.has(name) &&
+        !this.core.componentStart.isStopDue(name),
     );
   }
 
@@ -1856,7 +1857,9 @@ export class StartupOrchestration {
             operation: 'stop',
             claimed: false,
             isStartupRollback: true,
-            stallsBeforeStartup,
+            stallsBeforeStartup: this.core.leftoverStops.isLateStart(name)
+              ? new Map()
+              : stallsBeforeStartup,
             hasShutdownBegun,
           },
         );
