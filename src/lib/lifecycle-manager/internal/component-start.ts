@@ -658,6 +658,8 @@ export class ComponentStart {
     // overridable `isComponentRunning()` is caller code, and this runs right before
     // the claim.
     if (this.core.state.runningComponents.has(name)) {
+      // Refused as there is nothing to start, but the caller wants it up.
+      this.core.leftoverStops.keep(name);
       return {
         success: false,
         componentName: name,

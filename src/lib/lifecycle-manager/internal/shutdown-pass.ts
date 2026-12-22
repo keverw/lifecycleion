@@ -103,29 +103,9 @@ export class ShutdownPassRunner {
     return this.core.state.activeShutdownPass !== null;
   }
 
-  /** Startup or stop work still running: what a follow-up shutdown waits on. */
-  public hasWorkInFlight(): boolean {
-    const { state } = this.core;
-    if (
-      state.runningStarts.size > 0 ||
-      this.core.lateStartRecovery.activeCleanups.size > 0 ||
-      this.core.componentStop.hasStopsInFlight()
-    ) {
-      return true;
-    }
-    for (const settlement of this.core.startSettlements
-      .currentStartSettlements()
-      .values()) {
-      if (!settlement.didSettle) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /**
    * Every component with startup or stop work still running - a shutdown pass's own
-   * stops included - or a stall: what a follow-up shutdown or rollback resume waits on.
+   * stops included - or a stall: what a follow-up shutdown waits on.
    */
   public namesWithWorkOrStall(): Set<string> {
     const { state } = this.core;
@@ -150,15 +130,15 @@ export class ShutdownPassRunner {
   }
 
   /**
-   * Called as any start attempt that began, late-start cleanup or stop no shutdown runs
-   * settles, as a stop is recorded, as a component that was not stalled stalls, and as
-   * a stall ends: counted for the pass's last look, and the armed follow-up shutdown -
-   * when it waits on `name` - is checked once per timer turn.
+   * Called as any start attempt that began or late-start cleanup settles, as a stop is
+   * recorded, as a component that was not stalled stalls, and as a stall ends: counted
+   * for the pass's last look, and the armed follow-up shutdown - when it waits on `name`
+   * - is checked once per timer turn, as are the components left up to stop.
    */
   public noteWorkSettled(name: string): void {
     this.core.state.settledWorkCount++;
     this.queueFollowUpCheck(name);
-    this.core.startup.noteWorkSettled(name);
+    this.core.leftoverStops.recheck();
   }
 
   public async stopAllComponentsOperation(
@@ -3423,6 +3403,7 @@ export class ShutdownPassRunner {
         // Its cue is this pass's alone, and it holds the pass's requesting starts.
         this.core.state.pendingStartAbortRequest = undefined;
         this.core.registry.updateStartedFlag();
+        this.core.leftoverStops.recheck();
 
         // A pass a component requested can leave a logger exit waiting on it with that
         // component's dependencies still up: the exit's own pass follows at once, taking

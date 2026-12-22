@@ -13,6 +13,7 @@ import { ComponentRegistry } from './component-registry';
 import { ComponentStart } from './component-start';
 import { ComponentStop } from './component-stop';
 import { LateStartRecovery } from './late-start-recovery';
+import { LeftoverStops } from './leftover-stops';
 import { LoggerExitHook } from './logger-exit-hook';
 import type { ManagerConfig } from './manager-config';
 import type { LifecycleManagerState } from './manager-state';
@@ -99,6 +100,7 @@ export class ManagerCore implements ManagerCoreParts {
   public readonly componentStop: ComponentStop;
   public readonly stopOutcomes: StopOutcomes;
   public readonly lateStartRecovery: LateStartRecovery;
+  public readonly leftoverStops: LeftoverStops;
   public readonly unexpectedStops: UnexpectedStops;
   // Bulk operations.
   public readonly startup: StartupOrchestration;
@@ -134,6 +136,7 @@ export class ManagerCore implements ManagerCoreParts {
     this.componentStop = new ComponentStop(this);
     this.stopOutcomes = new StopOutcomes(this);
     this.lateStartRecovery = new LateStartRecovery(this);
+    this.leftoverStops = new LeftoverStops(this);
     this.unexpectedStops = new UnexpectedStops(this);
     this.startup = new StartupOrchestration(this);
     this.startupPreflight = new StartupPreflight(this);

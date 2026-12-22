@@ -192,7 +192,7 @@ export class StopOutcomes {
           Date.now() - stallInfo.stalledAt,
         );
         this.core.signals.detachSignalsAfterLastStop();
-        // A follow-up shutdown or rollback resume waiting on this stall looks again.
+        // A follow-up shutdown waiting on this stall, or a leftover it holds, looks again.
         this.core.shutdownPass.noteWorkSettled(name);
         return false;
       }

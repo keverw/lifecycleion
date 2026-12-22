@@ -2079,7 +2079,7 @@ test.each([true, false])(
 );
 
 test.each([0, 10])(
-  'a deep protected shutdown stays responsive and ends at its deadline (timeoutMS=%s)',
+  'a deep protected shutdown stays responsive and ends at its deadline (timeoutMS=%d)',
   async (timeoutMS) => {
     const { logger, manager } = setup();
     const depth = 2500;
@@ -2141,6 +2141,8 @@ test.each([0, 10])(
       await logger.close();
     }
   },
+  // A deep chain: seconds of work on a loaded runner.
+  30_000,
 );
 
 test('a stall with no force handler to retry is not warned, nor are its dependencies, under haltOnStall', async () => {

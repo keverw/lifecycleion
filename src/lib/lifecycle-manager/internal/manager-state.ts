@@ -97,6 +97,13 @@ export interface StopAttempt {
   readonly gracefulTimedOut: boolean;
 }
 
+/** What a late start's cleanup leaves once it has stopped the component. */
+export interface LateStartCleanupOutcome {
+  token: string;
+  state: ComponentState;
+  error: Error | null;
+}
+
 /**
  * A shutdown pass that has been accepted and is running.
  *
@@ -390,10 +397,7 @@ export class LifecycleManagerState {
   // name with the cleanup's start token. Written by `markComponentStopped()` itself, so
   // the cleanup's `component:stopped` carries the status the component keeps rather than
   // a `stopped` the cleanup then rewrote without an event.
-  public lateStartCleanupOutcomes = new Map<
-    string,
-    { token: string; state: ComponentState; error: Error | null }
-  >();
+  public lateStartCleanupOutcomes = new Map<string, LateStartCleanupOutcome>();
 
   // Published before start callbacks run; settlement includes automatic stop cleanup.
   public readonly startSettlements = new Map<symbol, StartSettlement>();
@@ -439,12 +443,12 @@ export class LifecycleManagerState {
   public runningComponentsMarked = 0;
   // Bumped each time a start attempt begins - every start, individual or bulk, once its
   // checks have passed and it records its attempt, not one refused before that - and
-  // as a restart's stop takes its claim, so a follow-up shutdown or rollback resume can tell
+  // as a restart's stop takes its claim, so a follow-up shutdown or rollback leftover can tell
   // that a start the caller wants began after it was armed, finished or not.
   public startAttemptsBegun = 0;
-  // Bumped each time a start, a late-start cleanup or a stop no shutdown pass runs
-  // settles, and each time a component's stop is recorded (a stall that resolved late
-  // included): a shutdown pass compares it at its last look and as it ends, to arm its
+  // Bumped each time a start or a late-start cleanup settles, a component's stop is
+  // recorded (a stall that resolved late included), a component newly stalls, or a
+  // stall ends otherwise: a shutdown pass compares it at its last look and as it ends, to arm its
   // follow-up shutdown.
   public settledWorkCount = 0;
   // Each component instance with a `start()` call still running, or one whose late

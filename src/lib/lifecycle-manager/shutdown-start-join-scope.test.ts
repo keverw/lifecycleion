@@ -260,11 +260,16 @@ test('a shutdown whose budget runs out during the warning phase begins no start 
   try {
     const result = await manager.stopAllComponents({ timeoutMS: 30 });
     expect(result.code).toBe('shutdown_timeout');
-    await sleep(20);
-    Bun.gc(true);
-    await sleep(0);
-    Bun.gc(true);
     expect(passRef).toBeDefined();
+    // One collection can miss it on a loaded runner, so it is asked for until it does.
+    for (
+      let attempt = 0;
+      passRef?.deref() !== undefined && attempt < 50;
+      attempt++
+    ) {
+      await sleep(20);
+      Bun.gc(true);
+    }
     // Nothing waits on the pending start for the pass, so the pass is released.
     expect(passRef?.deref()).toBeUndefined();
   } finally {

@@ -214,6 +214,12 @@ export class StartupPreflight {
         startedComponents.length === names.length - skippedDueToStall.length &&
         !this.core.shutdownPass.isShuttingDown &&
         !this.core.state.isStarting;
+      if (isStillAllRunning) {
+        // Reported as started, so the caller counts on them from here.
+        for (const name of startedComponents) {
+          this.core.leftoverStops.keep(name);
+        }
+      }
       return {
         success: isStillAllRunning,
         startedComponents,

@@ -456,7 +456,7 @@ export class LifecycleManagerEvents {
   public lifecycleManagerShutdownInitiated(
     method: ShutdownMethod,
     isDuringStartup: boolean,
-    isFollowUp: boolean,
+    isFollowUp = false,
   ): void {
     this.emit('lifecycle-manager:shutdown-initiated', {
       method,
@@ -469,10 +469,13 @@ export class LifecycleManagerEvents {
     input: ShutdownResult & {
       method: ShutdownMethod;
       duringStartup: boolean;
-      isFollowUp: boolean;
+      isFollowUp?: boolean;
     },
   ): void {
-    this.emit('lifecycle-manager:shutdown-completed', input);
+    this.emit('lifecycle-manager:shutdown-completed', {
+      ...input,
+      isFollowUp: input.isFollowUp ?? false,
+    });
   }
 
   public lifecycleManagerShutdownEscalationArmed(input: {

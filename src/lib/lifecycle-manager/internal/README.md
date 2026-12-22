@@ -36,6 +36,7 @@ and every subsystem, a class built over the core:
 | `componentStop` | `component-stop.ts` | `ComponentStop`: the per-component stop pipeline - refusals, the stop net, graceful and force phases, stalled retries, and stop attempt tokens. |
 | `stopOutcomes` | `stop-outcomes.ts` | `StopOutcomes`: what a stop leaves - marking a component stopped or stalled, force-stop waiters, late stop resolution - and the results it answers with. |
 | `lateStartRecovery` | `late-start-recovery.ts` | `LateStartRecovery`: stopping a start the manager stopped waiting for if it completes later, and whether such a start is still awaited. |
+| `leftoverStops` | `leftover-stops.ts` | `LeftoverStops`: components left up though the manager means to stop them - by a startup rollback, or an automatic stop refused for active dependents - stopped once nothing active depends on them. |
 | `unexpectedStops` | `unexpected-stops.ts` | `UnexpectedStops`: the unexpected-stop handler a running component reports through, clearing it, and draining the stops a bulk startup recorded. |
 | `startup` | `startup-orchestration.ts` | `StartupOrchestration`: bulk startup - the startup latch, the batch loop and follow-up auto-starts, rollback, and releasing what it held. |
 | `startupPreflight` | `startup-preflight.ts` | `StartupPreflight`: a bulk startup's answers before the latch - an operation already active, and the registry preflight. |

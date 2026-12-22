@@ -63,6 +63,8 @@ export interface IndividualStopContext {
   /** The stalls recorded when this startup began; see dependents check. */
   stallsBeforeStartup?: ReadonlyMap<string, ComponentStallInfo>;
   hasShutdownBegun?: () => boolean;
+  /** Asked again and again (`LeftoverStops`), so a refusal for dependents is not logged. */
+  readonly isQuietAboutDependents?: boolean;
   /** Called each time this stop calls `stop()` or `onShutdownForce()`. */
   readonly onStopHookEntered?: () => void;
 }
@@ -263,26 +265,10 @@ export class ComponentStop {
   // Every stop attempt still under the net, by component, each as a promise that
   // settles once its claim is released: what `settledStops()` hands a shutdown pass.
   private readonly stopsInFlight = new Map<string, Set<Promise<void>>>();
-  // How many of them no shutdown pass runs (`hasStopsInFlight()`).
-  private stopsOutsidePassesInFlight = 0;
   // The `onStopHookEntered` of each stop that has one, by its claim, while it runs.
   private readonly stopHookObservers = new Map<symbol, () => void>();
 
   constructor(private readonly core: ManagerCore) {}
-
-  /**
-   * Whether a stop that no shutdown pass runs is still under the net: a start's
-   * automatic stop, an individual stop, a rollback's. A pass's own stops are its own
-   * work, not work a follow-up shutdown waits on.
-   */
-  public hasStopsInFlight(): boolean {
-    return this.stopsOutsidePassesInFlight > 0;
-  }
-
-  /** Whether any component's stop is still under the net, a shutdown pass's included. */
-  public hasAnyStopInFlight(): boolean {
-    return this.stopsInFlight.size > 0;
-  }
 
   /** The components with a stop still under the net, a shutdown pass's included. */
   public namesWithStopsInFlight(): IterableIterator<string> {
@@ -511,6 +497,9 @@ export class ComponentStop {
       reason: `Component has ${activity}. Use { allowStopWithRunningDependents: true } option to bypass.`,
       code: 'has_running_dependents',
     };
+    if (context.isQuietAboutDependents) {
+      return result;
+    }
     this.core.logger
       .entity(name)
       .warn('Cannot stop component with active dependents', {
@@ -563,33 +552,29 @@ export class ComponentStop {
     passDeadline?: StopPassDeadline,
   ): Promise<ComponentOperationResult> {
     const onStopHookEntered = stopContext?.onStopHookEntered;
-    return this.withComponentStopNet(
-      name,
-      passDeadline !== undefined,
-      async (claim) => {
-        if (onStopHookEntered === undefined) {
-          return await this.stopComponentAttempt(
-            name,
-            options,
-            claim,
-            stopContext,
-            passDeadline,
-          );
-        }
-        this.stopHookObservers.set(claim, onStopHookEntered);
-        try {
-          return await this.stopComponentAttempt(
-            name,
-            options,
-            claim,
-            stopContext,
-            passDeadline,
-          );
-        } finally {
-          this.stopHookObservers.delete(claim);
-        }
-      },
-    );
+    return this.withComponentStopNet(name, async (claim) => {
+      if (onStopHookEntered === undefined) {
+        return await this.stopComponentAttempt(
+          name,
+          options,
+          claim,
+          stopContext,
+          passDeadline,
+        );
+      }
+      this.stopHookObservers.set(claim, onStopHookEntered);
+      try {
+        return await this.stopComponentAttempt(
+          name,
+          options,
+          claim,
+          stopContext,
+          passDeadline,
+        );
+      } finally {
+        this.stopHookObservers.delete(claim);
+      }
+    });
   }
 
   /**
@@ -597,10 +582,11 @@ export class ComponentStop {
    * shutdown, after its timeout, or past a failed signal attachment. Refused, as an
    * individual stop is, while anything depending on the component is active: running,
    * stopping, starting or stalled. That work may still be using it, and a shutdown pass
-   * stops the component itself once its dependents are done. Checked again right before
+   * stops the component itself once its dependents are done, or with none running the
+   * manager tries again as they end (`LeftoverStops`). Checked again right before
    * the claim, after the component's own getters have run.
    */
-  public stopComponentAutomatically(
+  public async stopComponentAutomatically(
     name: string,
   ): Promise<ComponentOperationResult> {
     const stopContext: IndividualStopContext = {
@@ -612,9 +598,15 @@ export class ComponentStop {
       name,
       stopContext,
     );
-    return dependentRefusal !== undefined
-      ? Promise.resolve(dependentRefusal)
-      : this.stopComponentInternal(name, undefined, stopContext);
+    const result =
+      dependentRefusal ??
+      (await this.stopComponentInternal(name, undefined, stopContext));
+    // Marked, so it is stopped once they are done: by a shutdown running now, if it gets
+    // to it, or else by the manager.
+    if (result.code === 'has_running_dependents') {
+      this.core.leftoverStops.addRefusedStop(name);
+    }
+    return result;
   }
 
   /**
@@ -627,10 +619,8 @@ export class ComponentStop {
     name: string,
     passDeadline?: StopPassDeadline,
   ): Promise<ComponentOperationResult> {
-    return this.withComponentStopNet(
-      name,
-      passDeadline !== undefined,
-      (claim) => this.retryStalledComponentAttempt(name, claim, passDeadline),
+    return this.withComponentStopNet(name, (claim) =>
+      this.retryStalledComponentAttempt(name, claim, passDeadline),
     );
   }
 
@@ -921,7 +911,6 @@ export class ComponentStop {
    */
   private async withComponentStopNet(
     name: string,
-    isPassStop: boolean,
     run: (claim: symbol) => Promise<ComponentOperationResult>,
   ): Promise<ComponentOperationResult> {
     const startedAt = Date.now();
@@ -936,9 +925,6 @@ export class ComponentStop {
       this.stopsInFlight.set(name, stops);
     }
     stops.add(settled);
-    if (!isPassStop) {
-      this.stopsOutsidePassesInFlight++;
-    }
 
     // Released once this attempt settles, however it settled, so no claim - nor the
     // `previousState` it records - outlives the attempt that took it.
@@ -958,9 +944,6 @@ export class ComponentStop {
         this.stopsInFlight.delete(name);
       }
       markSettled();
-      if (!isPassStop) {
-        this.stopsOutsidePassesInFlight--;
-      }
     }
   }
 
@@ -2302,7 +2285,7 @@ export class ComponentStop {
   }
 
   // A restart's stop that takes its claim begins a start the caller wants: a follow-up
-  // shutdown or rollback resume still pending stands down rather than stop it
+  // shutdown or rollback leftover still pending stands down rather than stop it
   // mid-restart. Not a restart refused before its stop began.
   private noteContextClaimed(stopContext?: IndividualStopContext): void {
     if (stopContext === undefined) {

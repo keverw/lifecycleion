@@ -20,9 +20,9 @@ Most of that time is waiting, not computing: lifecycle manager tests wait out ti
 1. **Measure.** Run `bun test --timings=test-timings.json --update-timings` once and list the 20 slowest files. If a few files dominate, look at why (long fixed sleeps, real timeouts that a smaller budget would still prove) before anything else.
 2. **Try `--parallel` locally** at a few worker counts and compare wall time. Run it several times in a row to find tests that only fail under load.
 3. **Fix what breaks under parallel runs.** Likely causes:
-   - fixed ports, fixed temp file or pipe names, or shared directories that two files use at once. Give each file its own (port 0, a unique temp dir);
-   - process-wide state such as signal handlers, `process.exitCode`, or environment variables. Each worker is its own process, so this only matters for files that already relied on running alone, which `--isolate` should surface;
-   - timing assumptions that break when the machine is busy: fixed sleeps that expect a timer to have fired. Gate these on events instead, as the macOS CI fixes already did;
+   - fixed ports, fixed temp file or pipe names, or shared directories that two files use at once. Give each file its own (port 0, a unique temp dir).
+   - process-wide state such as signal handlers, `process.exitCode`, or environment variables. Each worker is its own process, so this only matters for files that already relied on running alone, which `--isolate` should surface.
+   - timing assumptions that break when the machine is busy: fixed sleeps that expect a timer to have fired. Gate these on events instead, as the macOS CI fixes already did.
    - the Playwright browser tests, which may need a lower worker count or their own run.
 
    Known timing-sensitive tests to look at first: the warning-deadline test in `shutdown-deadline-clock.test.ts` (it once answered `timeout` instead of `failed` on a busy reviewer machine, then passed five reruns), and the tightest bounds in `shutdown-retry-scheduling.test.ts` and `shutdown-halt-waits.test.ts`.

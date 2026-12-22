@@ -16,7 +16,8 @@ import {
 
 // A shutdown that ends with components still up for work it could not wait for arms a
 // follow-up shutdown, run each time any start, stop or late-start cleanup settles after
-// it, until nothing is left up or the caller has moved on.
+// it, until nothing is left up or the caller has moved on. What a startup rollback left
+// up is stopped the same way, one component at a time (see leftover-stops.test.ts).
 
 // Polls until nothing is running, so a loaded runner gets time for the follow-up.
 async function waitUntilNothingRuns(manager: LifecycleManager): Promise<void> {
@@ -414,10 +415,14 @@ test('a requester whose stop an earlier timed-out shutdown runs has its dependen
   }
 });
 
-test('a rollback resume leaves a component another stop already has to that stop', async () => {
+test('stopping rollback leftovers leaves a component another stop already has to that stop', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
-  db.stop = () => sleep(150);
+  let dbStops = 0;
+  db.stop = () => {
+    dbStops++;
+    return sleep(50);
+  };
   const { component: worker, start: workerStart } = timedOutWorker(
     logger,
     'worker',
@@ -425,19 +430,13 @@ test('a rollback resume leaves a component another stop already has to that stop
   );
   await manager.registerComponent(db);
   await manager.registerComponent(worker);
-  const componentStop = coreOf(manager).componentStop;
-  const stopAutomatically =
-    componentStop.stopComponentAutomatically.bind(componentStop);
-  let automaticStops = 0;
-  componentStop.stopComponentAutomatically = (name: string) => {
-    automaticStops++;
-    return stopAutomatically(name);
-  };
   const { release } = claimReports();
   try {
     expect((await manager.startAllComponents()).success).toBe(false);
+    // Past the look the rollback itself asked for, which `worker` still holds off.
+    await sleep(10);
     workerStart.reject(new Error('late start failed'));
-    // The caller stops `db` itself before the resume looks, once `worker` settled.
+    // The caller stops `db` itself before the manager looks again, once `worker` settled.
     await sleep(0);
     const stopping = manager.stopComponent('db');
     await sleep(10);
@@ -445,9 +444,8 @@ test('a rollback resume leaves a component another stop already has to that stop
     await stopping;
     await sleep(20);
     expect(manager.getComponentStatus('db')?.state).toBe('stopped');
-    expect(automaticStops).toBeLessThan(5);
+    expect(dbStops).toBe(1);
   } finally {
-    componentStop.stopComponentAutomatically = stopAutomatically;
     release();
     workerStart.resolve();
     await manager.stopAllComponents();
@@ -676,7 +674,7 @@ test('a follow-up does not take the count of an escalation window that lapsed be
   }
 });
 
-test('a rollback resume does not retry a stop that failed on its own', async () => {
+test('stopping rollback leftovers does not retry a stop that failed on its own', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const { component: worker, start: workerStart } = timedOutWorker(
@@ -693,10 +691,10 @@ test('a rollback resume does not retry a stop that failed on its own', async () 
   }
   const componentStop = coreOf(manager).componentStop;
   const stopInternal = componentStop.stopComponentInternal.bind(componentStop);
-  let resumedStops = 0;
+  let leftoverStops = 0;
   componentStop.stopComponentInternal = (name, ...rest) => {
     if (name === 'db') {
-      resumedStops++;
+      leftoverStops++;
     }
     return stopInternal(name, ...rest);
   };
@@ -708,10 +706,10 @@ test('a rollback resume does not retry a stop that failed on its own', async () 
     Object.defineProperty(db, 'shutdownGracefulTimeoutMS', {
       value: Number.NaN,
     });
-    resumedStops = 0;
+    leftoverStops = 0;
     workerStart.reject(new Error('late start failed'));
     await sleep(60);
-    expect(resumedStops).toBe(1);
+    expect(leftoverStops).toBe(1);
   } finally {
     componentStop.stopComponentInternal = stopInternal;
     release();
@@ -723,7 +721,7 @@ test('a rollback resume does not retry a stop that failed on its own', async () 
   }
 });
 
-test('a rollback resume leaves the rest to a shutdown that began while it awaited a stop', async () => {
+test('stopping rollback leftovers leaves the rest to a shutdown that began while it awaited a stop', async () => {
   const { logger, manager } = setup();
   const b = new Plain(logger, 'b');
   const a = new Plain(logger, 'a', ['b']);
@@ -769,7 +767,7 @@ test('a rollback resume leaves the rest to a shutdown that began while it awaite
   }
 });
 
-test('a rollback resume goes back to a component released while it awaited another stop', async () => {
+test('stopping rollback leftovers goes back to a component released while it awaited another stop', async () => {
   const { logger, manager } = setup();
   const dbA = new Plain(logger, 'db-a');
   const dbB = new Plain(logger, 'db-b');
@@ -790,7 +788,7 @@ test('a rollback resume goes back to a component released while it awaited anoth
     expect((await manager.startAllComponents()).success).toBe(false);
     workerA.start.reject(new Error('late start failed'));
     await dbAStopEntered.promise;
-    // Released while the resume awaits `db-a`'s stop.
+    // Released while the manager awaits `db-a`'s stop.
     workerB.start.reject(new Error('late start failed'));
     await sleep(20);
     dbAStop.resolve();
@@ -1039,7 +1037,7 @@ test('a stop request during a restart whose stop phase timed out has what it kep
   }
 });
 
-test('a rollback resume yields to a restart whose stop phase ran while it awaited a stop', async () => {
+test('stopping rollback leftovers yields to a restart whose stop phase ran while it awaited a stop', async () => {
   const { logger, manager } = setup();
   const a = new Plain(logger, 'a');
   const bad = new Plain(logger, 'bad');
@@ -1568,7 +1566,7 @@ for (const settles of ['while the restart stops', 'after the restart']) {
   });
 }
 
-test('a rollback resume is not held back by a stall from before the startup', async () => {
+test('stopping rollback leftovers is not held back by a stall from before the startup', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const api = new Plain(logger, 'api', ['db']);
@@ -1612,7 +1610,7 @@ test('a rollback resume is not held back by a stall from before the startup', as
   }
 });
 
-test('a rollback resume kept for a stall runs once that stall is unregistered', async () => {
+test('stopping rollback leftovers kept for a stall runs once that stall is unregistered', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const worker = new Plain(logger, 'worker', ['db']);
@@ -1652,7 +1650,7 @@ test('a rollback resume kept for a stall runs once that stall is unregistered', 
   }
 });
 
-test('a rollback resume does not take a stop from a shutdown a stop getter began', async () => {
+test('stopping rollback leftovers does not take a stop from a shutdown a stop getter began', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   // Stalls in the rollback: the shutdown the getter begins retries it first, and halts
@@ -1883,7 +1881,7 @@ test('a restart refused before its stop began does not cancel the follow-up', as
   }
 });
 
-test('a rollback resume reads no getter of a component a dependent still holds', async () => {
+test('stopping rollback leftovers reads no getter of a component a dependent still holds', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const first = timedOutWorker(logger, 'first', ['db']);
@@ -1907,7 +1905,7 @@ test('a rollback resume reads no getter of a component a dependent still holds',
     expect((await manager.startAllComponents()).success).toBe(false);
     expect(manager.isComponentRunning('db')).toBe(true);
     reads = 0;
-    // The resume runs, and finds `db` still held for `second`.
+    // The manager looks again, and finds `db` still held for `second`.
     first.start.reject(new Error('late start failed'));
     await sleep(30);
     expect(manager.isComponentRunning('db')).toBe(true);

@@ -574,8 +574,7 @@ export class UnregistrationOperations {
       this.core.componentMetadata.clearReports(component);
       // Its commit's validated list belongs to this registration only.
       this.core.state.committedDependencyReads.delete(component);
-      // A stall that ends here may free what a follow-up shutdown or rollback resume
-      // kept up for it.
+      // A stall that ends here may free what a shutdown or a rollback kept up for it.
       const didEndStall = this.core.state.stalledComponents.delete(name);
       this.core.state.runningComponents.delete(name);
       this.core.state.componentClaims.delete(name);

@@ -239,6 +239,8 @@ export class UnexpectedStops {
       // component was reported stopped while its stall stood.
       const isStillStalled = this.core.state.stalledComponents.has(name);
       this.core.state.runningComponents.delete(name);
+      // It may have been the dependent a component left up was waiting for.
+      this.core.leftoverStops.recheck();
       this.core.state.componentStates.set(
         name,
         isStillStalled ? 'stalled' : 'stopped',

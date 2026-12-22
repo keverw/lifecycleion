@@ -447,9 +447,9 @@ export class LateStartRecovery {
   }
 
   /**
-   * A late start its cleanup left running - for its dependents, or after a stop that
-   * failed - is up for good now, as any started component: a bulk startup stops it
-   * too if it rolls back, and under `attachSignalsOnStart` it attaches signals if it
+   * A late start its cleanup left running - for its dependents, until they are done
+   * (`LeftoverStops`), or for good after a stop that failed - counts as up like any
+   * started component: a bulk startup stops it too if it rolls back, and under `attachSignalsOnStart` it attaches signals if it
    * is the first one up. One whose cleanup left it stalled attaches them too: a stall
    * keeps signals attached, as `detachSignalsOnStop` does, so a shutdown signal can
    * retry it. A rollback has nothing to stop in it.

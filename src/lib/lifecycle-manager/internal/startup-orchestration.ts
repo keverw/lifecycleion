@@ -14,7 +14,6 @@ import type {
   StartupResult,
 } from '../types';
 import type { RestartStartSnapshot } from './component-start';
-import type { IndividualStopContext } from './component-stop';
 import { type DependencyRead, dependenciesOf } from './dependency-policy';
 import type { ManagerCore } from './manager-core';
 import type { ActiveBulkStartup } from './manager-state';
@@ -153,47 +152,7 @@ interface StartupCrash {
  * `core.componentStart`, rollback stops through `core.componentStop`.
  */
 export class StartupOrchestration {
-  // What the last rollback left up for startup or stop work still running, to stop once
-  // that work settles (`resumeRollback()`), and what it checks first.
-  private pendingRollbackResume: {
-    readonly names: string[];
-    readonly stayDownRequests: number;
-    readonly startAttempts: number;
-    readonly shutdownToken: string;
-    // The startup's stalls from before it began: they hold back none of its stops.
-    readonly stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>;
-    // The components whose work or stall it waits on: only their settling runs it.
-    readonly waitingOn: ReadonlySet<string>;
-  } | null = null;
-  private isRollbackResumeQueued = false;
-  private isResumingRollback = false;
-  // Set when work settles while a resume runs, which then looks again as it ends.
-  private isRollbackRecheckWanted = false;
-  // Bound once, so the startup's waiter set holds it once however often it is added.
-  private readonly resumeRollbackLater: () => void;
-
-  constructor(private readonly core: ManagerCore) {
-    this.resumeRollbackLater = (): void => {
-      void this.resumeRollback();
-    };
-  }
-
-  /**
-   * Called as any start, stop or late-start cleanup settles, and as a stall begins or
-   * ends: when the pending resume waits on `name`, the rollback it belongs to is picked
-   * up again, once per timer turn.
-   */
-  public noteWorkSettled(name: string): void {
-    const resume = this.pendingRollbackResume;
-    if (resume === null || !resume.waitingOn.has(name)) {
-      return;
-    }
-    if (this.isResumingRollback) {
-      this.isRollbackRecheckWanted = true;
-      return;
-    }
-    this.queueRollbackResume();
-  }
+  constructor(private readonly core: ManagerCore) {}
 
   /**
    * The body of the manager's public `startAllComponents()`. `options` is the caller's
@@ -1957,22 +1916,15 @@ export class StartupOrchestration {
     // Reported while the last stop was awaited, or by a sink of the log just above.
     this.core.logger.info('Rollback completed');
     this.reconcileDuringRollback(run, rollback);
-    // What is still up for work still running is stopped once that work settles.
-    const leftUp = nextRound().filter((name) =>
-      this.core.state.runningComponents.has(name),
-    );
-    const waitingOn = this.rollbackWaitingOn(stallsBeforeStartup);
-    this.pendingRollbackResume =
-      leftUp.length > 0 && !hasShutdownBegun() && waitingOn.size > 0
-        ? {
-            names: leftUp,
-            stayDownRequests: this.core.state.stayDownRequestCount,
-            startAttempts: this.core.state.startAttemptsBegun,
-            shutdownToken: this.core.state.shutdownToken,
-            stallsBeforeStartup,
-            waitingOn,
-          }
-        : null;
+    // What is still up is stopped once nothing depending on it is active.
+    if (!hasShutdownBegun()) {
+      this.core.leftoverStops.addRollback(
+        nextRound().filter((name) =>
+          this.core.state.runningComponents.has(name),
+        ),
+        stallsBeforeStartup,
+      );
+    }
   }
 
   /**
@@ -2151,139 +2103,5 @@ export class StartupOrchestration {
         this.warnAbandonedAutoStarts(notTakenOver, input.abandonReason);
       });
     });
-  }
-
-  /**
-   * A rollback leaves up what work still running uses - a timed-out start's `start()`, a
-   * late start's cleanup, a stop of a dependent, a stall that may yet recover - so it
-   * would stay up for good once that work settles. Each time work of a component it
-   * waits on settles (`rollbackWaitingOn()`), what the rollback left up is stopped under
-   * the rollback's own checks, in reverse startup order, each refused while something
-   * depending on it is still active - a stall from before the startup aside - and looked
-   * at again if more work settled meanwhile. One whose stop fails is left as it is. Not
-   * while a bulk startup is running, which puts it off until it ends, nor once a
-   * shutdown - a restart's stop phase included - or a request to stay down or any start
-   * or restart has begun since the rollback, checked again before each stop and at its
-   * claim: the shutdown owns the rest, and a start is a startup the caller wants.
-   */
-  private async resumeRollback(): Promise<void> {
-    const resume = this.pendingRollbackResume;
-    if (resume === null || this.isResumingRollback) {
-      return;
-    }
-    const { state } = this.core;
-    const isSuperseded = (): boolean =>
-      this.pendingRollbackResume !== resume ||
-      this.core.shutdownPass.isShuttingDown ||
-      state.stayDownRequestCount !== resume.stayDownRequests ||
-      state.startAttemptsBegun !== resume.startAttempts ||
-      state.shutdownToken !== resume.shutdownToken;
-    if (isSuperseded()) {
-      this.pendingRollbackResume = null;
-      return;
-    }
-    if (state.isStarting) {
-      state.startupEndWaiters.add(this.resumeRollbackLater);
-      return;
-    }
-    this.isResumingRollback = true;
-    this.isRollbackRecheckWanted = false;
-    const names = [...resume.names];
-    try {
-      for (const name of resume.names) {
-        if (isSuperseded()) {
-          if (this.pendingRollbackResume === resume) {
-            this.pendingRollbackResume = null;
-          }
-          return;
-        }
-        const componentState = state.componentStates.get(name);
-        // One another stop already has is left to it: its settling looks again.
-        if (
-          !state.runningComponents.has(name) ||
-          componentState === 'stopping' ||
-          componentState === 'force-stopping'
-        ) {
-          continue;
-        }
-        // Under the rollback's own checks: a stall from before the startup holds back
-        // none of its stops, and a newer shutdown - begun by a getter the stop reads,
-        // say - is checked again right at the claim.
-        // Its dependents are checked first, before any getter of it runs.
-        const stopContext: IndividualStopContext = {
-          operation: 'stop',
-          claimed: false,
-          isStartupRollback: true,
-          stallsBeforeStartup: resume.stallsBeforeStartup,
-          hasShutdownBegun: isSuperseded,
-        };
-        const result =
-          this.core.componentStop.checkIndividualStopDependents(
-            name,
-            stopContext,
-          ) ??
-          (await this.core.componentStop.stopComponentInternal(
-            name,
-            undefined,
-            stopContext,
-          ));
-        // A stop that failed for any reason but active dependents is not tried again.
-        if (!result.success && result.code !== 'has_running_dependents') {
-          names.splice(names.indexOf(name), 1);
-        }
-      }
-    } finally {
-      this.isResumingRollback = false;
-    }
-    if (isSuperseded()) {
-      if (this.pendingRollbackResume === resume) {
-        this.pendingRollbackResume = null;
-      }
-      return;
-    }
-    const remaining = names.filter((name) => state.runningComponents.has(name));
-    const waitingOn = this.rollbackWaitingOn(resume.stallsBeforeStartup);
-    if (
-      remaining.length === 0 ||
-      (!this.isRollbackRecheckWanted && waitingOn.size === 0)
-    ) {
-      this.pendingRollbackResume = null;
-      return;
-    }
-    this.pendingRollbackResume = {
-      ...resume,
-      names: remaining,
-      waitingOn,
-    };
-    // Work that settled while this ran - a dependent's stop - is looked at again.
-    if (this.isRollbackRecheckWanted) {
-      this.queueRollbackResume();
-    }
-  }
-
-  // The components whose settling may let what a rollback left up go: a start, a late
-  // start's cleanup or a stop still running, or a stall that may yet recover - not one
-  // from before the startup, which holds back none of its stops.
-  private rollbackWaitingOn(
-    stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
-  ): Set<string> {
-    const waitingOn = this.core.shutdownPass.namesWithWorkOrStall();
-    for (const [name, stall] of this.core.state.stalledComponents) {
-      if (stallsBeforeStartup.get(name) === stall) {
-        waitingOn.delete(name);
-      }
-    }
-    return waitingOn;
-  }
-
-  private queueRollbackResume(): void {
-    if (this.isRollbackResumeQueued) {
-      return;
-    }
-    this.isRollbackResumeQueued = true;
-    setTimeout(() => {
-      this.isRollbackResumeQueued = false;
-      void this.resumeRollback();
-    }, 0);
   }
 }
