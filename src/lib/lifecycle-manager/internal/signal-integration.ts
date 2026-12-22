@@ -130,6 +130,9 @@ export class SignalIntegration {
    * held it. Set and cleared with that flag.
    */
   private deferredDetachLogMessage: string | undefined;
+  // Set as an `attachSignalsOnStart` attach fails, until an attach succeeds or signals are detached: see
+  // `isAutoAttachRetryDue()`.
+  private didAutoAttachFail = false;
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -172,11 +175,14 @@ export class SignalIntegration {
       }
 
       this.core.state.processSignalManager.attach();
+      this.didAutoAttachFail = false;
       this.core.lifecycleEvents.lifecycleManagerSignalsAttached();
     });
   }
   /** `detachSignals()`'s body: detach, if attached, and announce it. */
   public detach(): void {
+    // Going without signals is the caller's choice from here.
+    this.didAutoAttachFail = false;
     this.core.dispatcher.withTransition(() => {
       if (!this.core.state.processSignalManager?.getStatus().isAttached) {
         return; // Not attached
@@ -227,18 +233,22 @@ export class SignalIntegration {
    *
    * A failure here fails the start: on Node and Bun an attach only throws when something
    * is really wrong - a `process.on` or raw-mode stdin failure - and a process that was
-   * configured to handle `SIGTERM` must not come up without doing so. Every caller takes
-   * its start state first (`isStarting`, or a component's `starting`) so that a
-   * `signals-attached` listener re-entering the manager finds the work already claimed,
-   * and releases that state if this fails. Caught rather than thrown so each caller can
+   * configured to handle `SIGTERM` must not come up without doing so. A caller that
+   * goes on to start something takes its start state first (`isStarting`, or a
+   * component's `starting`) so that a `signals-attached` listener re-entering the
+   * manager finds the work already claimed, and releases that state if this fails. Caught rather than thrown so each caller can
    * answer with its own result; an explicit `attachSignals()` call still throws to its
    * caller.
+   *
+   * `onFailure` runs before the failure is logged: the log runs caller code, which must
+   * already find what the failure changes.
    *
    * @returns `attached` when this call attached them, `failed` with the error when it
    * could not, and `unchanged` when they were already attached
    */
   public autoAttachSignals(
     trigger: string,
+    onFailure?: () => void,
   ):
     | { outcome: 'attached' | 'unchanged' }
     | { outcome: 'failed'; error: Error } {
@@ -256,6 +266,7 @@ export class SignalIntegration {
     } catch (error) {
       const err = toError(error);
 
+      onFailure?.();
       this.core.logger.error(
         'Could not attach process signals on {{trigger}}: {{error.message}}',
         { params: { trigger, error: err } },
@@ -264,11 +275,44 @@ export class SignalIntegration {
       return { outcome: 'failed', error: err };
     }
 
+    this.didAutoAttachFail = false;
     if (this.core.state.isStarting) {
       this.core.state.autoAttachedSignalsDuringStartup = true;
     }
 
     return { outcome: 'attached' };
+  }
+
+  /**
+   * `autoAttachSignals()` for `attachSignalsOnStart`, whose failure can leave a component
+   * up without signals, so it is remembered: see `isAutoAttachRetryDue()`. A failure
+   * ahead of a start (`attachSignalsBeforeStartup`) refuses that start and leaves none.
+   */
+  public autoAttachSignalsOnStart(
+    trigger: string,
+    onFailure?: () => void,
+  ): ReturnType<SignalIntegration['autoAttachSignals']> {
+    return this.autoAttachSignals(trigger, () => {
+      this.didAutoAttachFail = true;
+      onFailure?.();
+    });
+  }
+
+  /**
+   * Whether `attachSignalsOnStart` has yet to make up for an attach that failed: a
+   * component left up all the same, for a dependent, does not mean signals were attached
+   * or deliberately detached, so the next chance tries again. Not within a bulk startup
+   * that a late start's failed attach is already failing: it reports that failure and
+   * rolls back.
+   */
+  public isAutoAttachRetryDue(): boolean {
+    return (
+      this.core.config.attachSignalsOnStart &&
+      this.didAutoAttachFail &&
+      this.core.state.activeBulkStartup?.lateSignalAttachFailure ===
+        undefined &&
+      this.core.state.processSignalManager?.getStatus().isAttached !== true
+    );
   }
 
   /**

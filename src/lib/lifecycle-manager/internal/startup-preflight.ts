@@ -2,6 +2,7 @@ import {
   LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING,
   LIFECYCLE_MANAGER_MESSAGE_SHUTDOWN_IN_PROGRESS,
 } from '../constants';
+import { describeError } from '../../to-error';
 import type { StartupResult } from '../types';
 import type { ManagerCore } from './manager-core';
 import { refusedStartupResult } from './operation-policy';
@@ -207,14 +208,45 @@ export class StartupPreflight {
       // The sink can begin teardown or change registrations. Decide from the same
       // post-log snapshot we return, rather than the count captured before it ran: the
       // registry's names, read once, for every part of it.
-      const names = this.registeredNames();
-      const startedComponents = this.core.startup.runningStartupSnapshot(names);
-      const skippedDueToStall = stalledToSkip(names);
-      const isStillAllRunning =
-        startedComponents.length > 0 &&
-        startedComponents.length === names.length - skippedDueToStall.length &&
-        !this.core.shutdownPass.isShuttingDown &&
-        !this.core.state.isStarting;
+      const readAvailability = () => {
+        const names = this.registeredNames();
+        const started = this.core.startup.runningStartupSnapshot(names);
+        const stalled = stalledToSkip(names);
+        return {
+          startedComponents: started,
+          skippedDueToStall: stalled,
+          isStillAllRunning:
+            started.length > 0 &&
+            started.length === names.length - stalled.length &&
+            !this.core.shutdownPass.isShuttingDown &&
+            !this.core.state.isStarting,
+        };
+      };
+      let availability = readAvailability();
+      // Up without the signals an earlier start failed to attach: not a success until
+      // they are. Attaching runs caller code too, so availability is read again after.
+      if (
+        availability.isStillAllRunning &&
+        this.core.signals.isAutoAttachRetryDue()
+      ) {
+        const signalAttach = this.core.signals.autoAttachSignalsOnStart(
+          'startup with all components running',
+        );
+        availability = readAvailability();
+        if (signalAttach.outcome === 'failed') {
+          return {
+            ...refusedStartupResult(
+              'signal_attach_failed',
+              `Could not attach process signals: ${describeError(signalAttach.error)}`,
+              Date.now() - startTime,
+            ),
+            startedComponents: availability.startedComponents,
+            error: signalAttach.error,
+          };
+        }
+      }
+      const { startedComponents, skippedDueToStall, isStillAllRunning } =
+        availability;
       if (isStillAllRunning) {
         // Reported as started, so the caller counts on them from here.
         this.core.leftoverStops.keepAll(startedComponents);

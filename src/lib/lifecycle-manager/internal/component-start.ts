@@ -418,9 +418,10 @@ export class ComponentStart {
       this.core.state.processSignalManager?.getStatus().isAttached !== true &&
       (this.core.registry.isComponentUp(name) ||
         this.core.state.stalledComponents.has(name)) &&
-      !this.isAnotherComponentUp(name)
+      (this.core.signals.isAutoAttachRetryDue() ||
+        !this.isAnotherComponentUp(name))
     ) {
-      const signalAttach = this.core.signals.autoAttachSignals(
+      const signalAttach = this.core.signals.autoAttachSignalsOnStart(
         'late start left running',
       );
       if (signalAttach.outcome === 'failed') {
@@ -2251,10 +2252,9 @@ export class ComponentStart {
       // component about to be stopped again can be used. The event still goes out:
       // observers see an ordinary start followed by a stop. `signals-attached` is a
       // control event, delivered at once, so its listeners run ahead of `started`'s.
-      attachError = this.attachSignalsForFirstComponent(name);
-      if (attachError !== undefined) {
+      attachError = this.attachSignalsForFirstComponent(name, () => {
         this.stopsDue.set(name, run.startAttemptToken);
-      }
+      });
     });
 
     return attachError === undefined ? undefined : { attachError };
@@ -2265,11 +2265,15 @@ export class ComponentStart {
    * process configured to handle signals must not stay up without them, so a failed
    * attach, whose error this answers, takes the component back down and fails its start.
    */
-  private attachSignalsForFirstComponent(name: string): Error | undefined {
+  private attachSignalsForFirstComponent(
+    name: string,
+    onFailure: () => void,
+  ): Error | undefined {
     // For the first component up, not the first counted as running: a start rolled
     // back for a failed attach is still counted as running while it is stopped again,
     // and a start finishing in that window came up without handlers. Another component
-    // already up means handlers were attached, or deliberately detached since.
+    // already up means handlers were attached, or deliberately detached since, unless
+    // the last attach failed: then this start tries again.
     // `autoAttachSignals()` is a no-op when they are already attached.
     //
     // Only if it is still up: the log above runs caller code, which may have had it
@@ -2284,12 +2288,14 @@ export class ComponentStart {
         this.core.registry.isComponentUp(name) ||
         this.core.state.stalledComponents.has(name)
       ) ||
-      this.isAnotherComponentUp(name)
+      (!this.core.signals.isAutoAttachRetryDue() &&
+        this.isAnotherComponentUp(name))
     ) {
       return undefined;
     }
-    const signalAttach = this.core.signals.autoAttachSignals(
+    const signalAttach = this.core.signals.autoAttachSignalsOnStart(
       'first component start',
+      onFailure,
     );
 
     return signalAttach.outcome === 'failed' ? signalAttach.error : undefined;
