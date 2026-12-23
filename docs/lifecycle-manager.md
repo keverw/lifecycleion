@@ -553,24 +553,24 @@ When `cache` fails to start:
 
 ### Hung Starts and Stalled Stops
 
-A component can get stuck in two ways. A hung start is a `start()` that does not finish. A stall is a stop that failed. Say `app` depends on `db`, and `app` gets stuck.
+Sometimes a component gets stuck: its `start()` is still running after its timeout (a hung start), or its `stop()` fails (a stall). The manager cannot force it to end, and it may still be using its dependencies. `haltOnStall` decides what happens to them:
 
-**Why both keep `db` up by default:** `app` may still be up and using `db`, and JavaScript cannot end a running function the way a process manager kills a process. So the manager assumes that it is.
+- **`true`, the default, plays it safe.** What the stuck component depends on stays up. If a stop fails during a shutdown, the shutdown also halts there.
+- **`false` cleans up anyway.** What it depends on is stopped like any other component, even if the stuck component is still using it.
 
-|  | Hung Start | Stalled Stop |
-| --- | --- | --- |
-| What happened to `app` | `start()` is still pending after `startupTimeoutMS` | `stop()` failed or timed out, and so did `onShutdownForce()`, if it has one |
-| Its state | `starting-timed-out`, or `failed` for an optional component in a bulk startup | `stalled` |
-| What the manager calls next | Nothing while `start()` is pending. If it succeeds late, `stop()` cleans it up, unless `ownsLateStartCleanup` is set | `onShutdownForce()` again on the next shutdown, if it has one (`retryStalled`, on by default) |
-| Does it keep `db` up? | Yes by default (`haltOnStall`), since `app` may have come up and be using `db` | Yes by default (`haltOnStall`), since `app` may still be using `db` |
-| What the shutdown answers | `cleanup_incomplete`, since the manager cannot tell whether `app` came up | `partial_state` |
+Neither one stops the stuck component itself. Say `app` depends on `db`, and `app` gets stuck:
 
-- **`stop()` never runs beside a pending `start()` of the same component.** It could close things that `start()` is still creating.
-- **`onShutdownForce()` does not call `stop()` for you.** It is optional, runs after `stop()` has failed (or instead of it for a `forceImmediate` stop), and is what a retry calls. To try `stop()` again, call it from your `onShutdownForce()`, but only if it is safe to call while an earlier `stop()` is still running.
-- **`haltOnStall` decides what a stuck component holds up.** It calls no hook. While it is `true`, the default, `db` stays up for a hung or a stalled `app`. When a stop fails, the shutdown also halts and leaves the components it has not reached. A hung start does not halt it, so components `app` does not use are still stopped. With `false`, the shutdown stops `db` and the rest anyway.
-- **A failed startup follows it too.** Its rollback stops what that startup started. With `true`, `db` stays up beside an `app` that hung, or whose stop failed during the startup. With `false`, `db` is stopped. A stall from before the startup does not hold back its rollback either way.
-- **`stopComponent('db')` follows it beside a hung start.** Beside a stalled `app` it refuses whatever the option, unless you pass `allowStopWithRunningDependents: true`.
-- **The manager cannot end a hook that is stuck.** JavaScript has no way to stop a running function from outside, so the manager stops waiting and reports it. The process then stays alive while `db`, or the hook itself, holds a socket or a timer. If a failed startup should end the process, call `logger.exit(1)` or `process.exit(1)` when `startAllComponents()` returns `success: false`. The process then ends without calling `stop()` on what was kept up. If `db` has to be stopped cleanly first, also set `startupOptions: { haltOnStall: false }`. That stops `db` but not the stuck `app`, which can still keep the process alive, so call exit as well. To end the process after repeated Ctrl+C, use `onForceShutdown` in `repeatedShutdownRequestPolicy`.
+| When | What Happened | `haltOnStall: true` (Default) | `haltOnStall: false` |
+| --- | --- | --- | --- |
+| Startup fails, and the manager stops what it had started | `app` hung while starting, or its stop failed | `db` stays up. Components `app` does not need are still stopped. | `db` is stopped too |
+| Shutdown | `app` is still stuck starting | `db` stays up. Components `app` does not need are still stopped. | `db` is stopped too |
+| Shutdown | `app` fails to stop during it | The shutdown halts. `db` and anything else not reached yet stay up. | The shutdown goes on and stops `db` and the rest |
+
+**Which one to pick:**
+
+- **Keep the default** if closing `db` while `app` may still be writing to it could cause harm.
+- **Use `false` for startup** if your process exits when startup fails, so the rollback stops `db` cleanly first.
+- **Use `false` for both** if stopping as much as possible matters more than protecting a stuck component.
 
 **Where to set it:** set `haltOnStall` on the manager for everything, and override it for shutdowns or for a failed startup's rollback only where they should differ.
 
@@ -584,6 +584,23 @@ const lifecycle = new LifecycleManager({
 ```
 
 The most specific setting wins: the call's own option, such as `stopAllComponents({ haltOnStall: false })` or `startAllComponents({ haltOnStall: false })`, then its group, then the manager's `haltOnStall`, then `true`. Neither group affects the other. The stops the manager makes on its own outside a rollback, such as a late start's cleanup, follow the shutdown setting.
+
+**If the process has to end:** neither value guarantees it. The process stays alive while `db`, or the stuck hook itself, holds a socket or a timer. When `startAllComponents()` returns `success: false`, call `logger.exit(1)` or `process.exit(1)`. Anything kept up then ends without its `stop()` being called, so set `startupOptions: { haltOnStall: false }` as well if `db` has to be stopped cleanly first. A startup that ends with `startup_timeout` runs no rollback, so call `stopAllComponents({ haltOnStall: false })` before exiting in that case. To end the process after repeated Ctrl+C, use `onForceShutdown` in `repeatedShutdownRequestPolicy`.
+
+**How the two differ:**
+
+|  | Hung Start | Stalled Stop |
+| --- | --- | --- |
+| What happened to `app` | `start()` is still pending after `startupTimeoutMS` | `stop()` failed or timed out, and so did `onShutdownForce()`, if it has one |
+| Its state | `starting-timed-out`, or `failed` for an optional component in a bulk startup | `stalled` |
+| What the manager calls next | Nothing while `start()` is pending. If it succeeds late, `stop()` cleans it up, unless `ownsLateStartCleanup` is set | `onShutdownForce()` again on the next shutdown, if it has one (`retryStalled`, on by default) |
+| What the shutdown answers | `cleanup_incomplete`, since the manager cannot tell whether `app` came up | `partial_state` |
+
+- **Why a hung start keeps `db` up like a stall does:** `app` may have come up and be using `db`, and JavaScript cannot end a running function the way a process manager kills a process. So the manager assumes that it is.
+- **`stop()` never runs beside a pending `start()` of the same component.** It could close things that `start()` is still creating.
+- **`onShutdownForce()` does not call `stop()` for you.** It is optional, runs after `stop()` has failed (or instead of it for a `forceImmediate` stop), and is what a retry calls. To try `stop()` again, call it from your `onShutdownForce()`, but only if it is safe to call while an earlier `stop()` is still running.
+- **`stopComponent('db')` follows the shutdown setting beside a hung start.** Beside a stalled `app` it refuses whatever the setting, unless you pass `allowStopWithRunningDependents: true`.
+- **A stall from before a startup does not hold back that startup's rollback,** whatever the setting.
 
 If `app` only needs longer to start, raise its `startupTimeoutMS`, or set it to `0` for no limit. To have a shutdown wait for a start that already timed out, use `waitForAbandonedStarts`. [Multi-Phase Shutdown](#multi-phase-shutdown) has the full rules.
 
