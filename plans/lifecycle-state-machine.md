@@ -36,7 +36,7 @@ A shutdown pass warns once, at its start, and late only a kept-up component that
 
 ## Possible Follow-Up: Clear a Warning the Shutdown Did Not Act On
 
-A shutdown that halts (`haltOnStall`), runs out of budget, or keeps a component up leaves every component it warned but did not stop still running and still warned, and nothing tells it to resume. Today the docs say to reset warning state on the next successful `start()` or through an app-specific signal. A new optional hook, for example `onShutdownWarningCleared()`, with a matching event, would be called on each component that was warned and is still running once the pass completes without stopping it. The machine's "warned this pass" flag gives the list. Settle how it interacts with a later pass that starts before the hook is called, and whether a restart's stop phase calls it when the start phase brings the component back.
+A shutdown that runs out of budget, or keeps a component up leaves every component it warned but did not stop still running and still warned, and nothing tells it to resume. Today the docs say to reset warning state on the next successful `start()` or through an app-specific signal. A new optional hook, for example `onShutdownWarningCleared()`, with a matching event, would be called on each component that was warned and is still running once the pass completes without stopping it. The machine's "warned this pass" flag gives the list. Settle how it interacts with a later pass that starts before the hook is called, and whether a restart's stop phase calls it when the start phase brings the component back.
 
 ## Done When
 

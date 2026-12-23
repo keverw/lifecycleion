@@ -2,10 +2,14 @@ import { expect, test } from 'bun:test';
 import { sleep } from '../sleep';
 import type { LifecycleManager } from './lifecycle-manager';
 import { deferred, fakeSignals, Plain, setup } from './test-helpers';
-import type { LifecycleManagerOptions, StartupOptions } from './types';
+import type {
+  LifecycleManagerOptions,
+  StartupOptions,
+  StopAllOptions,
+} from './types';
 
 // A start the manager gave up on, still pending, may have come up and be using its
-// dependencies, and nothing can end it. So `haltOnStall`, the default, keeps them up as it
+// dependencies, and nothing can end it. So `keepStuckDependencies`, the default, keeps them up as it
 // does for a stall, until `start()` settles.
 
 async function waitFor(isDone: () => boolean): Promise<void> {
@@ -131,18 +135,18 @@ test('a start that times out while the shutdown waits on it keeps its dependenci
   }
 });
 
-for (const shouldHalt of [true, false]) {
-  test(`stopComponent() beside a hung start follows shutdownOptions.haltOnStall (${shouldHalt})`, async () => {
+for (const shouldKeep of [true, false]) {
+  test(`stopComponent() beside a hung start follows shutdownOptions.keepStuckDependencies (${shouldKeep})`, async () => {
     const { manager, hang, end } = await register({
-      shutdownOptions: { haltOnStall: shouldHalt },
+      shutdownOptions: { keepStuckDependencies: shouldKeep },
     });
     try {
       await hang();
       expect((await manager.stopComponent('db')).code).toBe(
-        shouldHalt ? 'has_running_dependents' : undefined,
+        shouldKeep ? 'has_running_dependents' : undefined,
       );
-      expect(manager.isComponentRunning('db')).toBe(shouldHalt);
-      if (shouldHalt) {
+      expect(manager.isComponentRunning('db')).toBe(shouldKeep);
+      if (shouldKeep) {
         expect(
           (
             await manager.stopComponent('db', {
@@ -156,9 +160,9 @@ for (const shouldHalt of [true, false]) {
     }
   });
 
-  test(`a shutdown's own haltOnStall decides over the configured one beside a hung start (${shouldHalt})`, async () => {
+  test(`a shutdown's own keepStuckDependencies decides over the configured one beside a hung start (${shouldKeep})`, async () => {
     const { manager, hang, end } = await register({
-      shutdownOptions: { haltOnStall: !shouldHalt },
+      shutdownOptions: { keepStuckDependencies: !shouldKeep },
       detachSignalsOnStop: true,
     });
     const signals = fakeSignals(manager);
@@ -166,10 +170,11 @@ for (const shouldHalt of [true, false]) {
       manager.attachSignals();
       await hang();
       expect(
-        (await manager.stopAllComponents({ haltOnStall: shouldHalt })).code,
+        (await manager.stopAllComponents({ keepStuckDependencies: shouldKeep }))
+          .code,
       ).toBe('cleanup_incomplete');
-      expect(running(manager)).toEqual(shouldHalt ? ['db'] : []);
-      expect(signals.isAttached()).toBe(shouldHalt);
+      expect(running(manager)).toEqual(shouldKeep ? ['db'] : []);
+      expect(signals.isAttached()).toBe(shouldKeep);
     } finally {
       await end();
     }
@@ -292,64 +297,73 @@ test('a shutdown that ran out of budget beside a hung start is followed at once 
 const settings: {
   options: Partial<LifecycleManagerOptions>;
   call?: StartupOptions;
-  doesRollbackHalt: boolean;
-  doesShutdownHalt: boolean;
+  doesRollbackKeep: boolean;
+  doesShutdownKeep: boolean;
 }[] = [
-  { options: {}, doesRollbackHalt: true, doesShutdownHalt: true },
+  { options: {}, doesRollbackKeep: true, doesShutdownKeep: true },
   {
-    options: { haltOnStall: false },
-    doesRollbackHalt: false,
-    doesShutdownHalt: false,
+    options: { keepStuckDependencies: false },
+    doesRollbackKeep: false,
+    doesShutdownKeep: false,
   },
   {
-    options: { startupOptions: { haltOnStall: false } },
-    doesRollbackHalt: false,
-    doesShutdownHalt: true,
+    options: { startupOptions: { keepStuckDependencies: false } },
+    doesRollbackKeep: false,
+    doesShutdownKeep: true,
   },
   {
-    options: { shutdownOptions: { haltOnStall: false } },
-    doesRollbackHalt: true,
-    doesShutdownHalt: false,
+    options: { shutdownOptions: { keepStuckDependencies: false } },
+    doesRollbackKeep: true,
+    doesShutdownKeep: false,
   },
   {
-    options: { haltOnStall: false, startupOptions: { haltOnStall: true } },
-    doesRollbackHalt: true,
-    doesShutdownHalt: false,
+    options: {
+      keepStuckDependencies: false,
+      startupOptions: { keepStuckDependencies: true },
+    },
+    doesRollbackKeep: true,
+    doesShutdownKeep: false,
   },
   {
-    options: { haltOnStall: false, shutdownOptions: { haltOnStall: true } },
-    doesRollbackHalt: false,
-    doesShutdownHalt: true,
+    options: {
+      keepStuckDependencies: false,
+      shutdownOptions: { keepStuckDependencies: true },
+    },
+    doesRollbackKeep: false,
+    doesShutdownKeep: true,
   },
   {
-    options: { haltOnStall: false, startupOptions: { haltOnStall: null } },
-    doesRollbackHalt: false,
-    doesShutdownHalt: false,
+    options: {
+      keepStuckDependencies: false,
+      startupOptions: { keepStuckDependencies: null },
+    },
+    doesRollbackKeep: false,
+    doesShutdownKeep: false,
   },
   {
-    options: { startupOptions: { haltOnStall: true } },
-    call: { haltOnStall: false },
-    doesRollbackHalt: false,
-    doesShutdownHalt: true,
+    options: { startupOptions: { keepStuckDependencies: true } },
+    call: { keepStuckDependencies: false },
+    doesRollbackKeep: false,
+    doesShutdownKeep: true,
   },
   {
-    options: { startupOptions: { haltOnStall: false } },
-    call: { haltOnStall: true },
-    doesRollbackHalt: true,
-    doesShutdownHalt: true,
+    options: { startupOptions: { keepStuckDependencies: false } },
+    call: { keepStuckDependencies: true },
+    doesRollbackKeep: true,
+    doesShutdownKeep: true,
   },
 ];
 
-for (const { options, call, doesRollbackHalt, doesShutdownHalt } of settings) {
+for (const { options, call, doesRollbackKeep, doesShutdownKeep } of settings) {
   const label = JSON.stringify({ ...options, ...(call && { call }) });
 
-  test(`a failed startup keeps up what a hung start depends on by its own haltOnStall: ${label}`, async () => {
+  test(`a failed startup keeps up what a hung start depends on by its own keepStuckDependencies: ${label}`, async () => {
     const { manager, start, end } = await register(options);
     try {
       expect((await manager.startAllComponents(call)).code).toBe(
         'required_component_failed',
       );
-      expect(running(manager)).toEqual(doesRollbackHalt ? ['db'] : []);
+      expect(running(manager)).toEqual(doesRollbackKeep ? ['db'] : []);
       start.reject(new Error('gave up'));
       await waitFor(() => running(manager).length === 0);
       expect(running(manager)).toEqual([]);
@@ -358,14 +372,14 @@ for (const { options, call, doesRollbackHalt, doesShutdownHalt } of settings) {
     }
   });
 
-  test(`a failed startup keeps up what a component that stalled in its rollback depends on by its own haltOnStall: ${label}`, async () => {
+  test(`a failed startup keeps up what a component that stalled in its rollback depends on by its own keepStuckDependencies: ${label}`, async () => {
     const { manager, end } = await registerStalling(options);
     try {
       expect((await manager.startAllComponents(call)).code).toBe(
         'required_component_failed',
       );
       expect(manager.getStalledComponentNames()).toEqual(['app']);
-      expect(running(manager)).toEqual(doesRollbackHalt ? ['db'] : []);
+      expect(running(manager)).toEqual(doesRollbackKeep ? ['db'] : []);
     } finally {
       await end();
     }
@@ -377,10 +391,10 @@ for (const { options, call, doesRollbackHalt, doesShutdownHalt } of settings) {
       try {
         await hang();
         await manager.stopAllComponents();
-        expect(running(manager)).toEqual(doesShutdownHalt ? ['db'] : []);
+        expect(running(manager)).toEqual(doesShutdownKeep ? ['db'] : []);
         await manager.startComponent('db');
         expect((await manager.stopComponent('db')).success).toBe(
-          !doesShutdownHalt,
+          !doesShutdownKeep,
         );
       } finally {
         await end();
@@ -389,11 +403,11 @@ for (const { options, call, doesRollbackHalt, doesShutdownHalt } of settings) {
   }
 }
 
-test("a restart's startup takes haltOnStall from its startupOptions", async () => {
+test("a restart's startup takes keepStuckDependencies from its startupOptions", async () => {
   const { manager, end } = await register();
   try {
     const { startupResult } = await manager.restartAllComponents({
-      startupOptions: { haltOnStall: false },
+      startupOptions: { keepStuckDependencies: false },
     });
     expect(startupResult.code).toBe('required_component_failed');
     expect(running(manager)).toEqual([]);
@@ -402,12 +416,12 @@ test("a restart's startup takes haltOnStall from its startupOptions", async () =
   }
 });
 
-for (const shouldHalt of [true, false]) {
-  test(`what a rollback leaves up for a start that hangs later follows that startup's haltOnStall (${shouldHalt})`, async () => {
+for (const shouldKeep of [true, false]) {
+  test(`what a rollback leaves up for a start that hangs later follows that startup's keepStuckDependencies (${shouldKeep})`, async () => {
     const { manager, start, end } = await register({
       detachSignalsOnStop: true,
       attachSignalsOnStart: true,
-      startupOptions: { haltOnStall: shouldHalt },
+      startupOptions: { keepStuckDependencies: shouldKeep },
     });
     const signals = fakeSignals(manager);
     // Fails the startup with app's own start still within its timeout.
@@ -425,8 +439,8 @@ for (const shouldHalt of [true, false]) {
         () => manager.getComponentStatus('app')?.state === 'starting-timed-out',
       );
       await sleep(30);
-      expect(running(manager)).toEqual(shouldHalt ? ['db'] : []);
-      expect(signals.isAttached()).toBe(shouldHalt);
+      expect(running(manager)).toEqual(shouldKeep ? ['db'] : []);
+      expect(signals.isAttached()).toBe(shouldKeep);
       start.reject(new Error('gave up'));
       await waitFor(() => !signals.isAttached());
       expect(running(manager)).toEqual([]);
@@ -437,11 +451,11 @@ for (const shouldHalt of [true, false]) {
   });
 }
 
-test('signals come off when a start hangs after a startup without haltOnStall rolled back, with nothing left up for it', async () => {
+test('signals come off when a start hangs after a startup without keepStuckDependencies rolled back, with nothing left up for it', async () => {
   const { manager, end } = await register({
     detachSignalsOnStop: true,
     attachSignalsOnStart: true,
-    startupOptions: { haltOnStall: false },
+    startupOptions: { keepStuckDependencies: false },
   });
   const signals = fakeSignals(manager);
   const app = manager.getComponentInstance('app') as Plain;
@@ -465,11 +479,11 @@ test('signals come off when a start hangs after a startup without haltOnStall ro
   }
 });
 
-test('signals come off after a failed startup without haltOnStall, though a shutdown would keep them, and return if the start comes up', async () => {
+test('signals come off after a failed startup without keepStuckDependencies, though a shutdown would keep them, and return if the start comes up', async () => {
   const { manager, start, calls, end } = await register({
     detachSignalsOnStop: true,
     attachSignalsOnStart: true,
-    startupOptions: { haltOnStall: false },
+    startupOptions: { keepStuckDependencies: false },
   });
   const signals = fakeSignals(manager);
   const app = manager.getComponentInstance('app') as Plain;
@@ -497,8 +511,8 @@ for (const [isConfigured, isCalled] of [
   [false, true],
   [true, false],
 ] as const) {
-  test(`a late start left up for a start that hangs follows the last shutdown's own haltOnStall after it ends (${isCalled})`, async () => {
-    const { logger, manager } = setup({ haltOnStall: isConfigured });
+  test(`a late start left up for a start that hangs follows the last shutdown's own keepStuckDependencies after it ends (${isCalled})`, async () => {
+    const { logger, manager } = setup({ keepStuckDependencies: isConfigured });
     const opening = deferred();
     const using = deferred();
     const db = new Plain(logger, 'db');
@@ -516,7 +530,9 @@ for (const [isConfigured, isCalled] of [
       });
       opening.resolve();
       await waitFor(() => manager.isComponentRunning('db'));
-      const result = await manager.stopAllComponents({ haltOnStall: isCalled });
+      const result = await manager.stopAllComponents({
+        keepStuckDependencies: isCalled,
+      });
       expect(result.code).toBe('cleanup_incomplete');
       expect((await starting).code).toBe('component_startup_timeout');
       await sleep(40);
@@ -533,8 +549,8 @@ for (const [isConfigured, isCalled] of [
   });
 }
 
-test("a shutdown's own haltOnStall holds up a hung dependency that comes up after it, with nothing left running as it ended", async () => {
-  const { logger, manager } = setup({ haltOnStall: false });
+test("a shutdown's own keepStuckDependencies holds up a hung dependency that comes up after it, with nothing left running as it ended", async () => {
+  const { logger, manager } = setup({ keepStuckDependencies: false });
   const opening = deferred();
   const using = deferred();
   const db = new Plain(logger, 'db');
@@ -548,7 +564,7 @@ test("a shutdown's own haltOnStall holds up a hung dependency that comes up afte
   try {
     await manager.startComponent('db');
     await manager.startComponent('app', { allowNonRunningDependencies: true });
-    await manager.stopAllComponents({ haltOnStall: true });
+    await manager.stopAllComponents({ keepStuckDependencies: true });
     opening.resolve();
     await sleep(40);
     expect(running(manager)).toEqual(['db']);
@@ -567,7 +583,7 @@ test('a shutdown that leaves nothing up does not keep signals attached for a sta
   const { manager, end } = await register({
     detachSignalsOnStop: true,
     attachSignalsOnStart: true,
-    startupOptions: { haltOnStall: false },
+    startupOptions: { keepStuckDependencies: false },
   });
   const signals = fakeSignals(manager);
   try {
@@ -586,7 +602,7 @@ test('a shutdown that leaves nothing up does not keep signals attached for a sta
 });
 
 for (const stuck of ['hangs', 'stalls'] as const) {
-  test(`a shutdown takes over from the haltOnStall of an earlier rollback for a late start left up for a component that ${stuck}`, async () => {
+  test(`a shutdown takes over from the keepStuckDependencies of an earlier rollback for a late start left up for a component that ${stuck}`, async () => {
     const { logger, manager } = setup();
     const opening = deferred();
     const using = deferred();
@@ -613,7 +629,7 @@ for (const stuck of ['hangs', 'stalls'] as const) {
       await manager.registerComponent(component);
     }
     try {
-      const bulk = manager.startAllComponents({ haltOnStall: false });
+      const bulk = manager.startAllComponents({ keepStuckDependencies: false });
       await waitFor(() => hasEntered);
       const starting = manager.startComponent('app', {
         allowDuringBulkStartup: true,
@@ -639,13 +655,13 @@ for (const stuck of ['hangs', 'stalls'] as const) {
     } finally {
       isBroken = false;
       using.resolve();
-      await manager.stopAllComponents({ haltOnStall: false });
+      await manager.stopAllComponents({ keepStuckDependencies: false });
       await logger.close();
     }
   });
 }
 
-test('signals come off for a start that hangs after a shutdown whose own haltOnStall was false ran out of budget', async () => {
+test('signals come off for a start that hangs after a shutdown whose own keepStuckDependencies was false ran out of budget', async () => {
   const { manager, end } = await register({
     detachSignalsOnStop: true,
     attachSignalsOnStart: true,
@@ -658,7 +674,7 @@ test('signals come off for a start that hangs after a shutdown whose own haltOnS
     await manager.startComponent('other');
     const starting = manager.startComponent('app');
     const result = await manager.stopAllComponents({
-      haltOnStall: false,
+      keepStuckDependencies: false,
       timeoutMS: 30,
     });
     expect(result.code).toBe('shutdown_timeout');
@@ -671,7 +687,7 @@ test('signals come off for a start that hangs after a shutdown whose own haltOnS
   }
 });
 
-test("signals come off again once a late start is cleaned up beside another a shutdown's own haltOnStall let go of", async () => {
+test("signals come off again once a late start is cleaned up beside another a shutdown's own keepStuckDependencies let go of", async () => {
   const { manager, start, hang, end } = await register({
     detachSignalsOnStop: true,
     attachSignalsOnStart: true,
@@ -689,7 +705,7 @@ test("signals come off again once a late start is cleaned up beside another a sh
   };
   try {
     await hang();
-    await manager.stopAllComponents({ haltOnStall: false });
+    await manager.stopAllComponents({ keepStuckDependencies: false });
     expect(signals.isAttached()).toBe(false);
     start.resolve();
     await waitFor(() => wasAttachedInStop !== undefined);
@@ -705,7 +721,7 @@ test("signals come off again once a late start is cleaned up beside another a sh
 for (const doesRestart of [false, true]) {
   test(`a late start whose cleanup stalls ${doesRestart ? 'attaches signals if it began after' : 'leaves signals off after'} the caller detached them`, async () => {
     const { manager, start, hang, end } = await register({
-      haltOnStall: false,
+      keepStuckDependencies: false,
       detachSignalsOnStop: true,
       attachSignalsOnStart: true,
     });
@@ -739,21 +755,98 @@ for (const doesRestart of [false, true]) {
   });
 }
 
-test('a non-boolean haltOnStall, or a startupOptions that is not an object, is refused', async () => {
+for (const stuck of ['stalls', 'has its stop refused'] as const) {
+  for (const shouldKeep of [true, false]) {
+    // A component still running, not stalled, holds what it uses either way.
+    const doesKeep = shouldKeep || stuck !== 'stalls';
+    test(`a shutdown stops what is unrelated to a component that ${stuck}, and ${doesKeep ? 'keeps up' : 'stops'} what it depends on (keepStuckDependencies: ${shouldKeep})`, async () => {
+      const { logger, manager } = setup({
+        shutdownOptions: { keepStuckDependencies: shouldKeep },
+      });
+      const app = new Plain(logger, 'app', ['db']);
+      const fail = () => Promise.reject(new Error('stop failed'));
+      Object.assign(app, { stop: fail, onShutdownForce: fail });
+      for (const component of [
+        new Plain(logger, 'cache'),
+        new Plain(logger, 'config'),
+        new Plain(logger, 'db', ['config']),
+        app,
+        new Plain(logger, 'metrics'),
+      ]) {
+        await manager.registerComponent(component);
+      }
+      await manager.startAllComponents();
+      if (stuck !== 'stalls') {
+        Object.defineProperty(app, 'shutdownGracefulTimeoutMS', {
+          configurable: true,
+          value: Number.NaN,
+        });
+      }
+      try {
+        const result = await manager.stopAllComponents();
+        expect(result.success).toBe(false);
+        expect(result.stoppedComponents).toEqual(
+          doesKeep
+            ? ['metrics', 'cache']
+            : ['metrics', 'db', 'config', 'cache'],
+        );
+        const keptUp = doesKeep ? ['config', 'db'] : [];
+        expect(running(manager).sort()).toEqual(
+          stuck === 'stalls' ? keptUp : ['app', ...keptUp],
+        );
+      } finally {
+        Object.assign(app, {
+          stop: () => Promise.resolve(),
+          onShutdownForce: () => Promise.resolve(),
+        });
+        Object.defineProperty(app, 'shutdownGracefulTimeoutMS', {
+          value: 1000,
+        });
+        await manager.stopAllComponents();
+        await logger.close();
+      }
+    });
+  }
+}
+
+test('haltOnStall is refused with the name to use instead', async () => {
+  expect(() =>
+    setup({
+      shutdownOptions: { haltOnStall: false } as unknown as StopAllOptions,
+    }),
+  ).toThrow('use shutdownOptions.keepStuckDependencies');
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.startAllComponents();
+  try {
+    const result = await manager.stopAllComponents({
+      haltOnStall: false,
+    } as unknown as StopAllOptions);
+    expect(result.code).toBe('invalid_options');
+    expect(result.reason).toContain('use keepStuckDependencies');
+    expect(running(manager)).toEqual(['db']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a non-boolean keepStuckDependencies, or a startupOptions that is not an object, is refused', async () => {
   const isInvalid = 'no' as unknown as boolean;
-  expect(() => setup({ haltOnStall: isInvalid })).toThrow(
-    'haltOnStall must be a boolean',
+  expect(() => setup({ keepStuckDependencies: isInvalid })).toThrow(
+    'keepStuckDependencies must be a boolean',
   );
-  expect(() => setup({ startupOptions: { haltOnStall: isInvalid } })).toThrow(
-    'startupOptions.haltOnStall must be a boolean',
-  );
+  expect(() =>
+    setup({ startupOptions: { keepStuckDependencies: isInvalid } }),
+  ).toThrow('startupOptions.keepStuckDependencies must be a boolean');
   expect(() => setup({ startupOptions: isInvalid as unknown as null })).toThrow(
     'startupOptions must be an options object',
   );
   const { manager, end } = await register();
   try {
     expect(
-      (await manager.startAllComponents({ haltOnStall: isInvalid })).code,
+      (await manager.startAllComponents({ keepStuckDependencies: isInvalid }))
+        .code,
     ).toBe('invalid_options');
   } finally {
     await end();
@@ -762,7 +855,7 @@ test('a non-boolean haltOnStall, or a startupOptions that is not an object, is r
 
 test('a component unregistered after its hung start rejects is not kept by an earlier automatic detach', async () => {
   const { logger, manager } = setup({
-    haltOnStall: false,
+    keepStuckDependencies: false,
     detachSignalsOnStop: true,
     attachSignalsOnStart: true,
   });

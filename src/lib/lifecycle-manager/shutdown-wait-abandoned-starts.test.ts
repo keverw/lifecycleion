@@ -169,7 +169,7 @@ test('restartAllComponents does not wait for abandoned starts even when shutdown
     expect((await starting).code).toBe('component_startup_timeout');
     expect(restart.shutdownResult.code).toBe('cleanup_incomplete');
     expect(restart.startupResult.code).toBe('partial_state');
-    // A restart's stop phase always runs under `haltOnStall`.
+    // A restart's stop phase always runs under `keepStuckDependencies`.
     expect(order).toEqual([]);
     expect(manager.getComponentStatus('database')?.state).toBe('running');
   } finally {
@@ -245,7 +245,7 @@ test('a late start whose automatic stop stalls and then finishes during the pass
     });
     const shutdown = manager.stopAllComponents({
       timeoutMS: 2000,
-      haltOnStall: false,
+      keepStuckDependencies: false,
       waitForAbandonedStarts: true,
     });
     start.resolve();

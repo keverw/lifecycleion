@@ -253,11 +253,11 @@ test.each([
     }),
   ],
   [
-    'a shutdownOptions.haltOnStall',
+    'a shutdownOptions.keepStuckDependencies',
     (get: () => object): object => ({
       shutdownOptions: Object.defineProperty(
         { retryStalled: 'bad' },
-        'haltOnStall',
+        'keepStuckDependencies',
         { get },
       ),
     }),

@@ -60,11 +60,11 @@ export interface StartSettlement {
   recovery?: Promise<void>;
   isAwaitingLateStart?: boolean;
   /**
-   * The `haltOnStall` of the last shutdown or rollback that ended beside this start, for
+   * The `keepStuckDependencies` of the last shutdown or rollback that ended beside this start, for
    * what the manager does on its own afterward, should it hang. See
-   * `StartSettlements.rememberHaltOnStall()`.
+   * `StartSettlements.rememberKeepStuckDependencies()`.
    */
-  lastHaltOnStall?: boolean;
+  lastKeepStuckDependencies?: boolean;
   /** An observation failure must not let unregister orphan raw startup or its cleanup. */
   didFailRawStartObservation?: boolean;
   component?: BaseComponent;
@@ -172,17 +172,10 @@ export interface ShutdownPass {
   /**
    * Components whose stop under this pass, run by someone other than the pass's own
    * stop loop, failed: the stop a start in flight as it began runs on itself once
-   * `start()` settles, and a late start's cleanup. Under `haltOnStall` the pass halts
-   * on one still running or stalled, as on a failure of its own stop.
+   * `start()` settles, and a late start's cleanup. One still running is reported as
+   * failed to stop, not as never attempted.
    */
   readonly failedStops: Set<string>;
-
-  /**
-   * The `failedStops` the halt check still looks at: one that has since stopped, with
-   * no stall and no start in progress, is dropped from here and kept in `failedStops`
-   * for the pass's report.
-   */
-  readonly unsettledFailedStops: Set<string>;
 
   /**
    * Components a start's automatic stop under this pass left running for an active
@@ -190,20 +183,6 @@ export interface ShutdownPass {
    * done, and reports one it never got to as not attempted.
    */
   readonly keptForDependents: Set<string>;
-
-  /**
-   * Components whose stall was recorded while this pass ran, by any stop. Under
-   * `haltOnStall` the pass halts on one still stalled once its start is not in progress.
-   * Only these are checked, so stalls recorded before the pass cost it nothing.
-   */
-  readonly newStalls: Set<string>;
-
-  /**
-   * Wakes the pass from a wait when a stop under it fails, a stall is recorded, or a
-   * start settles - which can make a stall recorded during it one that halts - so it
-   * can apply `haltOnStall` at once rather than after that wait ends.
-   */
-  notifyFailure: () => void;
 
   /**
    * Tells the pass that `name`'s state, stall, or late-start cleanup changed: a stop

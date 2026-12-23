@@ -119,7 +119,7 @@ test('a concurrent stop that stalls during the pass is reported as stalled, not 
   const individual = manager.stopComponent('stalls');
   const result = await manager.stopAllComponents({
     timeoutMS: 0,
-    haltOnStall: false,
+    keepStuckDependencies: false,
   });
 
   expect((await individual).success).toBe(false);
@@ -159,7 +159,7 @@ test('a dependency of a concurrent stop that stalled mid-pass is stopped, not he
   const individual = manager.stopComponent('stalls');
   const result = await manager.stopAllComponents({
     timeoutMS: 0,
-    haltOnStall: false,
+    keepStuckDependencies: false,
   });
 
   expect((await individual).success).toBe(false);
@@ -207,7 +207,7 @@ test('a dependency skipped for a concurrent stop that stalled is stopped after i
   const individual = manager.stopComponent('stalls');
   const result = await manager.stopAllComponents({
     timeoutMS: 0,
-    haltOnStall: false,
+    keepStuckDependencies: false,
   });
 
   expect((await individual).success).toBe(false);
@@ -259,7 +259,7 @@ test('a shutdown waits for the concurrent stop of a skipped dependency it goes b
   });
   const result = await manager.stopAllComponents({
     timeoutMS: 0,
-    haltOnStall: false,
+    keepStuckDependencies: false,
   });
 
   expect(result.success).toBe(true);
@@ -294,7 +294,7 @@ test('the dependencies of a component whose own stop failed and left it running 
   const { release } = claimReports();
   let result;
   try {
-    result = await manager.stopAllComponents({ haltOnStall: false });
+    result = await manager.stopAllComponents({ keepStuckDependencies: false });
   } finally {
     release();
   }
@@ -342,7 +342,7 @@ async function countOwnerDependencyReads(count: number): Promise<number> {
   };
   const result = await manager.stopAllComponents({
     timeoutMS: 50,
-    haltOnStall: false,
+    keepStuckDependencies: false,
   });
   const passReads = reads;
 
@@ -398,7 +398,10 @@ async function countSharedDependencyReads(count: number): Promise<number> {
     reads++;
     return readDependencies();
   };
-  await manager.stopAllComponents({ timeoutMS: 50, haltOnStall: false });
+  await manager.stopAllComponents({
+    timeoutMS: 50,
+    keepStuckDependencies: false,
+  });
   const passReads = reads;
 
   expect(manager.getComponentStatus('database')?.state).toBe('running');
@@ -448,7 +451,7 @@ test('dependencies skipped for a concurrent stop that succeeds are stopped once 
   const apiStop = manager.stopComponent('api');
   const result = await manager.stopAllComponents({
     timeoutMS: 0,
-    haltOnStall: false,
+    keepStuckDependencies: false,
   });
 
   expect((await apiStop).success).toBe(true);
@@ -457,7 +460,7 @@ test('dependencies skipped for a concurrent stop that succeeds are stopped once 
   expect(manager.getComponentStatus('database')?.state).toBe('stopped');
 });
 
-test('a concurrent stop does not halt the pass before unrelated components', async () => {
+test('a concurrent stop does not hold up unrelated components', async () => {
   const logger = new Logger({
     sinks: [new ArraySink()],
     callProcessExit: false,
@@ -475,7 +478,7 @@ test('a concurrent stop does not halt the pass before unrelated components', asy
   await manager.startAllComponents();
 
   const bStop = manager.stopComponent('b');
-  // Default `haltOnStall: true`.
+  // Default `keepStuckDependencies: true`.
   const shutdown = manager.stopAllComponents({ timeoutMS: 0 });
 
   // `a` is stopped while the pass waits for the concurrent stop of `b`.
@@ -508,7 +511,9 @@ test('the dependencies held up by a failed stop are reported as not attempted, n
 
   const { release } = claimReports();
   try {
-    const result = await manager.stopAllComponents({ haltOnStall: false });
+    const result = await manager.stopAllComponents({
+      keepStuckDependencies: false,
+    });
 
     expect(result).toMatchObject({
       success: false,

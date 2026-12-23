@@ -14,7 +14,7 @@ Status: not started. Do it after PR #35 has merged, on a new branch from main (f
 
 ## Lifecycle Manager Docs
 
-A survey after PR #35's review rounds found the problem concentrated in this one file. Its prose (code samples and headings left out) grew from about 8,100 words on `main` to 26,300. 36 paragraphs or bullets run over 150 words, 5 over 300, and the `haltOnStall` bullet under `stopAllComponents` runs 974. The normal path still reads well: Quick Start, dependencies, optional components, registration, messaging, health, values, signals, logger requirements, `BaseComponent` and Best Practices 1 to 6. The cost is in reference lookups. Answering "what does `haltOnStall: false` do?" takes about 1,200 words of reading.
+A survey after PR #35's review rounds found the problem concentrated in this one file. Its prose (code samples and headings left out) grew from about 8,100 words on `main` to 26,300. 36 paragraphs or bullets run over 150 words, 5 over 300, and the `keepStuckDependencies` bullet under `stopAllComponents` runs 974. The normal path still reads well: Quick Start, dependencies, optional components, registration, messaging, health, values, signals, logger requirements, `BaseComponent` and Best Practices 1 to 6. The cost is in reference lookups. Answering "what does `keepStuckDependencies: false` do?" takes about 1,200 words of reading.
 
 The biggest sections, mostly edge cases (races, timing windows, re-entrant calls, stalls):
 
@@ -29,7 +29,7 @@ The biggest sections, mostly edge cases (races, timing windows, re-entrant calls
 
 Same approach as the HTTP client guide, but with the edge cases kept next to their API, since they are spread through every section rather than gathered in one place:
 
-1. **`haltOnStall` and `retryStalled`.** One or two sentences each in the options list. The rest goes into a "Stalls and Dependencies" subsection, with a table of `retryStalled` × `haltOnStall` showing what happens to the stalled component and to its dependencies.
+1. **`keepStuckDependencies` and `retryStalled`.** One or two sentences each in the options list. The rest goes into a "Stalls and Dependencies" subsection, with a table of `retryStalled` × `keepStuckDependencies` showing what happens to the stalled component and to its dependencies.
 2. **Multi-Phase Shutdown.** A normal-path summary of three to five sentences first, then a table of the three pending-start options (default, effect, when to use). The rest goes into an "Edge Cases: Starts in Flight During Shutdown" subsection.
 3. **`startAllComponents`, `stopAllComponents`, `restartAllComponents`.** Signature, options table, result and one example first. Then an "Edge Cases" subsection for each, covering concurrency, deferred registration and cancellation.
 4. **Abort signals.** Put Startup Abort Signal, Late-Start Cleanup and Stop Abort Signals behind the existing "Abort Signals at a Glance" summary, with listener guards and thenable handling at the end.

@@ -1,13 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { sleep } from '../sleep';
-import {
-  claimReports,
-  coreOf,
-  deferred,
-  Plain,
-  setup,
-  Stalls,
-} from './test-helpers';
+import { claimReports, coreOf, deferred, Plain, setup } from './test-helpers';
 
 // A shutdown waits for a start in flight before stopping what that start uses, and only
 // for the starts that use it: an unrelated start does not hold up a dependency it does
@@ -307,127 +300,6 @@ test('a shutdown keeps up a dependency that a pending start gains during the war
   }
 });
 
-test('a failure check whose isComponentRunning() override throws ends the shutdown as crashed', async () => {
-  const { logger, manager } = setup();
-  const database = new Plain(logger, 'database');
-  const worker = new Plain(logger, 'worker', ['database']);
-  const workerStart = deferred();
-  worker.start = () => workerStart.promise;
-  await manager.registerComponent(database);
-  await manager.registerComponent(worker);
-  await manager.startComponent('database');
-  const starting = manager.startComponent('worker');
-  const internals = manager as unknown as {
-    isComponentRunning: (name: string) => boolean;
-  };
-  const original = internals.isComponentRunning;
-  const uncaught: unknown[] = [];
-  const onUncaught = (error: unknown): void => {
-    uncaught.push(error);
-  };
-  process.on('uncaughtException', onUncaught);
-  const { release } = claimReports();
-  try {
-    const stopping = manager.stopAllComponents({
-      timeoutMS: 300,
-      haltOnStall: true,
-    });
-    await sleep(20);
-    // A stop under the pass failed and left `database` running: the pass checks it
-    // through the override, which throws.
-    const pass = coreOf(manager).state.activeShutdownPass;
-    expect(pass).not.toBeNull();
-    pass?.unsettledFailedStops.add('database');
-    // Throws once only: the pass answers with that error, not by asking again.
-    let throws = 1;
-    internals.isComponentRunning = (name: string): boolean => {
-      if (throws-- > 0) {
-        throw new Error('override exploded');
-      }
-      return original.call(manager, name);
-    };
-    pass?.notifyFailure();
-    const result = await stopping;
-    internals.isComponentRunning = original;
-    await sleep(10);
-    expect(uncaught).toEqual([]);
-    expect(result.code).toBe('operation_crashed');
-    expect(result.error?.message).toBe('override exploded');
-  } finally {
-    internals.isComponentRunning = original;
-    process.off('uncaughtException', onUncaught);
-    release();
-    workerStart.resolve();
-    await starting;
-    await manager.stopAllComponents();
-    await logger.close();
-  }
-});
-
-test('a shutdown halted before its start joins begin subscribes to no pending start', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
-  const database = new Plain(logger, 'database');
-  const worker = new Plain(logger, 'worker', ['database']);
-  const workerStart = deferred();
-  worker.start = () => workerStart.promise;
-  // Comes up during the warnings: its automatic stop stalls, which halts the pass under
-  // `haltOnStall` before any start join begins.
-  const stuck = new Stalls(logger, 'stuck');
-  const stuckStart = deferred();
-  stuck.start = () => stuckStart.promise;
-  // Subscriptions to the pending start's settlement made once the warnings began, and
-  // before the pass completed: the follow-up shutdown armed as it ends waits for that
-  // start too.
-  let subscriptions = 0;
-  let isPassRunning = true;
-  manager.once('lifecycle-manager:shutdown-completed', () => {
-    isPassRunning = false;
-  });
-  database.onShutdownWarning = async (): Promise<void> => {
-    const promise = coreOf(manager)
-      .startSettlements.currentStartSettlements()
-      .get('worker')?.promise;
-    if (promise) {
-      const then = promise.then.bind(promise);
-      Reflect.defineProperty(promise, 'then', {
-        configurable: true,
-        value: (...args: Parameters<typeof then>) => {
-          if (isPassRunning) {
-            subscriptions++;
-          }
-          return then(...args);
-        },
-      });
-    }
-    stuckStart.resolve();
-    await sleep(50);
-  };
-  for (const component of [database, worker, stuck]) {
-    await manager.registerComponent(component);
-  }
-  await manager.startComponent('database');
-  const starting = manager.startComponent('worker');
-  const stuckStarting = manager.startComponent('stuck');
-  await sleep(5);
-  const { release } = claimReports();
-  try {
-    const result = await manager.stopAllComponents({
-      timeoutMS: 5000,
-      haltOnStall: true,
-    });
-    expect(result.success).toBe(false);
-    expect(manager.getComponentStatus('stuck')?.state).toBe('stalled');
-    expect(subscriptions).toBe(0);
-  } finally {
-    release();
-    workerStart.resolve();
-    await starting;
-    await stuckStarting;
-    await manager.stopAllComponents();
-    await logger.close();
-  }
-});
-
 for (const shouldFailFirst of [false, true]) {
   test(`a shutdown goes back to a start that came up mid-pass while an unrelated start is still pending${shouldFailFirst ? ' (stop and first force fail)' : ''}`, async () => {
     const { logger, manager } = setup();
@@ -458,7 +330,7 @@ for (const shouldFailFirst of [false, true]) {
       const stopping = manager.stopAllComponents({
         timeoutMS: 400,
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       await sleep(20);
       workerStart.resolve();
@@ -475,71 +347,6 @@ for (const shouldFailFirst of [false, true]) {
       otherStart.resolve();
       await starting;
       await otherStarting;
-      await manager.stopAllComponents();
-      await logger.close();
-    }
-  });
-}
-
-// The stall that cuts the join setup short clears a few microtasks later, as a timed-out
-// stop that finishes late does: swept, so it clears at every step of the loop's choice.
-for (let depth = 0; depth <= 12; depth++) {
-  test(`a shutdown keeps a dependency up for a pending start after a stall that cut its join setup short clears (${depth} microtasks)`, async () => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
-    const database = new Plain(logger, 'database');
-    const worker = new Plain(logger, 'worker', ['database']);
-    const workerStart = deferred();
-    worker.start = () => workerStart.promise;
-    for (const component of [database, worker]) {
-      await manager.registerComponent(component);
-    }
-    await manager.startComponent('database');
-    const starting = manager.startComponent('worker');
-    await sleep(5);
-    const core = coreOf(manager);
-    database.onShutdownWarning = (): void => {
-      // A stall recorded during the warnings, which halts the pass, and clears
-      // `depth` microtasks after the warning phase ends.
-      const pass = core.state.activeShutdownPass;
-      const stall = {
-        name: 'database',
-        phase: 'force',
-        reason: 'error',
-        startedAt: Date.now(),
-        stalledAt: Date.now(),
-      };
-      core.state.stalledComponents.set(
-        'other',
-        stall as unknown as Parameters<
-          typeof core.state.stalledComponents.set
-        >[1],
-      );
-      pass?.newStalls.add('other');
-      void Promise.resolve().then(() => {
-        let left = depth;
-        const step = (): void => {
-          if (left-- <= 0) {
-            core.state.stalledComponents.delete('other');
-          } else {
-            queueMicrotask(step);
-          }
-        };
-        step();
-      });
-    };
-    try {
-      const result = await manager.stopAllComponents({
-        timeoutMS: 200,
-        haltOnStall: true,
-      });
-      expect(result.success).toBe(false);
-      // `worker` is still starting: what it uses stays up.
-      expect(manager.getComponentStatus('worker')?.state).toBe('starting');
-      expect(manager.getComponentStatus('database')?.state).toBe('running');
-    } finally {
-      core.state.stalledComponents.delete('other');
-      workerStart.resolve();
-      await starting;
       await manager.stopAllComponents();
       await logger.close();
     }
@@ -588,7 +395,7 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
       const stopping = manager.stopAllComponents({
         timeoutMS: 400,
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       await sleep(20);
       workerStart.resolve();
@@ -633,7 +440,7 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
       const stopping = manager.stopAllComponents({
         timeoutMS: 400,
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       await sleep(20);
       quickStart.resolve();

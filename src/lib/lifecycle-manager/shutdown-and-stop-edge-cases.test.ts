@@ -1,4 +1,4 @@
-// Edge cases of stopComponent() and the shutdown pass: force phases, stalls, haltOnStall, and starts the pass meets.
+// Edge cases of stopComponent() and the shutdown pass: force phases, stalls, keepStuckDependencies, and starts the pass meets.
 import { describe, test, expect } from 'bun:test';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
@@ -97,7 +97,7 @@ class Counted extends Plain {
 }
 
 // A stall the pass leaves as it found it - no force handler to retry, or not retried -
-// keeps its dependencies up under `haltOnStall`, while unrelated components are stopped.
+// keeps its dependencies up under `keepStuckDependencies`, while unrelated components are stopped.
 async function setupHeldStall(): Promise<
   ReturnType<typeof setup> & { cleanup: () => Promise<void> }
 > {
@@ -127,7 +127,7 @@ async function setupHeldStall(): Promise<
   };
 }
 
-test('a component a late-startup cleanup stopped mid-pass does not halt the pass', async () => {
+test('a component a late-startup cleanup stopped mid-pass is no failure', async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
   const stopGate = deferred();
   const d = new Plain(logger, 'd');
@@ -220,7 +220,7 @@ test('a force retry still running is not started again by the next pass', async 
   }
 });
 
-test('a haltOnStall break names the stalled component as well as the ones it skipped', async () => {
+test('a shutdown names the stalled component and the dependencies it kept up', async () => {
   const { logger, manager } = setup();
   await manager.registerComponent(new Plain(logger, 'db'));
   await manager.registerComponent(new Stalls(logger, 'api', ['db']));
@@ -402,14 +402,14 @@ test('a getDependencies() that throws while protecting a component in flight doe
   await manager.startAllComponents();
 
   // A concurrent stop owns `api`, so the pass protects its dependencies: it reads them
-  // when it reaches `db`, which the default `haltOnStall` break would never get to.
+  // when it reaches `db`, which the default `keepStuckDependencies` keeps up.
   const apiStop = manager.stopComponent('api');
 
   const { reports, release } = claimReports();
   let result;
 
   // The pass waits for that stop, so it is let go once the loop has read them.
-  const shutdown = manager.stopAllComponents({ haltOnStall: false });
+  const shutdown = manager.stopAllComponents({ keepStuckDependencies: false });
   try {
     await waitFor(() => hasReport(reports, 'shutdown dependencies of api'));
     stopGate.resolve();
@@ -424,7 +424,7 @@ test('a getDependencies() that throws while protecting a component in flight doe
   expect(hasReport(reports, 'shutdown dependencies of api')).toBe(true);
 });
 
-test('a stop that settles right as it stalls does not halt the pass', async () => {
+test('a stop that settles right as it stalls is no failure', async () => {
   const { logger, manager } = setup();
   const x = new Plain(logger, 'x');
   const stopGate = deferred();
@@ -657,7 +657,7 @@ test('a force retry is not run over an in-flight forceStalled start', async () =
   }
 });
 
-test('a stall that clears mid-pass does not halt the loop', async () => {
+test('a stall that clears mid-pass is no failure', async () => {
   const { logger, manager } = setup({
     shutdownOptions: { retryStalled: true },
   });
@@ -734,7 +734,7 @@ test('a forceImmediate stop whose force getter throws keeps the unexpected-stop 
 
 test('a component another stop owned that ended outside stopped still settles the pass', async () => {
   const { logger, manager } = setup({
-    shutdownOptions: { haltOnStall: false },
+    shutdownOptions: { keepStuckDependencies: false },
   });
   const xStopGate = deferred();
   const x = new Plain(logger, 'x');
@@ -1268,7 +1268,7 @@ test('a timed-out shutdown pass does not join pending starts after its deadline'
     await stopEntered.promise;
 
     // The loop moves on to `dependency`, which needs the pending start joined. The pass
-    // is over: it halts there rather than wait on a `start()` that has not settled.
+    // is over: it ends there rather than wait on a `start()` that has not settled.
     stopGate.resolve();
     await sleep(20);
     expect(manager.isComponentRunning('dependency')).toBe(true);
@@ -1402,31 +1402,8 @@ test('a stop whose bookkeeping throws after marking it stopped still answers its
   expect(reports.length).toBeGreaterThan(0);
 });
 
-describe('haltOnStall break', () => {
-  test('names the components a halt never reached as not attempted', async () => {
-    const { logger, manager } = setup();
-    const a = new Counted(logger, 'a');
-    await manager.registerComponent(a);
-    await manager.registerComponent(new Stalls(logger, 'b'));
-    await manager.registerComponent(new Counted(logger, 'c'));
-    await manager.startAllComponents();
-
-    const { release } = claimReports();
-    let result;
-    try {
-      result = await manager.stopAllComponents({ haltOnStall: true });
-    } finally {
-      release();
-    }
-
-    // Reverse order: `c` stopped, `b` stalled, and the halt never reached `a`.
-    expect(result.success).toBe(false);
-    expect(result.code).toBe('partial_state');
-    expect(result.reason).toBe('Stalled: b; Not attempted: a');
-    expect(a.stops).toBe(0);
-  });
-
-  test('a restart whose stop phase halted skips startup instead of reporting a partial start', async () => {
+describe('stuck dependencies of a restart', () => {
+  test('a restart whose stop phase kept a component up skips startup instead of reporting a partial start', async () => {
     const sink = new ArraySink();
     const logger = new Logger({ sinks: [sink], callProcessExit: false });
     const manager = new LifecycleManager({
@@ -1436,7 +1413,7 @@ describe('haltOnStall break', () => {
     const a = new Counted(logger, 'a');
     const c = new Counted(logger, 'c');
     await manager.registerComponent(a);
-    await manager.registerComponent(new Stalls(logger, 'b'));
+    await manager.registerComponent(new Stalls(logger, 'b', ['a']));
     await manager.registerComponent(c);
     await manager.startAllComponents();
 
@@ -1611,33 +1588,27 @@ test("a start awaiting its handle's stopAllComponents() is not joined by the pas
   expect(started).not.toBe('hung');
 });
 
-test('a stalled retry with no force handler does not halt the pass before later components', async () => {
+test('a stalled retry with no force handler goes on holding its dependencies on every pass', async () => {
   const { logger, manager } = setup();
   const y = new Plain(logger, 'y');
-  const x = new Plain(logger, 'x');
+  const x = new Plain(logger, 'x', ['db']);
   x.stop = () => Promise.reject(new Error('stop failed'));
   Object.defineProperty(x, 'onShutdownForce', {
     value: undefined,
     writable: true,
   });
+  await manager.registerComponent(new Plain(logger, 'db'));
   await manager.registerComponent(y);
   await manager.registerComponent(x);
   await manager.startAllComponents();
   try {
-    // The stall itself halts the pass that met it, before `y`.
-    const first = await manager.stopAllComponents();
-    expect(first.success).toBe(false);
-    expect(first.reason).toBe('Stalled: x; Not attempted: y');
-    expect(manager.isComponentRunning('y')).toBe(true);
-
-    // The retry has nothing to run: `x` stays stalled and is reported so, and `y` is
-    // stopped rather than left untried on every later pass.
-    const second = await manager.stopAllComponents();
-    expect(second.success).toBe(false);
-    expect(second.reason).toBe('Stalled: x');
-    expect(second.stalledComponents.map((stall) => stall.name)).toEqual(['x']);
-    expect(manager.getComponentStatus('y')?.state).toBe('stopped');
-    expect(manager.getComponentStatus('x')?.state).toBe('stalled');
+    for (let pass = 0; pass < 2; pass++) {
+      const result = await manager.stopAllComponents();
+      expect(result.success).toBe(false);
+      expect(result.reason).toBe('Stalled: x; Not attempted: db');
+      expect(manager.isComponentRunning('db')).toBe(true);
+      expect(manager.getComponentStatus('y')?.state).toBe('stopped');
+    }
   } finally {
     await manager.unregisterComponent('x', { forceStop: true });
     await logger.close();
@@ -1645,7 +1616,7 @@ test('a stalled retry with no force handler does not halt the pass before later 
 });
 
 for (const shouldRetryStalled of [true, false]) {
-  test(`a held stall keeps its dependencies up and does not halt the pass (retryStalled: ${shouldRetryStalled})`, async () => {
+  test(`a held stall keeps only its dependencies up (retryStalled: ${shouldRetryStalled})`, async () => {
     const { manager, cleanup } = await setupHeldStall();
     try {
       const result = await manager.stopAllComponents({
@@ -1663,10 +1634,12 @@ for (const shouldRetryStalled of [true, false]) {
   });
 }
 
-test('with haltOnStall: false a held stall releases its dependencies', async () => {
+test('with keepStuckDependencies: false a held stall releases its dependencies', async () => {
   const { manager, cleanup } = await setupHeldStall();
   try {
-    const result = await manager.stopAllComponents({ haltOnStall: false });
+    const result = await manager.stopAllComponents({
+      keepStuckDependencies: false,
+    });
     expect(result.reason).toBe('Stalled: x');
     expect(manager.getComponentStatus('unrelated')?.state).toBe('stopped');
     expect(manager.getComponentStatus('db')?.state).toBe('stopped');
@@ -1770,7 +1743,7 @@ test('a timed-out pass logs its deadline once, not again when its stop loop ends
     await stopEntered.promise;
     const loggedByPass = sink.logs.length;
 
-    // The loop resumes after the pass answered, and halts at `first` without a word.
+    // The loop resumes after the pass answered, and ends at `first` without a word.
     stopGate.resolve();
     await sleep(20);
     expect(
@@ -1787,47 +1760,7 @@ test('a timed-out pass logs its deadline once, not again when its stop loop ends
   }
 });
 
-describe('haltOnStall', () => {
-  test('a halted pass answers without waiting for an unrelated pending start', async () => {
-    const { logger, manager } = setup();
-    const bad = new Stalls(logger, 'bad');
-    const slow = new Plain(logger, 'slow');
-    const startGate = deferred();
-    slow.start = (): Promise<void> => startGate.promise;
-    // No startup deadline: only the start itself can end it.
-    Object.defineProperty(slow, 'startupTimeoutMS', { value: 0 });
-    await manager.registerComponent(bad);
-    await manager.registerComponent(slow);
-    await manager.startComponent('bad');
-    const starting = manager.startComponent('slow');
-
-    try {
-      // No shutdown deadline either: joining the start after the halt waited for it.
-      const result = await Promise.race([
-        manager.stopAllComponents({ timeoutMS: 0 }),
-        sleep(1000).then(() => 'hung' as const),
-      ]);
-
-      expect(result).not.toBe('hung');
-      if (result === 'hung') {
-        return;
-      }
-      expect(result.success).toBe(false);
-      expect(result.timedOut).toBeUndefined();
-      expect(result.stalledComponents.map((stall) => stall.name)).toEqual([
-        'bad',
-      ]);
-      expect(result.reason).toContain('Stalled: bad');
-      // The start is still unfinished, and reported so.
-      expect(result.reason).toContain(
-        'Shutdown is still in progress for: slow',
-      );
-    } finally {
-      startGate.resolve();
-      await starting;
-    }
-  });
-});
+describe('keepStuckDependencies', () => {});
 
 describe('shutdown stop loop', () => {
   test('a component already stopped when the loop reaches it is counted without a stop log', async () => {
@@ -2037,8 +1970,8 @@ test('a late graceful stop still aborts pending force work when status throws', 
 });
 
 test.each([true, false])(
-  'a concurrent stop stalling during another stop honors haltOnStall=%s',
-  async (shouldHalt) => {
+  'a concurrent stop stalling during another stop honors keepStuckDependencies=%s',
+  async (shouldKeep) => {
     const { logger, manager } = setup();
     const database = new Plain(logger, 'database');
     const unrelated = new Plain(logger, 'unrelated');
@@ -2058,21 +1991,21 @@ test.each([true, false])(
       const result = await manager.stopAllComponents({
         timeoutMS: 0,
         retryStalled: false,
-        haltOnStall: shouldHalt,
+        keepStuckDependencies: shouldKeep,
       });
       expect(result.success).toBe(false);
       expect(result.stalledComponents.map((entry) => entry.name)).toEqual([
         'api',
       ]);
-      expect(manager.isComponentRunning('database')).toBe(shouldHalt);
-      expect(result.stoppedComponents.includes('database')).toBe(!shouldHalt);
-      if (shouldHalt) {
+      expect(manager.isComponentRunning('database')).toBe(shouldKeep);
+      expect(result.stoppedComponents.includes('database')).toBe(!shouldKeep);
+      if (shouldKeep) {
         expect(result.reason).toContain('Not attempted: database');
       }
     } finally {
       failingStop.resolve();
       await individual;
-      await manager.stopAllComponents({ haltOnStall: false });
+      await manager.stopAllComponents({ keepStuckDependencies: false });
       await logger.close();
     }
   },
@@ -2145,7 +2078,7 @@ test.each([0, 10])(
   30_000,
 );
 
-test('a stall with no force handler to retry is not warned, nor are its dependencies, under haltOnStall', async () => {
+test('a stall with no force handler to retry is not warned, nor are its dependencies, under keepStuckDependencies', async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 50 });
   const database = new Plain(logger, 'database');
   let databaseWarnings = 0;
@@ -2169,7 +2102,9 @@ test('a stall with no force handler to retry is not warned, nor are its dependen
   try {
     expect((await manager.stopComponent('worker')).success).toBe(false);
     expect(manager.getComponentStatus('worker')?.state).toBe('stalled');
-    const result = await manager.stopAllComponents({ haltOnStall: true });
+    const result = await manager.stopAllComponents({
+      keepStuckDependencies: true,
+    });
     expect(result.stalledComponents.map((entry) => entry.name)).toEqual([
       'worker',
     ]);
@@ -2178,7 +2113,7 @@ test('a stall with no force handler to retry is not warned, nor are its dependen
     expect(workerWarnings).toBe(0);
   } finally {
     worker.stop = () => Promise.resolve();
-    await manager.stopAllComponents({ haltOnStall: false });
+    await manager.stopAllComponents({ keepStuckDependencies: false });
     await logger.close();
   }
 });

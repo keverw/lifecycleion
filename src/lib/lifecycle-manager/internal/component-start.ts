@@ -2205,8 +2205,6 @@ export class ComponentStart {
         pass.keptForDependents.add(name);
       } else if (isFailedStop(stopResult)) {
         pass.failedStops.add(name);
-        pass.unsettledFailedStops.add(name);
-        pass.notifyFailure();
       }
     }
     const shutdownReason = 'Shutdown triggered during component startup';

@@ -1027,7 +1027,7 @@ test('a pass whose budget is spent before it classifies stalls reads no force ha
     const result = await manager.stopAllComponents({
       timeoutMS: 20,
       retryStalled: true,
-      haltOnStall: true,
+      keepStuckDependencies: true,
     });
     expect(result.code).toBe('shutdown_timeout');
     expect(reads).toBe(readsBefore);

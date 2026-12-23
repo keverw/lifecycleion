@@ -312,8 +312,6 @@ export class LateStartRecovery {
           pass.keptForDependents.add(name);
         } else if (pass !== null && isFailedStop(stopResult)) {
           pass.failedStops.add(name);
-          pass.unsettledFailedStops.add(name);
-          pass.notifyFailure();
         }
 
         // Only while it still is: a report it made once the stop answered - through a

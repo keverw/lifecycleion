@@ -96,10 +96,10 @@ test('a force handler that stop() installs before failing runs at escalation', a
   }
 });
 
-test("without haltOnStall, a shutdown begun when a start owning its late cleanup times out warns that start's dependencies, and stops them", async () => {
+test("without keepStuckDependencies, a shutdown begun when a start owning its late cleanup times out warns that start's dependencies, and stops them", async () => {
   const { logger, manager } = setup({
     shutdownWarningTimeoutMS: 50,
-    shutdownOptions: { haltOnStall: false },
+    shutdownOptions: { keepStuckDependencies: false },
   });
   const db = new Plain(logger, 'db');
   let dbWarnings = 0;

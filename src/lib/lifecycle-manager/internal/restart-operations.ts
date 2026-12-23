@@ -269,9 +269,9 @@ export class RestartOperations {
         'manual',
         snapshotStopAllOptions({
           timeoutMS: shutdownTimeoutMS,
-          // Always retry/halt during restart for deterministic shutdown behavior.
+          // Always these during restart, for deterministic shutdown behavior.
           retryStalled: true,
-          haltOnStall: true,
+          keepStuckDependencies: true,
           // Restart cannot safely bring up replacements while old starts remain.
           // Keep their dependencies protected even if shutdown hooks opt out.
           allowStopWithPendingStarts: false,
@@ -380,8 +380,8 @@ export class RestartOperations {
         };
       }
 
-      // A stop phase that ended with components still up - a `haltOnStall` break, which
-      // restart always sets, a stop that failed and left its component running, or the
+      // A stop phase that ended with components still up - what a stall depends on, which
+      // restart always keeps up, or a stop that failed and left its component running, or the
       // dependencies held for a stall its retry had nothing to run for - cannot be followed by a startup: it would refuse as `partial_state`, listing the
       // components still up as started while the ones already stopped stay down.
       // Skipped and said so, as a timed-out stop phase is. Read live: anything up now is
@@ -1019,7 +1019,8 @@ export class RestartOperations {
       ignoreStalledComponents:
         restartOptions.startupOptions.ignoreStalledComponents,
       timeoutMS: startupTimeoutMS,
-      haltOnStall: restartOptions.startupOptions.haltOnStall,
+      keepStuckDependencies:
+        restartOptions.startupOptions.keepStuckDependencies,
     });
     const shutdownTimeoutMS = resolveOperationTimeoutMS(
       restartOptions.shutdownTimeoutMS,
@@ -1121,8 +1122,8 @@ export class RestartOperations {
    * The stop budgets the restart's stop phase will read for `component`, validated
    * before it stops anything - for the same reason as the startup budgets above. The
    * stop phase reads them per component as it reaches each one, so a typo on one stopped
-   * late would surface only after its dependents were already down, halting the pass
-   * with startup skipped and the application half down. Only validated, not
+   * late would surface only after its dependents were already down, with startup
+   * skipped and the application half down. Only validated, not
    * snapshotted: each stop still reads its own when it runs, as any stop does.
    *
    * Only for what that stop phase will call - see `restartStopNeed()`.
@@ -1158,7 +1159,7 @@ export class RestartOperations {
    * restart preparation has not validated for that yet. Caller code that runs after the
    * preparation loop passed a component - another component's getter, a sink of the
    * restart's own log - can start it while it was idle, or stall it; an invalid budget
-   * there would halt the stop phase after the others were already down.
+   * there would fail the stop phase after the others were already down.
    *
    * Repeated until a pass finds nothing new, since the reads it makes are caller code
    * too; each pass validates more, so it ends. Only the registrations preparation

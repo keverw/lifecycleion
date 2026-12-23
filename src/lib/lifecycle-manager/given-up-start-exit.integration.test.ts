@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-// Without `haltOnStall`, a start() that hangs past its timeout must not keep the process
+// Without `keepStuckDependencies`, a start() that hangs past its timeout must not keep the process
 // alive through what it depends on: here a database whose interval only its stop() clears.
 const moduleDir = path.resolve(import.meta.dirname, '..');
 
@@ -37,7 +37,7 @@ function run(
       stop() {}
     }
     const mode = ${JSON.stringify(mode)};
-    const manager = new LifecycleManager({ logger, shutdownWarningTimeoutMS: mode === 'warning-timeout' ? 100 : -1, attachSignalsOnStart: true, detachSignalsOnStop: true, ...(mode === 'startup' || mode === 'rollback-beside' ? { startupOptions: { haltOnStall: false } } : { shutdownOptions: { haltOnStall: false } }) });
+    const manager = new LifecycleManager({ logger, shutdownWarningTimeoutMS: mode === 'warning-timeout' ? 100 : -1, attachSignalsOnStart: true, detachSignalsOnStop: true, ...(mode === 'startup' || mode === 'rollback-beside' ? { startupOptions: { keepStuckDependencies: false } } : { shutdownOptions: { keepStuckDependencies: false } }) });
     const app = new Hung(logger, { name: 'app', dependencies: ['db'], startupTimeoutMS: 100 });
     const failing = new Hung(logger, { name: 'failing' });
     const db = new Database(logger, { name: 'db' });
@@ -69,7 +69,7 @@ function run(
       await manager.stopComponent('app');
       app.start = () => new Promise(() => {});
       await manager.startComponent('app', { forceStalled: true });
-      console.log((await manager.stopAllComponents({ haltOnStall: false })).code);
+      console.log((await manager.stopAllComponents({ keepStuckDependencies: false })).code);
     } else {
       await manager.startComponent('db');
       const starting = manager.startComponent('app');
@@ -165,7 +165,7 @@ const cases: [Mode, string, string][] = [
 ];
 
 for (const [mode, description, output] of cases) {
-  test(`a start() that never settles does not keep the process alive without haltOnStall after ${description}`, async () => {
+  test(`a start() that never settles does not keep the process alive without keepStuckDependencies after ${description}`, async () => {
     expect(await run(mode)).toEqual({ code: 0, signal: null, output });
   }, 30_000);
 }
@@ -176,7 +176,7 @@ for (const [mode, description, output] of cases) {
     continue;
   }
   test.skipIf(process.platform === 'win32')(
-    `a start() that never settles does not keep the process alive in a terminal without haltOnStall after ${description}`,
+    `a start() that never settles does not keep the process alive in a terminal without keepStuckDependencies after ${description}`,
     async () => {
       expect(await run(mode, true)).toEqual({
         code: 0,

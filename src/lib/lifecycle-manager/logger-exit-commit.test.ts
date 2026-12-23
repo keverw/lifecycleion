@@ -936,7 +936,7 @@ test('the logger exit hook hands a stopAllComponents() override a copy of shutdo
     logger,
     enableLoggerExitHook: true,
     shutdownWarningTimeoutMS: -1,
-    shutdownOptions: { timeoutMS: 1234, haltOnStall: false },
+    shutdownOptions: { timeoutMS: 1234, keepStuckDependencies: false },
   });
   await manager.registerComponent(new Plain(logger, 'a'));
   await manager.startAllComponents();
@@ -946,7 +946,10 @@ test('the logger exit hook hands a stopAllComponents() override a copy of shutdo
   await waitFor(() => completed.length === 1);
 
   expect(seen).toHaveLength(1);
-  expect(seen[0]).toMatchObject({ timeoutMS: 1234, haltOnStall: false });
+  expect(seen[0]).toMatchObject({
+    timeoutMS: 1234,
+    keepStuckDependencies: false,
+  });
   // A copy: an override may change it, where the manager's own options are frozen.
   expect(seen[0]).not.toBe(coreOf(manager).config.shutdownOptions);
   expect(Object.isFrozen(seen[0])).toBe(false);

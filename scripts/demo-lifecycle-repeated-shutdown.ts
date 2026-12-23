@@ -51,7 +51,7 @@ const lifecycle = new LifecycleManager({
   name: 'repeated-shutdown-demo',
   shutdownOptions: {
     timeoutMS: 15000,
-    haltOnStall: false,
+    keepStuckDependencies: false,
     retryStalled: false,
   },
   repeatedShutdownRequestPolicy: {

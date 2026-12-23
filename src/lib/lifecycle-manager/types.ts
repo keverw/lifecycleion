@@ -427,7 +427,7 @@ export interface StopAllOptions {
    * and their cleanup. If an unresolved start times out during this wait, shutdown
    * returns `cleanup_incomplete` and releases its latch.
    * Cleanup already underway is still joined. Already timed-out unresolved starts are
-   * not joined; `haltOnStall` decides whether what they depend on stays up. Synchronous self-requesting start hooks are not
+   * not joined; `keepStuckDependencies` decides whether what they depend on stays up. Synchronous self-requesting start hooks are not
    * joined either, but what they depend on stays up unless allowStopWithPendingStarts is
    * explicitly enabled. Neither is a
    * start requesting through its component's own `lifecycle` handle, even after it has
@@ -439,20 +439,13 @@ export interface StopAllOptions {
   /** Retry stalled components during stopAllComponents (default: true) */
   retryStalled?: boolean | null;
   /**
-   * Stop processing further components after a stop failure or refusal (default: true).
-   * A component a concurrent stop or start already owns is not a failure: the pass
-   * skips it and its dependencies and continues with unrelated components. It then
-   * waits, within timeoutMS, for such a stop still in flight, and stops those
-   * dependencies once it has settled - unless the component requested the pass through
-   * its own `lifecycle` handle, when that stop may be awaiting the pass. Only that direct
-   * request is recognized: a stop that awaits the pass indirectly is still waited for.
-   *
-   * It also keeps up what a stuck component depends on: a stalled one, or a start the
-   * manager gave up on whose `start()` is still pending, which may have come up. Such a
-   * start does not halt the pass. In `shutdownOptions` it also decides that for
-   * stopComponent() beside such a start. Its default is the manager's own `haltOnStall`.
+   * Whether what a stuck component depends on stays up (default: true): a stalled one, or
+   * a start the manager gave up on whose `start()` is still pending, which may have come
+   * up. Everything else is stopped either way. A component whose stop was refused and left
+   * it running keeps up what it depends on whatever this says. In `shutdownOptions` it
+   * also decides that for stopComponent() beside such a start. Its default is the manager's own `keepStuckDependencies`.
    */
-  haltOnStall?: boolean | null;
+  keepStuckDependencies?: boolean | null;
   /**
    * Allow stopping dependencies while start() remains unresolved (default: false).
    * Skips waiting for those starts so the shutdown budget is available for stops.
@@ -469,7 +462,7 @@ export interface StopAllOptions {
    * Applies whether it was given up on before the pass began or while the pass waited on
    * it, and to an earlier start of a component that a retry has since replaced.
    * The wait is bounded by `timeoutMS`: when it runs out, the pass answers
-   * `shutdown_timeout`, and `haltOnStall` decides what stays up. With `timeoutMS: 0` it lasts until `start()` settles. Once it does, its late cleanup
+   * `shutdown_timeout`, and `keepStuckDependencies` decides what stays up. With `timeoutMS: 0` it lasts until `start()` settles. Once it does, its late cleanup
    * stops it and the pass goes on to its dependencies. allowStopWithPendingStarts takes
    * precedence: with it enabled, starts are not waited for at all.
    * restartAllComponents always disables this, including when configured globally.
@@ -1049,9 +1042,9 @@ export interface StartupOptions {
    * Whether, if this startup fails, its rollback keeps up what a stuck component depends
    * on: a start the manager gave up on whose `start()` is still pending, or a component
    * that stalled during this startup. Without it the rollback stops them. (default: the
-   * constructor's `startupOptions.haltOnStall`, then its `haltOnStall`)
+   * constructor's `startupOptions.keepStuckDependencies`, then its `keepStuckDependencies`)
    */
-  haltOnStall?: boolean | null;
+  keepStuckDependencies?: boolean | null;
 }
 
 /**
@@ -1494,18 +1487,17 @@ export interface LifecycleManagerOptions {
 
   /**
    * Whether a stuck component keeps what it depends on up (default: true): one whose stop
-   * failed, or whose `start()` is still pending after the manager gave up on it. In a
-   * shutdown it also decides whether a failed stop halts the pass. The
-   * default for `shutdownOptions.haltOnStall` and `startupOptions.haltOnStall`, which
+   * failed, or whose `start()` is still pending after the manager gave up on it.
+   * Everything else is stopped either way. The default for `shutdownOptions.keepStuckDependencies` and `startupOptions.keepStuckDependencies`, which
    * override it for shutdowns and individual stops, and for a failed startup's rollback.
    */
-  haltOnStall?: boolean | null;
+  keepStuckDependencies?: boolean | null;
 
   /**
    * Defaults for every startAllComponents() call, which a call's own options override.
    * The startup's time budget is `startupTimeoutMS`.
    */
-  startupOptions?: Pick<StartupOptions, 'haltOnStall'> | null;
+  startupOptions?: Pick<StartupOptions, 'keepStuckDependencies'> | null;
 
   /**
    * Defaults for every stopAllComponents() pass - manual calls as well as signal and

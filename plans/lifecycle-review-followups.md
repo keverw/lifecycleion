@@ -8,7 +8,7 @@ Each force retry of a stalled component keeps the token of the attempt it contin
 
 ## Timed-Out Shutdown Passes Kept by a Start That Never Settles
 
-With `waitForAbandonedStarts: true` and a start that never settles, each shutdown pass that times out stays reachable through the reactions `waitUnlessHalted()` (in `internal/shutdown-pass.ts`) attached to that start's promise. A review kept 90 passes alive after 90 retries, and they were collected only once the start settled. Same retention problem as the stop tokens above: let an expired pass detach its waiter, or share one settlement subscription that releases each pass when it ends, and add a `WeakRef` test that an expired pass is collectible while the start is still pending.
+With `waitForAbandonedStarts: true` and a start that never settles, each shutdown pass that times out stays reachable through the reactions `waitWithinDeadline()` (in `internal/shutdown-pass.ts`) attached to that start's promise. A review kept 90 passes alive after 90 retries, and they were collected only once the start settled. Same retention problem as the stop tokens above: let an expired pass detach its waiter, or share one settlement subscription that releases each pass when it ends, and add a `WeakRef` test that an expired pass is collectible while the start is still pending.
 
 ## Protected Dependencies Rebuilt for Every Stop Candidate
 
@@ -24,7 +24,7 @@ A handle request's requester marks (`requestingComponents`, and `invokingStarts`
 
 ## Dependencies of a Stall That Arises During the Initial Yield
 
-Under `haltOnStall`, `heldStalls` is built before the pass yields for an immediately rejecting requester. A stall recorded during that yield is not warned, but its dependencies are: they get `onShutdownWarning()` and are then held, as the loop adds the stall to `heldStalls`. Recompute the held stalls after the yield, or fold this into the state machine's warning rule.
+Under `keepStuckDependencies`, the stalls left as found are read before the pass yields for an immediately rejecting requester. A stall recorded during that yield is not warned, but its dependencies are: they get `onShutdownWarning()` and are then kept up. Read those stalls after the yield, or fold this into the state machine's warning rule.
 
 ## Logger "Settled On" Line Before Normalization
 

@@ -92,7 +92,7 @@ class StartupRun {
       ComponentStallInfo
     >,
     // Whether a stuck component holds back its rollback's stops of what it depends on.
-    public readonly shouldHaltOnStall: boolean,
+    public readonly shouldKeepStuckDependencies: boolean,
   ) {
     // Counted from when the startup was called: its option reads, signal attach and
     // `signals-attached` listeners are caller code that spends the budget too.
@@ -229,7 +229,8 @@ export class StartupOrchestration {
       startTime,
       effectiveTimeout,
       restart?.restartSnapshots,
-      startupOptions.haltOnStall ?? this.core.config.startupOptions.haltOnStall,
+      startupOptions.keepStuckDependencies ??
+        this.core.config.startupOptions.keepStuckDependencies,
     );
     if (!(run instanceof StartupRun)) {
       return run;
@@ -338,7 +339,7 @@ export class StartupOrchestration {
     startTime: number,
     effectiveTimeout: number,
     restartSnapshots: Map<string, RestartStartSnapshot> | undefined,
-    shouldHaltOnStall: boolean,
+    shouldKeepStuckDependencies: boolean,
   ): StartupRun | StartupResult {
     // The latch goes up before the attach, not after it: attaching emits
     // `lifecycle-manager:signals-attached` synchronously, and a listener that calls
@@ -432,7 +433,7 @@ export class StartupOrchestration {
       didAutoAttachSignalsForBulkStartup,
       hasShutdownBegun,
       new Map(this.core.state.stalledComponents),
-      shouldHaltOnStall,
+      shouldKeepStuckDependencies,
     );
     // The startup deadline bounds starts. Rollback has its own stop timeouts. Armed
     // with what the budget has left, as it counts from when the startup was called.
@@ -1655,7 +1656,9 @@ export class StartupOrchestration {
     run.bulkStartup.isRollingBack = true;
     await this.rollbackStartup(run, names);
     if (!run.hasShutdownBegun()) {
-      this.core.startSettlements.rememberHaltOnStall(run.shouldHaltOnStall);
+      this.core.startSettlements.rememberKeepStuckDependencies(
+        run.shouldKeepStuckDependencies,
+      );
     }
   }
 
@@ -1760,7 +1763,7 @@ export class StartupOrchestration {
       rolledBackNames,
       hasShutdownBegun,
       stallsBeforeStartup,
-      shouldHaltOnStall,
+      shouldKeepStuckDependencies,
     } = run;
     // Unexpected stops not yet reconciled are reported first, and again before each
     // stop, since one can be reported while the previous stop is awaited: an optional
@@ -1836,7 +1839,7 @@ export class StartupOrchestration {
       refusedForDependents.clear();
       const workBefore = this.core.componentStop.readActiveWorkByName(
         stallsBeforeStartup,
-        shouldHaltOnStall,
+        shouldKeepStuckDependencies,
       );
       for (const name of componentsToRollback) {
         // A shutdown that began while the previous stop was awaited owns the rest of the
@@ -1857,7 +1860,7 @@ export class StartupOrchestration {
         this.core.lifecycleEvents.componentStartupRollback(name);
 
         // Shutdown may also begin from either rollback notification. It owns teardown
-        // and its halt-on-stall policy must not be bypassed by this older startup. Not
+        // and its `keepStuckDependencies` must not be bypassed by this older startup. Not
         // marked rolled back, as the refusal below is not: this rollback never stopped it.
         if (hasShutdownBegun()) {
           rolledBackNames.delete(name);
@@ -1873,7 +1876,7 @@ export class StartupOrchestration {
             stallsBeforeStartup: this.core.leftoverStops.isLateStart(name)
               ? new Map()
               : stallsBeforeStartup,
-            haltOnStall: shouldHaltOnStall,
+            keepStuckDependencies: shouldKeepStuckDependencies,
             hasShutdownBegun,
           }),
         );
@@ -1912,7 +1915,7 @@ export class StartupOrchestration {
       // way again.
       const workAfter = this.core.componentStop.readActiveWorkByName(
         stallsBeforeStartup,
-        shouldHaltOnStall,
+        shouldKeepStuckDependencies,
       );
       const didAnyGoDown = [...workBefore].some(
         ([name, kind]) =>
@@ -1942,7 +1945,7 @@ export class StartupOrchestration {
           this.core.state.runningComponents.has(name),
         ),
         stallsBeforeStartup,
-        shouldHaltOnStall,
+        shouldKeepStuckDependencies,
       );
     }
   }

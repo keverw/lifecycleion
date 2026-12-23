@@ -69,7 +69,7 @@ test('dependencies a held stall keeps up are not sent the shutdown warning', asy
   }
 });
 
-test('a stall recorded by an in-flight stop before the pass reaches it halts the pass, keeping its dependencies up', async () => {
+test('a stall recorded by an in-flight stop before the pass reaches it keeps only its dependencies up', async () => {
   const { logger, manager } = setup();
   const later = new Plain(logger, 'later');
   const db = new Plain(logger, 'db');
@@ -90,9 +90,9 @@ test('a stall recorded by an in-flight stop before the pass reaches it halts the
     const result = await manager.stopAllComponents({ retryStalled: false });
     expect(result.success).toBe(false);
     expect(result.stalledComponents.map((stall) => stall.name)).toEqual(['x']);
-    expect(result.reason).toBe('Stalled: x; Not attempted: db, later');
+    expect(result.reason).toBe('Stalled: x; Not attempted: db');
     expect(manager.isComponentRunning('db')).toBe(true);
-    expect(manager.isComponentRunning('later')).toBe(true);
+    expect(manager.isComponentRunning('later')).toBe(false);
     expect(manager.getComponentStatus('first')?.state).toBe('stopped');
   } finally {
     await individual;
@@ -186,7 +186,7 @@ test('a stall a retry attempted nothing for, cleared after its dependency was sk
 
   try {
     // `retryStalled` retries `x`, which has no force handler: nothing attempted, so the
-    // stall is held - under `haltOnStall` - rather than halting the pass.
+    // stall holds its dependencies up, under `keepStuckDependencies`.
     const result = await manager.stopAllComponents();
     expect(order).toEqual(['later', 'db']);
     expect(result.success).toBe(true);
@@ -225,7 +225,7 @@ test('retryStalled retries a concurrent stop that stalls during the pass before 
     const shutdown = manager.stopAllComponents({
       timeoutMS: 2000,
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     await sleep(10);
     stop.reject(new Error('stop failed'));
@@ -304,7 +304,7 @@ for (const timing of ['before-visit', 'after-visit', 'before-entry'] as const) {
     const secondOptions = {
       timeoutMS: 2000,
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     };
     try {
       let second: Promise<ShutdownResult>;
@@ -380,7 +380,7 @@ test('retryStalled retries the automatic stop of a start still pending as the pa
     const shutdown = manager.stopAllComponents({
       timeoutMS: 2000,
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     start.resolve();
     const result = await shutdown;
@@ -434,7 +434,7 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
     const shutdown = manager.stopAllComponents({
       timeoutMS: 2000,
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     // The loop has skipped the worker, its forced start still pending, and waits for
     // `other`. The start now comes up, and its automatic stop stalls anew.
@@ -459,7 +459,7 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
   }
 });
 
-test('a start whose automatic stop fails its retry too releases its dependencies without haltOnStall', async () => {
+test('a start whose automatic stop fails its retry too releases its dependencies without keepStuckDependencies', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const worker = new Plain(logger, 'worker', ['db']);
@@ -480,7 +480,7 @@ test('a start whose automatic stop fails its retry too releases its dependencies
     const shutdown = manager.stopAllComponents({
       timeoutMS: 2000,
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     start.resolve();
     const result = await shutdown;
@@ -498,7 +498,7 @@ test('a start whose automatic stop fails its retry too releases its dependencies
   }
 });
 
-test('without retryStalled or haltOnStall, a start whose automatic stop stalls does not hold its dependencies', async () => {
+test('without retryStalled or keepStuckDependencies, a start whose automatic stop stalls does not hold its dependencies', async () => {
   const { logger, manager } = setup();
   const db = new Plain(logger, 'db');
   const worker = new Plain(logger, 'worker', ['db']);
@@ -519,7 +519,7 @@ test('without retryStalled or haltOnStall, a start whose automatic stop stalls d
     const shutdown = manager.stopAllComponents({
       timeoutMS: 2000,
       retryStalled: false,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     start.resolve();
     const result = await shutdown;
@@ -576,7 +576,7 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
     const shutdown = manager.stopAllComponents({
       timeoutMS: 2000,
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     // The loop has skipped the worker, its forced start still pending, and waits for
     // `other`. The start now fails, leaving the stall as it was.

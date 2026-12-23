@@ -4150,7 +4150,6 @@ describe('LifecycleManager - Bulk Operations', () => {
       ).state.activeShutdownPass = {
         shutdownRequested: false,
         isRestartStopPhase: false,
-        notifyFailure: () => {},
         notifyChange: () => {},
       };
 
@@ -5121,7 +5120,7 @@ describe('LifecycleManager - Bulk Operations', () => {
       await lifecycle.startAllComponents();
 
       const result = await lifecycle.stopAllComponents({
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
 
       expect(result.success).toBe(true);
@@ -5145,7 +5144,7 @@ describe('LifecycleManager - Bulk Operations', () => {
       await lifecycle.startAllComponents();
 
       const result = await lifecycle.stopAllComponents({
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
 
       expect(result.success).toBe(false); // Not successful due to stalled component
@@ -5154,7 +5153,7 @@ describe('LifecycleManager - Bulk Operations', () => {
       expect(result.stalledComponents[0].name).toBe('failing');
     });
 
-    test('should halt after first stall when haltOnStall is true', async () => {
+    test('should stop unrelated components after a stall with keepStuckDependencies', async () => {
       const lifecycle = new LifecycleManager({ logger });
 
       await lifecycle.registerComponent(
@@ -5169,16 +5168,18 @@ describe('LifecycleManager - Bulk Operations', () => {
 
       await lifecycle.startAllComponents();
 
-      const result = await lifecycle.stopAllComponents({ haltOnStall: true });
+      const result = await lifecycle.stopAllComponents({
+        keepStuckDependencies: true,
+      });
 
       expect(result.success).toBe(false);
-      expect(result.stoppedComponents).toEqual([]);
+      expect(result.stoppedComponents).toEqual(['comp2', 'comp1']);
       expect(result.stalledComponents).toHaveLength(1);
       expect(result.stalledComponents[0].name).toBe('failing');
 
-      // Remaining components should still be running since shutdown halted
-      expect(lifecycle.isComponentRunning('comp2')).toBe(true);
-      expect(lifecycle.isComponentRunning('comp1')).toBe(true);
+      // Neither is a dependency of the stalled component
+      expect(lifecycle.isComponentRunning('comp2')).toBe(false);
+      expect(lifecycle.isComponentRunning('comp1')).toBe(false);
     });
 
     test('should clear stale stalledComponents entries when late resolution finishes during shutdown', async () => {
@@ -5218,7 +5219,7 @@ describe('LifecycleManager - Bulk Operations', () => {
       await lifecycle.startAllComponents();
 
       const result = await lifecycle.stopAllComponents({
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
 
       expect(result.success).toBe(true);
@@ -5306,7 +5307,7 @@ describe('LifecycleManager - Bulk Operations', () => {
       await lifecycle.startComponent('self-stop');
 
       const result = await lifecycle.stopAllComponents({
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
 
       expect(result.success).toBe(true);
@@ -9462,7 +9463,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         shutdownOptions: {
           retryStalled: false,
-          haltOnStall: false,
+          keepStuckDependencies: false,
         },
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
@@ -9608,7 +9609,7 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const secondShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(secondShutdown.success).toBe(false);
 
@@ -9662,7 +9663,7 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const secondShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(secondShutdown.success).toBe(false);
 
@@ -9711,13 +9712,13 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const secondShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(secondShutdown.success).toBe(false);
 
       const thirdShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(thirdShutdown.success).toBe(false);
 
@@ -9773,13 +9774,13 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const secondShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(secondShutdown.success).toBe(false);
 
       const thirdShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(thirdShutdown.success).toBe(false);
 
@@ -9864,7 +9865,7 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const retryPromise = lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
 
       await sleep(100);
@@ -9934,7 +9935,7 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const successfulShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(successfulShutdown.success).toBe(true);
       expect(lifecycle.getRunningComponentCount()).toBe(0);
@@ -10151,7 +10152,7 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const retriedShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(retriedShutdown.success).toBe(false);
 
@@ -10218,7 +10219,7 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const retriedShutdown = await lifecycle.stopAllComponents({
         retryStalled: true,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       expect(retriedShutdown.success).toBe(false);
 
@@ -13214,7 +13215,7 @@ test('startup timeout settles bookkeeping before an immediate retry', async () =
   await manager.stopAllComponents({ timeoutMS: 0 });
 });
 
-test('shutdown during startup reports survivors without bypassing haltOnStall', async () => {
+test('shutdown during startup reports survivors without bypassing keepStuckDependencies', async () => {
   const logger = new Logger({ sinks: [], callProcessExit: false });
   const manager = new LifecycleManager({
     logger,
@@ -13261,7 +13262,7 @@ test('shutdown during startup reports survivors without bypassing haltOnStall', 
   } finally {
     spy.mockRestore();
     await manager.stopAllComponents({
-      haltOnStall: false,
+      keepStuckDependencies: false,
       retryStalled: false,
     });
   }
@@ -13509,7 +13510,7 @@ test('review regression: bulk shutdown continues unrelated stops while protectin
   );
   await manager.startAllComponents();
   const individualStop = manager.stopComponent('dependent');
-  const shutdown = manager.stopAllComponents({ haltOnStall: false });
+  const shutdown = manager.stopAllComponents({ keepStuckDependencies: false });
   try {
     // Unrelated stops go ahead while the pass waits for the concurrent stop.
     expect(await waitFor(() => stops.includes('unrelated'))).toBe(true);

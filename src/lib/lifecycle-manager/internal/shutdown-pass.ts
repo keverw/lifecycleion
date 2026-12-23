@@ -108,13 +108,13 @@ export class ShutdownPassRunner {
 
   /**
    * Whether a stuck component keeps what it depends on up: the running pass's
-   * `haltOnStall`, or the manager's own with none running.
+   * `keepStuckDependencies`, or the manager's own with none running.
    */
-  public get isHaltOnStallInEffect(): boolean {
+  public get isKeepStuckDependenciesInEffect(): boolean {
     return (
       this.core.state.activeShutdownPass?.options ??
       this.core.config.shutdownOptions
-    ).haltOnStall;
+    ).keepStuckDependencies;
   }
 
   /**
@@ -444,9 +444,9 @@ export class ShutdownPassRunner {
       retryStalled:
         (options?.retryStalled ??
           this.core.config.shutdownOptions.retryStalled) !== false,
-      haltOnStall:
-        (options?.haltOnStall ??
-          this.core.config.shutdownOptions.haltOnStall) !== false,
+      keepStuckDependencies:
+        (options?.keepStuckDependencies ??
+          this.core.config.shutdownOptions.keepStuckDependencies) !== false,
       allowStopWithPendingStarts:
         (options?.allowStopWithPendingStarts ??
           this.core.config.shutdownOptions.allowStopWithPendingStarts) === true,
@@ -704,10 +704,7 @@ export class ShutdownPassRunner {
       stopOrder: [],
       invalidOptionsRefusals: new Map(),
       failedStops: new Set(),
-      unsettledFailedStops: new Set(),
       keptForDependents: new Set(),
-      newStalls: new Set(),
-      notifyFailure: () => {},
       notifyChange: () => {},
       options: passOptions,
       requestingStarts: new Set(),
@@ -788,7 +785,7 @@ export class ShutdownPassRunner {
     const {
       timeoutMS: effectiveTimeout,
       retryStalled: shouldRetryStalled,
-      haltOnStall: shouldHaltOnStall,
+      keepStuckDependencies: shouldKeepStuckDependencies,
       allowStopWithPendingStarts,
       waitForAbandonedStarts: isWaitForAbandonedStartsSet,
       abortPendingStarts: shouldAbortPendingStarts,
@@ -804,21 +801,11 @@ export class ShutdownPassRunner {
     let timeoutHandle: NodeJS.Timeout | undefined;
     let pendingShutdownOperation: Promise<void> | null = null;
     // How much startup and stop work had settled when the pass last looked for work: as
-    // it decided it was done, or as its deadline fired or a saved check error ended it.
-    // Work that settled after that may have left what the pass kept up for it, for the
-    // follow-up shutdown.
-    // A pass that halts looks for the last time as it decides to: what settles after
-    // that - a stall that clears during the result handoff, say - it never acts on.
+    // it decided it was done, or as its deadline fired. Work that settled after that may
+    // have left what the pass kept up for it, for the follow-up shutdown.
     let settledWorkAtLastLook = this.core.state.settledWorkCount;
-    let hasHalted = false;
     const noteLastLook = (): void => {
-      if (!hasHalted) {
-        settledWorkAtLastLook = this.core.state.settledWorkCount;
-      }
-    };
-    const noteHalt = (): void => {
-      noteLastLook();
-      hasHalted = true;
+      settledWorkAtLastLook = this.core.state.settledWorkCount;
     };
     // A logger exit that proceeds while the pass runs, or once it ends, stops what is
     // left itself: no follow-up shutdown comes after it.
@@ -826,15 +813,6 @@ export class ShutdownPassRunner {
     // Set once the operation below has decided it is done: whether work that arrived
     // since sends it back to its final rounds, and if so, those rounds.
     let resumeFinalRounds: () => Promise<void> | undefined = () => undefined;
-    // An error a failure check caught from caller code outside the pass's own error
-    // handling. Saving it ends the pass at once, as its deadline would
-    // (`failedCheck`), and the operation throws it too at its next check.
-    let failureCheckError: { error: unknown } | null = null;
-    let rejectFailedCheck: (error: unknown) => void = () => {};
-    const failedCheck = new Promise<never>((_, reject) => {
-      rejectFailedCheck = reject;
-    });
-    observeRejection(failedCheck, () => {});
     // The pass's warning phase, once begun. A pass that times out during it still
     // waits for its outcomes, which its own timer bounds by the same deadline, so its
     // events come before `shutdown-completed`.
@@ -1081,10 +1059,10 @@ export class ShutdownPassRunner {
         );
       // Optional bulk-start failures are labeled failed, not starting-timed-out.
       // The settlement records whether late startup is still pending in either case.
-      // A start the manager gave up on holds nothing up without `haltOnStall`, unless the
+      // A start the manager gave up on holds nothing up without `keepStuckDependencies`, unless the
       // pass waits for it.
       const isReleased = (settlement: StartSettlement | undefined): boolean =>
-        !shouldHaltOnStall &&
+        !shouldKeepStuckDependencies &&
         !shouldWaitForAbandonedStarts &&
         settlement !== undefined &&
         isHungStart(settlement);
@@ -1196,32 +1174,28 @@ export class ShutdownPassRunner {
       // Components a concurrent stop or start owned when the loop reached them, or whose
       // own stop this pass failed and left running. Their dependencies stay protected
       // only while that owner is still running, in flight, or has a start still unfinished:
-      // one whose stop has since stalled releases them when haltOnStall is false;
-      // otherwise that settled failure halts the remaining stops. A dependency skipped
+      // one whose stop has since stalled holds them only under `keepStuckDependencies`, as every
+      // stall does. A dependency skipped
       // on their account holds its own dependencies the
       // same way: the loop comes back to it only once that owner has settled, so until
       // then it may still be running on them.
       const concurrentOwners = new Set<string>();
-      // The stalls recorded as the pass begins: a concurrent owner still stalled under
-      // the same record - one with a forced start in flight, say, that then failed - has
-      // not failed anew.
+      // The stalls recorded as the pass begins: only these are warned before a retry.
       const stallsAtPassStart = new Map(this.core.state.stalledComponents);
       const concurrentlyProtectedSkips = new Set<string>();
       // Dependencies the loop skipped to keep them up for startup work. Once that work
       // has settled - into a stall, say, with nothing left in progress - they were never
       // tried, not still stopping.
       const startProtectedSkips = new Set<string>();
-      // Stalls recorded before the pass began that it leaves as they are: not retried (`retryStalled: false`), or retried with nothing
-      // to run. No new failure, so they do not halt it; under `haltOnStall` their
-      // dependencies stay up while they remain stalled, since the stop that stalled may
-      // still be using them.
+      // Stalls recorded before the pass began that it leaves as they are: not retried
+      // (`retryStalled: false`), or retried with nothing to run. Not warned, as the pass
+      // has no stop to run on them.
       // A force handler is caller code, its getter included: none is read once the
       // budget is spent, and a stall whose handler was not read is left as it is, since
-      // this pass will retry nothing after its deadline. Not warned either way, as the
-      // pass has no stop to run on it; held only under `haltOnStall`. Read only when
-      // the warning phase or `haltOnStall` needs the answer: the retry reads it again.
+      // this pass will retry nothing after its deadline. Read only when the warning
+      // phase needs the answer: the retry reads it again.
       const stallsLeftAsFound = new Set<string>();
-      if (shouldHaltOnStall || this.core.config.shutdownWarningTimeoutMS >= 0) {
+      if (this.core.config.shutdownWarningTimeoutMS >= 0) {
         for (const name of stalledComponentNames) {
           if (
             !shouldRetryStalled ||
@@ -1232,9 +1206,6 @@ export class ShutdownPassRunner {
           }
         }
       }
-      const heldStalls = new Set<string>(
-        shouldHaltOnStall ? stallsLeftAsFound : [],
-      );
       // A stall whose force stop is still running - a retry that outlived an earlier
       // pass's deadline - is a stop in flight, not one this pass may start again: with
       // `retryStalled` off it is left alone, but its dependencies stay up until that
@@ -1248,8 +1219,6 @@ export class ShutdownPassRunner {
           concurrentOwners.add(name);
         }
       }
-      const isHeldStallReleased = (owner: string): boolean =>
-        !this.core.state.stalledComponents.has(owner);
       const isStartStillInProgress = (name: string): boolean =>
         isStartUnfinished(currentStarts.get(name)) ||
         this.core.claims.isInFlight(name);
@@ -1317,8 +1286,7 @@ export class ShutdownPassRunner {
         // A component this pass skipped - for a concurrent stop or for startup work -
         // still uses its own dependencies until this pass has stopped it. One that
         // stalled meanwhile holds them until this pass has retried it, when it retries
-        // stalls, or, under `haltOnStall` without retries, for as long as it stays
-        // stalled, as a stall found when the pass began does.
+        // stalls.
         for (const owners of [
           concurrentlyProtectedSkips,
           startProtectedSkips,
@@ -1326,9 +1294,8 @@ export class ShutdownPassRunner {
           for (const owner of owners) {
             if (
               (!hasSettled(owner) ||
-                ((shouldHaltOnStall ||
-                  (shouldRetryStalled &&
-                    !isReleased(currentStarts.get(owner)))) &&
+                (shouldRetryStalled &&
+                  !isReleased(currentStarts.get(owner)) &&
                   this.core.state.stalledComponents.has(owner) &&
                   !attemptedStopNames.has(owner))) &&
               reaches(owner)
@@ -1337,9 +1304,13 @@ export class ShutdownPassRunner {
             }
           }
         }
-        for (const owner of heldStalls) {
-          if (!isHeldStallReleased(owner) && reaches(owner)) {
-            return true;
+        // Under `keepStuckDependencies`, any stall holds them while it lasts, since the stop that
+        // failed may still be using them.
+        if (shouldKeepStuckDependencies) {
+          for (const owner of this.core.state.stalledComponents.keys()) {
+            if (reaches(owner)) {
+              return true;
+            }
           }
         }
         return false;
@@ -1350,29 +1321,18 @@ export class ShutdownPassRunner {
       // boundary when synchronous caller code has used the budget before the timer ran.
       let resolveTimeout: ((value: 'timeout') => void) | undefined;
       const fireTimeout = (): void => {
-        // A pass a saved check error already ended has answered: its deadline no
-        // longer fires.
-        if (
-          hasTimedOut ||
-          resolveTimeout === undefined ||
-          failureCheckError !== null
-        ) {
+        if (hasTimedOut || resolveTimeout === undefined) {
           return;
         }
         hasTimedOut = true;
         noteLastLook();
         resolveTimeout('timeout');
-        pass.notifyFailure();
         this.core.logger.warn(
           'Shutdown timeout exceeded, halting further stop attempts',
           { params: { timeoutMS: effectiveTimeout } },
         );
       };
       isPastDeadline = (): boolean => {
-        // Ended by a saved check error, the pass is over as if past its deadline.
-        if (failureCheckError !== null) {
-          return true;
-        }
         if (
           !hasTimedOut &&
           effectiveTimeout > 0 &&
@@ -1398,10 +1358,6 @@ export class ShutdownPassRunner {
       // It leaves the component running; it is not a fabricated stall or a crash.
       // On the pass, so a joined start's own stop records its refusal there too.
       const { invalidOptionsRefusals } = pass;
-      // Components a `haltOnStall` break left behind without trying to stop them. Still
-      // running at the end, they are reported apart from the stops that actually failed:
-      // naming them under "Failed to stop" said their `stop()` had run and failed.
-      const haltSkippedNames = new Set<string>();
       // Components whose stop this pass actually ran. A dependency skipped to keep it
       // available for a component still up after a failed stop never is: still running
       // at the end, it is reported under "Not attempted" too, not as a failed stop.
@@ -1427,14 +1383,14 @@ export class ShutdownPassRunner {
       // loop goes on to stop them. Before the join only the override protects them -
       // without it the loop joins the starts first - and after it, the starts the join
       // left unfinished do too.
-      // A start's stall holds its dependencies under `haltOnStall`, and otherwise only
+      // A start's stall holds its dependencies under `keepStuckDependencies`, and otherwise only
       // until the pass has retried it - not at all without `retryStalled`. Once the
       // retry has failed too, they are released as a concurrent stop's are: the pass
       // goes on to stop them. Nor does one hold them that the pass cannot retry, as a
       // forced start of it the manager gave up on is still running.
       const isStallHoldingDependencies = (name: string): boolean =>
         this.core.state.stalledComponents.has(name) &&
-        (shouldHaltOnStall ||
+        (shouldKeepStuckDependencies ||
           (shouldRetryStalled &&
             !attemptedStopNames.has(name) &&
             !isReleased(currentStarts.get(name))));
@@ -1502,7 +1458,7 @@ export class ShutdownPassRunner {
           // One the manager gave up on is not waited for, so what it holds up is known
           // now to stay up: not asked to drain, as for a current one below.
           if (
-            shouldHaltOnStall &&
+            shouldKeepStuckDependencies &&
             !allowStopWithPendingStarts &&
             !shouldWaitForAbandonedStarts &&
             isGivenUp(settlement)
@@ -1517,7 +1473,7 @@ export class ShutdownPassRunner {
           protectDependencies(name, startupDependencies);
           const settlement = currentStarts.get(name);
           if (
-            shouldHaltOnStall &&
+            shouldKeepStuckDependencies &&
             settlement !== undefined &&
             isSkippedTimedOutStart(settlement) &&
             !canReleaseStartupDependencies(name)
@@ -1558,9 +1514,11 @@ export class ShutdownPassRunner {
         // will stop it. It holds its dependencies for as long as it stays stalled, so
         // they are expected to stay up too. One that clears before the loop ends
         // releases them to be stopped, each warned just before its stop.
-        for (const name of heldStalls) {
-          warningExcluded.add(name);
-          protectDependencies(name, warningExcluded);
+        if (shouldKeepStuckDependencies) {
+          for (const name of stallsLeftAsFound) {
+            warningExcluded.add(name);
+            protectDependencies(name, warningExcluded);
+          }
         }
         // Up only until its automatic stop: warned just before this pass stops it, if
         // that stop is refused for a dependent.
@@ -1708,141 +1666,24 @@ export class ShutdownPassRunner {
           }
           noteChange();
         };
-        // The component whose failure halts the pass under `haltOnStall`: a concurrent
-        // owner stalled anew, or a stop under this pass that the pass's own loop did not
-        // run - a start's own stop once it came up under the pass, or a late start's
-        // cleanup - that failed and left its component running or stalled. Not one whose
-        // start is still in progress: that is still startup work, not a stop that failed.
-        // Each check reads only the stalls recorded and the failed stops met during the
-        // pass, and drops those since resolved: a clean pass does no work here per
-        // component.
-        // The saved check error (`failureCheckError`), thrown inside the pass by
-        // `throwSavedCheckError()`: first thing in every wait and every halting check,
-        // and once more as the operation ends.
-        const throwSavedCheckError = (): void => {
-          if (failureCheckError !== null) {
-            throw failureCheckError.error;
-          }
-        };
-        const scanForHaltingFailure = (): string | undefined => {
-          // A pass past its deadline is over: it halts for nothing more. The clock is
-          // read too, as continuations can run past the deadline before its timer does.
-          if (!shouldHaltOnStall || isPastDeadline()) {
-            return undefined;
-          }
-          // Any stall recorded since the pass began is a new failure, whoever's stop
-          // it was: the pass's own, a concurrent owner's - including one the loop has
-          // not reached yet - or a start's own stop begun under an earlier pass.
-          for (const name of pass.newStalls) {
-            const stall = this.core.state.stalledComponents.get(name);
-            // One that has recovered since is no new failure, and is not checked again.
-            if (stall === undefined) {
-              pass.newStalls.delete(name);
-              continue;
-            }
-            if (
-              stall !== stallsAtPassStart.get(name) &&
-              !isStartStillInProgress(name)
-            ) {
-              return name;
-            }
-          }
-          for (const name of pass.unsettledFailedStops) {
-            if (isStartStillInProgress(name)) {
-              continue;
-            }
-            if (
-              this.core.state.stalledComponents.has(name) ||
-              isRunningByRecord(this.core, name)
-            ) {
-              return name;
-            }
-            // Stopped since, by a later stop: no failure left to halt for.
-            pass.unsettledFailedStops.delete(name);
-          }
-          return undefined;
-        };
-        // The scan reads live state through caller code (`isComponentRunning()`), which
-        // can run past the deadline: a failure found then is not the pass's to halt for.
-        const findHaltingFailure = (): string | undefined => {
-          throwSavedCheckError();
-          const failure = scanForHaltingFailure();
-          return failure !== undefined && isPastDeadline()
-            ? undefined
-            : failure;
-        };
-        // Waits of the pass on work it does not own - a start, a cleanup, a concurrent
-        // stop - end early under `haltOnStall` once a failure would halt it: a start
-        // with no deadline, say, must not hold the pass after a stop under it failed.
-        let failureWaiters: (() => void)[] = [];
-        // Woken only once there is a reason to end their waits - a failure that halts
-        // the pass, or its deadline - checked once per batch of notices, so a settling
-        // start does not wake every wait to subscribe again. The check reads caller code
-        // (`isComponentRunning()`) outside the pass's own error handling: an error it
-        // throws is kept, and every wait is woken, so the pass's next check throws it
-        // inside the pass, which answers it as any other.
-        let isFailureCheckQueued = false;
-        pass.notifyFailure = (): void => {
-          if (isFailureCheckQueued || failureWaiters.length === 0) {
-            return;
-          }
-          isFailureCheckQueued = true;
-          queueMicrotask(() => {
-            isFailureCheckQueued = false;
-            let shouldWake: boolean;
-            try {
-              shouldWake =
-                isPastDeadline() || findHaltingFailure() !== undefined;
-            } catch (error) {
-              if (failureCheckError === null) {
-                failureCheckError = { error };
-                // Ends the pass as its deadline does: its last look is now.
-                noteLastLook();
-                rejectFailedCheck(error);
-              }
-              shouldWake = true;
-            }
-            if (!shouldWake) {
-              return;
-            }
-            const waiters = failureWaiters;
-            failureWaiters = [];
-            for (const wake of waiters) {
-              wake();
-            }
-          });
-        };
-        // Resolves once `work` settles, or, under `haltOnStall`, once a halting failure
-        // is found. Returns whether it ended for that failure.
-        const waitUnlessHalted = async (
+        // Waits for `work` to settle, however it does, within the pass's deadline.
+        // Returns whether that deadline has passed.
+        const waitWithinDeadline = async (
           work: Promise<unknown>,
         ): Promise<boolean> => {
-          let isDone = false;
-          const done = work.then(
-            () => {
-              isDone = true;
-            },
-            () => {
-              isDone = true;
-            },
-          );
-          while (!isDone) {
-            throwSavedCheckError();
-            // Past its deadline the pass waits on nothing more either.
-            if (isPastDeadline() || findHaltingFailure() !== undefined) {
-              return true;
-            }
-            await Promise.race([
-              done,
-              new Promise<void>((resolve) => {
-                failureWaiters.push(resolve);
-              }),
-            ]);
+          if (isPastDeadline()) {
+            return true;
           }
-          return false;
+          const settled = work.then(
+            () => {},
+            () => {},
+          );
+          await (timeoutPromise === null
+            ? settled
+            : Promise.race([settled, timeoutPromise]));
+          return isPastDeadline();
         };
         // Joins the start in flight as the pass began at `index` in `startingAtPassStart`.
-        // A failure that would halt the pass ends its wait early, as it ends every wait.
         const joinStart = async (index: number): Promise<void> => {
           // A startup timeout can abandon an unresolved start while this join waits on
           // it - with or without a shutdown deadline. One abandoned mid-join is then
@@ -1872,29 +1713,29 @@ export class ShutdownPassRunner {
               // success hands the component to recovery, whose stop of it must end
               // before its dependencies are stopped.
               if (
-                !(await waitUnlessHalted(settlement.promise)) &&
+                !(await waitWithinDeadline(settlement.promise)) &&
                 !(
                   settlement.rawStartPending &&
-                  (await waitUnlessHalted(settlement.rawStartDone))
+                  (await waitWithinDeadline(settlement.rawStartDone))
                 ) &&
                 settlement.recovery
               ) {
-                await waitUnlessHalted(settlement.recovery);
+                await waitWithinDeadline(settlement.recovery);
               }
             } else if (!settlement.recovery || settlement.isAwaitingLateStart) {
               // Abandonment does not release cleanup already underway. The raw
               // start may have settled while the timeout notification was delivered.
               if (
-                !(await waitUnlessHalted(
+                !(await waitWithinDeadline(
                   Promise.race([settlement.promise, settlement.abandoned]),
                 )) &&
                 settlement.recovery &&
                 !settlement.isAwaitingLateStart
               ) {
-                await waitUnlessHalted(settlement.promise);
+                await waitWithinDeadline(settlement.promise);
               }
             } else {
-              await waitUnlessHalted(settlement.promise);
+              await waitWithinDeadline(settlement.promise);
             }
           }
           if (isPastDeadline()) {
@@ -1953,11 +1794,9 @@ export class ShutdownPassRunner {
             if (startJoins.has(startName)) {
               continue;
             }
-            // Nor once the pass is over partway - its deadline passed, or a failure
-            // halted it: the starts not joined yet are not subscribed to. A failure that
-            // clears again lets the pass go on, and the next call joins them: a start
-            // with no join is never counted as joined.
-            if (isPastDeadline() || findHaltingFailure() !== undefined) {
+            // Nor once the deadline has passed partway: the starts not joined yet are not
+            // subscribed to, and a start with no join is never counted as joined.
+            if (isPastDeadline()) {
               break;
             }
             const join = joinStart(index).finally(() => {
@@ -1993,8 +1832,8 @@ export class ShutdownPassRunner {
         // The next candidate for the stop loop when none on its list has its start joins
         // all over yet. Looked for again once the joins have begun and after each change,
         // until one is ready; when none is, what else is eligible is added to the list
-        // (`addEligible`) before the loop waits. -1 when the pass is over - past its
-        // deadline or halted - or when nothing is left to wait for: no join, and no
+        // (`addEligible`) before the loop waits. -1 when the pass is past its
+        // deadline, or when nothing is left to wait for: no join, and no
         // startup work holding a candidate (`isAnyHeld`).
         const waitForReadyCandidate = async (
           findReady: () => number,
@@ -2020,7 +1859,7 @@ export class ShutdownPassRunner {
             if (finishedStartJoins.size === startJoins.size && !isAnyHeld()) {
               return -1;
             }
-            if (await waitUnlessHalted(nextChange)) {
+            if (await waitWithinDeadline(nextChange)) {
               return -1;
             }
           }
@@ -2061,12 +1900,7 @@ export class ShutdownPassRunner {
               dependsOn(cleanupName, name)
             ) {
               joinedStartWork++;
-              await waitUnlessHalted(
-                timeoutPromise === null
-                  ? cleanupEnded
-                  : Promise.race([cleanupEnded, timeoutPromise]),
-              );
-              if (isPastDeadline() || findHaltingFailure() !== undefined) {
+              if (await waitWithinDeadline(cleanupEnded)) {
                 return;
               }
             }
@@ -2074,14 +1908,11 @@ export class ShutdownPassRunner {
         };
 
         const joinRunningStarts = async (name?: string): Promise<void> => {
-          if (
-            allowStopWithPendingStarts ||
-            findHaltingFailure() !== undefined
-          ) {
+          if (allowStopWithPendingStarts) {
             return;
           }
           await joinActiveCleanups(name);
-          if (isPastDeadline() || findHaltingFailure() !== undefined) {
+          if (isPastDeadline()) {
             return;
           }
           for (const settlement of otherRunningStarts()) {
@@ -2098,7 +1929,7 @@ export class ShutdownPassRunner {
               // An abandoned start that came up late is stopped by its recovery, which
               // runs beside the pass: waited for too, before anything under it stops.
               if (
-                !(await waitUnlessHalted(
+                !(await waitWithinDeadline(
                   shouldWaitForAbandonedStarts
                     ? settlement.rawStartSettled
                     : Promise.race([
@@ -2109,9 +1940,9 @@ export class ShutdownPassRunner {
                 shouldWaitForAbandonedStarts &&
                 settlement.recovery
               ) {
-                await waitUnlessHalted(settlement.recovery);
+                await waitWithinDeadline(settlement.recovery);
               }
-              if (isPastDeadline() || findHaltingFailure() !== undefined) {
+              if (isPastDeadline()) {
                 return;
               }
             }
@@ -2360,15 +2191,14 @@ export class ShutdownPassRunner {
               !isHeldByRunningWork(name),
           );
         };
-        // Returns true when the pass must stop here: its deadline passed, or a failure
-        // halted it under `haltOnStall`. A deadline is logged once, when it fires: the
-        // loop can reach it after the pass has answered, and is silent then.
+        // Ends early once the pass's deadline has passed, which is logged once, when it
+        // fires: the loop can reach it after the pass has answered, and is silent then.
         const runStopLoop = async (
           initialNames: readonly string[],
-        ): Promise<boolean> => {
+        ): Promise<void> => {
           // The candidates, in order: those the loop was given, then any skip or stall
           // retry added once nothing given is ready (`addEligible`), so one loop stops
-          // both and a halt in either ends it.
+          // both.
           const names = [...initialNames];
           // When the loop last yielded below. Not reset by an awaited stop or join: one
           // can settle on microtasks alone, or after synchronous caller code, without a
@@ -2414,8 +2244,6 @@ export class ShutdownPassRunner {
             scanFrom = names.length;
             return -1;
           };
-          const namesLeft = (): string[] =>
-            names.filter((_, at) => at >= cursor && !taken.has(at));
           const positionOf = new Map<string, number>();
           for (const [at, listed] of names.entries()) {
             positionOf.set(listed, at);
@@ -2469,7 +2297,7 @@ export class ShutdownPassRunner {
             // `waitForAbandonedStarts`, on a raw `start()` that may never settle. Read
             // from the clock too: the last stop may have spent the budget synchronously.
             if (isPastDeadline()) {
-              return true;
+              return;
             }
             // A stall this pass is retrying, with a forced start of it in flight: joined
             // here, and retried below once that start has settled without bringing it up.
@@ -2494,39 +2322,11 @@ export class ShutdownPassRunner {
               noteStopInProgress(name);
               continue;
             }
-            // A stop owned by another caller, or one the pass joined, may have failed
-            // while this pass awaited it or an unrelated component. Apply the same halt
-            // policy as when that stall was already visible when the loop first reached
-            // its component.
-            const haltForJoinedFailure = (): boolean => {
-              const failure = findHaltingFailure();
-              if (failure === undefined) {
-                return false;
-              }
-              for (const skipped of [name, ...namesLeft()]) {
-                haltSkippedNames.add(skipped);
-              }
-              noteHalt();
-              this.core.logger.warn(
-                'Halting shutdown after component stop failure (haltOnStall=true)',
-                { params: { componentName: failure } },
-              );
-              return true;
-            };
-            // Before any join as well: a failure already recorded - a concurrent stop
-            // that stalled while the last stop ran, say - must not wait on a start.
-            if (haltForJoinedFailure()) {
-              return true;
-            }
             if (currentStarts.has(name) || startupDependencies.has(name)) {
-              // Until every start that uses it is joined: one whose join setup a failure
-              // cut short is joined once that failure has cleared.
-              do {
-                await joinStarts(name);
-                if (isPastDeadline() || haltForJoinedFailure()) {
-                  return true;
-                }
-              } while (!areStartJoinsDone(name));
+              await joinStarts(name);
+              if (isPastDeadline()) {
+                return;
+              }
             }
             if (
               currentStarts.has(name) &&
@@ -2546,8 +2346,8 @@ export class ShutdownPassRunner {
               continue;
             }
             await joinRunningStarts(name);
-            if (isPastDeadline() || haltForJoinedFailure()) {
-              return true;
+            if (isPastDeadline()) {
+              return;
             }
 
             // Already stopped during this shutdown - see below: nothing to protect, and
@@ -2572,9 +2372,7 @@ export class ShutdownPassRunner {
             // not owned by another operation, is warned: one that stalled or that
             // another caller is stopping meanwhile is not, as no stall that arises during
             // the pass is. Tracked as the pass's warning phase, so a pass that times out
-            // during it still publishes its outcome before it completes. A stop that
-            // stalled meanwhile halts the pass here, as at the other waits, under
-            // `haltOnStall`.
+            // during it still publishes its outcome before it completes.
             const stall = this.core.state.stalledComponents.get(name);
             if (
               lateWarnings.delete(name) &&
@@ -2594,8 +2392,8 @@ export class ShutdownPassRunner {
                 effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
               );
               await warningPhase;
-              if (isPastDeadline() || haltForJoinedFailure()) {
-                return true;
+              if (isPastDeadline()) {
+                return;
               }
               if (isSkippedForProtection(name)) {
                 continue;
@@ -2612,7 +2410,7 @@ export class ShutdownPassRunner {
             // Use internal method to bypass bulk operation checks.
             // - If running: normal stop flow
             // - If stalled and retryStalled: force-phase retry
-            // - If stalled and no retry: left as it is, held under haltOnStall
+            // - If stalled and no retry: left as it is
             // - If already stopped during this shutdown (for example, via
             //   reportUnexpectedStop() during the warning phase), count it as a
             //   successful stop for shutdown accounting
@@ -2620,7 +2418,7 @@ export class ShutdownPassRunner {
             const isRunning = isRunningByRecord(this.core, name);
             // Read now, not from the snapshot taken as the pass began: a stall can clear
             // mid-pass - an old stop settling - and a retry of a component that is no
-            // longer stalled or running only failed, halting the loop.
+            // longer stalled or running only failed.
             const isStalled = this.core.state.stalledComponents.has(name);
             const currentState = this.core.state.componentStates.get(name);
 
@@ -2631,27 +2429,21 @@ export class ShutdownPassRunner {
 
             // No longer running by some other path, in whatever state that left it - a
             // late-startup cleanup puts a component back to `starting-timed-out`, say.
-            // Nothing to stop and nothing that failed, so it must not halt the loop
-            // before the components after it; the settlement below agrees.
+            // Nothing to stop and nothing that failed; the settlement below agrees.
             if (!isRunning && !isStalled) {
               continue;
             }
 
             // Stalled since the pass began - by a stop it did not own - and not retried:
-            // left as it is, as a stall found when the pass began is. No new failure of
-            // this pass's, so it does not halt it; under haltOnStall its dependencies are
-            // held instead.
+            // left as it is, as a stall found when the pass began is.
             if (!isRunning && !shouldRetryStalled) {
-              if (shouldHaltOnStall) {
-                heldStalls.add(name);
-              }
               continue;
             }
 
             // The protection walks and the reads above run caller code that can spend
             // the rest of the budget: no stop starts past the deadline.
             if (isPastDeadline()) {
-              return true;
+              return;
             }
             attemptedStopNames.add(name);
             const passDeadline: StopPassDeadline = {
@@ -2674,7 +2466,7 @@ export class ShutdownPassRunner {
             // Its own reads spent the rest of the budget: never attempted.
             if (passDeadline.didSkip) {
               attemptedStopNames.delete(name);
-              return true;
+              return;
             }
 
             if (
@@ -2688,17 +2480,11 @@ export class ShutdownPassRunner {
               // A stop that ends past the deadline - before the timer ran, say - ends
               // the pass as a timeout, its component still reported stopped.
               if (isPastDeadline()) {
-                return true;
+                return;
               }
             } else if (this.core.componentStop.didRetryAttemptNothing(result)) {
               // A stalled retry with no force handler attempted nothing, so nothing
-              // failed anew: the stall stands as recorded and is reported with the
-              // pass. Halting here would leave every later component untried on every
-              // pass for as long as it stays stalled. Under haltOnStall its dependencies
-              // are held instead.
-              if (shouldHaltOnStall) {
-                heldStalls.add(name);
-              }
+              // failed anew: the stall stands as recorded and is reported with the pass.
               continue;
             } else if (
               result.code === 'component_already_stopping' ||
@@ -2706,9 +2492,7 @@ export class ShutdownPassRunner {
             ) {
               // Preserve reverse dependency order. A concurrent stop still owns this
               // component; its dependencies must remain available until it settles.
-              // Not a failure: it does not halt the pass, which goes on to the components
-              // after it rather than leaving them running untried. Nor an attempt of
-              // this pass's: should that stop stall, the pass still retries it, and it
+              // Not a failure, nor an attempt of this pass's: should that stop stall, the pass still retries it, and it
               // holds its dependencies until then.
               attemptedStopNames.delete(name);
               stoppingComponents.add(name);
@@ -2717,7 +2501,7 @@ export class ShutdownPassRunner {
               continue;
             } else {
               // A configuration getter can report an unexpected stop after the loop's
-              // initial check. Refusing that now-unneeded stop must not halt shutdown.
+              // initial check. Refusing that now-unneeded stop is no failure.
               if (
                 !this.core.state.runningComponents.has(name) &&
                 !this.core.state.stalledComponents.has(name)
@@ -2750,28 +2534,15 @@ export class ShutdownPassRunner {
                   },
                 });
               // A stop that fails past the pass's deadline - after the pass answered, or
-              // before its timer ran - is not the pass's to halt for: the timeout stands.
+              // before its timer ran - ends the pass as a timeout.
               if (isPastDeadline()) {
-                return true;
+                return;
               }
               if (isRunningByRecord(this.core, name)) {
                 concurrentOwners.add(name);
               }
-
-              if (shouldHaltOnStall) {
-                for (const skipped of namesLeft()) {
-                  haltSkippedNames.add(skipped);
-                }
-                noteHalt();
-                this.core.logger.warn(
-                  'Halting shutdown after component stop failure (haltOnStall=true)',
-                  { params: { componentName: name } },
-                );
-                return true;
-              }
             }
           }
-          return false;
         };
 
         // The loop does not wait for a concurrent stop, so unrelated stops are not held
@@ -2808,36 +2579,10 @@ export class ShutdownPassRunner {
             if (settlements.length === 0) {
               break;
             }
-            const settled = Promise.all(settlements);
             didWait = true;
-            // Wakes as one of them stalls, not only once all have settled: under
-            // `haltOnStall` that stall halts the pass, as it would in the loop.
-            if (
-              await waitUnlessHalted(
-                timeoutPromise
-                  ? Promise.race([settled, timeoutPromise])
-                  : settled,
-              )
-            ) {
-              break;
-            }
+            await waitWithinDeadline(Promise.all(settlements));
           }
           return didWait;
-        };
-        // A failure found after the loop, while waiting for a concurrent stop or for
-        // startup work: halts the pass under `haltOnStall` as the loop does. What it left
-        // untried is reported as not attempted by the accounting below.
-        const haltAfterLoop = (): boolean => {
-          const failure = findHaltingFailure();
-          if (failure === undefined) {
-            return false;
-          }
-          noteHalt();
-          this.core.logger.warn(
-            'Halting shutdown after component stop failure (haltOnStall=true)',
-            { params: { componentName: failure } },
-          );
-          return true;
         };
         // Whether anything the pass may still wait for is in flight: a start join, startup
         // work the loop waits for (a late start's cleanup, another running `start()`), or
@@ -2867,14 +2612,12 @@ export class ShutdownPassRunner {
         // Once the loop's list is done, the pass waits one change at a time while
         // anything it may wait for is in flight, and what each change lets go goes before
         // the next is waited for: one slow start, cleanup, or stop of another caller's
-        // does not hold up what another has released. Whether the pass halted.
-        const scheduleUntilSettled = async (): Promise<boolean> => {
-          for (;;) {
+        // does not hold up what another has released.
+        const scheduleUntilSettled = async (): Promise<void> => {
+          while (!isPastDeadline()) {
             const eligible = takeEligibleRetries(() => false);
             if (eligible.length > 0) {
-              if (await runStopLoop(eligible)) {
-                return true;
-              }
+              await runStopLoop(eligible);
               continue;
             }
             await beginStartJoins();
@@ -2883,35 +2626,26 @@ export class ShutdownPassRunner {
               continue;
             }
             if (isPastDeadline() || !hasWorkInFlight()) {
-              return false;
+              return;
             }
             // Counted as a join that waited, so the final rounds go back to the skips
             // once more after it.
             joinedStartWork++;
-            if (await waitUnlessHalted(nextChange)) {
-              return false;
+            if (await waitWithinDeadline(nextChange)) {
+              return;
             }
           }
         };
-        let isHalted = await runStopLoop(stopOrder);
-        if (!isHalted) {
-          isHalted = await scheduleUntilSettled();
-        }
-        if (!isHalted) {
-          await waitForConcurrentStops();
-          isHalted = haltAfterLoop();
-        }
+        await runStopLoop(stopOrder);
+        await scheduleUntilSettled();
+        await waitForConcurrentStops();
         // One that has settled no longer needs the dependencies skipped on its account:
         // go back to them once, in the same order, rather than leave them running.
         if (
-          !isHalted &&
           !isPastDeadline() &&
-          ([...concurrentOwners, ...concurrentlyProtectedSkips].some(
-            hasSettled,
-          ) ||
-            [...heldStalls].some(isHeldStallReleased))
+          [...concurrentOwners, ...concurrentlyProtectedSkips].some(hasSettled)
         ) {
-          isHalted = await runStopLoop(
+          await runStopLoop(
             stopOrder.filter(
               (name) =>
                 concurrentlyProtectedSkips.has(name) &&
@@ -2919,10 +2653,6 @@ export class ShutdownPassRunner {
             ),
           );
         }
-        // A halted pass is over, as a timed-out one is: joining the starts still pending
-        // would only hold its answer back - with no deadline, until a raw `start()`
-        // settles. A start still unfinished is reported in progress below.
-        //
         // Startup work those joins wait out - a late start's cleanup that began after
         // the loop passed its dependencies, say - no longer holds them: the loop goes
         // back to the skipped ones it has not tried, still running or a stall it is
@@ -2936,20 +2666,12 @@ export class ShutdownPassRunner {
         let didTryMore = true;
         let joinedAtLastDecision = -1;
         const runFinalRounds = async (): Promise<void> => {
-          while (!isHalted && !isPastDeadline()) {
-            isHalted = await scheduleUntilSettled();
-            if (isHalted) {
-              break;
-            }
+          while (!isPastDeadline()) {
+            await scheduleUntilSettled();
             // Work that began as the scheduler finished - a late start's cleanup, say - is
             // waited for by the scheduler again, one change at a time, never joined here
             // one after another.
             if (hasPendingWork() && !isPastDeadline()) {
-              // Unless a failure halted the pass, which waits on nothing more.
-              if (haltAfterLoop()) {
-                isHalted = true;
-                break;
-              }
               continue;
             }
             await joinStarts();
@@ -2959,10 +2681,6 @@ export class ShutdownPassRunner {
             const didWaitForStops = await waitForConcurrentStops();
             if (didWaitForStops) {
               joinedStartWork++;
-            }
-            if (haltAfterLoop()) {
-              isHalted = true;
-              break;
             }
             // Work that began during the waits just above goes back to the scheduler, with
             // no await between this look and the pass deciding it is done.
@@ -2988,46 +2706,24 @@ export class ShutdownPassRunner {
               continue;
             }
             const attemptedBefore = attemptedStopNames.size;
-            isHalted = await runStopLoop(releasedSkips);
+            await runStopLoop(releasedSkips);
             didTryMore = attemptedStopNames.size > attemptedBefore;
           }
-          // A failure check that threw after the pass's last check - its waiter's work
-          // settled first, say - is still the pass's to answer.
-          throwSavedCheckError();
         };
         resumeFinalRounds = () =>
-          !isHalted && !isPastDeadline() && hasPendingWork()
-            ? runFinalRounds()
-            : undefined;
+          !isPastDeadline() && hasPendingWork() ? runFinalRounds() : undefined;
         await runFinalRounds();
       };
 
       pendingShutdownOperation = shutdownOperation();
 
-      // A saved check error ends the pass as its deadline does: its warning phase still
-      // publishes its outcomes before the pass answers.
-      const raceFailedCheck = async (
-        racers: Promise<unknown>[],
-      ): Promise<void> => {
-        try {
-          await Promise.race([...racers, failedCheck]);
-        } catch (error) {
-          if (failureCheckError !== null && warningPhase !== undefined) {
-            await warningPhase.then(
-              () => {},
-              () => {},
-            );
-          }
-          throw error;
-        }
-      };
       // The operation's answer takes a few turns to reach this point, and work can arrive
       // in them - a late start's cleanup beginning, a start settling. Looked for here,
       // with no await between this look and the result below, and the pass goes back to
       // its final rounds if any arrived.
       for (;;) {
         if (timeoutPromise) {
-          await raceFailedCheck([pendingShutdownOperation, timeoutPromise]);
+          await Promise.race([pendingShutdownOperation, timeoutPromise]);
           // Only a pass that timed out can answer with the phase still running: otherwise
           // the operation already awaited it, and no extra turn is spent here. A failure
           // of the phase is the operation's own, answered through it.
@@ -3038,7 +2734,7 @@ export class ShutdownPassRunner {
             );
           }
         } else {
-          await raceFailedCheck([pendingShutdownOperation]);
+          await pendingShutdownOperation;
         }
         if (!hasTimedOut) {
           noteLastLook();
@@ -3049,12 +2745,6 @@ export class ShutdownPassRunner {
         }
         pendingShutdownOperation = resumed;
       }
-      // A failure check that threw after the operation won the race - in the turns its
-      // answer took to get here - is still the pass's to answer.
-      if (failureCheckError !== null) {
-        await raceFailedCheck([]);
-      }
-
       const stalledComponents = collectStalledComponents(stallCandidateNames);
       const finalStalledNames = new Set(
         stalledComponents.map((stallInfo) => stallInfo.name),
@@ -3065,7 +2755,7 @@ export class ShutdownPassRunner {
       // did or did not do with it: stopped, stalled (`stalledComponents`), still owned by
       // a concurrent stop (`stoppingComponents`), or still running. The last is the one
       // the loop cannot see on its own - a stop that failed without stalling, a
-      // component a `haltOnStall` break never reached - and it fails the pass. Anything
+      // component kept up for a stalled one - and it fails the pass. Anything
       // else not running - a component a late-startup cleanup already stopped, say - is
       // simply not running, not a failure.
       // A component another stop owned is settled once that stop is done, however it
@@ -3132,8 +2822,7 @@ export class ShutdownPassRunner {
       // One still running was deliberately left up and never stopped by this pass, so it
       // stays in progress (`cleanup_incomplete`) rather than becoming a failed stop.
       // Work still running on a component as the pass ends is cleanup in progress,
-      // however the pass left it - a stop of another caller's a `haltOnStall` break
-      // never reached, a force retry from an earlier pass outside this one's plan, or
+      // however the pass left it - a stop of another caller's still in flight, a force retry from an earlier pass outside this one's plan, or
       // a forced start of a stall, or one whose raw `start()` is still running after it
       // timed out - not a component the pass never tried.
       for (const [name, state] of this.core.state.componentStates) {
@@ -3189,14 +2878,13 @@ export class ShutdownPassRunner {
           !stoppingComponents.has(name) &&
           !finalStalledNames.has(name),
       );
-      // Never tried by this pass: past a `haltOnStall` break, or held up for a component
-      // still running after a failed stop, or for a stall the pass left as it was.
+      // Never tried by this pass: held up for a stalled component, or for one still
+      // running after a failed stop.
       // A stop under the pass that failed - a start's own, say - was attempted, even
       // for a name the loop itself skipped.
       const wasNotAttempted = (name: string): boolean =>
         !pass.failedStops.has(name) &&
-        (haltSkippedNames.has(name) ||
-          (pass.keptForDependents.has(name) && !attemptedStopNames.has(name)) ||
+        ((pass.keptForDependents.has(name) && !attemptedStopNames.has(name)) ||
           ((concurrentlyProtectedSkips.has(name) ||
             startProtectedSkips.has(name)) &&
             !attemptedStopNames.has(name)));
@@ -3234,8 +2922,7 @@ export class ShutdownPassRunner {
         },
       );
 
-      // Every way the pass fell short, not just the first: a `haltOnStall` break used
-      // to name only the components it never reached, leaving out the one that stalled.
+      // Every way the pass fell short, not just the first.
       const failureReasonParts = [
         ...(stalledComponents.length > 0
           ? [`Stalled: ${Array.from(finalStalledNames).join(', ')}`]
@@ -3335,8 +3022,10 @@ export class ShutdownPassRunner {
         // handlers someone attached alone. A failed pass that left anything running,
         // stalled or in flight keeps them, so the operator's next Ctrl+C still reaches
         // escalation. One that left only a start the manager gave up on does so under
-        // `haltOnStall`.
-        this.core.startSettlements.rememberHaltOnStall(shouldHaltOnStall);
+        // `keepStuckDependencies`.
+        this.core.startSettlements.rememberKeepStuckDependencies(
+          shouldKeepStuckDependencies,
+        );
         this.core.signals.runDeferredSignalDetach('shutdown', {
           isEndingShutdownPass: true,
         });
@@ -3447,23 +3136,12 @@ export class ShutdownPassRunner {
         clearTimeout(timeoutHandle);
       }
 
-      if (
-        (hasTimedOut || failureCheckError !== null) &&
-        pendingShutdownOperation !== null
-      ) {
+      if (hasTimedOut && pendingShutdownOperation !== null) {
         // The public timeout remains an early return, and the operation it raced cannot
         // be canceled. Per-component `stopping` state continues to prevent overlap, but
         // the process-wide shutdown latch must be released so logger.exit() and a later
-        // shutdown/escalation are not held forever by a stop() that never settles. A
-        // pass a saved check error ended early answers that error: the operation
-        // throwing it again later is no new failure.
-        // Written by the queued check's closure, which narrowing does not see.
-        const answered = failureCheckError as { error: unknown } | null;
-        const answeredError = answered?.error;
+        // shutdown/escalation are not held forever by a stop() that never settles.
         observeRejection(pendingShutdownOperation, (error: unknown) => {
-          if (answered !== null && Object.is(error, answeredError)) {
-            return;
-          }
           this.core.logger.warn(
             'Shutdown operation failed after the global timeout: {{error.message}}',
             { params: { error: toError(error) } },

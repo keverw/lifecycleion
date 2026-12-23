@@ -3,23 +3,23 @@ import { claimReports, Plain, setup, Stalls } from './test-helpers';
 
 // A flag left out or `null` keeps its default.
 test.each([undefined, null])(
-  'constructor shutdown flags %p retain halt and retry defaults',
+  'constructor shutdown flags %p retain their defaults',
   async (value) => {
     const { logger, manager } = setup({
       shutdownOptions: {
         retryStalled: value as boolean | undefined,
-        haltOnStall: value as boolean | undefined,
+        keepStuckDependencies: value as boolean | undefined,
       },
     });
     const healthy = new Plain(logger, 'healthy');
-    const stalled = new Stalls(logger, 'stalled');
+    const stalled = new Stalls(logger, 'stalled', ['healthy']);
     await manager.registerComponent(healthy);
     await manager.registerComponent(stalled);
     await manager.startAllComponents();
     const { release } = claimReports();
     try {
-      // Reverse registration order encounters the stall first; the default halt
-      // must leave the healthy component running for a later pass.
+      // The stalled component depends on the healthy one, which stays up for a later
+      // pass.
       expect((await manager.stopAllComponents()).success).toBe(false);
       expect(manager.isComponentRunning('healthy')).toBe(true);
       expect(stalled.forceCalls).toBe(1);
@@ -47,7 +47,7 @@ test.each([0, '', 'no'])(
       setup({
         shutdownOptions: {
           retryStalled: value as unknown as boolean,
-          haltOnStall: value as unknown as boolean,
+          keepStuckDependencies: value as unknown as boolean,
         },
       }),
     ).toThrow('shutdownOptions.retryStalled must be a boolean');
@@ -63,7 +63,7 @@ test.each([0, '', 'no'])(
     await manager.startAllComponents();
     const flags = {
       retryStalled: value as unknown as boolean,
-      haltOnStall: value as unknown as boolean,
+      keepStuckDependencies: value as unknown as boolean,
     };
     try {
       const result = await manager.stopAllComponents(flags);

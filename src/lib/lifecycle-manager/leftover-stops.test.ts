@@ -1367,7 +1367,7 @@ test('a rollback leftover held by the pending start of a component stalled befor
     expect(manager.getRunningComponentNames()).toEqual([]);
   } finally {
     workerStart.resolve();
-    await manager.stopAllComponents({ haltOnStall: false });
+    await manager.stopAllComponents({ keepStuckDependencies: false });
     release();
     await logger.close();
   }

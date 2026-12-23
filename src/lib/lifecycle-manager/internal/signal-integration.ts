@@ -399,7 +399,7 @@ export class SignalIntegration {
    * rather than dropped, with the line it logs, and whichever of those ends runs it again
    * through {@link runDeferredSignalDetach}.
    *
-   * A start the manager gave up on holds it back as a stall does, under `haltOnStall`
+   * A start the manager gave up on holds it back as a stall does, under `keepStuckDependencies`
    * ({@link doesHungStartKeepSignals}).
    * Without that it does not: it may never settle, and attached signals read a terminal's
    * stdin, which keeps the process alive. If it comes up after all,
@@ -515,10 +515,11 @@ export class SignalIntegration {
     );
   }
 
-  // Under the `haltOnStall` of the last shutdown or rollback that ended beside it, if any.
+  // Under the `keepStuckDependencies` of the last shutdown or rollback that ended beside it, if any.
   private doesHungStartKeepSignals(settlement: StartSettlement): boolean {
     return (
-      settlement.lastHaltOnStall ?? this.core.shutdownPass.isHaltOnStallInEffect
+      settlement.lastKeepStuckDependencies ??
+      this.core.shutdownPass.isKeepStuckDependenciesInEffect
     );
   }
 
@@ -546,7 +547,7 @@ export class SignalIntegration {
     // reported an unexpected stop and is still finishing, say - can still come up: its
     // state alone no longer says `starting`. The attempt runs the detach again as it
     // ends. One it has given up on, of a component still registered, holds it back under
-    // `haltOnStall`, whoever cleans that start up; its settling runs the detach again.
+    // `keepStuckDependencies`, whoever cleans that start up; its settling runs the detach again.
     for (const settlement of this.core.state.runningStarts) {
       if (
         !isHungStart(settlement) ||

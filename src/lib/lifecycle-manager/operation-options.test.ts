@@ -98,7 +98,7 @@ describe('each operation reads its options once, before other caller code', () =
       recordingOptions(log, {
         timeoutMS: 1000,
         retryStalled: true,
-        haltOnStall: true,
+        keepStuckDependencies: true,
         allowStopWithPendingStarts: false,
         waitForAbandonedStarts: false,
         abortPendingStarts: false,
@@ -109,7 +109,7 @@ describe('each operation reads its options once, before other caller code', () =
     expectReadOnceFirst(log, [
       'timeoutMS',
       'retryStalled',
-      'haltOnStall',
+      'keepStuckDependencies',
       'allowStopWithPendingStarts',
       'waitForAbandonedStarts',
       'abortPendingStarts',

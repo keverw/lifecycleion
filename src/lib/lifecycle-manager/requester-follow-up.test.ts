@@ -203,9 +203,9 @@ test('no follow-up stops a component started after the pass a requesting stop as
   }
 });
 
-test('the follow-up stops what a requesting start used once the manager gives up on it without haltOnStall', async () => {
+test('the follow-up stops what a requesting start used once the manager gives up on it without keepStuckDependencies', async () => {
   const { logger, manager } = setup({
-    shutdownOptions: { haltOnStall: false },
+    shutdownOptions: { keepStuckDependencies: false },
   });
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);

@@ -64,11 +64,11 @@ export interface IndividualStopContext {
   /** The stalls recorded when this startup began; see dependents check. */
   stallsBeforeStartup?: ReadonlyMap<string, ComponentStallInfo>;
   /**
-   * A rollback's `haltOnStall`: whether a stuck dependent - a hung start, or a stall
+   * A rollback's `keepStuckDependencies`: whether a stuck dependent - a hung start, or a stall
    * recorded since `stallsBeforeStartup` - holds this component up. Left out, a stall
    * always does, and a hung start does as `hasPendingStart()` reads it.
    */
-  readonly haltOnStall?: boolean;
+  readonly keepStuckDependencies?: boolean;
   hasShutdownBegun?: () => boolean;
   /** Asked again and again (`LeftoverStops`), so a refusal for dependents is not logged. */
   readonly isQuietAboutDependents?: boolean;
@@ -317,7 +317,7 @@ export class ComponentStop {
   /**
    * Whether `result` answers a stalled retry that attempted nothing: no force handler to
    * run, so the stall it found stands as recorded rather than failing anew. The shutdown
-   * pass does not halt on one.
+   * pass does not take one for a failure.
    */
   public didRetryAttemptNothing(result: ComponentOperationResult): boolean {
     return this.unattemptedRetryResults.has(result);
@@ -544,7 +544,7 @@ export class ComponentStop {
    */
   public readActiveWorkByName(
     stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
-    shouldHaltOnStall: boolean,
+    shouldKeepStuckDependencies: boolean,
   ): Map<string, DependentWork> {
     const byName = new Map<string, DependentWork>();
     // No component is excluded: an empty name is never registered.
@@ -553,7 +553,7 @@ export class ComponentStop {
       claimed: false,
       isStartupRollback: true,
       stallsBeforeStartup,
-      haltOnStall: shouldHaltOnStall,
+      keepStuckDependencies: shouldKeepStuckDependencies,
     });
     for (const [component, kind] of work) {
       byName.set(this.core.registry.nameOf(component), kind);
@@ -948,8 +948,8 @@ export class ComponentStop {
         // A stalled dependent's stop may still be using this component, as a shutdown
         // pass holds the dependencies of a stall it leaves alone. A stall from before
         // this startup does not hold back what its rollback stops: one recorded since -
-        // its own rollback's, or a late start's cleanup - does, under `haltOnStall`.
-        context.haltOnStall !== false &&
+        // its own rollback's, or a late start's cleanup - does, under `keepStuckDependencies`.
+        context.keepStuckDependencies !== false &&
         this.core.state.stalledComponents.has(dependent) &&
         (context.isStartupRollback !== true ||
           context.stallsBeforeStartup?.get(dependent) !==
@@ -963,7 +963,7 @@ export class ComponentStop {
 
   // An unfinished start of this registration, under its current attempt token, or any
   // `start()` call of it still running. One the manager gave up on counts as a stall
-  // does, under `haltOnStall`. Looked up by
+  // does, under `keepStuckDependencies`. Looked up by
   // name, and only for a component neither running nor starting: this runs every round of the registry read in `checkIndividualStopDependents()`.
   private hasPendingStart(
     dependent: string,
@@ -978,11 +978,11 @@ export class ComponentStop {
     // With no pass running, a stop the manager makes on its own goes by the last shutdown
     // or rollback that ended beside the start, and a caller's by the configured option.
     const doesHungStartHold = (settlement: StartSettlement): boolean =>
-      (context.haltOnStall ??
+      (context.keepStuckDependencies ??
         (isManagersOwnStop && passOptions === undefined
-          ? settlement.lastHaltOnStall
+          ? settlement.lastKeepStuckDependencies
           : undefined) ??
-        this.core.shutdownPass.isHaltOnStallInEffect) ||
+        this.core.shutdownPass.isKeepStuckDependenciesInEffect) ||
       (passOptions?.waitForAbandonedStarts === true &&
         !passOptions.allowStopWithPendingStarts);
     const settlements =
@@ -1509,8 +1509,8 @@ export class ComponentStop {
       return this.completeGracefulStop(run);
     } catch (error) {
       // The component did stop and its state says so; only the notification failed.
-      // Reported, but answered as the stop it was, so a bulk pass does not halt on a
-      // component it stopped.
+      // Reported, but answered as the stop it was, so a bulk pass does not count
+      // it as a failure.
       if (run.didMarkStopped) {
         reportCallbackError('lifecycle-manager component stop', error);
         return this.core.stopOutcomes.successfulStopResult(name);
@@ -1868,7 +1868,7 @@ export class ComponentStop {
       return this.completeForceStop(run);
     } catch (error) {
       // The component did stop; answered as the stop it was, so a bulk pass does not
-      // halt on a component it stopped.
+      // count it as a failure.
       if (run.didMarkStopped) {
         reportCallbackError('lifecycle-manager component stop', error);
         return this.core.stopOutcomes.successfulStopResult(name);

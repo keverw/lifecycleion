@@ -92,7 +92,7 @@ test('with retries off, a pass still protects the dependencies of a force stop a
 
     await manager.stopAllComponents({
       retryStalled: false,
-      haltOnStall: false,
+      keepStuckDependencies: false,
       timeoutMS: 50,
     });
     expect(databaseStops).toBe(0);

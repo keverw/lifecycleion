@@ -24,7 +24,9 @@ test('continuing after invalid component timeout keeps its dependencies running'
 
   const { reports, release } = claimReports();
   try {
-    const result = await manager.stopAllComponents({ haltOnStall: false });
+    const result = await manager.stopAllComponents({
+      keepStuckDependencies: false,
+    });
     expect(result.success).toBe(false);
     expect(result.code).toBe('invalid_options');
     expect(result.error?.message).toContain(
@@ -38,7 +40,9 @@ test('continuing after invalid component timeout keeps its dependencies running'
     expect(reports).toEqual([]);
 
     timeout = 1000;
-    const recovered = await manager.stopAllComponents({ haltOnStall: false });
+    const recovered = await manager.stopAllComponents({
+      keepStuckDependencies: false,
+    });
     expect(recovered.success).toBe(true);
     expect(stops).toEqual(['independent', 'refused', 'dependency']);
   } finally {
@@ -46,16 +50,18 @@ test('continuing after invalid component timeout keeps its dependencies running'
   }
 });
 
-test('default halt keeps remaining components untouched after invalid timeout', async () => {
+test('a stop refused for an invalid timeout keeps up only what its component depends on', async () => {
   const { logger, manager } = setup();
   const independent = new Plain(logger, 'independent');
-  const refused = new Plain(logger, 'refused');
+  const db = new Plain(logger, 'db');
+  const refused = new Plain(logger, 'refused', ['db']);
   let independentStops = 0;
   independent.stop = (): Promise<void> => {
     independentStops++;
     return Promise.resolve();
   };
   await manager.registerComponent(independent);
+  await manager.registerComponent(db);
   await manager.registerComponent(refused);
   expect((await manager.startAllComponents()).success).toBe(true);
   Object.defineProperty(refused, 'shutdownGracefulTimeoutMS', {
@@ -65,8 +71,9 @@ test('default halt keeps remaining components untouched after invalid timeout', 
 
   const result = await manager.stopAllComponents();
   expect(result.code).toBe('invalid_options');
-  expect(independentStops).toBe(0);
-  expect(manager.getComponentStatus('independent')?.state).toBe('running');
+  expect(independentStops).toBe(1);
+  expect(manager.isComponentRunning('db')).toBe(true);
+  expect(manager.getComponentStatus('independent')?.state).toBe('stopped');
   Object.defineProperty(refused, 'shutdownGracefulTimeoutMS', { value: 1000 });
   expect((await manager.stopAllComponents()).success).toBe(true);
 });
@@ -94,7 +101,9 @@ test('continuing after a throwing stop getter protects the still-running compone
   });
   const { reports, release } = claimReports();
   try {
-    const result = await manager.stopAllComponents({ haltOnStall: false });
+    const result = await manager.stopAllComponents({
+      keepStuckDependencies: false,
+    });
     expect(result.success).toBe(false);
     expect(result.stalledComponents).toEqual([]);
     expect(stops).toEqual(['independent']);
@@ -105,7 +114,8 @@ test('continuing after a throwing stop getter protects the still-running compone
       value: undefined,
     });
     expect(
-      (await manager.stopAllComponents({ haltOnStall: false })).success,
+      (await manager.stopAllComponents({ keepStuckDependencies: false }))
+        .success,
     ).toBe(true);
     expect(stops).toEqual(['independent', 'refused', 'dependency']);
   } finally {
@@ -134,7 +144,9 @@ test('pending startup cleanup outranks an invalid stop timeout in the pass resul
 
   const { reports, release } = claimReports();
   try {
-    const result = await manager.stopAllComponents({ haltOnStall: false });
+    const result = await manager.stopAllComponents({
+      keepStuckDependencies: false,
+    });
     expect(result.success).toBe(false);
     expect(result.code).toBe('cleanup_incomplete');
     // The refusal is still on the result, unreported as a crash.

@@ -21,7 +21,7 @@ export function isGivenUp(settlement: StartSettlement): boolean {
  * Why it is treated like a stall rather than as stopped: JavaScript cannot end a running
  * function, as a process manager kills a process, so the component may have come up and
  * be using its dependencies. Until `start()` settles, it is assumed to be. It holds what it depends on up
- * as a stall does: under `haltOnStall`. Without that, what it depends on is stopped as if
+ * as a stall does: under `keepStuckDependencies`. Without that, what it depends on is stopped as if
  * it had ended. If it comes up after all, its late-start cleanup stops it, and holds what
  * it depends on up while that runs, whatever the option.
  */
@@ -46,22 +46,28 @@ export class StartSettlements {
   constructor(private readonly core: ManagerCore) {}
 
   /**
-   * As a shutdown or a failed startup's rollback ends, records its `haltOnStall` on every
+   * As a shutdown or a failed startup's rollback ends, records its `keepStuckDependencies` on every
    * start still running. One that is hung, or hangs later, goes by it in the manager's
    * own automatic stops and signal detach: a value set for one call would otherwise end
    * with that call, and the manager's default could then stop what the call kept up, or
    * keep the process alive for a start it let go of.
    *
-   * One with `haltOnStall` that left nothing running does not take back an earlier
+   * One with `keepStuckDependencies` that left nothing running does not take back an earlier
    * release: it has nothing up to protect, and would keep signals attached, and so the
    * process alive, for a start already let go of.
    */
-  public rememberHaltOnStall(shouldHaltOnStall: boolean): void {
+  public rememberKeepStuckDependencies(
+    shouldKeepStuckDependencies: boolean,
+  ): void {
     const doesKeepEarlierRelease =
-      shouldHaltOnStall && this.core.state.runningComponents.size === 0;
+      shouldKeepStuckDependencies &&
+      this.core.state.runningComponents.size === 0;
     for (const settlement of this.core.state.runningStarts) {
-      if (!doesKeepEarlierRelease || settlement.lastHaltOnStall !== false) {
-        settlement.lastHaltOnStall = shouldHaltOnStall;
+      if (
+        !doesKeepEarlierRelease ||
+        settlement.lastKeepStuckDependencies !== false
+      ) {
+        settlement.lastKeepStuckDependencies = shouldKeepStuckDependencies;
       }
     }
   }
@@ -91,9 +97,6 @@ export class StartSettlements {
       if (settlement.token !== undefined) {
         this.core.shutdownPass.noteWorkSettled(name);
       }
-      // A stall recorded while this start was still settling - a rollback's stop, say -
-      // halts a shutdown only now, so a pass waiting on other work rechecks.
-      this.core.state.activeShutdownPass?.notifyFailure();
     };
     const settlement: StartSettlement = {
       name,
@@ -108,7 +111,7 @@ export class StartSettlements {
       abandon: () => {
         settlement.wasAbandoned = true;
         abandon();
-        // Without `haltOnStall` it holds nothing up from here, and it may never settle to
+        // Without `keepStuckDependencies` it holds nothing up from here, and it may never settle to
         // say so.
         this.core.shutdownPass.noteWorkSettled(name);
       },

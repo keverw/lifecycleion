@@ -77,7 +77,7 @@ test.each([0, 1000])(
 
 test('timeout keeps late cleanup when the raw start refuses later observations', async () => {
   const { logger, manager } = setup({
-    shutdownOptions: { haltOnStall: false },
+    shutdownOptions: { keepStuckDependencies: false },
   });
   const gate = deferred();
   const component = new Plain(logger, 'api', ['db']);
@@ -167,9 +167,9 @@ test('shutdown observes an aborted start rejection after later observations are 
   }
 });
 
-test('without haltOnStall, a shutdown stops the dependencies of a start it cannot observe, and resources acquired later are cleaned up', async () => {
+test('without keepStuckDependencies, a shutdown stops the dependencies of a start it cannot observe, and resources acquired later are cleaned up', async () => {
   const { logger, manager } = setup({
-    shutdownOptions: { haltOnStall: false },
+    shutdownOptions: { keepStuckDependencies: false },
   });
   const startGate = deferred();
   const stopGate = deferred();
@@ -311,9 +311,9 @@ test('waitForAbandonedStarts keeps the dependencies of a start it cannot observe
   }
 });
 
-test('a raw start whose constructor continues refusing observation stays reported, and holds nothing up without haltOnStall', async () => {
+test('a raw start whose constructor continues refusing observation stays reported, and holds nothing up without keepStuckDependencies', async () => {
   const { logger, manager } = setup({
-    shutdownOptions: { haltOnStall: false },
+    shutdownOptions: { keepStuckDependencies: false },
   });
   const gate = deferred();
   const failure = new Error('raw start observation refused');

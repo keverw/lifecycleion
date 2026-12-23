@@ -332,9 +332,6 @@ export class StopOutcomes {
     return this.core.dispatcher.withTransition(() => {
       const wasStalled = this.core.state.stalledComponents.has(name);
       this.core.state.stalledComponents.set(name, stallInfo);
-      const pass = this.core.state.activeShutdownPass;
-      pass?.newStalls.add(name);
-      pass?.notifyFailure();
       this.stallDetails.set(stallInfo, {
         gracefulTimedOut: options.gracefulTimedOut,
         crashed: options.crashed === true,

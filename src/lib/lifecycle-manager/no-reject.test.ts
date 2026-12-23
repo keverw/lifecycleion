@@ -1070,7 +1070,7 @@ describe('LifecycleManager - public methods never reject', () => {
     await manager.registerComponent(new Plain(logger, 'other'));
     await manager.startAllComponents();
 
-    await manager.stopAllComponents({ haltOnStall: false });
+    await manager.stopAllComponents({ keepStuckDependencies: false });
     expect(manager.getComponentStatus('stalled')?.state).toBe('stalled');
 
     await manager.startComponent('other');
@@ -1085,7 +1085,9 @@ describe('LifecycleManager - public methods never reject', () => {
 
     try {
       // `retryStalled` defaults to true, so the stalled component's force phase reruns.
-      result = await manager.stopAllComponents({ haltOnStall: false });
+      result = await manager.stopAllComponents({
+        keepStuckDependencies: false,
+      });
     } finally {
       release();
     }
@@ -1620,9 +1622,9 @@ describe('LifecycleManager - public methods never reject', () => {
     expect(manager.getComponentStatus('a')?.state).toBe('running');
   });
 
-  test('a concurrent stop does not halt a shutdown pass before the dependency it held', async () => {
+  test('a shutdown pass goes back to the dependency a concurrent stop held', async () => {
     const { logger, manager } = setup({
-      shutdownOptions: { haltOnStall: true },
+      shutdownOptions: { keepStuckDependencies: true },
     });
 
     class Dependent extends BaseComponent {
@@ -1651,7 +1653,7 @@ describe('LifecycleManager - public methods never reject', () => {
     await manager.registerComponent(dependent);
     await manager.startAllComponents();
 
-    // A concurrent stop owns `dependent`. The pass no longer halts on it, and that stop
+    // A concurrent stop owns `dependent`. The pass goes on past it, and that stop
     // finishes before the pass reaches `dependency`, which is then stopped rather than
     // reported untried.
     const concurrentStop = manager.stopComponent('dependent');
@@ -1706,7 +1708,7 @@ describe('LifecycleManager - public methods never reject', () => {
   test('a shutdown pass that leaves a stall keeps signals attached for escalation', async () => {
     const { logger, manager } = setup({
       detachSignalsOnStop: true,
-      shutdownOptions: { haltOnStall: false },
+      shutdownOptions: { keepStuckDependencies: false },
     });
     const stalls = new Plain(logger, 'stalls');
     stalls.stop = (): Promise<void> => Promise.reject(new Error('stop failed'));

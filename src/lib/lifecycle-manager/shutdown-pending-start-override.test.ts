@@ -180,7 +180,7 @@ test('pending-start override does not bypass an independently stopping dependent
     const result = await manager.stopAllComponents({
       timeoutMS: 50,
       allowStopWithPendingStarts: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     expect(result.success).toBe(false);
     expect(manager.getComponentStatus('database')?.state).toBe('running');
@@ -329,14 +329,14 @@ test('pending-start override stops the dependencies of automatic cleanup that st
   try {
     const result = await manager.stopAllComponents({
       allowStopWithPendingStarts: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
       retryStalled: false,
     });
     expect(result.success).toBe(false);
     expect(result.stalledComponents.map(({ name }) => name)).toContain(
       'worker',
     );
-    // A stall holds its dependencies only under `haltOnStall`, or until a
+    // A stall holds its dependencies only under `keepStuckDependencies`, or until a
     // `retryStalled` retry: with neither, the pass goes on past it.
     expect(manager.getComponentStatus('database')?.state).toBe('stopped');
   } finally {
@@ -387,14 +387,14 @@ for (const isForceImmediate of [false, true]) {
       const result = await manager.stopAllComponents({
         timeoutMS: 100,
         retryStalled: false,
-        haltOnStall: false,
+        keepStuckDependencies: false,
         allowStopWithPendingStarts: true,
       });
       expect(result.success).toBe(false);
       // Stalled and still starting: its unfinished start keeps it in progress.
       expect(result.code).toBe('cleanup_incomplete');
       expect(result.reason).toMatch(/still in progress for: .*\bworker\b/);
-      // The manager gave up on that start, and without retries or `haltOnStall` the
+      // The manager gave up on that start, and without retries or `keepStuckDependencies` the
       // stall holds nothing up either.
       expect(manager.getComponentStatus('database')?.state).toBe('stopped');
       expect(order).toEqual(['database']);
@@ -412,9 +412,9 @@ for (const isForceImmediate of [false, true]) {
 }
 
 for (const allowStopWithPendingStarts of [false, true]) {
-  test(`without haltOnStall, a self-cleaning timed-out start holds nothing up (allowStopWithPendingStarts: ${allowStopWithPendingStarts})`, async () => {
+  test(`without keepStuckDependencies, a self-cleaning timed-out start holds nothing up (allowStopWithPendingStarts: ${allowStopWithPendingStarts})`, async () => {
     const { logger, manager } = setup({
-      shutdownOptions: { haltOnStall: false },
+      shutdownOptions: { keepStuckDependencies: false },
     });
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);

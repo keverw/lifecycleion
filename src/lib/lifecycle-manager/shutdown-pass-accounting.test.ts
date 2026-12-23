@@ -5,7 +5,7 @@ import { deferred, Plain, setup } from './test-helpers';
 
 test('a start that times out during a finite shutdown pass does not consume its budget', async () => {
   const { logger, manager } = setup({
-    shutdownOptions: { haltOnStall: false },
+    shutdownOptions: { keepStuckDependencies: false },
   });
   const database = new Plain(logger, 'database');
   const other = new Plain(logger, 'other');
@@ -66,7 +66,9 @@ test('a refused stop whose component went down by another path does not name the
   await manager.startAllComponents();
   Object.defineProperty(a, 'shutdownGracefulTimeoutMS', { value: NaN });
   try {
-    const result = await manager.stopAllComponents({ haltOnStall: false });
+    const result = await manager.stopAllComponents({
+      keepStuckDependencies: false,
+    });
     expect(result.stoppedComponents).toEqual(['a']);
     expect(result.stalledComponents.map((stall) => stall.name)).toEqual(['b']);
     expect(result.code).toBe('partial_state');

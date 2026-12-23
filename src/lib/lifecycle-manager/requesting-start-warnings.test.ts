@@ -241,43 +241,6 @@ test('a late warning that outlives the shutdown budget is published before the s
   }
 });
 
-test('a stop that stalls during a late warning halts the pass under haltOnStall', async () => {
-  let failOtherStop: (error: Error) => void = () => {};
-  const { logger, manager, db, events, stopApp } = await setupLateWarning(
-    { shutdownWarningTimeoutMS: 500 },
-    () => {
-      failOtherStop(new Error('stop failed'));
-      return sleep(10);
-    },
-  );
-  const unrelated = new Plain(logger, 'unrelated');
-  const unrelatedStop = deferred();
-  unrelated.stop = () => unrelatedStop.promise;
-  Object.defineProperty(unrelated, 'onShutdownForce', {
-    value: undefined,
-    writable: true,
-  });
-  failOtherStop = unrelatedStop.reject;
-  await manager.registerComponent(unrelated);
-  await manager.startComponent('unrelated');
-  db.stop = (): Promise<void> => {
-    events.push('db stop');
-    return Promise.resolve();
-  };
-  // Another caller's stop, in flight as the pass runs.
-  const stopping = manager.stopComponent('unrelated');
-  try {
-    await stopApp({ haltOnStall: true, retryStalled: false });
-    await stopping;
-    expect(manager.getComponentStatus('unrelated')?.state).toBe('stalled');
-    expect(events).toEqual(['db warn']);
-  } finally {
-    await manager.unregisterComponent('unrelated', { forceStop: true });
-    await manager.stopAllComponents();
-    await logger.close();
-  }
-});
-
 // `db` stalled before the pass, so the pass warns it before its force retry, as it
 // would in the first phase had it not been kept up for `app`.
 test('a kept-up stall released during the pass is warned before its force retry', async () => {
@@ -367,7 +330,7 @@ test("a kept-up dependency another caller's stop stalls is retried without a lat
   app.stop = function (this: Plain): Promise<void> {
     request = this.lifecycle.stopAllComponents({
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     return release.promise.then(() => {
       // Fails once the pass has passed `db` by, so the pass retries the stall.
@@ -418,7 +381,7 @@ for (const shouldRetryStalled of [true, false]) {
       });
       request = this.lifecycle.stopAllComponents({
         retryStalled: shouldRetryStalled,
-        haltOnStall: false,
+        keepStuckDependencies: false,
       });
       return Promise.reject(new Error('bad config'));
     };
@@ -437,7 +400,7 @@ for (const shouldRetryStalled of [true, false]) {
   });
 }
 
-test('a stall with no force handler to retry is not warned when the pass does not halt on stalls', async () => {
+test('a stall with no force handler to retry is not warned when the pass does not keep stuck dependencies', async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: 500 });
   const db = new Plain(logger, 'db');
   const events: string[] = [];
@@ -454,7 +417,10 @@ test('a stall with no force handler to retry is not warned when the pass does no
   await manager.stopComponent('db');
   expect(manager.getComponentStatus('db')?.state).toBe('stalled');
   try {
-    await manager.stopAllComponents({ retryStalled: true, haltOnStall: false });
+    await manager.stopAllComponents({
+      retryStalled: true,
+      keepStuckDependencies: false,
+    });
     expect(events).toEqual([]);
   } finally {
     await manager.unregisterComponent('db', { forceStop: true });
@@ -500,7 +466,7 @@ test('a stall that replaces an earlier one while the pass yields for a requestin
   app.start = function (this: Plain): Promise<void> {
     request = this.lifecycle.stopAllComponents({
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     // The earlier retry fails while the pass yields, recording a new stall.
     lateForce.reject(new Error('late force failed'));
@@ -517,7 +483,7 @@ test('a stall that replaces an earlier one while the pass yields for a requestin
   }
 });
 
-test('a stall is not asked for its force handler early when warnings are off and the pass does not halt on stalls', async () => {
+test('a stall is not asked for its force handler early when warnings are off and the pass does not keep stuck dependencies', async () => {
   const { logger, manager } = setup({ shutdownWarningTimeoutMS: -1 });
   const db = new Plain(logger, 'db');
   db.stop = () => Promise.reject(new Error('stop failed'));
@@ -542,7 +508,7 @@ test('a stall is not asked for its force handler early when warnings are off and
   try {
     const result = await manager.stopAllComponents({
       retryStalled: true,
-      haltOnStall: false,
+      keepStuckDependencies: false,
     });
     expect(result.success).toBe(true);
     expect(handlerReads).toBe(1);
@@ -592,7 +558,7 @@ test('a retried stall released from a held stall during the warning phase is war
   await manager.startAllComponents();
 
   try {
-    await manager.stopAllComponents({ haltOnStall: false });
+    await manager.stopAllComponents({ keepStuckDependencies: false });
     expect(
       manager
         .getStalledComponents()

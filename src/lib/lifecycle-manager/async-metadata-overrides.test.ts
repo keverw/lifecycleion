@@ -419,7 +419,7 @@ function withRejected(key: string, base: object = {}): Record<string, unknown> {
 
 test.each([
   'retryStalled',
-  'haltOnStall',
+  'keepStuckDependencies',
   'allowStopWithPendingStarts',
   'waitForAbandonedStarts',
   'abortPendingStarts',

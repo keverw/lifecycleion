@@ -153,13 +153,13 @@ export function snapshotRestartComponentOptions(
 
 /**
  * `timeoutMS` is kept as read: it is validated after the availability refusals.
- * `haltOnStall` is `undefined` when not given, for the manager's `startupOptions` default.
+ * `keepStuckDependencies` is `undefined` when not given, for the manager's `startupOptions` default.
  */
 export type StartupOptionsSnapshot = Snapshot<
   {
     ignoreStalledComponents: boolean;
     timeoutMS: StartupOptions['timeoutMS'];
-    haltOnStall: boolean | undefined;
+    keepStuckDependencies: boolean | undefined;
   },
   'StartupOptions'
 >;
@@ -180,7 +180,10 @@ function readStartupOptions(
       false,
     ),
     timeoutMS: numberOption(options?.timeoutMS, 'timeoutMS'),
-    haltOnStall: optionalFlagOption(options?.haltOnStall, 'haltOnStall'),
+    keepStuckDependencies: optionalFlagOption(
+      options?.keepStuckDependencies,
+      'keepStuckDependencies',
+    ),
   });
 }
 
@@ -193,7 +196,7 @@ export type StopAllOptionsSnapshot = Snapshot<
     StopAllOptions,
     | 'timeoutMS'
     | 'retryStalled'
-    | 'haltOnStall'
+    | 'keepStuckDependencies'
     | 'allowStopWithPendingStarts'
     | 'waitForAbandonedStarts'
     | 'abortPendingStarts'
@@ -210,10 +213,24 @@ export function snapshotStopAllOptions(
 function readStopAllOptions(
   options: StopAllOptions | null | undefined,
 ): StopAllOptionsSnapshot {
+  // The name `keepStuckDependencies` had: refused, so that a plain JavaScript caller's
+  // setting is not silently dropped.
+  const renamed: unknown = (
+    options as { haltOnStall?: unknown } | null | undefined
+  )?.haltOnStall;
+  if (renamed !== undefined && renamed !== null) {
+    refuseOption(
+      renamed,
+      'haltOnStall is not an option, use keepStuckDependencies',
+    );
+  }
   return freezeSnapshot<StopAllOptionsSnapshot>({
     timeoutMS: numberOption(options?.timeoutMS, 'timeoutMS'),
     retryStalled: optionalFlagOption(options?.retryStalled, 'retryStalled'),
-    haltOnStall: optionalFlagOption(options?.haltOnStall, 'haltOnStall'),
+    keepStuckDependencies: optionalFlagOption(
+      options?.keepStuckDependencies,
+      'keepStuckDependencies',
+    ),
     allowStopWithPendingStarts: optionalFlagOption(
       options?.allowStopWithPendingStarts,
       'allowStopWithPendingStarts',
@@ -257,15 +274,15 @@ export function snapshotRestartAllOptions(
     'ignoreStalledComponents',
     false,
   );
-  const shouldHaltOnStall = optionalFlagOption(
-    startupOptions?.haltOnStall,
-    'startupOptions.haltOnStall',
+  const shouldKeepStuckDependencies = optionalFlagOption(
+    startupOptions?.keepStuckDependencies,
+    'startupOptions.keepStuckDependencies',
   );
   return freezeSnapshot<RestartAllOptionsSnapshot>({
     startupOptions: freezeSnapshot<StartupOptionsSnapshot>({
       ignoreStalledComponents: shouldIgnoreStalledComponents,
       timeoutMS: startupTimeoutMS,
-      haltOnStall: shouldHaltOnStall,
+      keepStuckDependencies: shouldKeepStuckDependencies,
     }),
     shutdownTimeoutMS: numberOption(
       options?.shutdownTimeoutMS,

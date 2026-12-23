@@ -30,7 +30,7 @@ export interface ShutdownPassOptions {
    */
   readonly timeoutMS: number;
   readonly retryStalled: boolean;
-  readonly haltOnStall: boolean;
+  readonly keepStuckDependencies: boolean;
   readonly allowStopWithPendingStarts: boolean;
   readonly waitForAbandonedStarts: boolean;
   readonly abortPendingStarts: boolean;
@@ -56,7 +56,7 @@ export interface ManagerConfig {
   readonly shutdownWarningTimeoutMS: number;
   readonly messageTimeoutMS: number;
   readonly startupTimeoutMS: number;
-  readonly startupOptions: { readonly haltOnStall: boolean };
+  readonly startupOptions: { readonly keepStuckDependencies: boolean };
   readonly shutdownOptions: ShutdownPassOptions;
   readonly attachSignalsBeforeStartup: boolean;
   readonly attachSignalsOnStart: boolean;
@@ -100,16 +100,17 @@ export function resolveManagerConfig(
     'startupTimeoutMS',
   );
   // What `startupOptions` and `shutdownOptions` each fall back to, neither to the other.
-  const shouldHaltOnStallByDefault = configFlag(
-    options.haltOnStall,
-    'haltOnStall',
+  const shouldKeepStuckDependenciesByDefault = configFlag(
+    options.keepStuckDependencies,
+    'keepStuckDependencies',
     true,
   );
   const startupOptions = Object.freeze({
-    haltOnStall: configFlag(
-      configObject(options.startupOptions, 'startupOptions')?.haltOnStall,
-      'startupOptions.haltOnStall',
-      shouldHaltOnStallByDefault,
+    keepStuckDependencies: configFlag(
+      configObject(options.startupOptions, 'startupOptions')
+        ?.keepStuckDependencies,
+      'startupOptions.keepStuckDependencies',
+      shouldKeepStuckDependenciesByDefault,
     ),
   });
   // Each field read once, off the caller's object itself, so inherited and
@@ -121,6 +122,17 @@ export function resolveManagerConfig(
     options.shutdownOptions,
     'shutdownOptions',
   );
+  // The name `keepStuckDependencies` had: refused, so that a plain JavaScript caller's
+  // setting is not silently dropped.
+  const renamed: unknown = (
+    requestedShutdownOptions as { haltOnStall?: unknown } | undefined
+  )?.haltOnStall;
+  if (!isNullish(renamed)) {
+    refuseConfig(
+      renamed,
+      'shutdownOptions.haltOnStall is not an option, use shutdownOptions.keepStuckDependencies',
+    );
+  }
   const shutdownTimeoutMS = resolveTimeoutMS(
     requestedShutdownOptions?.timeoutMS,
     DEFAULT_SHUTDOWN_TIMEOUT_MS,
@@ -131,10 +143,10 @@ export function resolveManagerConfig(
     'shutdownOptions.retryStalled',
     true,
   );
-  const shouldHaltOnStall = configFlag(
-    requestedShutdownOptions?.haltOnStall,
-    'shutdownOptions.haltOnStall',
-    shouldHaltOnStallByDefault,
+  const shouldKeepStuckDependencies = configFlag(
+    requestedShutdownOptions?.keepStuckDependencies,
+    'shutdownOptions.keepStuckDependencies',
+    shouldKeepStuckDependenciesByDefault,
   );
   const allowStopWithPendingStarts = configFlag(
     requestedShutdownOptions?.allowStopWithPendingStarts,
@@ -153,7 +165,7 @@ export function resolveManagerConfig(
   );
   const shutdownOptions: ShutdownPassOptions = Object.freeze({
     retryStalled: shouldRetryStalled,
-    haltOnStall: shouldHaltOnStall,
+    keepStuckDependencies: shouldKeepStuckDependencies,
     allowStopWithPendingStarts,
     waitForAbandonedStarts: shouldWaitForAbandonedStarts,
     abortPendingStarts: shouldAbortPendingStarts,
