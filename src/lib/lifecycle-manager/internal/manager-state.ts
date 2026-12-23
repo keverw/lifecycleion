@@ -59,12 +59,6 @@ export interface StartSettlement {
   readonly rawStartSettled: Promise<void>;
   recovery?: Promise<void>;
   isAwaitingLateStart?: boolean;
-  /**
-   * The `keepStuckDependencies` of the last shutdown or rollback that ended beside this start, for
-   * what the manager does on its own afterward, should it hang. See
-   * `StartSettlements.rememberKeepStuckDependencies()`.
-   */
-  lastKeepStuckDependencies?: boolean;
   /** An observation failure must not let unregister orphan raw startup or its cleanup. */
   didFailRawStartObservation?: boolean;
   component?: BaseComponent;

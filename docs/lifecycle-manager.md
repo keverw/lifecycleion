@@ -570,10 +570,10 @@ Everything else is stopped either way, in the usual order, dependents first. Say
 
 What `db` depends on is treated like `db`. The manager only knows what you declare, so list everything `app` uses in its `dependencies`. Neither value stops the stuck component itself. When nothing is stuck, the setting does nothing: a component whose `start()` fails is not stuck, so what it depends on is stopped like the rest.
 
-The rule is the same in both places, and each has its own setting:
+The setting only matters when the manager is about to stop something. There are two reasons it would, and each has its own setting:
 
-- **When a startup fails (`startupOptions.keepStuckDependencies`):** the manager always rolls back, which means it stops what that startup had started. The setting decides whether that includes what a stuck component depends on.
-- **When shutting down (`shutdownOptions.keepStuckDependencies`):** the manager stops every component, and the setting decides whether that includes what a stuck component depends on.
+- **Undoing a failed startup (`startupOptions.keepStuckDependencies`):** the manager always rolls back, which means it stops what that startup had started. The setting decides whether that includes what a stuck component depends on.
+- **Any other stop (`shutdownOptions.keepStuckDependencies`):** mainly a shutdown, which stops every component. It also covers your own `stopComponent()`, and anything else the manager stops by itself, such as a component that started late or was left up by a failed startup.
 
 **When a stop counts as stuck:** the manager tries everything the component offers first, whatever the setting.
 
@@ -584,7 +584,7 @@ The rule is the same in both places, and each has its own setting:
 **Which one to pick:**
 
 - **Keep the default** if stopping `db` while `app` may still be writing to it could cause harm.
-- **Use `false` for startup** if your process exits when startup fails, so the rollback stops `db` cleanly first.
+- **Use `false` for startup** if your process exits when startup fails, so the rollback stops `db` cleanly first. Call `logger.exit(1)` or `process.exit(1)` afterward, since the shutdown setting applies again from then on and can keep the process alive.
 - **Use `false` for both** if stopping as much as possible matters more than protecting a stuck component.
 
 **Where to set it:** set `keepStuckDependencies` on the manager for everything, and override it for shutdowns or for a failed startup's rollback only where they should differ.
@@ -598,7 +598,7 @@ const lifecycle = new LifecycleManager({
 });
 ```
 
-The most specific setting wins: the call's own option, such as `stopAllComponents({ keepStuckDependencies: false })` or `startAllComponents({ keepStuckDependencies: false })`, then its group, then the manager's `keepStuckDependencies`, then `true`. Neither group affects the other.
+The most specific setting wins: the call's own option, such as `stopAllComponents({ keepStuckDependencies: false })` or `startAllComponents({ keepStuckDependencies: false })`, then its group, then the manager's `keepStuckDependencies`, then `true`. Changing one group does not change the other. Avoid `true` for startups with `false` for shutdowns: undoing the failed startup keeps `db` up, but the manager then stops it as any other stop would, by the shutdown setting.
 
 **If the process has to end:** neither value guarantees it. The process stays alive while `db`, or the stuck hook itself, holds a socket or a timer. When `startAllComponents()` returns `success: false`, call `logger.exit(1)` or `process.exit(1)`. Anything kept up then ends without its `stop()` being called, so set `startupOptions: { keepStuckDependencies: false }` as well if `db` has to be stopped cleanly first. A startup that ends with `startup_timeout` runs no rollback, so call `stopAllComponents({ keepStuckDependencies: false })` before exiting in that case. To end the process after repeated Ctrl+C, use `onForceShutdown` in `repeatedShutdownRequestPolicy`.
 
@@ -614,7 +614,7 @@ The most specific setting wins: the call's own option, such as `stopAllComponent
 - **`stop()` never runs beside a pending `start()` of the same component.** It could close things that `start()` is still creating.
 - **`onShutdownForce()` does not call `stop()` for you.** It is optional, runs after `stop()` has failed (or instead of it for a `forceImmediate` stop), and is what a retry calls. To try `stop()` again, call it from your `onShutdownForce()`, but only if it is safe to call while an earlier `stop()` is still running.
 - **`stopComponent('db')` always follows the configured shutdown setting beside a hung start.** Beside a stalled `app` it refuses whatever the setting, unless you pass `allowStopWithRunningDependents: true`.
-- **A shutdown's or rollback's value outlasts it.** What the manager does on its own afterward, such as a late start's cleanup or detaching signals, keeps following it for a start still running, until another shutdown or rollback ends. So a manager set to `false` does not stop `db` a moment after `stopAllComponents({ keepStuckDependencies: true })` kept it up. The exception is one that ends with `true` and nothing left running: it does not take back an earlier `false`. With no shutdown or rollback before them, those follow the shutdown setting. For a component that stalls after a rollback, the rollback's value also ends once anything new is started, and the shutdown setting takes over.
+- **A shutdown's own value covers what it leaves behind.** After `stopAllComponents({ keepStuckDependencies: true })` kept `db` up, the manager does not stop it a moment later because its configured setting is `false`. The value applies until another shutdown ends, or until the stuck component is started again.
 - **A stall from before a startup does not hold back that startup's rollback,** whatever the setting.
 
 If `app` only needs longer to start, raise its `startupTimeoutMS`, or set it to `0` for no limit. To have a shutdown wait for a start that already timed out, use `waitForAbandonedStarts`. [Multi-Phase Shutdown](#multi-phase-shutdown) has the full rules.
@@ -1717,7 +1717,7 @@ If `attachSignalsOnStart` is enabled, handlers are auto-attached when the first 
 
 If `detachSignalsOnStop` is enabled, currently attached handlers are detached when the last running component stops, whether they were attached manually or automatically. If startup fails before anything is running, handlers attached via `attachSignalsBeforeStartup` are detached during startup cleanup. Handlers stay attached while any component is stalled - a stalled component is not counted as running, but Ctrl+C is how the operator retries or forces it - and come off once the last stall clears: by a later stop, by the original `stop()` or `onShutdownForce()` finishing late, or by unregistering it. In a terminal that also keeps the process running, so the stall can still be dealt with. They also stay while anything is still in flight, such as a startup or shutdown, or a component starting or stopping, and come off once it ends, if nothing is left. An `attachSignals()` call made in the meantime cancels that pending detach. A `stopAllComponents()` that stopped the last component detaches them before it emits `lifecycle-manager:shutdown-completed` (one that stopped nothing leaves them alone). One that ends with a component still running, stalled or stopping keeps them, so the next Ctrl+C still reaches escalation.
 
-A `start()` that the manager gave up on and that is still pending also keeps the handlers attached under `keepStuckDependencies`, as a stall does, so Ctrl+C still reaches your shutdown and force handling. With `keepStuckDependencies: false` it does not, once nothing is running or stalled. In a terminal, attached handlers read stdin, which would keep the process alive for a start that may never finish. A failed startup that rolled back with `keepStuckDependencies: false` releases them the same way, until a later shutdown with `keepStuckDependencies` leaves something running. (Handlers you attached yourself still stay on if no component ever came up, as above.) Ctrl+C then ends the process as it would without the manager. If the start comes up after all, the manager attaches the handlers again before its cleanup stops it, whether you had attached them yourself or not, so Ctrl+C can still retry or force that stop if it stalls. They then come off by the same rules, once nothing is left. They stay off if you called `detachSignals()` yourself, even if that cleanup fails, until something new is started or you attach them again.
+A `start()` that the manager gave up on and that is still pending also keeps the handlers attached under `keepStuckDependencies`, as a stall does, so Ctrl+C still reaches your shutdown and force handling. With `keepStuckDependencies: false` it does not, once nothing is running or stalled. In a terminal, attached handlers read stdin, which would keep the process alive for a start that may never finish. This follows the shutdown setting, after a failed startup too. (Handlers you attached yourself still stay on if no component ever came up, as above.) Ctrl+C then ends the process as it would without the manager. If the start comes up after all, the manager attaches the handlers again before its cleanup stops it, whether you had attached them yourself or not, so Ctrl+C can still retry or force that stop if it stalls. They then come off by the same rules, once nothing is left. They stay off if you called `detachSignals()` yourself, even if that cleanup fails, until something new is started or you attach them again.
 
 #### `detachSignals()`
 

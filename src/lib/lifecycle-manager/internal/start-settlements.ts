@@ -43,33 +43,39 @@ export function isHungStart(settlement: StartSettlement): boolean {
  * and hook entry asks whether a raw start is still pending.
  */
 export class StartSettlements {
+  // By component: see `rememberKeepStuckDependencies()`.
+  private readonly keptByLastShutdown = new WeakMap<BaseComponent, boolean>();
+
   constructor(private readonly core: ManagerCore) {}
 
   /**
-   * As a shutdown or a failed startup's rollback ends, records its `keepStuckDependencies` on every
-   * start still running. One that is hung, or hangs later, goes by it in the manager's
-   * own automatic stops and signal detach: a value set for one call would otherwise end
-   * with that call, and the manager's default could then stop what the call kept up, or
-   * keep the process alive for a start it let go of.
-   *
-   * One with `keepStuckDependencies` that left nothing running does not take back an earlier
-   * release: it has nothing up to protect, and would keep signals attached, and so the
-   * process alive, for a start already let go of.
+   * As a shutdown ends, records its `keepStuckDependencies` for every component, until
+   * another shutdown ends or the component is started again. The stops and signal detach
+   * the manager makes on its own afterward go by it: a value set for one call would
+   * otherwise end with that call, and the configured one could then stop what the call
+   * kept up, or keep the process alive for a start it let go of. Every component, as one
+   * still starting or stopping can get stuck later.
    */
   public rememberKeepStuckDependencies(
     shouldKeepStuckDependencies: boolean,
   ): void {
-    const doesKeepEarlierRelease =
-      shouldKeepStuckDependencies &&
-      this.core.state.runningComponents.size === 0;
-    for (const settlement of this.core.state.runningStarts) {
-      if (
-        !doesKeepEarlierRelease ||
-        settlement.lastKeepStuckDependencies !== false
-      ) {
-        settlement.lastKeepStuckDependencies = shouldKeepStuckDependencies;
+    for (const name of this.core.state.componentStates.keys()) {
+      const component = this.core.registry.getComponent(name);
+      if (component !== undefined) {
+        this.keptByLastShutdown.set(component, shouldKeepStuckDependencies);
       }
     }
+  }
+
+  /**
+   * Whether `component`, if it is stuck, holds up what it depends on once no shutdown is
+   * running: by the last shutdown that ended beside it, if any, or the configured setting.
+   */
+  public doesStuckComponentHold(component: BaseComponent | undefined): boolean {
+    return (
+      (component && this.keptByLastShutdown.get(component)) ??
+      this.core.config.shutdownOptions.keepStuckDependencies
+    );
   }
 
   /**
@@ -195,6 +201,7 @@ export class StartSettlements {
       // Counted only once an attempt is recorded: what a follow-up shutdown reads as a
       // start the caller began after its pass ended.
       this.core.state.startAttemptsBegun++;
+      this.keptByLastShutdown.delete(component);
     }
     return settlement;
   }
@@ -365,18 +372,18 @@ export class StartSettlements {
 
   /**
    * Whether a `start()` call of `component` under `name` is still running, counting one
-   * the manager gave up on (`isHungStart()`) only if `doesHungStartHold` says so.
+   * the manager gave up on (`isHungStart()`) only with `shouldCountHung`.
    */
   public hasHoldingStart(
     name: string,
     component: BaseComponent,
-    doesHungStartHold: (settlement: StartSettlement) => boolean,
+    shouldCountHung: boolean,
   ): boolean {
     for (const settlement of this.core.state.runningStartsByName.get(name) ??
       []) {
       if (
         settlement.component === component &&
-        (!isHungStart(settlement) || doesHungStartHold(settlement))
+        (shouldCountHung || !isHungStart(settlement))
       ) {
         return true;
       }

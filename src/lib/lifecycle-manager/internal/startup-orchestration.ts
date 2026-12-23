@@ -1655,11 +1655,6 @@ export class StartupOrchestration {
     run.abandonReason = 'failed and rolled back';
     run.bulkStartup.isRollingBack = true;
     await this.rollbackStartup(run, names);
-    if (!run.hasShutdownBegun()) {
-      this.core.startSettlements.rememberKeepStuckDependencies(
-        run.shouldKeepStuckDependencies,
-      );
-    }
   }
 
   /**
@@ -1945,7 +1940,6 @@ export class StartupOrchestration {
           this.core.state.runningComponents.has(name),
         ),
         stallsBeforeStartup,
-        shouldKeepStuckDependencies,
       );
     }
   }

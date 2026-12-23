@@ -37,7 +37,7 @@ function run(
       stop() {}
     }
     const mode = ${JSON.stringify(mode)};
-    const manager = new LifecycleManager({ logger, shutdownWarningTimeoutMS: mode === 'warning-timeout' ? 100 : -1, attachSignalsOnStart: true, detachSignalsOnStop: true, ...(mode === 'startup' || mode === 'rollback-beside' ? { startupOptions: { keepStuckDependencies: false } } : { shutdownOptions: { keepStuckDependencies: false } }) });
+    const manager = new LifecycleManager({ logger, shutdownWarningTimeoutMS: mode === 'warning-timeout' ? 100 : -1, attachSignalsOnStart: true, detachSignalsOnStop: true, keepStuckDependencies: false });
     const app = new Hung(logger, { name: 'app', dependencies: ['db'], startupTimeoutMS: 100 });
     const failing = new Hung(logger, { name: 'failing' });
     const db = new Database(logger, { name: 'db' });

@@ -3108,6 +3108,9 @@ export class ShutdownPassRunner {
 
       return this.core.dispatcher.withTransition(() => {
         this.core.state.lastShutdownResult = copyShutdownResult(result);
+        this.core.startSettlements.rememberKeepStuckDependencies(
+          shouldKeepStuckDependencies,
+        );
 
         if (!didAnnounceShutdown) {
           didAnnounceShutdown = true;

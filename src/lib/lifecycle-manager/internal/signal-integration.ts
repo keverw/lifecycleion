@@ -515,11 +515,10 @@ export class SignalIntegration {
     );
   }
 
-  // Under the `keepStuckDependencies` of the last shutdown or rollback that ended beside it, if any.
+  // Under the `keepStuckDependencies` of the last shutdown that ended beside it, if any.
   private doesHungStartKeepSignals(settlement: StartSettlement): boolean {
-    return (
-      settlement.lastKeepStuckDependencies ??
-      this.core.shutdownPass.isKeepStuckDependenciesInEffect
+    return this.core.startSettlements.doesStuckComponentHold(
+      settlement.component,
     );
   }
 

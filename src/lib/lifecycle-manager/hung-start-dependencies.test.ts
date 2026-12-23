@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test';
 import { sleep } from '../sleep';
 import type { LifecycleManager } from './lifecycle-manager';
-import { deferred, fakeSignals, Plain, setup } from './test-helpers';
+import {
+  claimReports,
+  deferred,
+  fakeSignals,
+  Plain,
+  setup,
+} from './test-helpers';
 import type { LifecycleManagerOptions, StartupOptions } from './types';
 
 // A start the manager gave up on, still pending, may have come up and be using its
@@ -413,11 +419,12 @@ test("a restart's startup takes keepStuckDependencies from its startupOptions", 
 });
 
 for (const shouldKeep of [true, false]) {
-  test(`what a rollback leaves up for a start that hangs later follows that startup's keepStuckDependencies (${shouldKeep})`, async () => {
+  test(`what a rollback leaves up for a start that hangs later follows shutdownOptions.keepStuckDependencies (${shouldKeep})`, async () => {
     const { manager, start, end } = await register({
       detachSignalsOnStop: true,
       attachSignalsOnStart: true,
-      startupOptions: { keepStuckDependencies: shouldKeep },
+      startupOptions: { keepStuckDependencies: !shouldKeep },
+      shutdownOptions: { keepStuckDependencies: shouldKeep },
     });
     const signals = fakeSignals(manager);
     // Fails the startup with app's own start still within its timeout.
@@ -451,7 +458,7 @@ test('signals come off when a start hangs after a startup without keepStuckDepen
   const { manager, end } = await register({
     detachSignalsOnStop: true,
     attachSignalsOnStart: true,
-    startupOptions: { keepStuckDependencies: false },
+    keepStuckDependencies: false,
   });
   const signals = fakeSignals(manager);
   const app = manager.getComponentInstance('app') as Plain;
@@ -475,11 +482,11 @@ test('signals come off when a start hangs after a startup without keepStuckDepen
   }
 });
 
-test('signals come off after a failed startup without keepStuckDependencies, though a shutdown would keep them, and return if the start comes up', async () => {
+test('signals come off after a failed startup without keepStuckDependencies, and return if the start comes up', async () => {
   const { manager, start, calls, end } = await register({
     detachSignalsOnStop: true,
     attachSignalsOnStart: true,
-    startupOptions: { keepStuckDependencies: false },
+    keepStuckDependencies: false,
   });
   const signals = fakeSignals(manager);
   const app = manager.getComponentInstance('app') as Plain;
@@ -575,31 +582,11 @@ test("a shutdown's own keepStuckDependencies holds up a hung dependency that com
   }
 });
 
-test('a shutdown that leaves nothing up does not keep signals attached for a start a rollback let go of', async () => {
-  const { manager, end } = await register({
-    detachSignalsOnStop: true,
-    attachSignalsOnStart: true,
-    startupOptions: { keepStuckDependencies: false },
-  });
-  const signals = fakeSignals(manager);
-  try {
-    await manager.startAllComponents();
-    expect(signals.isAttached()).toBe(false);
-    await manager.startComponent('other');
-    expect(signals.isAttached()).toBe(true);
-    await manager.stopAllComponents();
-    expect(signals.isAttached()).toBe(false);
-    await manager.startComponent('other');
-    await manager.stopComponent('other');
-    expect(signals.isAttached()).toBe(false);
-  } finally {
-    await end();
-  }
-});
-
 for (const stuck of ['hangs', 'stalls'] as const) {
-  test(`a shutdown takes over from the keepStuckDependencies of an earlier rollback for a late start left up for a component that ${stuck}`, async () => {
-    const { logger, manager } = setup();
+  test(`a shutdown's own keepStuckDependencies outlasts it for a late start left up for a component that ${stuck}`, async () => {
+    const { logger, manager } = setup({
+      keepStuckDependencies: false,
+    });
     const opening = deferred();
     const using = deferred();
     const failing = deferred();
@@ -637,7 +624,9 @@ for (const stuck of ['hangs', 'stalls'] as const) {
       expect((await bulk).code).toBe('required_component_failed');
       expect(running(manager)).toEqual(['db']);
 
-      const stopping = manager.stopAllComponents();
+      const stopping = manager.stopAllComponents({
+        keepStuckDependencies: true,
+      });
       if (stuck === 'stalls') {
         using.resolve();
       }
@@ -863,6 +852,148 @@ for (const stuck of ['hangs', 'stalls'] as const) {
       });
       using.resolve();
       await manager.stopAllComponents({ keepStuckDependencies: false });
+      await logger.close();
+    }
+  });
+}
+
+for (const shouldKeep of [true, false]) {
+  test(`what a rollback leaves up for a component that stalls later follows shutdownOptions.keepStuckDependencies (${shouldKeep})`, async () => {
+    const { manager, start, end } = await register({
+      startupOptions: { keepStuckDependencies: !shouldKeep },
+      shutdownOptions: { keepStuckDependencies: shouldKeep },
+    });
+    const app = manager.getComponentInstance('app') as Plain;
+    Object.defineProperty(app, 'startupTimeoutMS', { value: 0 });
+    const fail = () => Promise.reject(new Error('stop failed'));
+    Object.assign(app, { stop: fail, onShutdownForce: fail });
+    const other = manager.getComponentInstance('other') as Plain;
+    other.start = () => {
+      void manager.startComponent('app', { allowDuringBulkStartup: true });
+      return Promise.reject(new Error('bad config'));
+    };
+    try {
+      await manager.startAllComponents();
+      expect(running(manager)).toEqual(['db']);
+      start.resolve();
+      await waitFor(() => manager.isComponentRunning('app'));
+      await manager.stopComponent('app');
+      expect(manager.getStalledComponentNames()).toEqual(['app']);
+      await sleep(30);
+      expect(running(manager)).toEqual(shouldKeep ? ['db'] : []);
+    } finally {
+      Object.assign(app, {
+        stop: () => Promise.resolve(),
+        onShutdownForce: () => Promise.resolve(),
+      });
+      await end();
+    }
+  });
+}
+
+test("a shutdown's own keepStuckDependencies still counts once a start it left hung comes up and stalls", async () => {
+  const { logger, manager } = setup({ keepStuckDependencies: false });
+  const opening = deferred();
+  const using = deferred();
+  const db = new Plain(logger, 'db');
+  db.start = () => opening.promise;
+  Object.defineProperty(db, 'startupTimeoutMS', { value: 20 });
+  const app = new Plain(logger, 'app', ['db']);
+  app.start = () => using.promise;
+  Object.defineProperty(app, 'startupTimeoutMS', { value: 100 });
+  const fail = () => Promise.reject(new Error('stop failed'));
+  Object.assign(app, { stop: fail, onShutdownForce: fail });
+  for (const component of [db, app, new Plain(logger, 'other')]) {
+    await manager.registerComponent(component);
+  }
+  try {
+    await manager.startComponent('db');
+    const starting = manager.startComponent('app', {
+      allowNonRunningDependencies: true,
+    });
+    opening.resolve();
+    await waitFor(() => manager.isComponentRunning('db'));
+    await manager.stopAllComponents({ keepStuckDependencies: true });
+    await starting;
+    // Cancels the follow-up shutdown, which would carry the call's options.
+    await manager.startComponent('other');
+    using.resolve();
+    await waitFor(() => manager.getStalledComponentNames().length > 0);
+    await sleep(30);
+    expect(manager.getStalledComponentNames()).toEqual(['app']);
+    expect(running(manager).sort()).toEqual(['db', 'other']);
+  } finally {
+    using.resolve();
+    Object.assign(app, {
+      stop: () => Promise.resolve(),
+      onShutdownForce: () => Promise.resolve(),
+    });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+for (const ending of ['runs out of budget', 'crashes'] as const) {
+  test(`a shutdown's own keepStuckDependencies outlasts it for a component that stalls after the shutdown ${ending}`, async () => {
+    const { logger, manager } = setup({ keepStuckDependencies: false });
+    const opening = deferred();
+    const using = deferred();
+    const stopping = deferred();
+    const db = new Plain(logger, 'db');
+    db.start = () => opening.promise;
+    Object.defineProperty(db, 'startupTimeoutMS', { value: 20 });
+    const app = new Plain(logger, 'app', ['db']);
+    app.start = () => using.promise;
+    app.stop = () => stopping.promise;
+    const fail = () => Promise.reject(new Error('force failed'));
+    Object.assign(app, { onShutdownForce: fail });
+    for (const component of [db, app, new Plain(logger, 'other')]) {
+      await manager.registerComponent(component);
+    }
+    const isComponentRunning = manager.isComponentRunning.bind(manager);
+    const { release } = claimReports();
+    try {
+      await manager.startComponent('db');
+      const starting = manager.startComponent('app', {
+        allowNonRunningDependencies: true,
+      });
+      opening.resolve();
+      await waitFor(() => manager.isComponentRunning('db'));
+      using.resolve();
+      await starting;
+      expect(running(manager)).toEqual(['db', 'app']);
+      if (ending === 'crashes') {
+        manager.isComponentRunning = () => {
+          throw new Error('override exploded');
+        };
+      }
+      const result = await manager.stopAllComponents({
+        keepStuckDependencies: true,
+        timeoutMS: 30,
+      });
+      manager.isComponentRunning = isComponentRunning;
+      expect(result.code).toBe(
+        ending === 'crashes' ? 'operation_crashed' : 'shutdown_timeout',
+      );
+      // Cancels the follow-up shutdown, which would carry the call's options.
+      await manager.startComponent('other');
+      const stopped =
+        ending === 'crashes' ? manager.stopComponent('app') : undefined;
+      stopping.reject(new Error('stop failed'));
+      await stopped;
+      await waitFor(() => manager.getStalledComponentNames().length > 0);
+      await sleep(30);
+      expect(manager.getStalledComponentNames()).toEqual(['app']);
+      expect(manager.isComponentRunning('db')).toBe(true);
+    } finally {
+      manager.isComponentRunning = isComponentRunning;
+      release();
+      stopping.promise.catch(() => {});
+      Object.assign(app, {
+        stop: () => Promise.resolve(),
+        onShutdownForce: () => Promise.resolve(),
+      });
+      await manager.stopAllComponents();
       await logger.close();
     }
   });

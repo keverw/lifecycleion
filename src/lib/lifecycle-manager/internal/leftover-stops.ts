@@ -16,10 +16,8 @@ interface Leftover {
   readonly isRefusedStop: boolean;
   // A rollback's stalls from before its startup: they hold back none of its stops.
   readonly stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>;
-  // The rollback's `keepStuckDependencies`, or undefined for a refused automatic stop.
-  readonly keepStuckDependencies: boolean | undefined;
   // The last shutdown, and the count of starts, begun as this was marked: once there has
-  // been another of either, the rollback's settings above no longer apply.
+  // been another of either, those stalls no longer count as the rollback's to ignore.
   readonly shutdownToken: string;
   readonly startAttempts: number;
   // The state and error a late start's cleanup leaves once it is stopped.
@@ -67,7 +65,6 @@ export class LeftoverStops {
       outcome?.token === state.componentStartAttemptTokens.get(name)
         ? outcome
         : undefined,
-      undefined,
     );
   }
 
@@ -117,7 +114,6 @@ export class LeftoverStops {
   public addRollback(
     names: readonly string[],
     stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
-    shouldKeepStuckDependencies: boolean,
   ): void {
     for (const name of names) {
       const earlier = this.leftovers.get(name);
@@ -133,7 +129,6 @@ export class LeftoverStops {
         refused !== undefined,
         isLateStart ? new Map() : stallsBeforeStartup,
         refused?.cleanupOutcome,
-        shouldKeepStuckDependencies,
       );
     }
   }
@@ -181,7 +176,6 @@ export class LeftoverStops {
     isRefusedStop: boolean,
     stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
     cleanupOutcome: LateStartCleanupOutcome | undefined,
-    shouldKeepStuckDependencies: boolean | undefined,
   ): void {
     const { state } = this.core;
     const component = this.core.registry.getComponent(name);
@@ -194,7 +188,6 @@ export class LeftoverStops {
       isRefusedStop,
       stallsBeforeStartup,
       cleanupOutcome,
-      keepStuckDependencies: shouldKeepStuckDependencies,
       shutdownToken: state.shutdownToken,
       startAttempts: state.startAttemptsBegun,
     });
@@ -288,9 +281,6 @@ export class LeftoverStops {
       isStartupRollback: true,
       stallsBeforeStartup: isRollbackCurrent
         ? leftover.stallsBeforeStartup
-        : undefined,
-      keepStuckDependencies: isRollbackCurrent
-        ? leftover.keepStuckDependencies
         : undefined,
       // Checked again right at the claim: a getter the stop reads can begin a shutdown.
       hasShutdownBegun: () =>

@@ -30,7 +30,7 @@ import type {
 } from '../types';
 import { abortHookSignal, createHookAbortController } from './hook-abort';
 import type { ManagerCore } from './manager-core';
-import { isStartUnfinished, type StartSettlement } from './manager-state';
+import { isStartUnfinished } from './manager-state';
 import { isHungStart } from './start-settlements';
 import {
   crashedComponentResult,
@@ -65,8 +65,8 @@ export interface IndividualStopContext {
   stallsBeforeStartup?: ReadonlyMap<string, ComponentStallInfo>;
   /**
    * A rollback's `keepStuckDependencies`: whether a stuck dependent - a hung start, or a stall
-   * recorded since `stallsBeforeStartup` - holds this component up. Left out, a stall
-   * always does, and a hung start does as `hasPendingStart()` reads it.
+   * recorded since `stallsBeforeStartup` - holds this component up. Left out, see
+   * `isHeldByStall()` and `hasPendingStart()`.
    */
   readonly keepStuckDependencies?: boolean;
   hasShutdownBegun?: () => boolean;
@@ -84,6 +84,11 @@ export interface StopPassDeadline {
   readonly isPast: () => boolean;
   /** Set when the stop was not attempted because the deadline had passed. */
   didSkip: boolean;
+}
+
+/** Whether the manager makes the stop on its own, rather than for a caller. */
+function isManagersOwnStop(context: IndividualStopContext): boolean {
+  return context.isAutomaticStop === true || context.isStartupRollback === true;
 }
 
 /** What a dependent is doing that keeps an individual stop from removing its dependency. */
@@ -457,8 +462,7 @@ export class ComponentStop {
     // Nobody asked for this stop, so it holds off as a shutdown does: for a component
     // that depends on `name` through ones already down as well. A caller's own stop
     // checks only who depends on `name` directly.
-    const isManagerStop =
-      context.isAutomaticStop === true || context.isStartupRollback === true;
+    const isManagerStop = isManagersOwnStop(context);
     // Re-read at each claim boundary: dependency getters can change their answers
     // without a registration-generation change, so prior reads cannot be reused.
     // A dependency getter can also register a new dependent. Use the settled
@@ -937,8 +941,7 @@ export class ComponentStop {
         this.core.state.componentStates.get(dependent) === 'starting' ||
         // Between a restart's stop and its start: down, but about to start again. A
         // caller may still stop its dependency, the manager does not.
-        ((context.isAutomaticStop === true ||
-          context.isStartupRollback === true) &&
+        (isManagersOwnStop(context) &&
           this.core.restart.isRestarting(dependent))
       ) {
         activity.set(component, 'starting');
@@ -949,8 +952,7 @@ export class ComponentStop {
         // pass holds the dependencies of a stall it leaves alone. A stall from before
         // this startup does not hold back what its rollback stops: one recorded since -
         // its own rollback's, or a late start's cleanup - does, under `keepStuckDependencies`.
-        context.keepStuckDependencies !== false &&
-        this.core.state.stalledComponents.has(dependent) &&
+        this.isHeldByStall(dependent, component, context) &&
         (context.isStartupRollback !== true ||
           context.stallsBeforeStartup?.get(dependent) !==
             this.core.state.stalledComponents.get(dependent))
@@ -959,6 +961,23 @@ export class ComponentStop {
       }
     }
     return activity;
+  }
+
+  // Whether `dependent` is stalled and holds up what it depends on. A caller's stop is
+  // always refused beside a stall, and a stop made while a shutdown runs is left to that
+  // shutdown's own handling of stalls.
+  private isHeldByStall(
+    dependent: string,
+    component: BaseComponent,
+    context: IndividualStopContext,
+  ): boolean {
+    return (
+      this.core.state.stalledComponents.has(dependent) &&
+      (context.keepStuckDependencies ??
+        (!isManagersOwnStop(context) ||
+          this.core.shutdownPass.isShuttingDown ||
+          this.core.startSettlements.doesStuckComponentHold(component)))
+    );
   }
 
   // An unfinished start of this registration, under its current attempt token, or any
@@ -973,16 +992,13 @@ export class ComponentStop {
     // A shutdown pass under `waitForAbandonedStarts` keeps up what such a start uses too,
     // so a stop the manager makes beside it does as well.
     const passOptions = this.core.state.activeShutdownPass?.options;
-    const isManagersOwnStop =
-      context.isAutomaticStop === true || context.isStartupRollback === true;
     // With no pass running, a stop the manager makes on its own goes by the last shutdown
-    // or rollback that ended beside the start, and a caller's by the configured option.
-    const doesHungStartHold = (settlement: StartSettlement): boolean =>
+    // that ended beside the start, and a caller's by the configured option.
+    const shouldHungStartHold =
       (context.keepStuckDependencies ??
-        (isManagersOwnStop && passOptions === undefined
-          ? settlement.lastKeepStuckDependencies
-          : undefined) ??
-        this.core.shutdownPass.isKeepStuckDependenciesInEffect) ||
+        (isManagersOwnStop(context) && passOptions === undefined
+          ? this.core.startSettlements.doesStuckComponentHold(component)
+          : this.core.shutdownPass.isKeepStuckDependenciesInEffect)) ||
       (passOptions?.waitForAbandonedStarts === true &&
         !passOptions.allowStopWithPendingStarts);
     const settlements =
@@ -990,7 +1006,7 @@ export class ComponentStop {
     for (const settlement of settlements) {
       if (
         isStartUnfinished(settlement) &&
-        (!isHungStart(settlement) || doesHungStartHold(settlement)) &&
+        (shouldHungStartHold || !isHungStart(settlement)) &&
         settlement.component === component &&
         this.core.startSettlements.isCurrentStartAttempt(
           dependent,
@@ -1005,7 +1021,7 @@ export class ComponentStop {
     return this.core.startSettlements.hasHoldingStart(
       dependent,
       component,
-      doesHungStartHold,
+      shouldHungStartHold,
     );
   }
 
