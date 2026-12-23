@@ -449,8 +449,8 @@ export interface StopAllOptions {
    *
    * It also keeps up what a stuck component depends on: a stalled one, or a start the
    * manager gave up on whose `start()` is still pending, which may have come up. Such a
-   * start does not halt the pass. In `shutdownOptions` it also decides that for a failed
-   * startup's rollback and for stopComponent() beside such a start.
+   * start does not halt the pass. In `shutdownOptions` it also decides that for
+   * stopComponent() beside such a start. Its default is the manager's own `haltOnStall`.
    */
   haltOnStall?: boolean | null;
   /**
@@ -1045,6 +1045,13 @@ export interface StartupOptions {
   ignoreStalledComponents?: boolean | null;
   /** Startup time budget in milliseconds, excluding failure rollback (default: constructor's startupTimeoutMS) */
   timeoutMS?: number | null;
+  /**
+   * Whether, if this startup fails, its rollback keeps up what a stuck component depends
+   * on: a start the manager gave up on whose `start()` is still pending, or a component
+   * that stalled during this startup. Without it the rollback stops them. (default: the
+   * constructor's `startupOptions.haltOnStall`, then its `haltOnStall`)
+   */
+  haltOnStall?: boolean | null;
 }
 
 /**
@@ -1484,6 +1491,21 @@ export interface LifecycleManagerOptions {
 
   /** Global timeout for startup in ms (default: 60000, 0 = disabled) */
   startupTimeoutMS?: number | null;
+
+  /**
+   * Whether a stuck component keeps what it depends on up (default: true): one whose stop
+   * failed, or whose `start()` is still pending after the manager gave up on it. In a
+   * shutdown it also decides whether a failed stop halts the pass. The
+   * default for `shutdownOptions.haltOnStall` and `startupOptions.haltOnStall`, which
+   * override it for shutdowns and individual stops, and for a failed startup's rollback.
+   */
+  haltOnStall?: boolean | null;
+
+  /**
+   * Defaults for every startAllComponents() call, which a call's own options override.
+   * The startup's time budget is `startupTimeoutMS`.
+   */
+  startupOptions?: Pick<StartupOptions, 'haltOnStall'> | null;
 
   /**
    * Defaults for every stopAllComponents() pass - manual calls as well as signal and

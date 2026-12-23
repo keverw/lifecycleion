@@ -56,6 +56,7 @@ export interface ManagerConfig {
   readonly shutdownWarningTimeoutMS: number;
   readonly messageTimeoutMS: number;
   readonly startupTimeoutMS: number;
+  readonly startupOptions: { readonly haltOnStall: boolean };
   readonly shutdownOptions: ShutdownPassOptions;
   readonly attachSignalsBeforeStartup: boolean;
   readonly attachSignalsOnStart: boolean;
@@ -98,6 +99,19 @@ export function resolveManagerConfig(
     60000,
     'startupTimeoutMS',
   );
+  // What `startupOptions` and `shutdownOptions` each fall back to, neither to the other.
+  const shouldHaltOnStallByDefault = configFlag(
+    options.haltOnStall,
+    'haltOnStall',
+    true,
+  );
+  const startupOptions = Object.freeze({
+    haltOnStall: configFlag(
+      configObject(options.startupOptions, 'startupOptions')?.haltOnStall,
+      'startupOptions.haltOnStall',
+      shouldHaltOnStallByDefault,
+    ),
+  });
   // Each field read once, off the caller's object itself, so inherited and
   // non-enumerable ones - a class getter's timeout - count like own fields; a spread
   // copy would drop them. Each is validated as it is read, before the next is read: a
@@ -120,7 +134,7 @@ export function resolveManagerConfig(
   const shouldHaltOnStall = configFlag(
     requestedShutdownOptions?.haltOnStall,
     'shutdownOptions.haltOnStall',
-    true,
+    shouldHaltOnStallByDefault,
   );
   const allowStopWithPendingStarts = configFlag(
     requestedShutdownOptions?.allowStopWithPendingStarts,
@@ -152,6 +166,7 @@ export function resolveManagerConfig(
     shutdownWarningTimeoutMS,
     messageTimeoutMS,
     startupTimeoutMS,
+    startupOptions,
     shutdownOptions,
     attachSignalsBeforeStartup: configFlag(
       options.attachSignalsBeforeStartup,

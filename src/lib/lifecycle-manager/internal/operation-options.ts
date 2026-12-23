@@ -151,11 +151,15 @@ export function snapshotRestartComponentOptions(
   });
 }
 
-/** `timeoutMS` is kept as read: it is validated after the availability refusals. */
+/**
+ * `timeoutMS` is kept as read: it is validated after the availability refusals.
+ * `haltOnStall` is `undefined` when not given, for the manager's `startupOptions` default.
+ */
 export type StartupOptionsSnapshot = Snapshot<
   {
     ignoreStalledComponents: boolean;
     timeoutMS: StartupOptions['timeoutMS'];
+    haltOnStall: boolean | undefined;
   },
   'StartupOptions'
 >;
@@ -176,6 +180,7 @@ function readStartupOptions(
       false,
     ),
     timeoutMS: numberOption(options?.timeoutMS, 'timeoutMS'),
+    haltOnStall: optionalFlagOption(options?.haltOnStall, 'haltOnStall'),
   });
 }
 
@@ -252,10 +257,15 @@ export function snapshotRestartAllOptions(
     'ignoreStalledComponents',
     false,
   );
+  const shouldHaltOnStall = optionalFlagOption(
+    startupOptions?.haltOnStall,
+    'startupOptions.haltOnStall',
+  );
   return freezeSnapshot<RestartAllOptionsSnapshot>({
     startupOptions: freezeSnapshot<StartupOptionsSnapshot>({
       ignoreStalledComponents: shouldIgnoreStalledComponents,
       timeoutMS: startupTimeoutMS,
+      haltOnStall: shouldHaltOnStall,
     }),
     shutdownTimeoutMS: numberOption(
       options?.shutdownTimeoutMS,
@@ -480,8 +490,8 @@ function flagOption(
 }
 
 /**
- * A flag whose default is applied later - a shutdown pass's, from the manager's
- * `shutdownOptions` - kept `undefined` when left out or `null`.
+ * A flag whose default is applied later - from the manager's `shutdownOptions` or
+ * `startupOptions` - kept `undefined` when left out or `null`.
  */
 function optionalFlagOption(value: unknown, name: string): boolean | undefined {
   return value === undefined || value === null

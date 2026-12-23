@@ -321,7 +321,7 @@ test('the follow-up shutdown runs under the options of the shutdown that armed i
 
 test('a startup rollback stops the dependencies of a start that timed out and never settles without haltOnStall', async () => {
   const { logger, manager } = setup({
-    shutdownOptions: { haltOnStall: false },
+    startupOptions: { haltOnStall: false },
   });
   const db = new Plain(logger, 'db');
   const { component: worker, start: workerStart } = timedOutWorker(

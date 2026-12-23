@@ -1019,6 +1019,7 @@ export class RestartOperations {
       ignoreStalledComponents:
         restartOptions.startupOptions.ignoreStalledComponents,
       timeoutMS: startupTimeoutMS,
+      haltOnStall: restartOptions.startupOptions.haltOnStall,
     });
     const shutdownTimeoutMS = resolveOperationTimeoutMS(
       restartOptions.shutdownTimeoutMS,

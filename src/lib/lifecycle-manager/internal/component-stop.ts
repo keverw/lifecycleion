@@ -63,6 +63,12 @@ export interface IndividualStopContext {
   isAutomaticStop?: boolean;
   /** The stalls recorded when this startup began; see dependents check. */
   stallsBeforeStartup?: ReadonlyMap<string, ComponentStallInfo>;
+  /**
+   * A rollback's `haltOnStall`: whether a stuck dependent - a hung start, or a stall
+   * recorded since `stallsBeforeStartup` - holds this component up. Left out, a stall
+   * always does, and a hung start does under `ShutdownPass.isHaltOnStallInEffect`.
+   */
+  readonly haltOnStall?: boolean;
   hasShutdownBegun?: () => boolean;
   /** Asked again and again (`LeftoverStops`), so a refusal for dependents is not logged. */
   readonly isQuietAboutDependents?: boolean;
@@ -538,6 +544,7 @@ export class ComponentStop {
    */
   public readActiveWorkByName(
     stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
+    shouldHaltOnStall: boolean,
   ): Map<string, DependentWork> {
     const byName = new Map<string, DependentWork>();
     // No component is excluded: an empty name is never registered.
@@ -546,6 +553,7 @@ export class ComponentStop {
       claimed: false,
       isStartupRollback: true,
       stallsBeforeStartup,
+      haltOnStall: shouldHaltOnStall,
     });
     for (const [component, kind] of work) {
       byName.set(this.core.registry.nameOf(component), kind);
@@ -934,13 +942,14 @@ export class ComponentStop {
           this.core.restart.isRestarting(dependent))
       ) {
         activity.set(component, 'starting');
-      } else if (this.hasPendingStart(dependent, component)) {
+      } else if (this.hasPendingStart(dependent, component, context)) {
         activity.set(component, 'pending');
       } else if (
         // A stalled dependent's stop may still be using this component, as a shutdown
         // pass holds the dependencies of a stall it leaves alone. A stall from before
         // this startup does not hold back what its rollback stops: one recorded since -
-        // its own rollback's, or a late start's cleanup - does.
+        // its own rollback's, or a late start's cleanup - does, under `haltOnStall`.
+        context.haltOnStall !== false &&
         this.core.state.stalledComponents.has(dependent) &&
         (context.isStartupRollback !== true ||
           context.stallsBeforeStartup?.get(dependent) !==
@@ -959,12 +968,13 @@ export class ComponentStop {
   private hasPendingStart(
     dependent: string,
     component: BaseComponent,
+    context: IndividualStopContext,
   ): boolean {
     // A shutdown pass under `waitForAbandonedStarts` keeps up what such a start uses too,
     // so a stop the manager makes beside it does as well.
     const passOptions = this.core.state.activeShutdownPass?.options;
     const shouldHungStartHold =
-      this.core.shutdownPass.isHaltOnStallInEffect ||
+      (context.haltOnStall ?? this.core.shutdownPass.isHaltOnStallInEffect) ||
       (passOptions?.waitForAbandonedStarts === true &&
         !passOptions.allowStopWithPendingStarts);
     const settlements =

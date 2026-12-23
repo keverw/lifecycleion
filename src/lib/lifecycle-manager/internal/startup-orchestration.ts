@@ -91,6 +91,8 @@ class StartupRun {
       string,
       ComponentStallInfo
     >,
+    // Whether a stuck component holds back its rollback's stops of what it depends on.
+    public readonly shouldHaltOnStall: boolean,
   ) {
     // Counted from when the startup was called: its option reads, signal attach and
     // `signals-attached` listeners are caller code that spends the budget too.
@@ -227,6 +229,7 @@ export class StartupOrchestration {
       startTime,
       effectiveTimeout,
       restart?.restartSnapshots,
+      startupOptions.haltOnStall ?? this.core.config.startupOptions.haltOnStall,
     );
     if (!(run instanceof StartupRun)) {
       return run;
@@ -335,6 +338,7 @@ export class StartupOrchestration {
     startTime: number,
     effectiveTimeout: number,
     restartSnapshots: Map<string, RestartStartSnapshot> | undefined,
+    shouldHaltOnStall: boolean,
   ): StartupRun | StartupResult {
     // The latch goes up before the attach, not after it: attaching emits
     // `lifecycle-manager:signals-attached` synchronously, and a listener that calls
@@ -428,6 +432,7 @@ export class StartupOrchestration {
       didAutoAttachSignalsForBulkStartup,
       hasShutdownBegun,
       new Map(this.core.state.stalledComponents),
+      shouldHaltOnStall,
     );
     // The startup deadline bounds starts. Rollback has its own stop timeouts. Armed
     // with what the budget has left, as it counts from when the startup was called.
@@ -1649,6 +1654,9 @@ export class StartupOrchestration {
     run.abandonReason = 'failed and rolled back';
     run.bulkStartup.isRollingBack = true;
     await this.rollbackStartup(run, names);
+    if (!run.shouldHaltOnStall && !run.hasShutdownBegun()) {
+      this.core.startSettlements.releaseRunningStarts();
+    }
   }
 
   /**
@@ -1748,7 +1756,12 @@ export class StartupOrchestration {
     run: StartupRun,
     startedComponents: string[],
   ): Promise<void> {
-    const { rolledBackNames, hasShutdownBegun, stallsBeforeStartup } = run;
+    const {
+      rolledBackNames,
+      hasShutdownBegun,
+      stallsBeforeStartup,
+      shouldHaltOnStall,
+    } = run;
     // Unexpected stops not yet reconciled are reported first, and again before each
     // stop, since one can be reported while the previous stop is awaited: an optional
     // one as a failed optional start, and a member already down is not rolled back.
@@ -1821,8 +1834,10 @@ export class StartupOrchestration {
     for (;;) {
       const keptBefore = run.bulkStartup.keptLateStarts.size;
       refusedForDependents.clear();
-      const workBefore =
-        this.core.componentStop.readActiveWorkByName(stallsBeforeStartup);
+      const workBefore = this.core.componentStop.readActiveWorkByName(
+        stallsBeforeStartup,
+        shouldHaltOnStall,
+      );
       for (const name of componentsToRollback) {
         // A shutdown that began while the previous stop was awaited owns the rest of the
         // teardown: announcing or marking a rollback this loop will not run would mislead.
@@ -1858,6 +1873,7 @@ export class StartupOrchestration {
             stallsBeforeStartup: this.core.leftoverStops.isLateStart(name)
               ? new Map()
               : stallsBeforeStartup,
+            haltOnStall: shouldHaltOnStall,
             hasShutdownBegun,
           }),
         );
@@ -1894,8 +1910,10 @@ export class StartupOrchestration {
       // finishing late, one that stalled in this round or an earlier one, or a start
       // that failed or timed out. A round in which none did would be refused the same
       // way again.
-      const workAfter =
-        this.core.componentStop.readActiveWorkByName(stallsBeforeStartup);
+      const workAfter = this.core.componentStop.readActiveWorkByName(
+        stallsBeforeStartup,
+        shouldHaltOnStall,
+      );
       const didAnyGoDown = [...workBefore].some(
         ([name, kind]) =>
           !workAfter.has(name) ||
@@ -1924,6 +1942,7 @@ export class StartupOrchestration {
           this.core.state.runningComponents.has(name),
         ),
         stallsBeforeStartup,
+        shouldHaltOnStall,
       );
     }
   }

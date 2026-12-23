@@ -59,6 +59,11 @@ export interface StartSettlement {
   readonly rawStartSettled: Promise<void>;
   recovery?: Promise<void>;
   isAwaitingLateStart?: boolean;
+  /**
+   * A failed startup without `haltOnStall` rolled back beside this start: if it hangs,
+   * it does not keep signals attached, whatever a shutdown's `haltOnStall` says.
+   */
+  wasReleasedByRollback?: boolean;
   /** An observation failure must not let unregister orphan raw startup or its cleanup. */
   didFailRawStartObservation?: boolean;
   component?: BaseComponent;

@@ -46,6 +46,17 @@ export class StartSettlements {
   constructor(private readonly core: ManagerCore) {}
 
   /**
+   * Marks every start still running as released by a failed startup's rollback without
+   * `haltOnStall`: one that is hung, or hangs later, does not keep signals attached, so
+   * the process may end.
+   */
+  public releaseRunningStarts(): void {
+    for (const settlement of this.core.state.runningStarts) {
+      settlement.wasReleasedByRollback = true;
+    }
+  }
+
+  /**
    * Create a start's settlement and publish it by its claim and its component's name,
    * with the `finishSettlement()` the start net runs once the attempt has settled.
    */

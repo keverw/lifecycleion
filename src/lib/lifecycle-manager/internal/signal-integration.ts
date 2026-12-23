@@ -383,7 +383,8 @@ export class SignalIntegration {
    * rather than dropped, with the line it logs, and whichever of those ends runs it again
    * through {@link runDeferredSignalDetach}.
    *
-   * A start the manager gave up on holds it back as a stall does, under `haltOnStall`.
+   * A start the manager gave up on holds it back as a stall does, under `haltOnStall`
+   * ({@link doesHungStartKeepSignals}).
    * Without that it does not: it may never settle, and attached signals read a terminal's
    * stdin, which keeps the process alive. If it comes up after all,
    * {@link reattachForLateStart} puts them back.
@@ -498,6 +499,14 @@ export class SignalIntegration {
     );
   }
 
+  // Under `haltOnStall`, unless a failed startup that ran without it rolled back beside it.
+  private doesHungStartKeepSignals(settlement: StartSettlement): boolean {
+    return (
+      this.core.shutdownPass.isHaltOnStallInEffect &&
+      settlement.wasReleasedByRollback !== true
+    );
+  }
+
   private isSignalDetachWaitingOnTransient(
     isEndingShutdownPass = false,
   ): boolean {
@@ -505,8 +514,9 @@ export class SignalIntegration {
       this.core.state.isStarting ||
       (this.core.shutdownPass.isShuttingDown && !isEndingShutdownPass) ||
       this.core.state.pendingBulkStartupCleanup.size > 0 ||
-      (this.core.shutdownPass.isHaltOnStallInEffect &&
-        this.core.lateStartRecovery.startsAwaitingCleanup().length > 0)
+      this.core.lateStartRecovery
+        .startsAwaitingCleanup()
+        .some((settlement) => this.doesHungStartKeepSignals(settlement))
     ) {
       return true;
     }
@@ -525,7 +535,7 @@ export class SignalIntegration {
     for (const settlement of this.core.state.runningStarts) {
       if (
         !isHungStart(settlement) ||
-        (this.core.shutdownPass.isHaltOnStallInEffect &&
+        (this.doesHungStartKeepSignals(settlement) &&
           settlement.component !== undefined &&
           this.core.registry.getComponent(settlement.name) ===
             settlement.component)
