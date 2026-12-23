@@ -88,6 +88,9 @@ export class ShutdownPassRunner {
   // The record a bulk startup put off, run as it ends only if it is still the pending
   // one: a newer record has not been woken, and waits for its own work.
   private followUpPutOff: PendingFollowUp | null = null;
+  // Stalls whose retry outlasted its shutdown and failed: no follow-up retries them, but
+  // a shutdown someone requests does.
+  private readonly retriesSpent = new WeakSet<ComponentStallInfo>();
   // Bound once, so the startup's waiter set holds it once however often it is added.
   private readonly runPutOffFollowUp: () => void;
 
@@ -160,6 +163,37 @@ export class ShutdownPassRunner {
   public noteWorkSettled(name: string): void {
     this.core.state.settledWorkCount++;
     this.queueFollowUpCheck(name);
+    this.core.leftoverStops.recheck();
+  }
+
+  /**
+   * Called as a retry of a stall fails again. One that outlasted its shutdown held up what
+   * the component depends on while it ran, so without `keepStuckDependencies` a follow-up
+   * stops that now. No follow-up retries that stall again (`retriesSpent`), so a retry
+   * that outlasts every shutdown cannot follow itself for good.
+   */
+  public noteStallRetryFailed(name: string): void {
+    const { state } = this.core;
+    const stall = state.stalledComponents.get(name);
+    const pass = state.activeShutdownPass;
+    const followUp = this.pendingFollowUp;
+    if (stall !== undefined) {
+      if (pass !== null) {
+        // Between the pass's deadline and its end, where it no longer looks: counted, so
+        // the pass arms a follow-up that runs at once.
+        if (pass.hasTimedOut && !pass.options.keepStuckDependencies) {
+          this.retriesSpent.add(stall);
+          state.settledWorkCount++;
+        }
+      } else if (
+        followUp !== null &&
+        !followUp.options.keepStuckDependencies &&
+        followUp.waitingOn.has(name)
+      ) {
+        this.retriesSpent.add(stall);
+        this.queueFollowUpCheck(name);
+      }
+    }
     this.core.leftoverStops.recheck();
   }
 
@@ -507,8 +541,9 @@ export class ShutdownPassRunner {
    * the pass), a `start()` still pending as the budget ran out, a late start's cleanup, a stop still running, this pass's own included, or a
    * stall, whose stop may yet finish. That work would leave them running for good once
    * it settles. A pass's own stop sets a follow-up off once it is recorded as stopped,
-   * or as it stalls a component that was not stalled, not as a stall retry fails again:
-   * a stall retry that outlasts each pass would otherwise follow itself for good. So the
+   * or as it stalls a component that was not stalled. A stall retry failing again sets
+   * off none that retries it: one that outlasts each pass would otherwise follow itself
+   * for good (`noteStallRetryFailed()`). So the
    * pass arms one follow-up - when such work is still in flight as it ends, or some
    * settled after its last look - and each time work of a component it waited on
    * settles after that, the manager runs one follow-up shutdown under the same options
@@ -547,8 +582,9 @@ export class ShutdownPassRunner {
     const hasSettledSinceLastLook =
       state.settledWorkCount !== settledWorkAtLastLook;
     // Any stop still running counts here, this pass's own included: one that completes
-    // late is recorded, and that wakes the follow-up, as does a first stall. A stall
-    // retry failing again wakes nothing. A stall counts too: its stop may finish late.
+    // late is recorded, and that wakes the follow-up, as does a first stall, and,
+    // without `keepStuckDependencies`, a stall retry failing again. A stall counts too:
+    // its stop may finish late.
     const waitingOn = this.namesWithWorkOrStall();
     if (
       (pass.isRestartStopPhase && !pass.shutdownRequested) ||
@@ -710,6 +746,7 @@ export class ShutdownPassRunner {
       requestingStarts: new Set(),
       requestingComponents: new Set(),
       deadline: undefined,
+      hasTimedOut: false,
     };
   }
 
@@ -1187,8 +1224,16 @@ export class ShutdownPassRunner {
       // has settled - into a stall, say, with nothing left in progress - they were never
       // tried, not still stopping.
       const startProtectedSkips = new Set<string>();
+      // Whether a follow-up leaves the stall of `name` alone (`noteStallRetryFailed()`).
+      const isRetrySpent = (name: string): boolean => {
+        const stall = this.core.state.stalledComponents.get(name);
+        return (
+          pass.isFollowUp && stall !== undefined && this.retriesSpent.has(stall)
+        );
+      };
+
       // Stalls recorded before the pass began that it leaves as they are: not retried
-      // (`retryStalled: false`), or retried with nothing to run. Not warned, as the pass
+      // (`retryStalled: false`, or a retry already spent), or retried with nothing to run. Not warned, as the pass
       // has no stop to run on them.
       // A force handler is caller code, its getter included: none is read once the
       // budget is spent, and a stall whose handler was not read is left as it is, since
@@ -1199,6 +1244,7 @@ export class ShutdownPassRunner {
         for (const name of stalledComponentNames) {
           if (
             !shouldRetryStalled ||
+            isRetrySpent(name) ||
             isBudgetSpent() ||
             !this.core.componentStop.hasStalledRetryHandler(name)
           ) {
@@ -1361,6 +1407,7 @@ export class ShutdownPassRunner {
           return;
         }
         hasTimedOut = true;
+        pass.hasTimedOut = true;
         noteLastLook();
         resolveTimeout('timeout');
         this.core.logger.warn(
@@ -2457,6 +2504,11 @@ export class ShutdownPassRunner {
               return;
             }
             attemptedStopNames.add(name);
+            // Its last retry outlasted the shutdown this follows: left as it is, as a
+            // retry with nothing to run is, and it holds nothing up from here.
+            if (!isRunning && isRetrySpent(name)) {
+              continue;
+            }
             const passDeadline: StopPassDeadline = {
               isPast: isPastDeadline,
               didSkip: false,

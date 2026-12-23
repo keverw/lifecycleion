@@ -38,6 +38,15 @@ An `endsProcessOnExit` getter that calls `exit(5)` while `logger.exit(7)` reads 
 
 When a subclass replaces `exit()` with one that suppresses the request, a log entry's `exitCode` still reads `endsProcessOnExit`. If that getter calls `super.exit(5)`, `reserveEntryExit()` in `src/lib/logger/index.ts` folds the request into the pending exit, but no `exit()` follows to run it: `isPendingExit` stays `true`, `didExit` stays `false`, and a later exit takes on the leftover code. Run the getter's request as an exit of its own when the entry's is suppressed, with a test that the exit completes.
 
-## Follow-Up Woken by a Replaced Component's Old Start
+## Narrower Cases From the Last Review Round
 
-A start that settles after its component was unregistered still calls `noteWorkSettled()` with the component's name (`internal/start-settlements.ts`). If a replacement registered under that name is what a [follow-up shutdown](../docs/lifecycle-manager.md#follow-up-shutdown) waits on, the old start wakes it early, and a stalled component gets one extra `onShutdownForce()`. Check that the settlement belongs to the registered component before waking the follow-up. The state machine refactor, which tracks work by registration, may cover this.
+Reported by reviews and not reproduced by us yet. Confirm each with a failing test first, and drop any that does not reproduce.
+
+- **Every stalled component scanned for each stop candidate:** `isProtectedByConcurrentOwner()` in `internal/shutdown-pass.ts` walks all stalled components for each candidate, so the work grows with the square of the component count. Fix it with the protected set above.
+- **Warning beside a retry that cannot run yet:** a stall whose retry is blocked by a pending forced start, under `allowStopWithPendingStarts`, has its dependencies warned and then kept up. Same rule as the initial yield above.
+- **A logger exit's own pass retries stalls:** when a component requests a shutdown through its handle with `retryStalled: false` and another component logs an exit meanwhile, the exit's own pass runs under the default options and retries the stall.
+- **`checkAllHealth()` and a re-registered instance:** an instance registered again, under another name for example, from an earlier health hook is reported under its new registration. Record the name and registration with each selected instance.
+- **Warning timeout naming a component without a hook:** once an earlier hook getter uses up the budget, the timeout event lists the remaining components without checking that they have an `onShutdownWarning()`.
+- **Clearer messages:** a stop refused for an indirect dependent could name the link ("app (through bridge)"), `unregisterComponent()` should suggest `forceStop`, and `healthCheck: true` could answer that it is not a function rather than that it could not be read.
+- **Dependency reads in a stop:** both dependent checks of one stop read every list. Reuse the first check's reads when the registry has not changed.
+- **More test cases:** a dependency chain with two or more links, a cycle, a link that never started, and a `healthCheck` of `0` or `''`.

@@ -345,13 +345,13 @@ export class StopOutcomes {
 
       this.core.registry.updateStartedFlag();
       // A component that newly stalls wakes the follow-up shutdown once, which retries
-      // it under its options. A retry that fails again finds it stalled and wakes
-      // nothing, so a stall that never clears cannot follow itself for good.
+      // it under its options. A retry that fails again finds it stalled and sets off no
+      // further retry, so a stall that never clears cannot follow itself for good.
       if (!wasStalled) {
         this.core.shutdownPass.noteWorkSettled(name);
       } else {
         // That retry held up what the component depends on while it ran.
-        this.core.leftoverStops.recheck();
+        this.core.shutdownPass.noteStallRetryFailed(name);
       }
     });
   }

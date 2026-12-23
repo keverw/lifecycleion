@@ -203,6 +203,9 @@ export interface ShutdownPass {
 
   /** Settles once the pass's `timeoutMS` passes; `undefined` without one. */
   deadline: Promise<unknown> | undefined;
+
+  /** Whether its budget has run out: it looks at nothing more, and ends. */
+  hasTimedOut: boolean;
 }
 
 /** The running bulk startup's ordering snapshot and registration boundary. */

@@ -101,7 +101,7 @@ export class StartSettlements {
       this.core.state.activeShutdownPass?.notifyChange(name);
       // Only an attempt that began: a start refused before it recorded one did no work.
       if (settlement.token !== undefined) {
-        this.core.shutdownPass.noteWorkSettled(name);
+        this.noteStartSettled(settlement);
       }
     };
     const settlement: StartSettlement = {
@@ -119,7 +119,7 @@ export class StartSettlements {
         abandon();
         // Without `keepStuckDependencies` it holds nothing up from here, and it may never settle to
         // say so.
-        this.core.shutdownPass.noteWorkSettled(name);
+        this.noteStartSettled(settlement);
       },
       abandoned: new Promise<void>((resolve) => {
         abandon = resolve;
@@ -150,7 +150,7 @@ export class StartSettlements {
         }
         resolveRawStart();
         resolveRawStartSettled();
-        this.core.shutdownPass.noteWorkSettled(settlement.name);
+        this.noteStartSettled(settlement);
         // One with no late cleanup of the manager's to come held a detach back itself.
         if (isGivenUp(settlement) && settlement.isAwaitingLateStart !== true) {
           this.core.signals.runDeferredSignalDetach('late startup');
@@ -513,6 +513,15 @@ export class StartSettlements {
     byName?.delete(settlement);
     if (byName?.size === 0) {
       this.core.state.startSettlementsByName.delete(settlement.name);
+    }
+  }
+
+  // Not once another component has taken the name: a follow-up shutdown waiting on that
+  // one is not waiting on this start.
+  private noteStartSettled({ name, component }: StartSettlement): void {
+    const registered = this.core.registry.getComponent(name);
+    if (registered === undefined || registered === component) {
+      this.core.shutdownPass.noteWorkSettled(name);
     }
   }
 }
