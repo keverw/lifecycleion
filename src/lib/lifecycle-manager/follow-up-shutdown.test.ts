@@ -21,6 +21,8 @@ import {
 // up is stopped the same way, one component at a time (see leftover-stops.test.ts).
 
 // Polls until nothing is running, so a loaded runner gets time for the follow-up.
+// The follow-up gets the budget of the shutdown before it, so a test that waits for one
+// gives that shutdown a budget a loaded runner does not use up.
 async function waitUntilNothingRuns(manager: LifecycleManager): Promise<void> {
   for (
     let waited = 0;
@@ -175,7 +177,7 @@ test('a start that settles between the deadline and the end of the pass leaves n
   try {
     const workerStarting = manager.startComponent('worker');
     await sleep(5);
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: 200 });
     expect(result.code).toBe('shutdown_timeout');
     await workerStarting;
     await waitUntilNothingRuns(manager);
@@ -435,7 +437,7 @@ test('a requester whose stop an earlier timed-out shutdown runs has its dependen
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
   app.stop = async function (this: Plain): Promise<void> {
-    await sleep(60);
+    await sleep(300);
     await this.lifecycle.stopAllComponents();
   };
   await manager.registerComponent(db);
@@ -443,10 +445,10 @@ test('a requester whose stop an earlier timed-out shutdown runs has its dependen
   await manager.startAllComponents();
   const { release } = claimReports();
   try {
-    expect((await manager.stopAllComponents({ timeoutMS: 30 })).code).toBe(
+    expect((await manager.stopAllComponents({ timeoutMS: 200 })).code).toBe(
       'shutdown_timeout',
     );
-    await sleep(100);
+    await sleep(200);
     await waitUntilNothingRuns(manager);
     expect(manager.getRunningComponentNames()).toEqual([]);
   } finally {
@@ -506,7 +508,7 @@ test("a shutdown's own stop that succeeds after its deadline has its dependencie
   await manager.startAllComponents();
   const { release } = claimReports();
   try {
-    expect((await manager.stopAllComponents({ timeoutMS: 25 })).code).toBe(
+    expect((await manager.stopAllComponents({ timeoutMS: 200 })).code).toBe(
       'shutdown_timeout',
     );
     appStop.resolve();
@@ -1025,7 +1027,7 @@ test('a requester whose stop fails under an earlier shutdown has that stall retr
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
   app.stop = async function (this: Plain): Promise<void> {
-    await sleep(40);
+    await sleep(300);
     await this.lifecycle.stopAllComponents();
     throw new Error('stop failed');
   };
@@ -1043,7 +1045,7 @@ test('a requester whose stop fails under an earlier shutdown has that stall retr
   await manager.startAllComponents();
   const { release } = claimReports();
   try {
-    expect((await manager.stopAllComponents({ timeoutMS: 20 })).code).toBe(
+    expect((await manager.stopAllComponents({ timeoutMS: 200 })).code).toBe(
       'shutdown_timeout',
     );
     await waitFor(

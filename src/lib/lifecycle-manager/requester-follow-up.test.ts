@@ -525,7 +525,7 @@ for (const outcome of ['resolves', 'rejects'] as const) {
     try {
       const workerStarting = manager.startComponent('worker');
       await sleep(30);
-      const result = await manager.stopAllComponents({ timeoutMS: 20 });
+      const result = await manager.stopAllComponents({ timeoutMS: 200 });
       expect(result.code).toBe('shutdown_timeout');
       expect(manager.getComponentStatus('db')?.state).toBe('running');
       if (outcome === 'resolves') {

@@ -84,7 +84,8 @@ test('an expired shutdown leaves its dependencies to one follow-up shutdown once
   await manager.startComponent('database');
   const starting = manager.startComponent('worker');
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 10 });
+    // The follow-up gets the same budget, which a slow runner must not use up.
+    const result = await manager.stopAllComponents({ timeoutMS: 200 });
     expect(result.code).toBe('shutdown_timeout');
     expect(manager.getComponentStatus('database')?.state).toBe('running');
     let followUps = 0;
