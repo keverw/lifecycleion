@@ -157,6 +157,11 @@ export async function checkComponentHealthOperation(
       if (typeof handler !== 'function' && containStrayPromise(handler)) {
         throw new TypeError('healthCheck must be a function, not a promise');
       }
+      // Nor is any other value set there: `healthCheck: true` checks nothing, so it fails
+      // the check rather than answering healthy. A falsy one is an unset hook.
+      if (typeof handler !== 'function' && Boolean(handler)) {
+        throw new TypeError('healthCheck must be a function');
+      }
       // Configuration getters are caller code too. Capture the timeout before
       // announcing the check, and distinguish its failure from the handler itself.
       // A component without a health handler does not need timeout configuration.

@@ -45,6 +45,7 @@ The `## Unreleased` section has about 600 entries compared with 0.1.0.
 1. **Highlights.** Add a short list at the top of Unreleased, about 15 to 20 lines: the breaking changes that most callers will hit, and the big new features (the response size limit, NodeAdapter decoding, the cookie jar bound, the shared Logger sink engine, the lifecycle abort signals and results instead of rejections).
 2. **One entry per feature.** Merge entries that describe the same capability (for example all XHRAdapter redirect entries, all cookie jar eviction entries, all lifecycle shutdown entries) into one that states the final behavior. Keep `**BREAKING:**` flags and keep every 0.1.0-to-now difference. Review the merged section against the old one so no fact is lost.
 3. Check entries that describe code shared between modules (timeouts that reject `NaN`, the `Infinity` timer cap, promise adoption) against each other, since they came from more than one branch.
+4. **Order.** Entries added on PR #35 are scattered among older Unreleased entries, from `changelog.md` line 323 or so onward. Once the entries are merged, put what remains oldest to newest, as AGENTS.md asks, so later entries have a clear place at the bottom. Do this last and on its own commit, moving entries without rewording them, so the diff can be checked as moves only.
 
 ## Style
 

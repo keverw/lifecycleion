@@ -172,6 +172,31 @@ describe('restart dispatch through overridable methods', () => {
   });
 });
 
+test.each([true, false])(
+  'restartAllComponents() hands startAllComponents() the given keepStuckDependencies: %p',
+  async (shouldKeep) => {
+    const { logger } = setup();
+    const manager = new RecordingManager({
+      logger,
+      shutdownWarningTimeoutMS: -1,
+      startupOptions: { keepStuckDependencies: !shouldKeep },
+    });
+    await manager.registerComponent(new Plain(logger, 'db'));
+    await manager.startAllComponents();
+    manager.received.length = 0;
+
+    await manager.restartAllComponents({
+      startupOptions: { keepStuckDependencies: shouldKeep },
+    });
+
+    expect(manager.received).toEqual([
+      expect.objectContaining({ keepStuckDependencies: shouldKeep }),
+    ]);
+    await manager.stopAllComponents();
+    await logger.close();
+  },
+);
+
 describe('the restart context through an override', () => {
   // Replaces the component from inside the restart's start, before handing it on.
   async function restartWithReplacingStart(

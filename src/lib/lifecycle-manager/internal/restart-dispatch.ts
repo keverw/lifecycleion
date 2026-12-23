@@ -119,6 +119,7 @@ export function restartDispatchOptions(dispatch: RestartDispatch): object {
         ignoreStalledComponents:
           dispatch.startupOptions.ignoreStalledComponents,
         timeoutMS: dispatch.startupOptions.timeoutMS,
+        keepStuckDependencies: dispatch.startupOptions.keepStuckDependencies,
       };
       break;
   }

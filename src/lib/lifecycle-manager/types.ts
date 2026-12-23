@@ -1491,6 +1491,7 @@ export interface LifecycleManagerOptions {
    * failed, or whose `start()` is still pending after the manager gave up on it.
    * Everything else is stopped either way. The default for `shutdownOptions.keepStuckDependencies` and `startupOptions.keepStuckDependencies`, which
    * override it for shutdowns and individual stops, and for a failed startup's rollback.
+   * A caller's `stopComponent()` beside a stalled dependent is refused with either value.
    */
   keepStuckDependencies?: boolean | null;
 

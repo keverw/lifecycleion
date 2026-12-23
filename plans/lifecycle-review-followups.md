@@ -1,6 +1,6 @@
 # Plan: Lifecycle Manager Follow-Ups From the PR #35 Reviews
 
-Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `lifecycle-review-followups`). The first three are easier after the [state machine refactor](lifecycle-state-machine.md). The last adds tests only.
+Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `lifecycle-review-followups`). The first three are easier after the [state machine refactor](lifecycle-state-machine.md). One section, on the exit-hook branches, adds tests only.
 
 ## Stop Tokens Kept Across Failed Force Retries
 
@@ -33,3 +33,11 @@ In simulated mode, when `process.exit` reappears before commit, the console can 
 ## `requestedCode` Leaves Out Getter-Folded Exit Codes
 
 An `endsProcessOnExit` getter that calls `exit(5)` while `logger.exit(7)` reads it folds its request into the exit (`recordModeReadRequests()` in `src/lib/logger/index.ts`), and the exit settles on 5, but the `requestedCode` handed to the `beforeExit` callback stays 7: that path does not set `_absorbedExitCode` as the listener path does. Design Scope supports these getter requests, so set it there too, with a test asserting `requestedCode`.
+
+## Exit Requested by a Getter While `exit()` Is Replaced
+
+When a subclass replaces `exit()` with one that suppresses the request, a log entry's `exitCode` still reads `endsProcessOnExit`. If that getter calls `super.exit(5)`, `reserveEntryExit()` in `src/lib/logger/index.ts` folds the request into the pending exit, but no `exit()` follows to run it: `isPendingExit` stays `true`, `didExit` stays `false`, and a later exit takes on the leftover code. Run the getter's request as an exit of its own when the entry's is suppressed, with a test that the exit completes.
+
+## Follow-Up Woken by a Replaced Component's Old Start
+
+A start that settles after its component was unregistered still calls `noteWorkSettled()` with the component's name (`internal/start-settlements.ts`). If a replacement registered under that name is what a [follow-up shutdown](../docs/lifecycle-manager.md#follow-up-shutdown) waits on, the old start wakes it early, and a stalled component gets one extra `onShutdownForce()`. Check that the settlement belongs to the registered component before waking the follow-up. The state machine refactor, which tracks work by registration, may cover this.

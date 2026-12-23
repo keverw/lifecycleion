@@ -1083,3 +1083,32 @@ test('checkAllHealth() contains a malformed checkComponentHealth() answer to its
     await manager.stopAllComponents();
   }
 });
+
+test.each([
+  { value: true, code: 'operation_crashed' },
+  { value: { healthy: true }, code: 'operation_crashed' },
+  { value: null, code: 'no_handler' },
+  { value: false, code: 'no_handler' },
+])(
+  'a healthCheck set to $value instead of a function answers $code',
+  async ({ value, code }) => {
+    const { logger, manager } = setup();
+    const component = new Plain(logger, 'a');
+    Object.assign(component, { healthCheck: value });
+    await manager.registerComponent(component);
+    await manager.startComponent('a');
+    const { release } = claimReports();
+
+    try {
+      const isHealthy = code === 'no_handler';
+      const result = await manager.checkComponentHealth('a');
+
+      expect(result.code as string).toBe(code);
+      expect(result.healthy).toBe(isHealthy);
+      expect((await manager.checkAllHealth()).healthy).toBe(isHealthy);
+    } finally {
+      release();
+      await manager.stopAllComponents();
+    }
+  },
+);
