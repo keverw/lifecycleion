@@ -415,6 +415,7 @@ export class ComponentStart {
     this.core.state.componentsAwaitingSignalCheck.delete(name);
     if (
       this.core.config.attachSignalsOnStart &&
+      !this.core.signals.isDetachedByCaller &&
       this.core.state.processSignalManager?.getStatus().isAttached !== true &&
       (this.core.registry.isComponentUp(name) ||
         this.core.state.stalledComponents.has(name)) &&

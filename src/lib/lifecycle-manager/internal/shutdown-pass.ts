@@ -3336,6 +3336,7 @@ export class ShutdownPassRunner {
         // stalled or in flight keeps them, so the operator's next Ctrl+C still reaches
         // escalation. One that left only a start the manager gave up on does so under
         // `haltOnStall`.
+        this.core.startSettlements.rememberHaltOnStall(shouldHaltOnStall);
         this.core.signals.runDeferredSignalDetach('shutdown', {
           isEndingShutdownPass: true,
         });

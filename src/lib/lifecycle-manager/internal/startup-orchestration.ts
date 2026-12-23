@@ -1654,8 +1654,8 @@ export class StartupOrchestration {
     run.abandonReason = 'failed and rolled back';
     run.bulkStartup.isRollingBack = true;
     await this.rollbackStartup(run, names);
-    if (!run.shouldHaltOnStall && !run.hasShutdownBegun()) {
-      this.core.startSettlements.releaseRunningStarts();
+    if (!run.hasShutdownBegun()) {
+      this.core.startSettlements.rememberHaltOnStall(run.shouldHaltOnStall);
     }
   }
 

@@ -46,13 +46,23 @@ export class StartSettlements {
   constructor(private readonly core: ManagerCore) {}
 
   /**
-   * Marks every start still running as released by a failed startup's rollback without
-   * `haltOnStall`: one that is hung, or hangs later, does not keep signals attached, so
-   * the process may end.
+   * As a shutdown or a failed startup's rollback ends, records its `haltOnStall` on every
+   * start still running. One that is hung, or hangs later, goes by it in the manager's
+   * own automatic stops and signal detach: a value set for one call would otherwise end
+   * with that call, and the manager's default could then stop what the call kept up, or
+   * keep the process alive for a start it let go of.
+   *
+   * One with `haltOnStall` that left nothing running does not take back an earlier
+   * release: it has nothing up to protect, and would keep signals attached, and so the
+   * process alive, for a start already let go of.
    */
-  public releaseRunningStarts(): void {
+  public rememberHaltOnStall(shouldHaltOnStall: boolean): void {
+    const doesKeepEarlierRelease =
+      shouldHaltOnStall && this.core.state.runningComponents.size === 0;
     for (const settlement of this.core.state.runningStarts) {
-      settlement.wasReleasedByRollback = true;
+      if (!doesKeepEarlierRelease || settlement.lastHaltOnStall !== false) {
+        settlement.lastHaltOnStall = shouldHaltOnStall;
+      }
     }
   }
 
@@ -351,16 +361,20 @@ export class StartSettlements {
   }
 
   /**
-   * Whether a `start()` call of `component` under `name` is still running, leaving out
-   * one the manager gave up on (`isHungStart()`).
+   * Whether a `start()` call of `component` under `name` is still running, counting one
+   * the manager gave up on (`isHungStart()`) only if `doesHungStartHold` says so.
    */
-  public hasRunningStartWithinTimeout(
+  public hasHoldingStart(
     name: string,
     component: BaseComponent,
+    doesHungStartHold: (settlement: StartSettlement) => boolean,
   ): boolean {
     for (const settlement of this.core.state.runningStartsByName.get(name) ??
       []) {
-      if (settlement.component === component && !isHungStart(settlement)) {
+      if (
+        settlement.component === component &&
+        (!isHungStart(settlement) || doesHungStartHold(settlement))
+      ) {
         return true;
       }
     }

@@ -30,7 +30,7 @@ import type {
 } from '../types';
 import { abortHookSignal, createHookAbortController } from './hook-abort';
 import type { ManagerCore } from './manager-core';
-import { isStartUnfinished } from './manager-state';
+import { isStartUnfinished, type StartSettlement } from './manager-state';
 import { isHungStart } from './start-settlements';
 import {
   crashedComponentResult,
@@ -66,7 +66,7 @@ export interface IndividualStopContext {
   /**
    * A rollback's `haltOnStall`: whether a stuck dependent - a hung start, or a stall
    * recorded since `stallsBeforeStartup` - holds this component up. Left out, a stall
-   * always does, and a hung start does under `ShutdownPass.isHaltOnStallInEffect`.
+   * always does, and a hung start does as `hasPendingStart()` reads it.
    */
   readonly haltOnStall?: boolean;
   hasShutdownBegun?: () => boolean;
@@ -973,8 +973,16 @@ export class ComponentStop {
     // A shutdown pass under `waitForAbandonedStarts` keeps up what such a start uses too,
     // so a stop the manager makes beside it does as well.
     const passOptions = this.core.state.activeShutdownPass?.options;
-    const shouldHungStartHold =
-      (context.haltOnStall ?? this.core.shutdownPass.isHaltOnStallInEffect) ||
+    const isManagersOwnStop =
+      context.isAutomaticStop === true || context.isStartupRollback === true;
+    // With no pass running, a stop the manager makes on its own goes by the last shutdown
+    // or rollback that ended beside the start, and a caller's by the configured option.
+    const doesHungStartHold = (settlement: StartSettlement): boolean =>
+      (context.haltOnStall ??
+        (isManagersOwnStop && passOptions === undefined
+          ? settlement.lastHaltOnStall
+          : undefined) ??
+        this.core.shutdownPass.isHaltOnStallInEffect) ||
       (passOptions?.waitForAbandonedStarts === true &&
         !passOptions.allowStopWithPendingStarts);
     const settlements =
@@ -982,7 +990,7 @@ export class ComponentStop {
     for (const settlement of settlements) {
       if (
         isStartUnfinished(settlement) &&
-        (shouldHungStartHold || !isHungStart(settlement)) &&
+        (!isHungStart(settlement) || doesHungStartHold(settlement)) &&
         settlement.component === component &&
         this.core.startSettlements.isCurrentStartAttempt(
           dependent,
@@ -994,13 +1002,11 @@ export class ComponentStop {
       }
     }
     // A start a newer attempt replaced can still be running, using its dependencies.
-    return shouldHungStartHold
-      ? this.core.startSettlements.runningStartCallOf(dependent, component) !==
-          undefined
-      : this.core.startSettlements.hasRunningStartWithinTimeout(
-          dependent,
-          component,
-        );
+    return this.core.startSettlements.hasHoldingStart(
+      dependent,
+      component,
+      doesHungStartHold,
+    );
   }
 
   /**

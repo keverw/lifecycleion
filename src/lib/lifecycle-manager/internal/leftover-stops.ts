@@ -13,13 +13,15 @@ interface Leftover {
   // teardown, and a start begun since is a startup the caller wants. A refused automatic
   // stop outlives both: no caller ever had that component's start succeed.
   readonly rollback: {
-    readonly shutdownToken: string;
     readonly startAttempts: number;
   } | null;
   // A rollback's stalls from before its startup: they hold back none of its stops.
   readonly stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>;
   // The rollback's `haltOnStall`, or undefined for a refused automatic stop.
   readonly haltOnStall: boolean | undefined;
+  // The last shutdown begun as this was marked: once another has, the rollback's
+  // settings above no longer apply.
+  readonly shutdownToken: string;
   // The state and error a late start's cleanup leaves once it is stopped.
   readonly cleanupOutcome: LateStartCleanupOutcome | undefined;
 }
@@ -130,7 +132,6 @@ export class LeftoverStops {
         name,
         refused === undefined
           ? {
-              shutdownToken: this.core.state.shutdownToken,
               startAttempts: this.core.state.startAttemptsBegun,
             }
           : null,
@@ -198,6 +199,7 @@ export class LeftoverStops {
       stallsBeforeStartup,
       cleanupOutcome,
       haltOnStall: shouldHaltOnStall,
+      shutdownToken: state.shutdownToken,
     });
     // What held it up may have ended between its refusal and now.
     this.recheck();
@@ -234,7 +236,7 @@ export class LeftoverStops {
       this.leftovers.get(name) === leftover &&
       this.isSameRun(name, leftover) &&
       (leftover.rollback === null ||
-        (state.shutdownToken === leftover.rollback.shutdownToken &&
+        (state.shutdownToken === leftover.shutdownToken &&
           state.startAttemptsBegun === leftover.rollback.startAttempts))
     );
   }
@@ -277,12 +279,15 @@ export class LeftoverStops {
     if (componentState === 'stopping' || componentState === 'force-stopping') {
       return;
     }
+    const isRollbackCurrent = state.shutdownToken === leftover.shutdownToken;
     const stopContext: IndividualStopContext = {
       operation: 'stop',
       claimed: false,
       isStartupRollback: true,
-      stallsBeforeStartup: leftover.stallsBeforeStartup,
-      haltOnStall: leftover.haltOnStall,
+      stallsBeforeStartup: isRollbackCurrent
+        ? leftover.stallsBeforeStartup
+        : undefined,
+      haltOnStall: isRollbackCurrent ? leftover.haltOnStall : undefined,
       // Checked again right at the claim: a getter the stop reads can begin a shutdown.
       hasShutdownBegun: () =>
         this.core.shutdownPass.isShuttingDown ||

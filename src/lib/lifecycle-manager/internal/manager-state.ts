@@ -60,10 +60,11 @@ export interface StartSettlement {
   recovery?: Promise<void>;
   isAwaitingLateStart?: boolean;
   /**
-   * A failed startup without `haltOnStall` rolled back beside this start: if it hangs,
-   * it does not keep signals attached, whatever a shutdown's `haltOnStall` says.
+   * The `haltOnStall` of the last shutdown or rollback that ended beside this start, for
+   * what the manager does on its own afterward, should it hang. See
+   * `StartSettlements.rememberHaltOnStall()`.
    */
-  wasReleasedByRollback?: boolean;
+  lastHaltOnStall?: boolean;
   /** An observation failure must not let unregister orphan raw startup or its cleanup. */
   didFailRawStartObservation?: boolean;
   component?: BaseComponent;

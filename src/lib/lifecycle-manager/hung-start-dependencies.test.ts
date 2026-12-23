@@ -493,6 +493,252 @@ test('signals come off after a failed startup without haltOnStall, though a shut
   }
 });
 
+for (const [isConfigured, isCalled] of [
+  [false, true],
+  [true, false],
+] as const) {
+  test(`a late start left up for a start that hangs follows the last shutdown's own haltOnStall after it ends (${isCalled})`, async () => {
+    const { logger, manager } = setup({ haltOnStall: isConfigured });
+    const opening = deferred();
+    const using = deferred();
+    const db = new Plain(logger, 'db');
+    db.start = () => opening.promise;
+    Object.defineProperty(db, 'startupTimeoutMS', { value: 20 });
+    const app = new Plain(logger, 'app', ['db']);
+    app.start = () => using.promise;
+    Object.defineProperty(app, 'startupTimeoutMS', { value: 150 });
+    await manager.registerComponent(db);
+    await manager.registerComponent(app);
+    try {
+      await manager.startComponent('db');
+      const starting = manager.startComponent('app', {
+        allowNonRunningDependencies: true,
+      });
+      opening.resolve();
+      await waitFor(() => manager.isComponentRunning('db'));
+      const result = await manager.stopAllComponents({ haltOnStall: isCalled });
+      expect(result.code).toBe('cleanup_incomplete');
+      expect((await starting).code).toBe('component_startup_timeout');
+      await sleep(40);
+      expect(running(manager)).toEqual(isCalled ? ['db'] : []);
+      using.reject(new Error('gave up'));
+      await waitFor(() => running(manager).length === 0);
+      expect(running(manager)).toEqual([]);
+    } finally {
+      using.promise.catch(() => {});
+      using.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+test("a shutdown's own haltOnStall holds up a hung dependency that comes up after it, with nothing left running as it ended", async () => {
+  const { logger, manager } = setup({ haltOnStall: false });
+  const opening = deferred();
+  const using = deferred();
+  const db = new Plain(logger, 'db');
+  db.start = () => opening.promise;
+  const app = new Plain(logger, 'app', ['db']);
+  app.start = () => using.promise;
+  for (const component of [db, app]) {
+    Object.defineProperty(component, 'startupTimeoutMS', { value: 20 });
+    await manager.registerComponent(component);
+  }
+  try {
+    await manager.startComponent('db');
+    await manager.startComponent('app', { allowNonRunningDependencies: true });
+    await manager.stopAllComponents({ haltOnStall: true });
+    opening.resolve();
+    await sleep(40);
+    expect(running(manager)).toEqual(['db']);
+    using.resolve();
+    await waitFor(() => running(manager).length === 0);
+    expect(running(manager)).toEqual([]);
+  } finally {
+    opening.resolve();
+    using.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a shutdown that leaves nothing up does not keep signals attached for a start a rollback let go of', async () => {
+  const { manager, end } = await register({
+    detachSignalsOnStop: true,
+    attachSignalsOnStart: true,
+    startupOptions: { haltOnStall: false },
+  });
+  const signals = fakeSignals(manager);
+  try {
+    await manager.startAllComponents();
+    expect(signals.isAttached()).toBe(false);
+    await manager.startComponent('other');
+    expect(signals.isAttached()).toBe(true);
+    await manager.stopAllComponents();
+    expect(signals.isAttached()).toBe(false);
+    await manager.startComponent('other');
+    await manager.stopComponent('other');
+    expect(signals.isAttached()).toBe(false);
+  } finally {
+    await end();
+  }
+});
+
+for (const stuck of ['hangs', 'stalls'] as const) {
+  test(`a shutdown takes over from the haltOnStall of an earlier rollback for a late start left up for a component that ${stuck}`, async () => {
+    const { logger, manager } = setup();
+    const opening = deferred();
+    const using = deferred();
+    const failing = deferred();
+    const db = new Plain(logger, 'db');
+    db.start = () => opening.promise;
+    db.isOptional = () => true;
+    Object.defineProperty(db, 'startupTimeoutMS', { value: 20 });
+    const broken = new Plain(logger, 'broken');
+    let hasEntered = false;
+    broken.start = () => {
+      hasEntered = true;
+      return failing.promise;
+    };
+    const app = new Plain(logger, 'app', ['db']);
+    app.start = () => using.promise;
+    let isBroken = stuck === 'stalls';
+    const stop = () =>
+      isBroken ? Promise.reject(new Error('stop failed')) : Promise.resolve();
+    app.stop = stop;
+    Object.assign(app, { onShutdownForce: stop });
+    Object.defineProperty(app, 'startupTimeoutMS', { value: 200 });
+    for (const component of [db, broken, app]) {
+      await manager.registerComponent(component);
+    }
+    try {
+      const bulk = manager.startAllComponents({ haltOnStall: false });
+      await waitFor(() => hasEntered);
+      const starting = manager.startComponent('app', {
+        allowDuringBulkStartup: true,
+        allowNonRunningDependencies: true,
+      });
+      opening.resolve();
+      await waitFor(() => manager.isComponentRunning('db'));
+      failing.reject(new Error('bad config'));
+      expect((await bulk).code).toBe('required_component_failed');
+      expect(running(manager)).toEqual(['db']);
+
+      const stopping = manager.stopAllComponents();
+      if (stuck === 'stalls') {
+        using.resolve();
+      }
+      await stopping;
+      await starting;
+      await sleep(40);
+      expect(running(manager)).toEqual(['db']);
+      if (stuck === 'stalls') {
+        expect(manager.getStalledComponentNames()).toEqual(['app']);
+      }
+    } finally {
+      isBroken = false;
+      using.resolve();
+      await manager.stopAllComponents({ haltOnStall: false });
+      await logger.close();
+    }
+  });
+}
+
+test('signals come off for a start that hangs after a shutdown whose own haltOnStall was false ran out of budget', async () => {
+  const { manager, end } = await register({
+    detachSignalsOnStop: true,
+    attachSignalsOnStart: true,
+  });
+  const signals = fakeSignals(manager);
+  const app = manager.getComponentInstance('app') as Plain;
+  app.getDependencies = () => [];
+  Object.defineProperty(app, 'startupTimeoutMS', { value: 120 });
+  try {
+    await manager.startComponent('other');
+    const starting = manager.startComponent('app');
+    const result = await manager.stopAllComponents({
+      haltOnStall: false,
+      timeoutMS: 30,
+    });
+    expect(result.code).toBe('shutdown_timeout');
+    expect(signals.isAttached()).toBe(true);
+    await starting;
+    await waitFor(() => !signals.isAttached());
+    expect(signals.isAttached()).toBe(false);
+  } finally {
+    await end();
+  }
+});
+
+test("signals come off again once a late start is cleaned up beside another a shutdown's own haltOnStall let go of", async () => {
+  const { manager, start, hang, end } = await register({
+    detachSignalsOnStop: true,
+    attachSignalsOnStart: true,
+  });
+  const signals = fakeSignals(manager);
+  const other = manager.getComponentInstance('other') as Plain;
+  const hung = deferred();
+  other.start = () => hung.promise;
+  Object.defineProperty(other, 'startupTimeoutMS', { value: 20 });
+  const app = manager.getComponentInstance('app') as Plain;
+  let wasAttachedInStop: boolean | undefined;
+  app.stop = () => {
+    wasAttachedInStop = signals.isAttached();
+    return Promise.resolve();
+  };
+  try {
+    await hang();
+    await manager.stopAllComponents({ haltOnStall: false });
+    expect(signals.isAttached()).toBe(false);
+    start.resolve();
+    await waitFor(() => wasAttachedInStop !== undefined);
+    await waitFor(() => !signals.isAttached());
+    expect(wasAttachedInStop).toBe(true);
+    expect(signals.isAttached()).toBe(false);
+  } finally {
+    hung.resolve();
+    await end();
+  }
+});
+
+for (const doesRestart of [false, true]) {
+  test(`a late start whose cleanup stalls ${doesRestart ? 'attaches signals if it began after' : 'leaves signals off after'} the caller detached them`, async () => {
+    const { manager, start, hang, end } = await register({
+      haltOnStall: false,
+      detachSignalsOnStop: true,
+      attachSignalsOnStart: true,
+    });
+    const app = manager.getComponentInstance('app') as Plain;
+    let isBroken = true;
+    const stop = () =>
+      isBroken ? Promise.reject(new Error('stop failed')) : Promise.resolve();
+    app.stop = stop;
+    Object.assign(app, { onShutdownForce: stop });
+    try {
+      if (doesRestart) {
+        manager.detachSignals();
+        await manager.startComponent('app', {
+          allowNonRunningDependencies: true,
+        });
+      } else {
+        await hang();
+        await manager.stopAllComponents();
+        manager.detachSignals();
+      }
+      start.resolve();
+      await waitFor(() => manager.getStalledComponentNames().length > 0);
+      await sleep(10);
+      expect(manager.getStalledComponentNames()).toEqual(['app']);
+      expect(manager.getSignalStatus().isAttached).toBe(doesRestart);
+    } finally {
+      isBroken = false;
+      await end();
+      manager.detachSignals();
+    }
+  });
+}
+
 test('a non-boolean haltOnStall, or a startupOptions that is not an object, is refused', async () => {
   const isInvalid = 'no' as unknown as boolean;
   expect(() => setup({ haltOnStall: isInvalid })).toThrow(
@@ -511,5 +757,40 @@ test('a non-boolean haltOnStall, or a startupOptions that is not an object, is r
     ).toBe('invalid_options');
   } finally {
     await end();
+  }
+});
+
+test('a component unregistered after its hung start rejects is not kept by an earlier automatic detach', async () => {
+  const { logger, manager } = setup({
+    haltOnStall: false,
+    detachSignalsOnStop: true,
+    attachSignalsOnStart: true,
+  });
+  const hangAndUnregister = async (): Promise<WeakRef<Plain>> => {
+    const start = deferred();
+    const app = new Plain(logger, 'app');
+    app.start = () => start.promise;
+    Object.defineProperty(app, 'startupTimeoutMS', { value: 20 });
+    await manager.registerComponent(app);
+    await manager.startComponent('db');
+    await manager.startComponent('app');
+    await manager.stopAllComponents();
+    expect(manager.getSignalStatus().isAttached).toBe(false);
+    start.reject(new Error('gave up'));
+    await sleep(10);
+    expect((await manager.unregisterComponent('app')).success).toBe(true);
+    return new WeakRef(app);
+  };
+  try {
+    await manager.registerComponent(new Plain(logger, 'db'));
+    const ref = await hangAndUnregister();
+    for (let i = 0; i < 50 && ref.deref() !== undefined; i++) {
+      await sleep(5);
+      Bun.gc(true);
+    }
+    expect(ref.deref()).toBeUndefined();
+  } finally {
+    manager.detachSignals();
+    await logger.close();
   }
 });

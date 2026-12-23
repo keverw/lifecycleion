@@ -139,8 +139,11 @@ export class SignalIntegration {
    * The given-up starts still pending as `detachSignalsOnStop` detached. One that comes up
    * after all attaches signals again before its cleanup stops it, so a stall of that stop
    * can be retried or forced with Ctrl+C. Emptied by any attach, and by a caller's detach.
+   * Held weakly: a start that rejects never comes back for it.
    */
-  private startsDetachedBeside = new Set<StartSettlement>();
+  private startsDetachedBeside = new WeakSet<StartSettlement>();
+  // `startAttemptsBegun` as the caller last detached signals, until they are attached again.
+  private startAttemptsAtCallerDetach: number | undefined;
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -154,7 +157,8 @@ export class SignalIntegration {
       // A new attach supersedes a detach that was still waiting to run.
       this.isSignalDetachDeferred = false;
       this.deferredDetachLogMessage = undefined;
-      this.startsDetachedBeside.clear();
+      this.startsDetachedBeside = new WeakSet();
+      this.startAttemptsAtCallerDetach = undefined;
 
       // Check if already attached (not just if instance exists)
       if (this.core.state.processSignalManager?.getStatus().isAttached) {
@@ -192,7 +196,9 @@ export class SignalIntegration {
   public detach(): void {
     // Going without signals is the caller's choice from here.
     this.didAutoAttachFail = false;
-    this.startsDetachedBeside.clear();
+    this.startsDetachedBeside = new WeakSet();
+    // Unset by `autoDetachSignals()`, whose detach comes through here too.
+    this.startAttemptsAtCallerDetach = this.core.state.startAttemptsBegun;
     this.core.dispatcher.withTransition(() => {
       if (!this.core.state.processSignalManager?.getStatus().isAttached) {
         return; // Not attached
@@ -210,6 +216,16 @@ export class SignalIntegration {
       }
     });
   }
+  /**
+   * Whether the caller detached signals and nothing has started since: a component that
+   * comes up late, or whose stop then fails, does not attach them again.
+   */
+  public get isDetachedByCaller(): boolean {
+    return (
+      this.startAttemptsAtCallerDetach === this.core.state.startAttemptsBegun
+    );
+  }
+
   /** `getSignalStatus()`'s answer. */
   public status(): LifecycleSignalStatus {
     if (!this.core.state.processSignalManager) {
@@ -427,7 +443,7 @@ export class SignalIntegration {
       if (
         this.core.state.processSignalManager?.getStatus().isAttached !== true
       ) {
-        this.startsDetachedBeside = new Set(pendingLateStarts);
+        this.startsDetachedBeside = new WeakSet(pendingLateStarts);
       }
       if (didDetach) {
         this.core.dispatcher.afterNotifications(() => {
@@ -499,11 +515,10 @@ export class SignalIntegration {
     );
   }
 
-  // Under `haltOnStall`, unless a failed startup that ran without it rolled back beside it.
+  // Under the `haltOnStall` of the last shutdown or rollback that ended beside it, if any.
   private doesHungStartKeepSignals(settlement: StartSettlement): boolean {
     return (
-      this.core.shutdownPass.isHaltOnStallInEffect &&
-      settlement.wasReleasedByRollback !== true
+      settlement.lastHaltOnStall ?? this.core.shutdownPass.isHaltOnStallInEffect
     );
   }
 
@@ -576,6 +591,8 @@ export class SignalIntegration {
       );
 
       return false;
+    } finally {
+      this.startAttemptsAtCallerDetach = undefined;
     }
   }
 
