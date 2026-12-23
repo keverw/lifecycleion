@@ -210,7 +210,8 @@ export interface StopComponentOptions {
   timeout?: number | null;
 
   /**
-   * If true, allows stopping a component even if other running components depend on it
+   * If true, allows stopping a component even if other running components depend on it,
+   * directly or through components that are down
    * Without this flag, stopping a component with running dependents will fail
    * (default: false)
    */

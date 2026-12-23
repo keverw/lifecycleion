@@ -2,19 +2,13 @@ import { expect, test } from 'bun:test';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 
-test('stop reads only active dependency lists and finds a dependent activated during a read', async () => {
+test('a stop finds a dependent activated during a dependency read', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'db');
-  const dormant = new Plain(logger, 'dormant');
   const worker = new Plain(logger, 'worker', ['db']);
   const trigger = new Plain(logger, 'trigger');
   const gate = deferred<void>();
   worker.start = () => gate.promise;
-  let dormantReads = 0;
-  dormant.getDependencies = () => {
-    dormantReads++;
-    return [];
-  };
   let shouldActivate = false;
   let starting: ReturnType<typeof manager.startComponent> | undefined;
   trigger.getDependencies = () => {
@@ -24,18 +18,16 @@ test('stop reads only active dependency lists and finds a dependent activated du
     }
     return [];
   };
-  for (const component of [database, dormant, worker, trigger]) {
+  for (const component of [database, worker, trigger]) {
     await manager.registerComponent(component);
   }
   await manager.startComponent('db');
   await manager.startComponent('trigger');
-  dormantReads = 0;
   shouldActivate = true;
   try {
     const result = await manager.stopComponent('db');
     expect(result.code).toBe('has_running_dependents');
     expect(result.reason).toContain('starting dependents: worker');
-    expect(dormantReads).toBe(0);
     expect(manager.getComponentStatus('db')?.state).toBe('running');
   } finally {
     gate.resolve();
@@ -44,6 +36,65 @@ test('stop reads only active dependency lists and finds a dependent activated du
     await logger.close();
   }
 });
+
+test('a stop reads no dependency lists while nothing else is active', async () => {
+  const { logger, manager } = setup();
+  const dormant = new Plain(logger, 'dormant');
+  let dormantReads = 0;
+  dormant.getDependencies = () => {
+    dormantReads++;
+    return [];
+  };
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(dormant);
+  await manager.startComponent('db');
+  dormantReads = 0;
+
+  expect((await manager.stopComponent('db')).success).toBe(true);
+  expect(dormantReads).toBe(0);
+  await logger.close();
+});
+
+test.each(['running', 'stalled'])(
+  'a component is not stopped while a %s one depends on it through a stopped one',
+  async (state) => {
+    const { logger, manager } = setup();
+    const app = new Plain(logger, 'app', ['bridge']);
+    if (state === 'stalled') {
+      app.stop = () => Promise.reject(new Error('stop failed'));
+      Object.defineProperty(app, 'onShutdownForce', { value: undefined });
+    }
+    await manager.registerComponent(new Plain(logger, 'db'));
+    await manager.registerComponent(new Plain(logger, 'bridge', ['db']));
+    await manager.registerComponent(app);
+    await manager.startAllComponents();
+    if (state === 'stalled') {
+      await manager.stopComponent('app');
+    }
+    await manager.stopComponent('bridge', {
+      allowStopWithRunningDependents: true,
+    });
+    expect(String(manager.getComponentStatus('app')?.state)).toBe(state);
+
+    const stop = await manager.stopComponent('db');
+    expect(stop.code).toBe('has_running_dependents');
+    expect(stop.reason).toContain('app');
+    expect((await manager.restartComponent('db')).code).toBe(
+      'has_running_dependents',
+    );
+    expect((await manager.unregisterComponent('db')).code).toBe(
+      'component_running',
+    );
+    expect(manager.isComponentRunning('db')).toBe(true);
+
+    const forced = await manager.stopComponent('db', {
+      allowStopWithRunningDependents: true,
+    });
+    expect(forced.success).toBe(true);
+    await manager.stopAllComponents();
+    await logger.close();
+  },
+);
 
 test('a dependent whose start() is still running after it reported a stop is described as pending startup work', async () => {
   const { logger, manager } = setup();

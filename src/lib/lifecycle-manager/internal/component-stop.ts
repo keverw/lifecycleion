@@ -459,10 +459,6 @@ export class ComponentStop {
     if (context.allowStopWithRunningDependents) {
       return undefined;
     }
-    // Nobody asked for this stop, so it holds off as a shutdown does: for a component
-    // that depends on `name` through ones already down as well. A caller's own stop
-    // checks only who depends on `name` directly.
-    const isManagerStop = isManagersOwnStop(context);
     // Re-read at each claim boundary: dependency getters can change their answers
     // without a registration-generation change, so prior reads cannot be reused.
     // A dependency getter can also register a new dependent. Use the settled
@@ -475,25 +471,21 @@ export class ComponentStop {
       undefined,
       undefined,
       undefined,
-      // Refresh each round: a dependency getter can start an idle component.
-      // The manager's own stop follows chains, so it reads the inactive ones too, but
-      // only while something else is active.
+      // Refresh each round: a dependency getter can register or replace a component. One it
+      // starts is found by the `readDependentWork()` call below.
+      // Chains are followed through inactive components, so those are read too, but only
+      // while something else is active.
       () => {
         const active = this.readDependentWork(name, context);
-        return isManagerStop && active.size > 0
+        return active.size > 0
           ? this.core.state.components.filter(
               (component) => this.core.registry.nameOf(component) !== name,
             )
-          : [...active.keys()];
+          : [];
       },
     );
     const activeWork = this.readDependentWork(name, context);
-    const dependents = this.findActiveDependents(
-      name,
-      activeWork,
-      reads,
-      isManagerStop,
-    );
+    const dependents = this.findActiveDependents(name, activeWork, reads);
     if (dependents.length === 0) {
       return undefined;
     }
@@ -863,27 +855,19 @@ export class ComponentStop {
 
   /**
    * The components with active work that depend on `name`, by the dependencies `reads`
-   * holds: directly, and with `shouldFollowInactive` also down a chain of inactive ones. One
-   * whose dependencies were not read counts as depending on it.
+   * holds: directly, or down a chain of inactive ones - `app` may still use `db` through a
+   * `bridge` that has stopped. One whose dependencies were not read counts as depending on it.
    */
   private findActiveDependents(
     name: string,
     activeWork: ReadonlyMap<BaseComponent, DependentWork>,
     reads: ReadonlyMap<BaseComponent, string[]>,
-    shouldFollowInactive: boolean,
   ): BaseComponent[] {
     const { components } = this.core.state;
     const isRead = (component: BaseComponent): boolean =>
       this.core.registryReads.isReadCurrent(reads, component);
     if (activeWork.size === 0) {
       return [];
-    }
-    if (!shouldFollowInactive) {
-      return components.filter(
-        (component) =>
-          activeWork.has(component) &&
-          (!isRead(component) || reads.get(component)?.includes(name) === true),
-      );
     }
     const dependentsByName = new Map<string, BaseComponent[]>();
     const found = new Set<BaseComponent>();
