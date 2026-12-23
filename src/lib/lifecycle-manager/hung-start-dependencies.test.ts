@@ -2,11 +2,7 @@ import { expect, test } from 'bun:test';
 import { sleep } from '../sleep';
 import type { LifecycleManager } from './lifecycle-manager';
 import { deferred, fakeSignals, Plain, setup } from './test-helpers';
-import type {
-  LifecycleManagerOptions,
-  StartupOptions,
-  StopAllOptions,
-} from './types';
+import type { LifecycleManagerOptions, StartupOptions } from './types';
 
 // A start the manager gave up on, still pending, may have come up and be using its
 // dependencies, and nothing can end it. So `keepStuckDependencies`, the default, keeps them up as it
@@ -809,27 +805,68 @@ for (const stuck of ['stalls', 'has its stop refused'] as const) {
   }
 }
 
-test('haltOnStall is refused with the name to use instead', async () => {
-  expect(() =>
-    setup({
-      shutdownOptions: { haltOnStall: false } as unknown as StopAllOptions,
-    }),
-  ).toThrow('use shutdownOptions.keepStuckDependencies');
-  const { logger, manager } = setup();
-  await manager.registerComponent(new Plain(logger, 'db'));
-  await manager.startAllComponents();
-  try {
-    const result = await manager.stopAllComponents({
-      haltOnStall: false,
-    } as unknown as StopAllOptions);
-    expect(result.code).toBe('invalid_options');
-    expect(result.reason).toContain('use keepStuckDependencies');
-    expect(running(manager)).toEqual(['db']);
-  } finally {
-    await manager.stopAllComponents();
-    await logger.close();
-  }
-});
+for (const stuck of ['hangs', 'stalls'] as const) {
+  test(`a rollback without keepStuckDependencies does not decide for a component started after it that ${stuck}`, async () => {
+    const { logger, manager } = setup();
+    const opening = deferred();
+    const first = deferred();
+    const failing = deferred();
+    const using = deferred();
+    const db = new Plain(logger, 'db');
+    db.start = () => opening.promise;
+    db.isOptional = () => true;
+    Object.defineProperty(db, 'startupTimeoutMS', { value: 20 });
+    const broken = new Plain(logger, 'broken');
+    let hasEntered = false;
+    broken.start = () => {
+      hasEntered = true;
+      return failing.promise;
+    };
+    const holder = new Plain(logger, 'holder', ['db']);
+    holder.start = () => first.promise;
+    const next = new Plain(logger, 'next', ['db']);
+    Object.defineProperty(next, 'startupTimeoutMS', { value: 20 });
+    const fail = () => Promise.reject(new Error('stop failed'));
+    if (stuck === 'hangs') {
+      next.start = () => using.promise;
+    } else {
+      Object.assign(next, { stop: fail, onShutdownForce: fail });
+    }
+    for (const component of [db, broken, holder, next]) {
+      await manager.registerComponent(component);
+    }
+    try {
+      const bulk = manager.startAllComponents({ keepStuckDependencies: false });
+      await waitFor(() => hasEntered);
+      const starting = manager.startComponent('holder', {
+        allowDuringBulkStartup: true,
+        allowNonRunningDependencies: true,
+      });
+      opening.resolve();
+      await waitFor(() => manager.isComponentRunning('db'));
+      failing.reject(new Error('bad config'));
+      await bulk;
+      expect(running(manager)).toEqual(['db']);
+
+      await manager.startComponent('next');
+      if (stuck === 'stalls') {
+        await manager.stopComponent('next');
+      }
+      first.reject(new Error('gave up'));
+      await starting;
+      await sleep(40);
+      expect(running(manager)).toEqual(['db']);
+    } finally {
+      Object.assign(next, {
+        stop: () => Promise.resolve(),
+        onShutdownForce: () => Promise.resolve(),
+      });
+      using.resolve();
+      await manager.stopAllComponents({ keepStuckDependencies: false });
+      await logger.close();
+    }
+  });
+}
 
 test('a non-boolean keepStuckDependencies, or a startupOptions that is not an object, is refused', async () => {
   const isInvalid = 'no' as unknown as boolean;

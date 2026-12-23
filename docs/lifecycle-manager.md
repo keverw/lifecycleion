@@ -68,6 +68,7 @@ A comprehensive lifecycle orchestration system that manages startup, shutdown, a
 - [Events](#events)
   - [Subscribing to Events](#subscribing-to-events)
   - [Event Categories](#event-categories)
+    - [Shutdown Warning Events](#shutdown-warning-events)
   - [Event Handler Best Practices](#event-handler-best-practices)
 - [Error Handling](#error-handling)
   - [Result Objects vs Exceptions](#result-objects-vs-exceptions)
@@ -95,7 +96,9 @@ A comprehensive lifecycle orchestration system that manages startup, shutdown, a
   - [1. Timeouts Do Not Force-Cancel Work](#1-timeouts-do-not-force-cancel-work)
   - [2. Stalled Promises Can Retain Memory](#2-stalled-promises-can-retain-memory)
   - [3. No Atomic Restart](#3-no-atomic-restart)
-  - [Logger Contract](#logger-contract)
+  - [4. A Failing Logger Does Not Stop the Manager](#4-a-failing-logger-does-not-stop-the-manager)
+  - [5. Unusual Promises May Never Settle](#5-unusual-promises-may-never-settle)
+  - [6. Results Are Not Updated Later](#6-results-are-not-updated-later)
 
 <!-- tocstop -->
 
@@ -553,7 +556,7 @@ When `cache` fails to start:
 
 ### Hung Starts and Stalled Stops
 
-Sometimes a component gets stuck: its `start()` is still running after its timeout (a hung start), or it could not be stopped (a stall). The manager cannot force it to end, and it may still be using what it depends on. So the manager assumes that it is, and `keepStuckDependencies` decides what happens:
+Sometimes a component gets stuck: its `start()` is still running after its timeout (a hung start), or it could not be stopped (a stall). Components run inside your process, so the manager cannot kill one the way a process manager such as systemd kills a service. When it cannot tell whether a component came up or went down, it assumes that the component may be up and still using what it depends on. (Its reported state is still `stalled` or `starting-timed-out`, not `running`.) `keepStuckDependencies` decides what happens to those dependencies:
 
 - **`true` (default):** what the stuck component depends on stays up.
 - **`false`:** it is stopped anyway.
@@ -608,11 +611,10 @@ The most specific setting wins: the call's own option, such as `stopAllComponent
 | What the manager calls next | Nothing while `start()` is pending. If it succeeds late, `stop()` cleans it up, unless `ownsLateStartCleanup` is set | `onShutdownForce()` again on the next shutdown, if it has one (`retryStalled`, on by default) |
 | What the shutdown answers | `cleanup_incomplete`, since the manager cannot tell whether `app` came up | `partial_state` |
 
-- **Why a hung start keeps `db` up like a stall does:** `app` may have come up and be using `db`, and JavaScript cannot end a running function the way a process manager kills a process. So the manager assumes that it is.
 - **`stop()` never runs beside a pending `start()` of the same component.** It could close things that `start()` is still creating.
 - **`onShutdownForce()` does not call `stop()` for you.** It is optional, runs after `stop()` has failed (or instead of it for a `forceImmediate` stop), and is what a retry calls. To try `stop()` again, call it from your `onShutdownForce()`, but only if it is safe to call while an earlier `stop()` is still running.
 - **`stopComponent('db')` always follows the configured shutdown setting beside a hung start.** Beside a stalled `app` it refuses whatever the setting, unless you pass `allowStopWithRunningDependents: true`.
-- **A shutdown's or rollback's value outlasts it.** What the manager does on its own afterward, such as a late start's cleanup or detaching signals, keeps following it for a start still running, until another shutdown or rollback ends. So a manager set to `false` does not stop `db` a moment after `stopAllComponents({ keepStuckDependencies: true })` kept it up. The exception is one that ends with `true` and nothing left running: it does not take back an earlier `false`. With no shutdown or rollback before them, those follow the shutdown setting.
+- **A shutdown's or rollback's value outlasts it.** What the manager does on its own afterward, such as a late start's cleanup or detaching signals, keeps following it for a start still running, until another shutdown or rollback ends. So a manager set to `false` does not stop `db` a moment after `stopAllComponents({ keepStuckDependencies: true })` kept it up. The exception is one that ends with `true` and nothing left running: it does not take back an earlier `false`. With no shutdown or rollback before them, those follow the shutdown setting. For a component that stalls after a rollback, the rollback's value also ends once anything new is started, and the shutdown setting takes over.
 - **A stall from before a startup does not hold back that startup's rollback,** whatever the setting.
 
 If `app` only needs longer to start, raise its `startupTimeoutMS`, or set it to `0` for no limit. To have a shutdown wait for a start that already timed out, use `waitForAbandonedStarts`. [Multi-Phase Shutdown](#multi-phase-shutdown) has the full rules.
@@ -2851,6 +2853,12 @@ Each `*-started` event precedes that component's final availability check, which
 - `component:value-requested` - Value requested. `getValue()` answers synchronously, so it cannot wait for this event's listeners: called from inside another manager event listener, both value events are delivered after the call has returned, and a `value-requested` listener cannot prevent the read.
 - `component:value-returned` - Value returned
 
+#### Shutdown Warning Events
+
+Shutdown warnings target running components, and stalled components the pass will retry: stalled when it began, with `retryStalled` on and an `onShutdownForce()` to run. A component that stalls after the pass began, or a stall with no force handler, is not warned. After `component:shutdown-warning` announces selection, the manager rechecks the target before invoking its hook. A changed registration or state, or a lifecycle phase that took the component meanwhile, emits `component:shutdown-warning-skipped` with `{ name, reason, state }`: `reason` is `component_not_found` once the component was unregistered, `component_changed` once another instance holds its name, or `component_not_available` when it is no longer in the state it was selected in, or still is but a phase owns it - its raw `start()` is still pending, or a late start's cleanup keeps it `running` only to stop it. `state` is the name's current state, and the key is omitted when nothing is registered under the name. This does not cancel a warning hook that has already begun.
+
+Each `component:shutdown-warning` is followed by exactly one terminal event for that component: `component:shutdown-warning-completed` when the hook resolves, `component:shutdown-warning-failed` with `{ name, error }` when it throws synchronously or rejects, `component:shutdown-warning-skipped` as above, or `component:shutdown-warning-timeout` when it has not settled by the phase deadline, or its hook was not called because its turn came past that deadline or the shutdown pass's. The deadline is read from the clock: a hook that settles past it, even in a continuation that ran before the phase's timer, has settled late. A hook that returns anything other than a thenable is judged as it returns. A returned thenable is judged when the manager observes its settlement, which a later hook that blocks can delay. A late hook emits nothing further (a late failure is still logged as a warning), and the phase's `lifecycle-manager:shutdown-warning-timeout` `pending` list names exactly the components that got a timeout event, leaving out those that already completed, failed, or were skipped. With `shutdownWarningTimeoutMS: 0` there is no warning deadline, so every invoked hook reports completed or failed whenever it settles, possibly after `lifecycle-manager:shutdown-warning-completed`. The pass's own deadline still applies: a hook whose turn comes past it is not called and is reported as timed out, and the phase then ends with `lifecycle-manager:shutdown-warning-timeout` instead.
+
 ### Event Handler Best Practices
 
 Event handlers are **fire-and-forget** - they do not block lifecycle operations.
@@ -4162,14 +4170,20 @@ How to reduce the risk:
 
 `restartAllComponents()` is not atomic. There is a window where components are stopped before startup begins. Individual `restartComponent()` calls also interrupt the target component and can be refused while dependents are active. Applications requiring continuous availability need an application-level strategy, such as keeping another service instance available during restart.
 
-### Logger Contract
+### 4. A Failing Logger Does Not Stop the Manager
 
-The manager requires lifecycleion's `Logger`. Its own logging failures are contained and reported on the global `'error'` channel with labels such as `lifecycle-manager logger.warn`. They do not derail lifecycle work. This guard does not cover logging performed by components or through the caller's logger.
+The manager writes log lines through the `Logger` you give it. If that logger throws while the manager is writing a line, the manager catches the error, reports it, and carries on starting or stopping components. The line itself is lost.
 
-Use ordinary promises or well-behaved thenables for asynchronous hooks. Native promises with overridden own `then` properties remain observed, but custom promise subclasses and thenables can still fail or never settle. Timeouts bound the manager's wait. They do not cancel the underlying work.
+These failures are reported on the global `'error'` channel under a label that names the log method, such as `lifecycle-manager logger.warn`. From there they follow the same three steps as any failed callback: the global `'error'` event, then the host's `reportError()` if no event can be dispatched, then the console. See [The Reporting Pattern](safe-handle-callback.md#the-reporting-pattern).
 
-Shutdown results record that operation's outcome. Late cleanup can change a stalled component to stopped without rewriting an earlier failure result. Use `getComponentStatus()` for current state. Late failures remain reported, but an older attempt cannot overwrite a retry or replacement. A hook that throws `ComponentStopTimeoutError` still reports a hook failure (`error`). Only the manager's own deadline counts as a timeout.
+This covers only the lines the manager writes. Your components' own logging, and anything else that calls your logger directly, is not guarded.
 
-Shutdown warnings target running components, and stalled components the pass will retry: stalled when it began, with `retryStalled` on and an `onShutdownForce()` to run. A component that stalls after the pass began, or a stall with no force handler, is not warned. After `component:shutdown-warning` announces selection, the manager rechecks the target before invoking its hook. A changed registration or state, or a lifecycle phase that took the component meanwhile, emits `component:shutdown-warning-skipped` with `{ name, reason, state }`: `reason` is `component_not_found` once the component was unregistered, `component_changed` once another instance holds its name, or `component_not_available` when it is no longer in the state it was selected in, or still is but a phase owns it - its raw `start()` is still pending, or a late start's cleanup keeps it `running` only to stop it. `state` is the name's current state, and the key is omitted when nothing is registered under the name. This does not cancel a warning hook that has already begun.
+### 5. Unusual Promises May Never Settle
 
-Each `component:shutdown-warning` is followed by exactly one terminal event for that component: `component:shutdown-warning-completed` when the hook resolves, `component:shutdown-warning-failed` with `{ name, error }` when it throws synchronously or rejects, `component:shutdown-warning-skipped` as above, or `component:shutdown-warning-timeout` when it has not settled by the phase deadline, or its hook was not called because its turn came past that deadline or the shutdown pass's. The deadline is read from the clock: a hook that settles past it, even in a continuation that ran before the phase's timer, has settled late. A hook that returns anything other than a thenable is judged as it returns. A returned thenable is judged when the manager observes its settlement, which a later hook that blocks can delay. A late hook emits nothing further (a late failure is still logged as a warning), and the phase's `lifecycle-manager:shutdown-warning-timeout` `pending` list names exactly the components that got a timeout event, leaving out those that already completed, failed, or were skipped. With `shutdownWarningTimeoutMS: 0` there is no warning deadline, so every invoked hook reports completed or failed whenever it settles, possibly after `lifecycle-manager:shutdown-warning-completed`. The pass's own deadline still applies: a hook whose turn comes past it is not called and is reported as timed out, and the phase then ends with `lifecycle-manager:shutdown-warning-timeout` instead.
+Return ordinary promises or well-behaved thenables from asynchronous hooks. A native promise whose own `then` was replaced is still observed, but a custom promise subclass or thenable can fail or never settle. A timeout bounds how long the manager waits. It does not cancel the underlying work.
+
+### 6. Results Are Not Updated Later
+
+A shutdown result records what that call saw. If a stalled component stops later, its state changes to `stopped`, but the earlier result still lists it as stalled. Use `getComponentStatus()` for the current state.
+
+Late failures are still reported, but an older attempt cannot overwrite the state of a retry or a replacement. A hook that itself throws `ComponentStopTimeoutError` counts as a failed hook (`error`). Only the manager's own deadline counts as a timeout.

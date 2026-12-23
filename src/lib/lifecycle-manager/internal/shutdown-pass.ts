@@ -1206,6 +1206,36 @@ export class ShutdownPassRunner {
           }
         }
       }
+      // Components whose stop this pass actually ran. A dependency skipped to keep it
+      // available for a component still up after a failed stop never is: still running
+      // at the end, it is reported under "Not attempted" too, not as a failed stop.
+      const attemptedStopNames = new Set<string>();
+
+      // A start's stall holds its dependencies under `keepStuckDependencies`, and otherwise only
+      // until the pass has retried it - not at all without `retryStalled`. Once the
+      // retry has failed too, they are released as a concurrent stop's are: the pass
+      // goes on to stop them. Nor does one hold them that the pass cannot retry, as a
+      // forced start of it the manager gave up on is still running.
+      const isStallHoldingDependencies = (name: string): boolean =>
+        this.core.state.stalledComponents.has(name) &&
+        (shouldKeepStuckDependencies ||
+          (shouldRetryStalled &&
+            !attemptedStopNames.has(name) &&
+            !isReleased(currentStarts.get(name))));
+      // A pending start and a stall of the same component - a forced start of it, say - are
+      // judged apart: the start's release does not release what the stall still holds.
+      const canReleaseStartupDependencies = (name: string): boolean => {
+        const state = this.core.state.componentStates.get(name);
+        return (
+          ((allowStopWithPendingStarts &&
+            currentStarts.get(name)?.rawStartPending === true) ||
+            isReleased(currentStarts.get(name))) &&
+          state !== 'stopping' &&
+          state !== 'force-stopping' &&
+          !isStallHoldingDependencies(name)
+        );
+      };
+
       // A stall whose force stop is still running - a retry that outlived an earlier
       // pass's deadline - is a stop in flight, not one this pass may start again: with
       // `retryStalled` off it is left alone, but its dependencies stay up until that
@@ -1214,7 +1244,8 @@ export class ShutdownPassRunner {
         if (
           !shouldRetryStalled &&
           (this.core.state.componentStates.get(name) === 'force-stopping' ||
-            this.core.claims.isInFlight(name))
+            (this.core.claims.isInFlight(name) &&
+              !canReleaseStartupDependencies(name)))
         ) {
           concurrentOwners.add(name);
         }
@@ -1358,23 +1389,6 @@ export class ShutdownPassRunner {
       // It leaves the component running; it is not a fabricated stall or a crash.
       // On the pass, so a joined start's own stop records its refusal there too.
       const { invalidOptionsRefusals } = pass;
-      // Components whose stop this pass actually ran. A dependency skipped to keep it
-      // available for a component still up after a failed stop never is: still running
-      // at the end, it is reported under "Not attempted" too, not as a failed stop.
-      const attemptedStopNames = new Set<string>();
-
-      const canReleaseStartupDependencies = (name: string): boolean => {
-        const state = this.core.state.componentStates.get(name);
-        return (
-          ((allowStopWithPendingStarts &&
-            currentStarts.get(name)?.rawStartPending === true) ||
-            isReleased(currentStarts.get(name))) &&
-          state !== 'stopping' &&
-          state !== 'force-stopping' &&
-          !this.core.state.stalledComponents.has(name)
-        );
-      };
-
       // Re-read at each stop boundary, including after logging: a stable startup state
       // does not imply stable dependencies. Only the concurrent-owner check keeps one read
       // for the pass (`readProtectionDependencies()`), since it runs for every candidate.
@@ -1383,17 +1397,6 @@ export class ShutdownPassRunner {
       // loop goes on to stop them. Before the join only the override protects them -
       // without it the loop joins the starts first - and after it, the starts the join
       // left unfinished do too.
-      // A start's stall holds its dependencies under `keepStuckDependencies`, and otherwise only
-      // until the pass has retried it - not at all without `retryStalled`. Once the
-      // retry has failed too, they are released as a concurrent stop's are: the pass
-      // goes on to stop them. Nor does one hold them that the pass cannot retry, as a
-      // forced start of it the manager gave up on is still running.
-      const isStallHoldingDependencies = (name: string): boolean =>
-        this.core.state.stalledComponents.has(name) &&
-        (shouldKeepStuckDependencies ||
-          (shouldRetryStalled &&
-            !attemptedStopNames.has(name) &&
-            !isReleased(currentStarts.get(name))));
       const refreshProtectedDependencies = (): void => {
         const currentProtection = new Set<string>();
         // Without the override, only the starts the join left unfinished: before the
@@ -1961,7 +1964,9 @@ export class ShutdownPassRunner {
         ];
         // Whether `name` must stay up for now: a dependency of startup work, or of a
         // concurrent owner still in progress. Recorded as still in progress if so.
-        // Running components this pass never had on its list. Recomputed only when a
+        // Running components this pass never had on its list, or that came up as it ran: the
+        // loop may be past those already, as past a stall whose forced start was pending.
+        // Recomputed only when a
         // component has been marked running since the last read, so a deep registry is
         // not scanned for every candidate.
         let outsidePlan: string[] = [];
@@ -1970,7 +1975,8 @@ export class ShutdownPassRunner {
           if (outsidePlanMark !== this.core.state.runningComponentsMarked) {
             outsidePlanMark = this.core.state.runningComponentsMarked;
             outsidePlan = [...this.core.state.runningComponents].filter(
-              (running) => !plannedStopNames.has(running),
+              (running) =>
+                !plannedStopNames.has(running) || pass.cameUp.has(running),
             );
           }
           return outsidePlan;

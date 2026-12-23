@@ -9,19 +9,19 @@ import type { LateStartCleanupOutcome } from './manager-state';
 interface Leftover {
   readonly component: BaseComponent;
   readonly startToken: string | undefined;
-  // Set for what only a rollback left up: a shutdown begun since owns the rest of that
-  // teardown, and a start begun since is a startup the caller wants. A refused automatic
-  // stop outlives both: no caller ever had that component's start succeed.
-  readonly rollback: {
-    readonly startAttempts: number;
-  } | null;
+  // Whether its automatic stop was refused, rather than only a rollback leaving it up: no
+  // caller ever had its start succeed, so this outlives a shutdown or a start begun since.
+  // Either ends a rollback's mark: that shutdown owns the rest of the teardown, and that
+  // start is a startup the caller wants.
+  readonly isRefusedStop: boolean;
   // A rollback's stalls from before its startup: they hold back none of its stops.
   readonly stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>;
   // The rollback's `keepStuckDependencies`, or undefined for a refused automatic stop.
   readonly keepStuckDependencies: boolean | undefined;
-  // The last shutdown begun as this was marked: once another has, the rollback's
-  // settings above no longer apply.
+  // The last shutdown, and the count of starts, begun as this was marked: once there has
+  // been another of either, the rollback's settings above no longer apply.
   readonly shutdownToken: string;
+  readonly startAttempts: number;
   // The state and error a late start's cleanup leaves once it is stopped.
   readonly cleanupOutcome: LateStartCleanupOutcome | undefined;
 }
@@ -62,7 +62,7 @@ export class LeftoverStops {
     const outcome = state.lateStartCleanupOutcomes.get(name);
     this.add(
       name,
-      null,
+      true,
       new Map(),
       outcome?.token === state.componentStartAttemptTokens.get(name)
         ? outcome
@@ -123,18 +123,14 @@ export class LeftoverStops {
       const earlier = this.leftovers.get(name);
       // A refused automatic stop has its own reason to be stopped, whatever starts.
       const refused =
-        earlier?.rollback === null && this.isSameRun(name, earlier)
+        earlier?.isRefusedStop === true && this.isSameRun(name, earlier)
           ? earlier
           : undefined;
       const isLateStart = this.isLateStart(name);
       this.leftovers.delete(name);
       this.add(
         name,
-        refused === undefined
-          ? {
-              startAttempts: this.core.state.startAttemptsBegun,
-            }
-          : null,
+        refused !== undefined,
         isLateStart ? new Map() : stallsBeforeStartup,
         refused?.cleanupOutcome,
         shouldKeepStuckDependencies,
@@ -182,7 +178,7 @@ export class LeftoverStops {
 
   private add(
     name: string,
-    rollback: Leftover['rollback'],
+    isRefusedStop: boolean,
     stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
     cleanupOutcome: LateStartCleanupOutcome | undefined,
     shouldKeepStuckDependencies: boolean | undefined,
@@ -195,11 +191,12 @@ export class LeftoverStops {
     this.leftovers.set(name, {
       component,
       startToken: state.componentStartAttemptTokens.get(name),
-      rollback,
+      isRefusedStop,
       stallsBeforeStartup,
       cleanupOutcome,
       keepStuckDependencies: shouldKeepStuckDependencies,
       shutdownToken: state.shutdownToken,
+      startAttempts: state.startAttemptsBegun,
     });
     // What held it up may have ended between its refusal and now.
     this.recheck();
@@ -228,16 +225,21 @@ export class LeftoverStops {
     );
   }
 
-  // Whether the mark still stands: for a rollback's, with no shutdown (a restart's stop
-  // phase included) or start since.
-  private isCurrent(name: string, leftover: Leftover): boolean {
+  // Whether no shutdown (a restart's stop phase included) or start has begun since the mark.
+  private isRollbackCurrent(leftover: Leftover): boolean {
     const { state } = this.core;
+    return (
+      state.shutdownToken === leftover.shutdownToken &&
+      state.startAttemptsBegun === leftover.startAttempts
+    );
+  }
+
+  // Whether the mark still stands.
+  private isCurrent(name: string, leftover: Leftover): boolean {
     return (
       this.leftovers.get(name) === leftover &&
       this.isSameRun(name, leftover) &&
-      (leftover.rollback === null ||
-        (state.shutdownToken === leftover.shutdownToken &&
-          state.startAttemptsBegun === leftover.rollback.startAttempts))
+      (leftover.isRefusedStop || this.isRollbackCurrent(leftover))
     );
   }
 
@@ -279,7 +281,7 @@ export class LeftoverStops {
     if (componentState === 'stopping' || componentState === 'force-stopping') {
       return;
     }
-    const isRollbackCurrent = state.shutdownToken === leftover.shutdownToken;
+    const isRollbackCurrent = this.isRollbackCurrent(leftover);
     const stopContext: IndividualStopContext = {
       operation: 'stop',
       claimed: false,

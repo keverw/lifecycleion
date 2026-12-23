@@ -122,17 +122,6 @@ export function resolveManagerConfig(
     options.shutdownOptions,
     'shutdownOptions',
   );
-  // The name `keepStuckDependencies` had: refused, so that a plain JavaScript caller's
-  // setting is not silently dropped.
-  const renamed: unknown = (
-    requestedShutdownOptions as { haltOnStall?: unknown } | undefined
-  )?.haltOnStall;
-  if (!isNullish(renamed)) {
-    refuseConfig(
-      renamed,
-      'shutdownOptions.haltOnStall is not an option, use shutdownOptions.keepStuckDependencies',
-    );
-  }
   const shutdownTimeoutMS = resolveTimeoutMS(
     requestedShutdownOptions?.timeoutMS,
     DEFAULT_SHUTDOWN_TIMEOUT_MS,

@@ -213,17 +213,6 @@ export function snapshotStopAllOptions(
 function readStopAllOptions(
   options: StopAllOptions | null | undefined,
 ): StopAllOptionsSnapshot {
-  // The name `keepStuckDependencies` had: refused, so that a plain JavaScript caller's
-  // setting is not silently dropped.
-  const renamed: unknown = (
-    options as { haltOnStall?: unknown } | null | undefined
-  )?.haltOnStall;
-  if (renamed !== undefined && renamed !== null) {
-    refuseOption(
-      renamed,
-      'haltOnStall is not an option, use keepStuckDependencies',
-    );
-  }
   return freezeSnapshot<StopAllOptionsSnapshot>({
     timeoutMS: numberOption(options?.timeoutMS, 'timeoutMS'),
     retryStalled: optionalFlagOption(options?.retryStalled, 'retryStalled'),

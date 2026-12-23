@@ -859,3 +859,107 @@ test('a force retry that requested the shutdown is reported in progress, not as 
     await logger.close();
   }
 });
+
+// The forced start settles after the pass skipped the stall for it: swept, so its
+// automatic stop is refused at every step of the loop.
+for (const refusal of ['a stalled dependent', 'its options'] as const) {
+  test(`a stall whose forced start comes up mid-pass keeps its dependency up while its automatic stop is refused for ${refusal}`, async () => {
+    let refused = 0;
+    for (let depth = 0; depth <= 35; depth++) {
+      const { logger, manager } = setup();
+      const db = new Plain(logger, 'db');
+      const worker = new Plain(logger, 'worker', ['db']);
+      const client = new Plain(logger, 'client', ['worker']);
+      const start = deferred();
+      Object.defineProperty(worker, 'startupTimeoutMS', { value: 3 });
+      Object.defineProperty(worker, 'onShutdownForce', { value: undefined });
+      if (refusal === 'its options') {
+        Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', {
+          value: -1,
+          configurable: true,
+        });
+      }
+      const workerAtDBStop: (string | undefined)[] = [];
+      db.stop = (): Promise<void> => {
+        workerAtDBStop.push(manager.getComponentStatus('worker')?.state);
+        return Promise.resolve();
+      };
+      for (const component of [db, worker, client]) {
+        await manager.registerComponent(component);
+      }
+      try {
+        await manager.startComponent('db');
+        await manager.startComponent('worker');
+        if (refusal === 'a stalled dependent') {
+          stallsOnStop(client);
+          await manager.startComponent('client');
+          await manager.stopComponent('client');
+        }
+        await manager.stopComponent('worker', {
+          forceImmediate: true,
+          allowStopWithRunningDependents: true,
+        });
+        worker.start = () => start.promise;
+        await manager.startComponent('worker', { forceStalled: true });
+        const stopping = manager.stopAllComponents({
+          keepStuckDependencies: refusal === 'its options',
+        });
+        for (let turn = 0; turn < depth; turn++) {
+          await Promise.resolve();
+        }
+        start.resolve();
+        await stopping;
+        refused += workerAtDBStop.length === 0 ? 1 : 0;
+        expect({ depth, workerAtDBStop }).not.toEqual({
+          depth,
+          workerAtDBStop: ['running'],
+        });
+      } finally {
+        start.resolve();
+        repair(client);
+        Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', {
+          value: 1000,
+          configurable: true,
+        });
+        await manager.stopAllComponents();
+        await logger.close();
+      }
+    }
+    if (refusal === 'its options') {
+      expect(refused).toBeGreaterThan(0);
+    }
+  });
+}
+
+for (const shouldKeep of [true, false]) {
+  test(`allowStopWithPendingStarts beside a forced start of a stall ${shouldKeep ? 'keeps up what the stall holds' : 'stops what neither holds'} (keepStuckDependencies: ${shouldKeep})`, async () => {
+    const { logger, manager } = setup();
+    const db = new Plain(logger, 'db');
+    const app = new Plain(logger, 'app', ['db']);
+    const start = deferred();
+    stallsOnStop(app);
+    Object.defineProperty(app, 'startupTimeoutMS', { value: 0 });
+    await manager.registerComponent(db);
+    await manager.registerComponent(app);
+    await manager.startAllComponents();
+    await manager.stopComponent('app');
+    app.start = () => start.promise;
+    const starting = manager.startComponent('app', { forceStalled: true });
+    try {
+      const result = await manager.stopAllComponents({
+        allowStopWithPendingStarts: true,
+        retryStalled: false,
+        keepStuckDependencies: shouldKeep,
+        timeoutMS: 0,
+      });
+      expect(result.code).toBe('cleanup_incomplete');
+      expect(manager.isComponentRunning('db')).toBe(shouldKeep);
+    } finally {
+      repair(app);
+      start.reject(new Error('gave up'));
+      await starting;
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
