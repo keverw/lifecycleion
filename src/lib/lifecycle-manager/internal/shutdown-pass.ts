@@ -1215,26 +1215,18 @@ export class ShutdownPassRunner {
       // until the pass has retried it - not at all without `retryStalled`. Once the
       // retry has failed too, they are released as a concurrent stop's are: the pass
       // goes on to stop them. Nor does one hold them that the pass cannot retry, as a
-      // forced start of it the manager gave up on is still running, or it has no force
-      // handler, which is read once a pass.
-      const retryHandlerReads = new Map<string, boolean>();
-      const hasRetryHandler = (name: string): boolean => {
-        let hasHandler = retryHandlerReads.get(name);
-        if (hasHandler === undefined) {
-          hasHandler =
-            !isBudgetSpent() &&
-            this.core.componentStop.hasStalledRetryHandler(name);
-          retryHandlerReads.set(name, hasHandler);
-        }
-        return hasHandler;
-      };
+      // forced start of it is still running that the manager gave up on, or that
+      // `allowStopWithPendingStarts` does not wait for.
       const isStallHoldingDependencies = (name: string): boolean =>
         this.core.state.stalledComponents.has(name) &&
         (shouldKeepStuckDependencies ||
           (shouldRetryStalled &&
             !attemptedStopNames.has(name) &&
             !isReleased(currentStarts.get(name)) &&
-            hasRetryHandler(name)));
+            !(
+              allowStopWithPendingStarts &&
+              currentStarts.get(name)?.rawStartPending === true
+            )));
       // A pending start and a stall of the same component - a forced start of it, say - are
       // judged apart: the start's release does not release what the stall still holds.
       const canReleaseStartupDependencies = (name: string): boolean => {

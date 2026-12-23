@@ -300,7 +300,7 @@ export class ComponentStop {
   /**
    * Whether a stalled retry of `name` would have a force handler to run, read as the
    * retry reads it: a stall without one is left as it is (`didRetryAttemptNothing()`),
-   * so a shutdown pass knows from the start that no retry of it will come. A getter that throws
+   * so a shutdown pass does not warn it. A getter that throws
    * makes the retry crash, a failure of its own: answered `true`.
    */
   public hasStalledRetryHandler(name: string): boolean {
