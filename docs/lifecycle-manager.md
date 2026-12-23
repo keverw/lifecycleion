@@ -579,7 +579,7 @@ The setting only matters when the manager is about to stop something. There are 
 
 1. It calls `stop()`.
 2. If that fails or times out, it calls `onShutdownForce()`, if the component has one.
-3. If that fails too, or the component has no `onShutdownForce()`, the component is stuck. `stop()` is not called again, since it already failed and may still be running. The next shutdown tries `onShutdownForce()` again, if there is one.
+3. If that fails too, or the component has no `onShutdownForce()`, the component is stuck. `stop()` is not called again, since it already failed and may still be running. The next shutdown tries `onShutdownForce()` again, if there is one. While that retry is running, what the component depends on stays up whatever the setting.
 
 **Which one to pick:**
 

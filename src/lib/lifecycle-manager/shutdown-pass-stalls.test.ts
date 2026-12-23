@@ -963,3 +963,86 @@ for (const shouldKeep of [true, false]) {
     }
   });
 }
+
+test('allowStopWithPendingStarts beside a forced start of a stall with no force handler stops what the stall used', async () => {
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const app = new Plain(logger, 'app', ['db']);
+  const start = deferred();
+  app.stop = () => Promise.reject(new Error('stop failed'));
+  Object.defineProperty(app, 'onShutdownForce', { value: undefined });
+  Object.defineProperty(app, 'startupTimeoutMS', { value: 0 });
+  await manager.registerComponent(db);
+  await manager.registerComponent(app);
+  await manager.startAllComponents();
+  await manager.stopComponent('app');
+  app.start = () => start.promise;
+  const starting = manager.startComponent('app', { forceStalled: true });
+  try {
+    const result = await manager.stopAllComponents({
+      allowStopWithPendingStarts: true,
+      keepStuckDependencies: false,
+    });
+    expect(result.code).toBe('cleanup_incomplete');
+    expect(manager.isComponentRunning('db')).toBe(false);
+  } finally {
+    app.stop = () => Promise.resolve();
+    start.reject(new Error('gave up'));
+    await starting;
+    await manager.unregisterComponent('app', { stopIfRunning: false });
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+for (const outcome of ['succeeds', 'fails'] as const) {
+  test(`a late start is not stopped under a force retry that outlasts the shutdown, and is once the retry ${outcome}`, async () => {
+    const { logger, manager } = setup();
+    const db = new Plain(logger, 'db');
+    const app = new Plain(logger, 'app', ['db']);
+    const opening = deferred();
+    const retry = deferred();
+    db.start = () => opening.promise;
+    Object.defineProperty(db, 'startupTimeoutMS', { value: 10 });
+    stallsOnStop(app);
+    await manager.registerComponent(db);
+    await manager.registerComponent(app);
+    try {
+      await manager.startComponent('db');
+      await manager.startComponent('app', {
+        allowNonRunningDependencies: true,
+      });
+      opening.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(manager.isComponentRunning('db')).toBe(true);
+      await manager.stopComponent('app');
+      Object.assign(app, { onShutdownForce: () => retry.promise });
+      const result = await manager.stopAllComponents({
+        timeoutMS: 30,
+        keepStuckDependencies: false,
+      });
+      expect(result.code).toBe('shutdown_timeout');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(manager.getComponentStatus('app')?.state).toBe('force-stopping');
+      expect(manager.isComponentRunning('db')).toBe(true);
+      if (outcome === 'succeeds') {
+        retry.resolve();
+      } else {
+        retry.reject(new Error('force failed'));
+      }
+      for (
+        let waited = 0;
+        manager.isComponentRunning('db') && waited < 1000;
+        waited += 10
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(manager.isComponentRunning('db')).toBe(false);
+    } finally {
+      retry.resolve();
+      repair(app);
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}

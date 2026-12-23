@@ -349,6 +349,9 @@ export class StopOutcomes {
       // nothing, so a stall that never clears cannot follow itself for good.
       if (!wasStalled) {
         this.core.shutdownPass.noteWorkSettled(name);
+      } else {
+        // That retry held up what the component depends on while it ran.
+        this.core.leftoverStops.recheck();
       }
     });
   }

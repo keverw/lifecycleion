@@ -300,7 +300,7 @@ export class ComponentStop {
   /**
    * Whether a stalled retry of `name` would have a force handler to run, read as the
    * retry reads it: a stall without one is left as it is (`didRetryAttemptNothing()`),
-   * so a shutdown pass can hold its dependencies from the start. A getter that throws
+   * so a shutdown pass knows from the start that no retry of it will come. A getter that throws
    * makes the retry crash, a failure of its own: answered `true`.
    */
   public hasStalledRetryHandler(name: string): boolean {
@@ -952,15 +952,24 @@ export class ComponentStop {
         // pass holds the dependencies of a stall it leaves alone. A stall from before
         // this startup does not hold back what its rollback stops: one recorded since -
         // its own rollback's, or a late start's cleanup - does, under `keepStuckDependencies`.
-        this.isHeldByStall(dependent, component, context) &&
-        (context.isStartupRollback !== true ||
-          context.stallsBeforeStartup?.get(dependent) !==
-            this.core.state.stalledComponents.get(dependent))
+        // While a force retry of it runs, it holds this component whatever the setting.
+        this.isForceRetryRunning(dependent) ||
+        (this.isHeldByStall(dependent, component, context) &&
+          (context.isStartupRollback !== true ||
+            context.stallsBeforeStartup?.get(dependent) !==
+              this.core.state.stalledComponents.get(dependent)))
       ) {
         activity.set(component, 'stalled');
       }
     }
     return activity;
+  }
+
+  private isForceRetryRunning(name: string): boolean {
+    return (
+      this.core.state.stalledComponents.has(name) &&
+      this.core.state.componentStates.get(name) === 'force-stopping'
+    );
   }
 
   // Whether `dependent` is stalled and holds up what it depends on. A caller's stop is
