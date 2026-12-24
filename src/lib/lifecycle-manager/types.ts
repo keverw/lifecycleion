@@ -1042,10 +1042,12 @@ export interface StartupOptions {
   /**
    * Whether, if this startup fails, its rollback keeps up what a stuck component depends
    * on: a start the manager gave up on whose `start()` is still pending, or a component
-   * that stalled during this startup. Without it the rollback stops them. It
-   * still decides after the rollback, for what was stuck as it ended other than a
-   * component already stalled before this startup, until a shutdown runs or that component is started again. (default: the
-   * constructor's `startupOptions.keepStuckDependencies`, then its `keepStuckDependencies`)
+   * that stalled during this startup. Without it the rollback stops them. It still
+   * decides after the rollback for each start and stall that was stuck as it ended, until
+   * a shutdown runs or that component is no longer stuck. A stall from before this
+   * startup is not covered, though a hung forced start of the same component is.
+   * (default: the constructor's `startupOptions.keepStuckDependencies`, then its
+   * `keepStuckDependencies`)
    */
   keepStuckDependencies?: boolean | null;
 }
@@ -1491,8 +1493,10 @@ export interface LifecycleManagerOptions {
   /**
    * Whether a stuck component keeps what it depends on up (default: true): one whose stop
    * failed, or whose `start()` is still pending after the manager gave up on it.
-   * Everything else is stopped either way. The default for `shutdownOptions.keepStuckDependencies` and `startupOptions.keepStuckDependencies`, which
-   * override it for shutdowns and individual stops, and for a failed startup's rollback.
+   * Everything else is stopped either way. The default for
+   * `shutdownOptions.keepStuckDependencies` and `startupOptions.keepStuckDependencies`,
+   * which override it for shutdowns and individual stops, and for a failed startup's
+   * rollback and what the manager stops by itself after it.
    * A caller's stop, restart or unregister beside a stalled dependent is refused with
    * either value.
    */

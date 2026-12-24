@@ -38,6 +38,9 @@ Same approach as the HTTP client guide, but with the edge cases kept next to the
 
 Lower priority: the three 300 to 400 word paragraphs under Exit Behavior in `docs/logger.md`, which would benefit from the same summary-first treatment. Leave the small utility docs alone: none has a paragraph over 150 words.
 
+- Near the paragraph on dependency chains, say that a component whose dependency list can't be read doesn't link a chain.
+- In Follow-Up Shutdown, say that a follow-up inherits the budget of the shutdown it follows. The docs now say "within its own budget".
+
 ## Changelog
 
 The `## Unreleased` section has about 600 entries compared with 0.1.0.

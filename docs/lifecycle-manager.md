@@ -572,7 +572,7 @@ What `db` depends on is treated like `db`. The manager only knows what you decla
 
 The setting only matters when the manager is about to stop something. There are two reasons it would, and each has its own setting:
 
-- **Undoing a failed startup (`startupOptions.keepStuckDependencies`):** the manager rolls back, which means it stops what that startup had started. The setting decides whether that includes what a stuck component depends on, and still applies to what the manager stops by itself after the rollback, for a component that was stuck when the rollback ended. That includes a dependency that comes up late, not only what the rollback left up. It lasts until a shutdown runs or the stuck component is started again. A stop that had already failed before the startup is not covered, and neither is a startup that timed out without a rollback.
+- **Undoing a failed startup (`startupOptions.keepStuckDependencies`):** the manager rolls back, which means it stops what that startup had started. The setting decides whether that includes what a stuck component depends on, and still applies to what the manager stops by itself after the rollback, for a component that was stuck when the rollback ended. That includes a dependency that comes up late, not only what the rollback left up. It lasts until a shutdown runs or the component is no longer stuck. A stop that had already failed before the startup is not covered, and neither is a start that hangs only after the rollback has ended, or a startup that timed out without a rollback. Those follow the shutdown setting.
 - **Any other stop (`shutdownOptions.keepStuckDependencies`):** mainly a shutdown, which stops every component. It also covers anything else the manager stops by itself, such as a component that started late, except where the setting above still applies, and your own `stopComponent()` of something a hung start depends on. Your `stopComponent()` of something a stalled component depends on is refused whatever the setting, unless you pass `allowStopWithRunningDependents: true`.
 
 **When a stop counts as stuck:** the manager tries everything the component offers first, whatever the setting.
@@ -614,7 +614,7 @@ The most specific setting wins: the call's own option, such as `stopAllComponent
 - **`stop()` never runs beside a pending `start()` of the same component.** It could close things that `start()` is still creating.
 - **`onShutdownForce()` does not call `stop()` for you.** It is optional, runs after `stop()` has failed (or instead of it for a `forceImmediate` stop), and is what a retry calls. To try `stop()` again, call it from your `onShutdownForce()`, but only if it is safe to call while an earlier `stop()` is still running.
 - **`stopComponent('db')` always follows the configured shutdown setting beside a hung start.** Beside a stalled `app` it refuses whatever the setting, unless you pass `allowStopWithRunningDependents: true`.
-- **A shutdown's own value covers what it leaves behind.** After `stopAllComponents({ keepStuckDependencies: true })` kept `db` up, the manager does not stop it a moment later because its configured setting is `false`. The value applies until another shutdown ends, or until the stuck component is started again.
+- **A shutdown's own value covers what it leaves behind.** After `stopAllComponents({ keepStuckDependencies: true })` kept `db` up, the manager does not stop it a moment later because its configured setting is `false`. The value applies until another shutdown ends, or until the component is no longer stuck.
 - **A stall from before a startup does not hold back that startup's rollback,** whatever the setting.
 
 If `app` only needs longer to start, raise its `startupTimeoutMS`, or set it to `0` for no limit. To have a shutdown wait for a start that already timed out, use `waitForAbandonedStarts`. [Multi-Phase Shutdown](#multi-phase-shutdown) has the full rules.
@@ -1378,6 +1378,8 @@ interface RestartResult {
   success: boolean; // True only if both phases succeeded
 }
 ```
+
+A component the manager is about to stop by itself, such as one whose start finished after a shutdown began, is restarted with the rest once the stop phase has stopped it, though `restartComponent()` refuses it with `component_already_stopping`.
 
 **Important:** `restartAllComponents` hardcodes `retryStalled: true` and `keepStuckDependencies: true` for the shutdown phase to ensure clean restart. The startup phase takes `keepStuckDependencies` from `startupOptions`, as `startAllComponents()` does. For the shutdown phase, only `shutdownTimeoutMS` can be customized.
 

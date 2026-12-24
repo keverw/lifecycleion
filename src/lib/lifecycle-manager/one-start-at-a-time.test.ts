@@ -1538,11 +1538,14 @@ test('a component whose replaced start waits on a newer one still running can be
   };
   // Started again once the first start() has settled, before its attempt has ended.
   let restart: Promise<{ code?: string }> | undefined;
+  // Capped: endless microtasks would keep every timer, the test's timeout included, from
+  // running. The last refusal is then what `restart` answers.
+  let attemptsLeft = 1000;
   const startOnceSettled = (): void => {
     void Promise.resolve().then(() => {
       if (calls === 1) {
         void manager.startComponent('worker').then((result) => {
-          if (calls === 1) {
+          if (calls === 1 && --attemptsLeft > 0) {
             startOnceSettled();
           } else {
             restart = Promise.resolve(result);
@@ -1558,8 +1561,8 @@ test('a component whose replaced start waits on a newer one still running can be
     for (let waited = 0; restart === undefined && waited < 2000; waited += 5) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    expect(calls).toBe(2);
     expect((await restart)?.code).toBe('component_startup_timeout');
+    expect(calls).toBe(2);
 
     expect((await manager.unregisterComponent('worker')).success).toBe(true);
     // Only the call still running keeps the instance from being registered again.
