@@ -724,11 +724,85 @@ class WorkerComponent extends BaseComponent {
 
 ### Follow-Up Shutdown
 
-A shutdown can end with components still up for startup or stop work it could not wait for: a component that requested the shutdown from its own `start()` or `stop()`, a `start()` the manager gave up on or one still pending as the budget ran out, a late start's cleanup, a stop still running past the deadline, the shutdown's own included, or a stalled component, whose stop may still finish late. Such a pass arms a follow-up when that work is still running as it ends, or some of it settled after the pass last looked for work. A `stop()`, or an `onShutdownForce()` that succeeds, that blocks the event loop past the deadline has already finished when the pass finds its budget spent, so nothing is left to wait for and no follow-up is armed. Request another shutdown to stop the rest.
+A shutdown returns when it is done or its time runs out. If something was still in progress then, the manager tries to finish the job by itself later, with one more shutdown. That automatic one is called a follow-up shutdown.
 
-A pass that runs out of budget while a start the manager gave up on is still pending is the exception to what follows. That start may never settle, so the follow-up runs at once, with a budget of at least 30 seconds, and stops what the pass did not reach. It still keeps up what that start depends on under `keepStuckDependencies`. If that follow-up runs out of budget too, another one runs at once only if it stopped something. Otherwise the follow-up waits on the components that had such work or a stall as the pass ended, and only they wake it: a start or late-start cleanup of one of them settling, the manager giving up on a start of one of them, one of them recorded as stopped, one of them stalling when it was not stalled before, or its stall ending, as its stop finishes late or the component is unregistered. A failed stop wakes it only by stalling a component after the pass ended, so a stall the pass already saw, such as one it kept dependencies up for, is not retried at once. Work begun later on another component, such as an operator's `stopComponent()` that settles, or that stalls and then recovers or is unregistered, does not wake it. Once a retry of a stall has failed, no follow-up retries that stall again, so a stall that never clears does not keep retrying itself. A shutdown you request still does, if it reaches the stall within its budget and `retryStalled` is on. A retry that fails again sets off nothing, with one exception: with `keepStuckDependencies: false`, when a shutdown runs out of budget around a retry that fails, a follow-up runs to stop what the retry held up, within its own budget. Other work the follow-up waits on can still wake it, and each such pass retries any stall whose retry has not failed yet. A stop refused before it began, such as one for a component that is not running, sets off nothing. Each time such work settles, the manager runs one follow-up shutdown, one timer turn later, under the same options as the shutdown that armed it except `waitForAbandonedStarts`, which a follow-up never uses, and with no requester. Its budget starts afresh at that shutdown's `timeoutMS`. Its `lifecycle-manager:shutdown-initiated` and `lifecycle-manager:shutdown-completed` events carry the `method` of the shutdown it follows, such as `SIGTERM`, with `isFollowUp: true`. It keeps up what work still running uses, as any shutdown does, and arms the next follow-up the same way as it ends.
+Say `worker` lists `db` in its `dependencies` and takes 8 seconds to stop (with a `shutdownGracefulTimeoutMS` of 10 seconds), and you call `stopAllComponents({ timeoutMS: 5000 })`:
 
-A bulk startup running at that moment, such as a rollback that handed its teardown to the pass or a restart's startup phase, puts the follow-up off until that startup ends, when the same checks are made again and it runs at once if they pass. It does not run when another shutdown is running then, which arms its own, when a later request to stay down came first, when any start or restart has begun since the pass ended, finished or not, or when a logger exit has proceeded since the pass began, since the process is then ending and the exit decides what runs before it. A `startAllComponents()` that succeeds because everything is already running counts as a start too, as does calling `startComponent()` on a component that is already running, so a component you asked for is not stopped by the follow-up. Any component counts for a start, even one unrelated to what was kept up: stop what is left with `stopAllComponents()` or `stopComponent()` if you still want it down. While a follow-up runs it is a shutdown like any other, so starting or registering a component is refused with `shutdown_in_progress`, and unregistering one with `bulk_operation_in_progress`. A restart's stop phase arms none, as the restart starts everything back up itself, unless a request to stay down reached it and canceled that startup. A restart that skips its startup only because its stop phase did not finish leaves the cleanup to the caller, whose restart result reports the failure. A `restartComponent()` counts from the moment its stop takes the component, not when that stop is refused before it began, so a follow-up never stops a component in the middle of a restart. After a pass that kept dependencies up for a stall, the follow-up waits for the stall to end, or for other work it waits on to settle, like any other. It stops components in the usual shutdown order under the options it inherited, so it retries a stall only when `retryStalled` is set (the default) and no retry of it has failed yet, and that retry may come after independent components are stopped. A follow-up is not itself counted as a repeated request. If the post-failure escalation window of the shutdown before it is still open, the follow-up takes it and the count carries on. Otherwise the follow-up starts a fresh escalation cycle, as any new shutdown does, so a signal during it counts toward that cycle.
+1. The shutdown asks `worker` to stop. `db` has to wait, since `worker` is still using it.
+2. At 5 seconds your call returns `success: false` with `code: 'shutdown_timeout'`. `db` is still running.
+3. At 8 seconds `worker` finishes stopping, and nothing needs `db` anymore.
+4. A follow-up shutdown runs and stops `db`.
+
+**What your call returns, and how to see the rest:** your call waits and checks again until it is done or its budget runs out, and its result covers only what happened up to then. It does not wait for everything: a `start()` the manager already gave up on, for example, is left running unless you pass `waitForAbandonedStarts: true`. The follow-up runs after it has returned, so it neither delays your call nor changes its result.
+
+- `success: true` means everything stopped. Otherwise `code` says why not, most often `shutdown_timeout` when the budget ran out, `cleanup_incomplete` when startup or stop work is still running, or `partial_state` when something is stalled or was left up. `stoppedComponents` and `stalledComponents` list what stopped and what is stalled, and `lifecycle.getRunningComponentNames()` tells you what is still up.
+- A component that finishes stopping between the two shutdowns, like `worker` above, is in neither result. Its `component:stopped` event reports it.
+- To have more of the work finish inside your call, raise `timeoutMS`.
+- To see how a follow-up went, listen for its own `lifecycle-manager:shutdown-completed` event, which has `isFollowUp: true`:
+
+```typescript
+lifecycle.on('lifecycle-manager:shutdown-completed', (result) => {
+  if (result.isFollowUp) {
+    logger.info('Automatic cleanup finished', {
+      params: { success: result.success, code: result.code },
+    });
+  }
+});
+```
+
+**What happens to a stalled component:** a component is usually stalled because `stop()` failed and so did `onShutdownForce()`, if it has one. Each later attempt is a retry, which calls only `onShutdownForce()`. The table says what a shutdown does with a stalled component once it runs. The stall alone does not mean a follow-up will run, as the lists below explain.
+
+| So far | A shutdown you request | A follow-up shutdown |
+| --- | --- | --- |
+| Stalled, not retried yet | Retries it | Retries it |
+| A retry of it has failed | Retries it | Leaves it alone |
+| It has no `onShutdownForce()` | Leaves it alone | Leaves it alone |
+
+So a component that never stops does not keep the manager retrying forever. Retries need `retryStalled` (on by default) and a shutdown that reaches the component within its budget. While a retry is running, what the component depends on stays up. If the retry fails, [`keepStuckDependencies`](#hung-starts-and-stalled-stops) decides whether it still does.
+
+**What it waits for:** any of these still going on as the shutdown ends, or finishing just before it ends but after its last check:
+
+- a stop still running past the deadline, whoever began it
+- a `start()` still running: one that requested the shutdown, one still pending as the budget ran out, or one the manager gave up on
+- the cleanup of a component that started late
+- a component that requested the shutdown from its own `stop()`
+- a stalled component, whose stop may still finish late
+
+**What sets it off:** only the components it waits for, when one of them does any of the following. Each time, one follow-up runs one timer turn later. It keeps up what is still in use, as any shutdown does, and can set up another follow-up the same way as it ends. Work that finished after the shutdown's last check sets it off as soon as that shutdown ends.
+
+- its start or late-start cleanup settles, or the manager gives up on its start
+- it is recorded as stopped
+- it stalls when it was not stalled before
+- its stall ends, because its stop finished late or it was unregistered
+
+**What does not set it off:**
+
+- A stall the shutdown already saw, such as one it kept dependencies up for, until that stall ends. If something else it waits for sets it off first, that follow-up does retry the stall, as the table shows.
+- A retry that fails again. The one exception is with `keepStuckDependencies: false`, when the shutdown ran out of budget around that retry. A follow-up then runs to stop what the retry held up, within its own budget.
+- Work begun later on a component it does not wait for, such as your own `stopComponent()`, however it ends.
+- A stop refused before it began, such as one for a component that is not running.
+- A `stop()`, or an `onShutdownForce()` that succeeds, that blocks the event loop past the deadline. It has already finished when the shutdown finds its budget spent, so nothing is left to wait for. Request another shutdown to stop the rest.
+
+**When it runs right away:** a shutdown that runs out of budget while a start the manager gave up on is still pending does not wait for that start, which may never settle. The follow-up runs at once, with a budget of at least 30 seconds, and stops what the shutdown did not reach. It still keeps up what that start depends on under `keepStuckDependencies`. If it runs out of budget too, another one runs at once only if it stopped something.
+
+**When it is skipped:** the manager drops the follow-up when there is nothing left to do, or when you have moved on since the shutdown.
+
+- Nothing is left to stop, such as when the component it waited for was the last one up. No follow-up event is sent then, so do not count on getting one.
+- Another shutdown is running, which sets up its own, or one has been requested since.
+- Any start or restart has begun since the shutdown ended, finished or not, even of an unrelated component. That includes a `startAllComponents()` or `startComponent()` that finds everything asked for already running, so a component you asked for is not stopped. Stop what is left with `stopAllComponents()` or `stopComponent()` if you still want it down.
+- A `restartComponent()` counts from the moment its stop takes the component, not when that stop is refused before it began, so a follow-up never stops a component in the middle of a restart.
+- A logger exit has proceeded since the shutdown began. The process is ending, and the exit decides what runs before it.
+
+A restart's stop phase sets up none, since the restart starts everything back up itself, unless a request to stay down reached it and canceled that startup. If a restart skips its startup only because its stop phase did not finish, the cleanup is yours, and the restart's result reports the failure.
+
+A bulk startup running at that moment, such as a rollback that handed its teardown to the shutdown or a restart's startup phase, puts the follow-up off. The same checks are made when that startup ends, and it runs at once if they pass.
+
+**What it runs with:**
+
+- **Options:** those of the shutdown it follows, with a fresh budget of the same `timeoutMS` (at least 30 seconds when it runs right away). Only `waitForAbandonedStarts` is left out, which a follow-up never uses. It has no requester. Components stop in the usual order, so a retry of a stall may come after independent components are stopped.
+- **Events:** its `lifecycle-manager:shutdown-initiated` and `lifecycle-manager:shutdown-completed` events carry the `method` of the shutdown it follows, such as `SIGTERM`, with `isFollowUp: true`.
+- **Refusals:** while it runs it is a shutdown like any other. Starting or registering a component is refused with `shutdown_in_progress`, and unregistering one with `bulk_operation_in_progress`.
+- **Repeated requests:** it does not count as one. If the post-failure escalation window of the shutdown before it is still open, the follow-up takes it and the count carries on. Otherwise it starts a fresh escalation cycle, as any new shutdown does, so a signal during it counts toward that cycle.
 
 ### Stop Abort Signals
 
