@@ -354,9 +354,19 @@ export abstract class BaseComponent {
    * Called before graceful shutdown to warn component
    *
    * Optional lifecycle hook called before stopAllComponents() begins stopping components.
-   * Use this to prepare for shutdown (stop accepting new work, drain queues, etc.)
+   * Use this to stop accepting new work, and finish or drain existing work in `stop()`.
    *
-   * Can be sync or async - manager will await if Promise is returned.
+   * Keep it quick. It can be sync or async, but the manager waits for the warnings
+   * together only up to `shutdownWarningTimeoutMS` (500 ms by default), then starts
+   * stopping components whether or not they are done.
+   *
+   * @example
+   * ```typescript
+   * async onShutdownWarning() {
+   *   // Ask for no new requests, so stop() only has the current ones to drain
+   *   await this.loadBalancer.deregister();
+   * }
+   * ```
    */
   public onShutdownWarning?(): Promise<void> | void;
 

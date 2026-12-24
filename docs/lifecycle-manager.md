@@ -2603,7 +2603,8 @@ abstract start(signal: AbortSignal): Promise<void> | void;
 // Declaring stop() without the parameter is fine.
 abstract stop(signal: AbortSignal): Promise<void> | void;
 
-// Optional: Called during global shutdown warning
+// Optional: Called during global shutdown warning. Keep it quick: stop accepting new
+// work here, and drain existing work in stop().
 onShutdownWarning?(): Promise<void> | void;
 
 // Optional: Called for force shutdown if graceful shutdown times out or throws.
@@ -2615,6 +2616,20 @@ onShutdownForce?(signal: AbortSignal): Promise<void> | void;
 The signals are the only timeout notifications: there are no separate timeout hooks (see [Abort Signals at a Glance](#abort-signals-at-a-glance)). A component that defines `onStartupAborted()`, `onGracefulStopTimeout()` or `onShutdownForceAborted()` is refused at registration with `code: 'invalid_options'` (see [`registerComponent()`](#registercomponentcomponent-options)).
 
 **Shutdown contract:** `stop()` should always eventually settle (resolve or reject) on every path. If you implement `onShutdownForce()`, it should also eventually settle. In many components, `onShutdownForce()` should not start a completely separate shutdown flow. Instead, it should help the in-flight `stop()` finish or await the same underlying stop work.
+
+**Keep `onShutdownWarning()` quick:** use it to stop new work from arriving, and finish existing work in `stop()`. The manager waits for the warnings together only up to `shutdownWarningTimeoutMS` (500 ms by default), then starts stopping components whether or not they are done. For example, a server can leave its load balancer first, so new requests stop arriving before `stop()` drains the current ones. If leaving can take longer than the timeout, raise `shutdownWarningTimeoutMS`:
+
+```typescript
+class ApiComponent extends BaseComponent {
+  async onShutdownWarning() {
+    await this.loadBalancer.deregister();
+  }
+
+  async stop() {
+    await this.server.close(); // Finishes the requests already in progress
+  }
+}
+```
 
 **Important:** `onShutdownWarning()` is only fired during bulk shutdowns via `stopAllComponents()` or `restartAllComponents()`. Individual `stopComponent()` calls do NOT trigger the warning phase. The `onShutdownWarning` property is read only for a component the phase will warn - running or stalled, and not owned by a start, a stop, or late-start cleanup - so a getter on it does not run, and its failure is not reported, for one that is skipped. There is no built-in "warning cleared" event, so if shutdown is canceled or stalls, reset any warning state on the next successful `start()` or via an app-specific signal.
 
@@ -3323,7 +3338,7 @@ const lifecycle = new LifecycleManager({
   logger,
   startupTimeoutMS: 60000, // Long-running migrations (global timeout for all components)
   shutdownOptions: { timeoutMS: 10000 }, // Most components stop quickly (global timeout)
-  shutdownWarningTimeoutMS: 5000, // Time to flush buffers
+  shutdownWarningTimeoutMS: 5000, // Time to stop new work arriving, such as leaving a load balancer
 });
 ```
 
