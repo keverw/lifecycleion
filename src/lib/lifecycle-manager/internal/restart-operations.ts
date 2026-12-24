@@ -1,7 +1,7 @@
 import {
   adoptOverrideResult,
   containStrayPromise,
-  readComponentSetting,
+  readForceHandler,
 } from './override-result';
 import {
   LIFECYCLE_MANAGER_MESSAGE_BULK_STARTUP_IN_PROGRESS,
@@ -1147,7 +1147,7 @@ export class RestartOperations {
     // Inspected as it is read, before the check for a shutdown or startup that the read
     // or the inspection began, and not again on that refusal.
     const onShutdownForce: unknown = this.readRestartInput(
-      () => readComponentSetting(Reflect.get(component, 'onShutdownForce')),
+      () => readForceHandler(component),
       true,
     );
     if (typeof onShutdownForce === 'function') {

@@ -325,3 +325,48 @@ for (const startedFrom of [
     await manager.stopAllComponents();
   });
 }
+
+test('bulk restart stops and starts a component whose force handler getter throws', async () => {
+  const manager = new LifecycleManager({ logger });
+  const component = new Restartable(logger, { name: 'target' });
+  await manager.registerComponent(component);
+  await manager.startAllComponents();
+  Object.defineProperty(component, 'onShutdownForce', {
+    get: () => {
+      throw new Error('cannot read force handler');
+    },
+  });
+
+  const result = await manager.restartAllComponents();
+
+  expect(result.success).toBe(true);
+  expect(component.stops).toBe(1);
+  expect(component.starts).toBe(2);
+  await manager.stopAllComponents();
+});
+
+test('bulk restart checks the force timeout of a component whose force handler getter throws before stopping anything', async () => {
+  const manager = new LifecycleManager({ logger });
+  const component = new Restartable(logger, { name: 'target' });
+  const other = new Restartable(logger, { name: 'other' });
+  await manager.registerComponent(component);
+  await manager.registerComponent(other);
+  await manager.startAllComponents();
+  Object.defineProperty(component, 'onShutdownForce', {
+    get: () => {
+      throw new Error('cannot read force handler');
+    },
+  });
+  Object.defineProperty(component, 'shutdownForceTimeoutMS', {
+    value: NaN,
+    configurable: true,
+  });
+
+  const result = await manager.restartAllComponents();
+
+  expect(result.shutdownResult.code).toBe('invalid_options');
+  expect(other.stops).toBe(0);
+  expect(component.stops).toBe(0);
+  Object.defineProperty(component, 'shutdownForceTimeoutMS', { value: 500 });
+  await manager.stopAllComponents();
+});

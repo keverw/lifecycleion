@@ -113,3 +113,21 @@ export function readLoggerServiceFactory(
     return serviceLogger as LoggerService;
   };
 }
+
+/**
+ * A component's `onShutdownForce`, as every stop reads it and a bulk restart checks it.
+ *
+ * A getter that throws is taken as a handler that throws: `stop()` is still called, and
+ * the error counts as any force failure does, only once the force phase runs.
+ */
+export function readForceHandler(component: object): unknown {
+  let handler: unknown;
+  try {
+    handler = Reflect.get(component, 'onShutdownForce');
+  } catch (error) {
+    return (): never => {
+      throw error;
+    };
+  }
+  return readComponentSetting(handler);
+}

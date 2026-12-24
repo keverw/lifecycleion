@@ -1042,8 +1042,9 @@ export interface StartupOptions {
   /**
    * Whether, if this startup fails, its rollback keeps up what a stuck component depends
    * on: a start the manager gave up on whose `start()` is still pending, or a component
-   * that stalled during this startup. Without it the rollback stops them. What
-   * the rollback leaves up is then the shutdown setting's to decide. (default: the
+   * that stalled during this startup. Without it the rollback stops them. It
+   * still decides once the rollback has ended, for what was stuck by then, until a
+   * shutdown runs or that component is started again. (default: the
    * constructor's `startupOptions.keepStuckDependencies`, then its `keepStuckDependencies`)
    */
   keepStuckDependencies?: boolean | null;

@@ -7,6 +7,7 @@ import {
   failStartupBeside,
   Plain,
   setup,
+  Stalls,
 } from './test-helpers';
 
 // What the manager left up though it means to stop it - a rollback's leftovers, and a
@@ -1424,4 +1425,63 @@ test('the shutdown event helpers report isFollowUp false when it is left out', (
     durationMS: 1,
   });
   expect(payloads).toEqual([false, false]);
+});
+
+for (const source of ['constructor', 'call'] as const) {
+  test(`what a rollback kept up for a stall stays up when only shutdowns stop such dependencies (setting: ${source})`, async () => {
+    const { logger, manager } = setup({
+      shutdownOptions: { keepStuckDependencies: false },
+      startupOptions: { keepStuckDependencies: source === 'constructor' },
+    });
+    const bad = new Plain(logger, 'bad', ['app']);
+    bad.start = () => Promise.reject(new Error('bad config'));
+    await manager.registerComponent(new Plain(logger, 'db'));
+    await manager.registerComponent(new Stalls(logger, 'app', ['db']));
+    await manager.registerComponent(bad);
+    try {
+      const result = await manager.startAllComponents(
+        source === 'call' ? { keepStuckDependencies: true } : undefined,
+      );
+      expect(result.success).toBe(false);
+      expect(manager.getComponentStatus('app')?.state).toBe('stalled');
+      await sleep(30);
+      expect(manager.getRunningComponentNames()).toEqual(['db']);
+
+      // A shutdown goes by its own setting.
+      await manager.stopAllComponents();
+      expect(manager.getRunningComponentNames()).toEqual([]);
+    } finally {
+      await logger.close();
+    }
+  });
+}
+
+test('a stall does not hold a rollback leftover when the startup chose to stop such dependencies', async () => {
+  const { logger, manager } = setup({
+    startupOptions: { keepStuckDependencies: false },
+  });
+  const gate = deferred();
+  const pending = new Plain(logger, 'pending', ['db']);
+  pending.start = () => gate.promise;
+  const bad = new Plain(logger, 'bad', ['app']);
+  bad.start = () => {
+    void manager.startComponent('pending', { allowDuringBulkStartup: true });
+    return Promise.reject(new Error('bad config'));
+  };
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(new Stalls(logger, 'app', ['db']));
+  await manager.registerComponent(bad);
+  await manager.registerComponent(pending);
+  try {
+    expect((await manager.startAllComponents()).success).toBe(false);
+    expect(manager.getComponentStatus('app')?.state).toBe('stalled');
+    // Held by the pending start, not by the stall.
+    expect(manager.isComponentRunning('db')).toBe(true);
+    gate.reject(new Error('gave up'));
+    await waitFor(() => !manager.isComponentRunning('db'));
+    expect(manager.isComponentRunning('db')).toBe(false);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
 });

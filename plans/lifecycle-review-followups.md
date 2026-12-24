@@ -47,10 +47,6 @@ Two cases end with components up, no work pending and no follow-up shutdown to s
 
 Consider arming a follow-up whenever a pass runs out of budget with components it could still stop, repeated only while each pass stops something. Failed stall retries are already not repeated by follow-ups, so they cannot keep one going.
 
-## Force Handler Reads During Bulk Restart
-
-With a running component whose `stop()` succeeds and whose `onShutdownForce` getter always throws, `stopAllComponents()` stops it successfully. In the same setup, `restartAllComponents()` answers `operation_crashed` for both phases without calling `stop()`. Reproduced with default options. `validateRestartStopBudgets()` in `internal/restart-operations.ts` reads the getter directly during preflight. Cover this case with a regression test and use the same handler read as `prepareForceShutdown()` in `internal/component-stop.ts`. Keep the preflight check for invalid force timeouts before any component stops.
-
 ## Narrower Cases From the Last Review Round
 
 Reported by reviews and not reproduced by us yet. Confirm each with a failing test first, and drop any that does not reproduce.
@@ -60,6 +56,7 @@ Reported by reviews and not reproduced by us yet. Confirm each with a failing te
 - **A logger exit's own pass retries stalls:** when a component requests a shutdown through its handle with `retryStalled: false` and another component logs an exit meanwhile, the exit's own pass runs under the default options and retries the stall.
 - **`checkAllHealth()` and a re-registered instance:** an instance registered again, under another name for example, from an earlier health hook is reported under its new registration. Record the name and registration with each selected instance.
 - **Warning timeout naming a component without a hook:** once an earlier hook getter uses up the budget, the timeout event lists the remaining components without checking that they have an `onShutdownWarning()`.
-- **Clearer messages:** a stop refused for an indirect dependent could name the link ("app (through bridge)"), `unregisterComponent()` should suggest `forceStop`, and `healthCheck: true` could answer that it is not a function rather than that it could not be read.
+- **Clearer messages:** a stop refused for an indirect dependent could name the link ("app (through bridge)"), `unregisterComponent()` should suggest `forceStop`, `restartComponent()` should suggest `stopOptions: { allowStopWithRunningDependents: true }` rather than the top-level option, and `healthCheck: true` could answer that it is not a function rather than that it could not be read.
+- **Escalation callback outside a retry's budget:** a manual shutdown's time in `onForceShutdown()` is spent before the pass starts its clock, so neither its `timeoutMS` nor its `durationMS` counts it.
 - **Dependency reads in a stop:** both dependent checks of one stop read every list. Reuse the first check's reads when the registry has not changed.
 - **More test cases:** a dependency chain with two or more links, a cycle, a link that never started, and a `healthCheck` of `0` or `''`.

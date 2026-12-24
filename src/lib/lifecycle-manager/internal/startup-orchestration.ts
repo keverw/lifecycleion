@@ -1817,9 +1817,17 @@ export class StartupOrchestration {
             (orderIndex.get(left) ?? orderIndex.size),
         );
     };
+    // With nothing to roll back too: it also decides whether signals stay attached.
+    const rememberKeepStuck = (): void => {
+      this.core.startSettlements.rememberRollbackKeepStuckDependencies(
+        shouldKeepStuckDependencies,
+        stallsBeforeStartup,
+      );
+    };
     let componentsToRollback = nextRound();
 
     if (componentsToRollback.length === 0) {
+      rememberKeepStuck();
       return;
     }
 
@@ -1935,6 +1943,7 @@ export class StartupOrchestration {
     this.reconcileDuringRollback(run, rollback);
     // What is still up is stopped once nothing depending on it is active.
     if (!hasShutdownBegun()) {
+      rememberKeepStuck();
       this.core.leftoverStops.addRollback(
         nextRound().filter((name) =>
           this.core.state.runningComponents.has(name),

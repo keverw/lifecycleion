@@ -454,6 +454,59 @@ for (const shouldKeep of [true, false]) {
   });
 }
 
+test('what a rollback kept up for a start already hung stays up when only shutdowns stop such dependencies', async () => {
+  const { manager, start, end } = await register({
+    startupOptions: { keepStuckDependencies: true },
+    shutdownOptions: { keepStuckDependencies: false },
+  });
+  try {
+    expect((await manager.startAllComponents()).success).toBe(false);
+    expect(manager.getComponentStatus('app')?.state).toBe('starting-timed-out');
+    await sleep(30);
+    expect(running(manager)).toEqual(['db']);
+    start.reject(new Error('gave up'));
+    await waitFor(() => running(manager).length === 0);
+    expect(running(manager)).toEqual([]);
+  } finally {
+    await end();
+  }
+});
+
+for (const shouldKeep of [true, false]) {
+  for (const hasOther of [true, false]) {
+    test(`signals beside a start hung in a failed startup follow that startup's keepStuckDependencies (${shouldKeep}, something to roll back: ${hasOther})`, async () => {
+      const { logger, manager } = setup({
+        attachSignalsBeforeStartup: true,
+        detachSignalsOnStop: true,
+        startupOptions: { keepStuckDependencies: shouldKeep },
+        shutdownOptions: { keepStuckDependencies: !shouldKeep },
+      });
+      const signals = fakeSignals(manager);
+      const start = deferred();
+      const app = new Plain(logger, 'app');
+      app.start = () => start.promise;
+      Object.defineProperty(app, 'startupTimeoutMS', { value: 20 });
+      if (hasOther) {
+        await manager.registerComponent(new Plain(logger, 'other'));
+      }
+      await manager.registerComponent(app);
+      try {
+        expect((await manager.startAllComponents()).success).toBe(false);
+        expect(running(manager)).toEqual([]);
+        await sleep(20);
+        expect(signals.isAttached()).toBe(shouldKeep);
+        start.reject(new Error('gave up'));
+        await waitFor(() => !signals.isAttached());
+        expect(signals.isAttached()).toBe(false);
+      } finally {
+        start.resolve();
+        await manager.stopAllComponents();
+        await logger.close();
+      }
+    });
+  }
+}
+
 test('signals come off when a start hangs after a startup without keepStuckDependencies rolled back, with nothing left up for it', async () => {
   const { manager, end } = await register({
     detachSignalsOnStop: true,

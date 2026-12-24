@@ -515,7 +515,7 @@ export class SignalIntegration {
     );
   }
 
-  // Under the `keepStuckDependencies` of the last shutdown that ended beside it, if any.
+  // Under the `keepStuckDependencies` remembered for it (`doesStuckComponentHold()`).
   private doesHungStartKeepSignals(settlement: StartSettlement): boolean {
     return this.core.startSettlements.doesStuckComponentHold(
       settlement.component,

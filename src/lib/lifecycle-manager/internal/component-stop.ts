@@ -1,4 +1,4 @@
-import { readComponentSetting } from './override-result';
+import { readComponentSetting, readForceHandler } from './override-result';
 import { markRequestingComponent } from './requesting-component';
 import { ulid } from 'ulid';
 import { isNullish } from '../../internal/is-nullish';
@@ -985,8 +985,8 @@ export class ComponentStop {
     // A shutdown pass under `waitForAbandonedStarts` keeps up what such a start uses too,
     // so a stop the manager makes beside it does as well.
     const passOptions = this.core.state.activeShutdownPass?.options;
-    // With no pass running, a stop the manager makes on its own goes by the last shutdown
-    // that ended beside the start, and a caller's by the configured option.
+    // With no pass running, a stop the manager makes on its own goes by the setting
+    // remembered for the start (`doesStuckComponentHold()`), and a caller's by the configured option.
     const shouldHungStartHold =
       (context.keepStuckDependencies ??
         (isManagersOwnStop(context) && passOptions === undefined
@@ -1736,23 +1736,12 @@ export class ComponentStop {
   /**
    * Capture the force handler and its budget together before any stop phase runs.
    * Immediate and stalled-retry force attempts prepare themselves at their own entry.
-   *
-   * A getter that throws is taken as a handler that throws: `stop()` is still called, and
-   * the error counts as any force failure does, only once the force phase runs.
    */
   private prepareForceShutdown(
     name: string,
     component: BaseComponent,
   ): ForceShutdownPreparation {
-    let handler: unknown;
-    try {
-      handler = Reflect.get(component, 'onShutdownForce');
-    } catch (error) {
-      handler = (): never => {
-        throw error;
-      };
-    }
-    const onShutdownForce: unknown = readComponentSetting(handler);
+    const onShutdownForce = readForceHandler(component);
     const hasForceHandler = typeof onShutdownForce === 'function';
     const timeoutMS = hasForceHandler
       ? toOperationTimerDelayMS(
