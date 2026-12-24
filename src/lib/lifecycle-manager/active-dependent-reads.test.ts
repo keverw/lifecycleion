@@ -172,7 +172,7 @@ test('a dependent whose start() is still running after it reported a stop is des
 
 test('a dependent whose start timed out and never settles does not refuse a stop without keepStuckDependencies', async () => {
   const { logger, manager } = setup({
-    shutdownOptions: { keepStuckDependencies: false },
+    startupOptions: { keepStuckDependencies: false },
   });
   const database = new Plain(logger, 'db');
   const worker = new Plain(logger, 'worker', ['db']);

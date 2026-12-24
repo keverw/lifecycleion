@@ -43,21 +43,21 @@ export function isHungStart(settlement: StartSettlement): boolean {
  * and hook entry asks whether a raw start is still pending.
  */
 export class StartSettlements {
-  // The `keepStuckDependencies` remembered for each stall, by its own record, and for a
-  // component's hung start and whatever it gets stuck on next. Apart, as a component can
-  // be stalled and have a hung forced start at once, each with its own setting.
+  // The `keepStuckDependencies` each stuck component goes by, decided as it gets stuck by
+  // what got stuck: the startup setting for a hung `start()`, the shutdown one for a stop
+  // that failed. A stall's is kept by its record and a hung start's by its component.
   private readonly keptByStall = new WeakMap<ComponentStallInfo, boolean>();
-  private readonly keptByComponent = new WeakMap<BaseComponent, boolean>();
+  private readonly keptByHungStart = new WeakMap<BaseComponent, boolean>();
+  // The last shutdown's own value, for whatever it left behind.
+  private readonly keptByShutdown = new WeakMap<BaseComponent, boolean>();
 
   constructor(private readonly core: ManagerCore) {}
 
   /**
-   * As a shutdown ends, records its `keepStuckDependencies` for every component and
-   * stall, until another shutdown ends or the component is no longer stuck. The stops and
-   * signal detach the manager makes on its own afterward go by it: a value set for one
-   * call would otherwise end with that call, and the configured one could then stop what
-   * the call kept up, or keep the process alive for a start it let go of. Every
-   * component, as one still starting or stopping can get stuck later.
+   * As a shutdown ends, its `keepStuckDependencies` replaces the setting of every stall
+   * and hung start, and is the one for anything it leaves still starting or stopping that
+   * gets stuck later. A value given for one call would otherwise end with it, and the
+   * manager could then stop what that call kept up.
    */
   public rememberKeepStuckDependencies(
     shouldKeepStuckDependencies: boolean,
@@ -66,7 +66,8 @@ export class StartSettlements {
     for (const name of state.componentStates.keys()) {
       const component = registry.getComponent(name);
       if (component !== undefined) {
-        this.keptByComponent.set(component, shouldKeepStuckDependencies);
+        this.keptByShutdown.set(component, shouldKeepStuckDependencies);
+        this.keptByHungStart.delete(component);
       }
     }
     for (const stall of state.stalledComponents.values()) {
@@ -75,42 +76,31 @@ export class StartSettlements {
   }
 
   /**
-   * As the rollback of a failed startup ends, records that startup's
-   * `keepStuckDependencies` for what is stuck then, for the same reason as
-   * `rememberKeepStuckDependencies()` and as long: the stops the manager makes next would
-   * otherwise undo what the rollback decided. As in the rollback, a stall from before the
-   * startup is not covered, though a forced start of that component, hung by then, is.
+   * A stop of `name` has failed: decides the setting its stall goes by. A shutdown running
+   * now goes by its own instead, and replaces this one as it ends.
    */
-  public rememberRollbackKeepStuckDependencies(
-    shouldKeep: boolean,
-    stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
-  ): void {
-    const { state } = this.core;
-    for (const [name, stall] of state.stalledComponents) {
-      if (stallsBeforeStartup.get(name) !== stall) {
-        this.keptByStall.set(stall, shouldKeep);
-      }
-    }
-    for (const start of state.runningStarts) {
-      if (start.component !== undefined && isHungStart(start)) {
-        this.keptByComponent.set(start.component, shouldKeep);
-      }
-    }
+  public decideStallSetting(name: string, stall: ComponentStallInfo): void {
+    const { registry, config } = this.core;
+    const component = registry.getComponent(name);
+    this.keptByStall.set(
+      stall,
+      (component && this.keptByShutdown.get(component)) ??
+        config.shutdownOptions.keepStuckDependencies,
+    );
   }
 
-  /**
-   * Whether `component`, if it is stuck, holds up what it depends on once no shutdown is
-   * running: by the setting remembered for it, or the configured shutdown setting.
-   * `stall` is given to ask about its stall rather than its hung start.
-   */
-  public doesStuckComponentHold(
-    component: BaseComponent | undefined,
-    stall?: ComponentStallInfo,
-  ): boolean {
+  /** Whether a stall holds up what its component depends on, with no shutdown running. */
+  public doesStallHold(stall: ComponentStallInfo): boolean {
+    return this.keptByStall.get(stall) === true;
+  }
+
+  /** As `doesStallHold()`, for the hung start of `component`. */
+  public doesHungStartHold(component: BaseComponent | undefined): boolean {
     return (
-      (stall && this.keptByStall.get(stall)) ??
-      (component && this.keptByComponent.get(component)) ??
-      this.core.config.shutdownOptions.keepStuckDependencies
+      (component &&
+        (this.keptByHungStart.get(component) ??
+          this.keptByShutdown.get(component))) ??
+      this.core.config.startupOptions.keepStuckDependencies
     );
   }
 
@@ -152,6 +142,7 @@ export class StartSettlements {
       },
       abandon: () => {
         settlement.wasAbandoned = true;
+        this.decideHungStartSetting(settlement);
         abandon();
         // Without `keepStuckDependencies` it holds nothing up from here, and it may never settle to
         // say so.
@@ -237,16 +228,8 @@ export class StartSettlements {
       // Counted only once an attempt is recorded: what a follow-up shutdown reads as a
       // start the caller began after its pass ended.
       this.core.state.startAttemptsBegun++;
-      // A stall this start is forced over outlives it if it fails, so it keeps the setting
-      // it goes by now.
-      const stall = this.core.state.stalledComponents.get(name);
-      if (stall !== undefined) {
-        this.keptByStall.set(
-          stall,
-          this.doesStuckComponentHold(component, stall),
-        );
-      }
-      this.keptByComponent.delete(component);
+      this.keptByShutdown.delete(component);
+      this.keptByHungStart.delete(component);
     }
     return settlement;
   }
@@ -525,6 +508,21 @@ export class StartSettlements {
       this.core.state.runningStartsByName.set(settlement.name, byName);
     }
     byName.add(settlement);
+  }
+
+  // A startup's own value counts while it runs: `startAllComponents()` can be given one.
+  private decideHungStartSetting(settlement: StartSettlement): void {
+    const { component } = settlement;
+    if (component === undefined) {
+      return;
+    }
+    const { state, config } = this.core;
+    this.keptByHungStart.set(
+      component,
+      this.keptByShutdown.get(component) ??
+        state.activeBulkStartup?.shouldKeepStuckDependencies ??
+        config.startupOptions.keepStuckDependencies,
+    );
   }
 
   private deleteRunningStart(settlement: StartSettlement): void {

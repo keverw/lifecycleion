@@ -118,17 +118,6 @@ export class ShutdownPassRunner {
   }
 
   /**
-   * Whether a stuck component keeps what it depends on up: the running pass's
-   * `keepStuckDependencies`, or the manager's own with none running.
-   */
-  public get isKeepStuckDependenciesInEffect(): boolean {
-    return (
-      this.core.state.activeShutdownPass?.options ??
-      this.core.config.shutdownOptions
-    ).keepStuckDependencies;
-  }
-
-  /**
    * Every component with startup or stop work still running - a shutdown pass's own
    * stops included - or a stall: what a follow-up shutdown waits on.
    */

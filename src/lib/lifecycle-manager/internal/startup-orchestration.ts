@@ -63,16 +63,7 @@ class StartupRun {
   // rolls back too - neither stops the same component twice nor skips the ones it had
   // not reached.
   public readonly rolledBackNames = new Set<string>();
-  public readonly bulkStartup: ActiveBulkStartup = {
-    dependencyReads: new Map<BaseComponent, DependencyRead>(),
-    isRollingBack: false,
-    isOrdering: true,
-    isCompleting: false,
-    initialOrderNames: new Set<string>(),
-    reachedNames: new Set<string>(),
-    frozenAutoStarts: new Set<string>(),
-    keptLateStarts: new Set<string>(),
-  };
+  public readonly bulkStartup: ActiveBulkStartup;
   // The order the next drain of the batch loop starts with: the initial order, then
   // empty for the drains that only own follow-up batches.
   public startupOrder: string[] = [];
@@ -87,13 +78,21 @@ class StartupRun {
     public readonly hasShutdownBegun: () => boolean,
     // The stalls recorded when this startup began, by record: rollback does not hold
     // back what this startup started for them, but does for a stall recorded since.
-    public readonly stallsBeforeStartup: ReadonlyMap<
-      string,
-      ComponentStallInfo
-    >,
-    // Whether a stuck component holds back its rollback's stops of what it depends on.
-    public readonly shouldKeepStuckDependencies: boolean,
+    public readonly stallsBeforeStartup: WeakSet<ComponentStallInfo>,
+    // What a start that hangs while this startup runs goes by.
+    shouldKeepStuckDependencies: boolean,
   ) {
+    this.bulkStartup = {
+      dependencyReads: new Map<BaseComponent, DependencyRead>(),
+      isRollingBack: false,
+      isOrdering: true,
+      isCompleting: false,
+      initialOrderNames: new Set<string>(),
+      reachedNames: new Set<string>(),
+      frozenAutoStarts: new Set<string>(),
+      keptLateStarts: new Set<string>(),
+      shouldKeepStuckDependencies,
+    };
     // Counted from when the startup was called: its option reads, signal attach and
     // `signals-attached` listeners are caller code that spends the budget too.
     this.deadline =
@@ -432,7 +431,7 @@ export class StartupOrchestration {
       restartSnapshots,
       didAutoAttachSignalsForBulkStartup,
       hasShutdownBegun,
-      new Map(this.core.state.stalledComponents),
+      new WeakSet(this.core.state.stalledComponents.values()),
       shouldKeepStuckDependencies,
     );
     // The startup deadline bounds starts. Rollback has its own stop timeouts. Armed
@@ -1754,12 +1753,7 @@ export class StartupOrchestration {
     run: StartupRun,
     startedComponents: string[],
   ): Promise<void> {
-    const {
-      rolledBackNames,
-      hasShutdownBegun,
-      stallsBeforeStartup,
-      shouldKeepStuckDependencies,
-    } = run;
+    const { rolledBackNames, hasShutdownBegun, stallsBeforeStartup } = run;
     // Unexpected stops not yet reconciled are reported first, and again before each
     // stop, since one can be reported while the previous stop is awaited: an optional
     // one as a failed optional start, and a member already down is not rolled back.
@@ -1817,17 +1811,9 @@ export class StartupOrchestration {
             (orderIndex.get(left) ?? orderIndex.size),
         );
     };
-    // With nothing to roll back too: it also decides whether signals stay attached.
-    const rememberKeepStuck = (): void => {
-      this.core.startSettlements.rememberRollbackKeepStuckDependencies(
-        shouldKeepStuckDependencies,
-        stallsBeforeStartup,
-      );
-    };
     let componentsToRollback = nextRound();
 
     if (componentsToRollback.length === 0) {
-      rememberKeepStuck();
       return;
     }
 
@@ -1840,10 +1826,8 @@ export class StartupOrchestration {
     for (;;) {
       const keptBefore = run.bulkStartup.keptLateStarts.size;
       refusedForDependents.clear();
-      const workBefore = this.core.componentStop.readActiveWorkByName(
-        stallsBeforeStartup,
-        shouldKeepStuckDependencies,
-      );
+      const workBefore =
+        this.core.componentStop.readActiveWorkByName(stallsBeforeStartup);
       for (const name of componentsToRollback) {
         // A shutdown that began while the previous stop was awaited owns the rest of the
         // teardown: announcing or marking a rollback this loop will not run would mislead.
@@ -1877,9 +1861,8 @@ export class StartupOrchestration {
             claimed: false,
             isStartupRollback: true,
             stallsBeforeStartup: this.core.leftoverStops.isLateStart(name)
-              ? new Map()
+              ? new WeakSet()
               : stallsBeforeStartup,
-            keepStuckDependencies: shouldKeepStuckDependencies,
             hasShutdownBegun,
           }),
         );
@@ -1916,10 +1899,8 @@ export class StartupOrchestration {
       // finishing late, one that stalled in this round or an earlier one, or a start
       // that failed or timed out. A round in which none did would be refused the same
       // way again.
-      const workAfter = this.core.componentStop.readActiveWorkByName(
-        stallsBeforeStartup,
-        shouldKeepStuckDependencies,
-      );
+      const workAfter =
+        this.core.componentStop.readActiveWorkByName(stallsBeforeStartup);
       const didAnyGoDown = [...workBefore].some(
         ([name, kind]) =>
           !workAfter.has(name) ||
@@ -1943,7 +1924,6 @@ export class StartupOrchestration {
     this.reconcileDuringRollback(run, rollback);
     // What is still up is stopped once nothing depending on it is active.
     if (!hasShutdownBegun()) {
-      rememberKeepStuck();
       this.core.leftoverStops.addRollback(
         nextRound().filter((name) =>
           this.core.state.runningComponents.has(name),

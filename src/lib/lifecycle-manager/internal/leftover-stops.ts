@@ -14,8 +14,9 @@ interface Leftover {
   // Either ends a rollback's mark: that shutdown owns the rest of the teardown, and that
   // start is a startup the caller wants.
   readonly isRefusedStop: boolean;
-  // A rollback's stalls from before its startup: they hold back none of its stops.
-  readonly stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>;
+  // A rollback's stalls from before its startup: they hold back none of its stops. Held
+  // weakly, as this can outlast a stall, whose record has the error it failed with.
+  readonly stallsBeforeStartup: WeakSet<ComponentStallInfo>;
   // The last shutdown, and the count of starts, begun as this was marked: once there has
   // been another of either, those stalls no longer count as the rollback's to ignore.
   readonly shutdownToken: string;
@@ -61,7 +62,7 @@ export class LeftoverStops {
     this.add(
       name,
       true,
-      new Map(),
+      new WeakSet(),
       outcome?.token === state.componentStartAttemptTokens.get(name)
         ? outcome
         : undefined,
@@ -113,7 +114,7 @@ export class LeftoverStops {
   /** Marks what a rollback left up, in the order the rollback stops them. */
   public addRollback(
     names: readonly string[],
-    stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
+    stallsBeforeStartup: WeakSet<ComponentStallInfo>,
   ): void {
     for (const name of names) {
       const earlier = this.leftovers.get(name);
@@ -127,7 +128,7 @@ export class LeftoverStops {
       this.add(
         name,
         refused !== undefined,
-        isLateStart ? new Map() : stallsBeforeStartup,
+        isLateStart ? new WeakSet() : stallsBeforeStartup,
         refused?.cleanupOutcome,
       );
     }
@@ -174,7 +175,7 @@ export class LeftoverStops {
   private add(
     name: string,
     isRefusedStop: boolean,
-    stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
+    stallsBeforeStartup: WeakSet<ComponentStallInfo>,
     cleanupOutcome: LateStartCleanupOutcome | undefined,
   ): void {
     const { state } = this.core;

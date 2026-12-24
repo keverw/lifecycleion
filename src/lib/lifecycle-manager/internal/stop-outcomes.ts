@@ -332,6 +332,7 @@ export class StopOutcomes {
     return this.core.dispatcher.withTransition(() => {
       const wasStalled = this.core.state.stalledComponents.has(name);
       this.core.state.stalledComponents.set(name, stallInfo);
+      this.core.startSettlements.decideStallSetting(name, stallInfo);
       this.stallDetails.set(stallInfo, {
         gracefulTimedOut: options.gracefulTimedOut,
         crashed: options.crashed === true,

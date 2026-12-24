@@ -138,9 +138,9 @@ test('a start that times out while the shutdown waits on it keeps its dependenci
 });
 
 for (const shouldKeep of [true, false]) {
-  test(`stopComponent() beside a hung start follows shutdownOptions.keepStuckDependencies (${shouldKeep})`, async () => {
+  test(`stopComponent() beside a hung start follows startupOptions.keepStuckDependencies (${shouldKeep})`, async () => {
     const { manager, hang, end } = await register({
-      shutdownOptions: { keepStuckDependencies: shouldKeep },
+      startupOptions: { keepStuckDependencies: shouldKeep },
     });
     try {
       await hang();
@@ -374,21 +374,21 @@ for (const { options, call, doesRollbackKeep, doesShutdownKeep } of settings) {
     }
   });
 
-  test(`a failed startup keeps up what a component that stalled in its rollback depends on by its own keepStuckDependencies: ${label}`, async () => {
+  test(`a failed startup keeps up what a component that stalled in its rollback depends on by the shutdown setting: ${label}`, async () => {
     const { manager, end } = await registerStalling(options);
     try {
       expect((await manager.startAllComponents(call)).code).toBe(
         'required_component_failed',
       );
       expect(manager.getStalledComponentNames()).toEqual(['app']);
-      expect(running(manager)).toEqual(doesRollbackKeep ? ['db'] : []);
+      expect(running(manager)).toEqual(doesShutdownKeep ? ['db'] : []);
     } finally {
       await end();
     }
   });
 
   if (call === undefined) {
-    test(`a shutdown and stopComponent() do not follow startupOptions beside a hung start: ${label}`, async () => {
+    test(`a shutdown, and stopComponent() after it, do not follow startupOptions beside a hung start: ${label}`, async () => {
       const { manager, hang, end } = await register(options);
       try {
         await hang();
@@ -419,12 +419,12 @@ test("a restart's startup takes keepStuckDependencies from its startupOptions", 
 });
 
 for (const shouldKeep of [true, false]) {
-  test(`what a rollback leaves up for a start that hangs later follows shutdownOptions.keepStuckDependencies (${shouldKeep})`, async () => {
+  test(`what a rollback leaves up for a start that hangs later follows startupOptions.keepStuckDependencies (${shouldKeep})`, async () => {
     const { manager, start, end } = await register({
       detachSignalsOnStop: true,
       attachSignalsOnStart: true,
-      startupOptions: { keepStuckDependencies: !shouldKeep },
-      shutdownOptions: { keepStuckDependencies: shouldKeep },
+      startupOptions: { keepStuckDependencies: shouldKeep },
+      shutdownOptions: { keepStuckDependencies: !shouldKeep },
     });
     const signals = fakeSignals(manager);
     // Fails the startup with app's own start still within its timeout.
@@ -1108,3 +1108,125 @@ test('a component unregistered after its hung start rejects is not kept by an ea
     await logger.close();
   }
 });
+
+// `db` times out starting and comes up when `opening` resolves; `app` hangs in `start()`.
+function registerLateDatabase(options: Partial<LifecycleManagerOptions>) {
+  const { logger, manager } = setup(options);
+  const opening = deferred();
+  const using = deferred();
+  using.promise.catch(() => {});
+  const db = new Plain(logger, 'db');
+  db.isOptional = () => true;
+  db.start = () => opening.promise;
+  const app = new Plain(logger, 'app', ['db']);
+  app.start = () => using.promise;
+  for (const component of [db, app]) {
+    Object.defineProperty(component, 'startupTimeoutMS', { value: 20 });
+  }
+  return {
+    logger,
+    manager,
+    db,
+    app,
+    opening,
+    using,
+    end: async (): Promise<void> => {
+      Object.assign(app, {
+        stop: () => Promise.resolve(),
+        onShutdownForce: () => Promise.resolve(),
+      });
+      opening.resolve();
+      using.resolve();
+      await sleep(20);
+      await manager.stopAllComponents({ keepStuckDependencies: false });
+      await logger.close();
+    },
+  };
+}
+
+for (const shouldKeep of [true, false]) {
+  test(`a dependency that comes up while the rollback runs follows the startup's own setting for a hung start (${shouldKeep})`, async () => {
+    const { logger, manager, db, app, opening, end } = registerLateDatabase({
+      keepStuckDependencies: !shouldKeep,
+    });
+    const isStopping = deferred();
+    const release = deferred();
+    const gate = new Plain(logger, 'gate');
+    gate.stop = () => {
+      isStopping.resolve();
+      return release.promise;
+    };
+    for (const component of [db, gate, app]) {
+      await manager.registerComponent(component);
+    }
+    try {
+      const starting = manager.startAllComponents({
+        keepStuckDependencies: shouldKeep,
+      });
+      await isStopping.promise;
+      opening.resolve();
+      await sleep(40);
+      expect(manager.isComponentRunning('db')).toBe(shouldKeep);
+      release.resolve();
+      expect((await starting).code).toBe('required_component_failed');
+      await sleep(20);
+      expect(manager.isComponentRunning('db')).toBe(shouldKeep);
+    } finally {
+      release.resolve();
+      await end();
+    }
+  });
+
+  test(`a later failed startup does not change the setting of a start still hung (${shouldKeep})`, async () => {
+    const { logger, manager, db, app, opening, end } = registerLateDatabase({
+      startupOptions: { keepStuckDependencies: shouldKeep },
+      shutdownOptions: { keepStuckDependencies: !shouldKeep },
+    });
+    const bad = new Plain(logger, 'bad');
+    bad.start = () => Promise.reject(new Error('bad config'));
+    for (const component of [bad, db, app]) {
+      await manager.registerComponent(component);
+    }
+    try {
+      const hung = await manager.startComponent('app', {
+        allowNonRunningDependencies: true,
+      });
+      expect(hung.code).toBe('component_startup_timeout');
+      const startup = await manager.startAllComponents({
+        keepStuckDependencies: !shouldKeep,
+      });
+      expect(startup.success).toBe(false);
+      expect((await manager.startComponent('db')).code).toBe(
+        'component_startup_timeout',
+      );
+      opening.resolve();
+      await sleep(40);
+      expect(running(manager)).toEqual(shouldKeep ? ['db'] : []);
+    } finally {
+      await end();
+    }
+  });
+
+  test(`a hung start that comes up late and cannot be stopped follows the shutdown setting from then on (${shouldKeep})`, async () => {
+    const { manager, db, app, opening, using, end } = registerLateDatabase({
+      startupOptions: { keepStuckDependencies: !shouldKeep },
+      shutdownOptions: { keepStuckDependencies: shouldKeep },
+    });
+    const fail = () => Promise.reject(new Error('stop failed'));
+    Object.assign(app, { stop: fail, onShutdownForce: fail });
+    for (const component of [db, app]) {
+      await manager.registerComponent(component);
+    }
+    try {
+      expect((await manager.startAllComponents()).success).toBe(false);
+      using.resolve();
+      await waitFor(() => manager.getStalledComponentNames().length > 0);
+      expect(manager.getStalledComponentNames()).toEqual(['app']);
+      opening.resolve();
+      await sleep(40);
+      expect(running(manager)).toEqual(shouldKeep ? ['db'] : []);
+    } finally {
+      await end();
+    }
+  });
+}

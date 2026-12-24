@@ -515,11 +515,9 @@ export class SignalIntegration {
     );
   }
 
-  // Under the `keepStuckDependencies` remembered for it (`doesStuckComponentHold()`).
+  // Under the `keepStuckDependencies` it goes by (`doesHungStartHold()`).
   private doesHungStartKeepSignals(settlement: StartSettlement): boolean {
-    return this.core.startSettlements.doesStuckComponentHold(
-      settlement.component,
-    );
+    return this.core.startSettlements.doesHungStartHold(settlement.component);
   }
 
   private isSignalDetachWaitingOnTransient(
