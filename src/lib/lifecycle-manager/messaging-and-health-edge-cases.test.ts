@@ -1112,3 +1112,21 @@ test.each([
     }
   },
 );
+
+for (const unset of [0, '', false, null]) {
+  test(`a component whose healthCheck is ${JSON.stringify(unset)} has no health check`, async () => {
+    const { logger, manager } = setup();
+    const component = new Plain(logger, 'worker');
+    Object.defineProperty(component, 'healthCheck', { value: unset });
+    await manager.registerComponent(component);
+    await manager.startComponent('worker');
+    try {
+      const result = await manager.checkComponentHealth('worker');
+      expect(result.code).toBe('no_handler');
+      expect(result.healthy).toBe(true);
+    } finally {
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}

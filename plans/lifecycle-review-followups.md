@@ -16,7 +16,7 @@ With `waitForAbandonedStarts: true` and a start that never settles, each shutdow
 
 ## Tests for the Rare Exit-Hook Branches
 
-Several branches in `src/lib/lifecycle-manager/internal/logger-exit-hook.ts` have no test: the superseded-lead branches in `waitForRunningShutdown` and after the "stopping components" log line, and `proceedWithLoggerExit` for an exit already `completed`, along with its `'finishing'` arm. The escalation settlement retry in `internal/shutdown-pass.ts` has none either. Neither has the documented refusal of a start while the logger `isFinishingExit` without the hook, though a probe shows it works. Add a test for each, starting with the `isFinishingExit` refusal, since it is a documented rule.
+Several branches in `src/lib/lifecycle-manager/internal/logger-exit-hook.ts` have no test: the superseded-lead branches in `waitForRunningShutdown` and after the "stopping components" log line, and `proceedWithLoggerExit` for an exit already `completed`, along with its `'finishing'` arm. The escalation settlement retry in `internal/shutdown-pass.ts` has none either. Add a test for each.
 
 ## Requester Marks Tied to One Request
 
@@ -59,4 +59,3 @@ Reported by reviews and not reproduced by us yet. Confirm each with a failing te
 - **Clearer messages:** a stop refused for an indirect dependent could name the link ("app (through bridge)"), `unregisterComponent()` should suggest `forceStop`, `restartComponent()` should suggest `stopOptions: { allowStopWithRunningDependents: true }` rather than the top-level option, and `healthCheck: true` could answer that it is not a function rather than that it could not be read.
 - **Escalation callback outside a retry's budget:** a manual shutdown's time in `onForceShutdown()` is spent before the pass starts its clock, so neither its `timeoutMS` nor its `durationMS` counts it.
 - **Dependency reads in a stop:** both dependent checks of one stop read every list. Reuse the first check's reads when the registry has not changed.
-- **More test cases:** a dependency chain with two or more links, a cycle, a link that never started, and a `healthCheck` of `0` or `''`.

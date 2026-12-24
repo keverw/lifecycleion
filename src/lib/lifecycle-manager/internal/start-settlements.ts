@@ -43,8 +43,13 @@ export function isHungStart(settlement: StartSettlement): boolean {
  * and hook entry asks whether a raw start is still pending.
  */
 export class StartSettlements {
-  // By component: see `rememberKeepStuckDependencies()` and its rollback counterpart.
-  private readonly rememberedKeepStuck = new WeakMap<BaseComponent, boolean>();
+  // By component: see `rememberKeepStuckDependencies()`.
+  private readonly keptByLastShutdown = new WeakMap<BaseComponent, boolean>();
+  // By component: see `rememberRollbackKeepStuckDependencies()`.
+  private readonly keptByRollback = new WeakMap<
+    BaseComponent,
+    { shouldKeep: boolean; olderStall: ComponentStallInfo | undefined }
+  >();
 
   constructor(private readonly core: ManagerCore) {}
 
@@ -62,7 +67,8 @@ export class StartSettlements {
     for (const name of this.core.state.componentStates.keys()) {
       const component = this.core.registry.getComponent(name);
       if (component !== undefined) {
-        this.rememberedKeepStuck.set(component, shouldKeepStuckDependencies);
+        this.keptByLastShutdown.set(component, shouldKeepStuckDependencies);
+        this.keptByRollback.delete(component);
       }
     }
   }
@@ -71,38 +77,54 @@ export class StartSettlements {
    * As the rollback of a failed startup ends, records that startup's
    * `keepStuckDependencies` for what is stuck then, for the same reason as
    * `rememberKeepStuckDependencies()` and as long: the stops the manager makes next would
-   * otherwise undo what the rollback decided. Only what is stuck by then, less the stalls
-   * from before the startup: one that gets stuck later was never the startup's to decide.
+   * otherwise undo what the rollback decided. As in the rollback, a stall from before the
+   * startup is not covered, though a forced start of that component, hung by then, is:
+   * the two hold up its dependencies each by its own setting.
    */
   public rememberRollbackKeepStuckDependencies(
-    shouldKeepStuckDependencies: boolean,
+    shouldKeep: boolean,
     stallsBeforeStartup: ReadonlyMap<string, ComponentStallInfo>,
   ): void {
     const { state, registry } = this.core;
+    const remember = (name: string, component: BaseComponent): void => {
+      this.keptByRollback.set(component, {
+        shouldKeep,
+        olderStall: stallsBeforeStartup.get(name),
+      });
+    };
     for (const [name, stall] of state.stalledComponents) {
       const component = registry.getComponent(name);
+      // An older stall alone keeps what an earlier rollback recorded for it.
       if (component !== undefined && stallsBeforeStartup.get(name) !== stall) {
-        this.rememberedKeepStuck.set(component, shouldKeepStuckDependencies);
+        remember(name, component);
       }
     }
     for (const start of state.runningStarts) {
       if (start.component !== undefined && isHungStart(start)) {
-        this.rememberedKeepStuck.set(
-          start.component,
-          shouldKeepStuckDependencies,
-        );
+        remember(start.name, start.component);
       }
     }
   }
 
   /**
    * Whether `component`, if it is stuck, holds up what it depends on once no shutdown is
-   * running: by the last shutdown, or rollback it was stuck beside, to end, if any, or
-   * the configured shutdown setting.
+   * running: by the last rollback it was stuck beside, then the last shutdown that ended
+   * beside it, whichever is later, or the configured shutdown setting. `stall` is given
+   * to ask about its stall rather than its hung start.
    */
-  public doesStuckComponentHold(component: BaseComponent | undefined): boolean {
+  public doesStuckComponentHold(
+    component: BaseComponent | undefined,
+    stall?: ComponentStallInfo,
+  ): boolean {
+    const rollback = component && this.keptByRollback.get(component);
+    if (
+      rollback !== undefined &&
+      (stall === undefined || rollback.olderStall !== stall)
+    ) {
+      return rollback.shouldKeep;
+    }
     return (
-      (component && this.rememberedKeepStuck.get(component)) ??
+      (component && this.keptByLastShutdown.get(component)) ??
       this.core.config.shutdownOptions.keepStuckDependencies
     );
   }
@@ -230,7 +252,8 @@ export class StartSettlements {
       // Counted only once an attempt is recorded: what a follow-up shutdown reads as a
       // start the caller began after its pass ended.
       this.core.state.startAttemptsBegun++;
-      this.rememberedKeepStuck.delete(component);
+      this.keptByLastShutdown.delete(component);
+      this.keptByRollback.delete(component);
     }
     return settlement;
   }

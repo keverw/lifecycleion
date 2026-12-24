@@ -570,6 +570,31 @@ describe('LifecycleManager - logger exit commits the process to ending', () => {
     }
   });
 
+  test('a manager without the exit hook refuses starts while its logger closes its sinks for an exit', async () => {
+    const { sink, release } = gatedSink();
+    try {
+      const logger = new Logger({ sinks: [sink], callProcessExit: false });
+      const manager = new LifecycleManager({ logger });
+      await manager.registerComponent(new Plain(logger, 'a'));
+
+      logger.exit(0);
+      await waitFor(() => logger.isFinishingExit);
+      const bulk = await manager.startAllComponents();
+      expect(bulk.code).toBe('shutdown_in_progress');
+      expect(bulk.reason).toBe(LIFECYCLE_MANAGER_MESSAGE_PROCESS_EXITING);
+      expect((await manager.startComponent('a')).code).toBe(
+        'shutdown_in_progress',
+      );
+
+      release();
+      await waitFor(() => !logger.isFinishingExit);
+      expect((await manager.startAllComponents()).success).toBe(true);
+      await manager.stopAllComponents();
+    } finally {
+      release();
+    }
+  });
+
   test('a simulated exit refuses starts until its sink cleanup settles, then allows them', async () => {
     const { sink, release } = gatedSink();
 

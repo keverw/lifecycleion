@@ -1521,3 +1521,58 @@ test('a stop or restart asked from the starting listener of a forced start still
     await logger.close();
   }
 });
+
+test('a component whose replaced start waits on a newer one still running can be unregistered, and registered again once that settles', async () => {
+  const { logger, manager } = setup();
+  const { worker, first: second } = hangingStart(logger);
+  let calls = 0;
+  worker.start = () => {
+    calls++;
+    if (calls === 1) {
+      (
+        worker as unknown as { reportUnexpectedStop: () => boolean }
+      ).reportUnexpectedStop();
+      return Promise.resolve();
+    }
+    return calls === 2 ? second.promise : Promise.resolve();
+  };
+  // Started again once the first start() has settled, before its attempt has ended.
+  let restart: Promise<{ code?: string }> | undefined;
+  const startOnceSettled = (): void => {
+    void Promise.resolve().then(() => {
+      if (calls === 1) {
+        void manager.startComponent('worker').then((result) => {
+          if (calls === 1) {
+            startOnceSettled();
+          } else {
+            restart = Promise.resolve(result);
+          }
+        });
+      }
+    });
+  };
+  manager.once('component:unexpected-stop', startOnceSettled);
+  await manager.registerComponent(worker);
+  try {
+    expect((await manager.startComponent('worker')).success).toBe(false);
+    for (let waited = 0; restart === undefined && waited < 2000; waited += 5) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(calls).toBe(2);
+    expect((await restart)?.code).toBe('component_startup_timeout');
+
+    expect((await manager.unregisterComponent('worker')).success).toBe(true);
+    // Only the call still running keeps the instance from being registered again.
+    expect((await manager.registerComponent(worker)).code).toBe(
+      'component_already_starting',
+    );
+    second.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect((await manager.registerComponent(worker)).success).toBe(true);
+    expect((await manager.startComponent('worker')).success).toBe(true);
+  } finally {
+    second.resolve();
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

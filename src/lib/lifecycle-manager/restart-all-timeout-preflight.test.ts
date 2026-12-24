@@ -370,3 +370,37 @@ test('bulk restart checks the force timeout of a component whose force handler g
   Object.defineProperty(component, 'shutdownForceTimeoutMS', { value: 500 });
   await manager.stopAllComponents();
 });
+
+test('bulk restart reports a stalled component whose force handler getter throws as stalled', async () => {
+  const manager = new LifecycleManager({ logger });
+  const component = new Restartable(logger, { name: 'target' });
+  let isBroken = true;
+  component.stop = () => {
+    if (isBroken) {
+      throw new Error('stop failed');
+    }
+  };
+  Object.defineProperty(component, 'onShutdownForce', {
+    get: () => {
+      if (isBroken) {
+        throw new Error('cannot read force handler');
+      }
+      return () => {};
+    },
+  });
+  await manager.registerComponent(component);
+  await manager.startAllComponents();
+  expect((await manager.stopComponent('target')).success).toBe(false);
+  expect(manager.getStalledComponentNames()).toEqual(['target']);
+
+  const failed = await manager.restartAllComponents();
+  expect(failed.success).toBe(false);
+  expect(failed.shutdownResult.code).toBe('partial_state');
+  expect(manager.getStalledComponentNames()).toEqual(['target']);
+  expect(component.starts).toBe(1);
+
+  isBroken = false;
+  expect((await manager.restartAllComponents()).success).toBe(true);
+  expect(component.starts).toBe(2);
+  await manager.stopAllComponents();
+});

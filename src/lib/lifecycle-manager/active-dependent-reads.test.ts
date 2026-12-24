@@ -96,6 +96,51 @@ test.each(['running', 'stalled'])(
   },
 );
 
+test('a component is not stopped while a running one depends on it through several stopped ones', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(new Plain(logger, 'cache', ['db']));
+  await manager.registerComponent(new Plain(logger, 'bridge', ['cache']));
+  await manager.registerComponent(new Plain(logger, 'app', ['bridge']));
+  await manager.startAllComponents();
+  try {
+    for (const name of ['bridge', 'cache']) {
+      const stop = await manager.stopComponent(name, {
+        allowStopWithRunningDependents: true,
+      });
+      expect(stop.success).toBe(true);
+    }
+    const refused = await manager.stopComponent('db');
+    expect(refused.code).toBe('has_running_dependents');
+    expect(refused.reason).toContain('app');
+    expect((await manager.stopComponent('app')).success).toBe(true);
+    expect((await manager.stopComponent('db')).success).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a component is not stopped while a running one depends on it through one that never started', async () => {
+  const { logger, manager } = setup();
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(new Plain(logger, 'bridge', ['db']));
+  await manager.registerComponent(new Plain(logger, 'app', ['bridge']));
+  await manager.startComponent('db');
+  await manager.startComponent('app', { allowNonRunningDependencies: true });
+  try {
+    expect(manager.getComponentStatus('bridge')?.state).toBe('registered');
+    expect((await manager.stopComponent('db')).code).toBe(
+      'has_running_dependents',
+    );
+    expect((await manager.stopComponent('app')).success).toBe(true);
+    expect((await manager.stopComponent('db')).success).toBe(true);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
 test('a dependent whose start() is still running after it reported a stop is described as pending startup work', async () => {
   const { logger, manager } = setup();
   const database = new Plain(logger, 'db');

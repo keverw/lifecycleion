@@ -1485,3 +1485,135 @@ test('a stall does not hold a rollback leftover when the startup chose to stop s
     await logger.close();
   }
 });
+
+for (const hasRejectedBefore of [true, false]) {
+  test(`a component stalled before a failed startup keeps to the shutdown setting (its forced start ended before: ${hasRejectedBefore})`, async () => {
+    const { logger, manager } = setup();
+    const retry = deferred();
+    retry.promise.catch(() => {});
+    const opening = deferred();
+    const bad = new Plain(logger, 'bad');
+    bad.start = () => Promise.reject(new Error('bad config'));
+    const db = new Plain(logger, 'db');
+    db.isOptional = () => true;
+    db.start = () => opening.promise;
+    setTimeoutOf(db, 'startupTimeoutMS', 20);
+    const app = new Stalls(logger, 'app', ['db']);
+    let starts = 0;
+    app.start = () => (++starts > 1 ? retry.promise : Promise.resolve());
+    setTimeoutOf(app, 'startupTimeoutMS', 20);
+    await manager.registerComponent(bad);
+    await manager.registerComponent(db);
+    await manager.registerComponent(app);
+    try {
+      expect((await manager.startComponent('app')).success).toBe(true);
+      expect((await manager.stopComponent('app')).success).toBe(false);
+      await manager.startComponent('app', { forceStalled: true });
+      const rejectRetry = async (): Promise<void> => {
+        retry.reject(new Error('forced start failed'));
+        await sleep(10);
+      };
+      if (hasRejectedBefore) {
+        await rejectRetry();
+      }
+      const startup = await manager.startAllComponents({
+        ignoreStalledComponents: true,
+        keepStuckDependencies: false,
+      });
+      expect(startup.code).toBe('required_component_failed');
+      if (!hasRejectedBefore) {
+        await rejectRetry();
+      }
+      expect(manager.getStalledComponentNames()).toEqual(['app']);
+      expect((await manager.startComponent('db')).success).toBe(false);
+      opening.resolve();
+      await sleep(40);
+      expect(manager.getRunningComponentNames()).toEqual(['db']);
+    } finally {
+      await manager.stopAllComponents({ keepStuckDependencies: false });
+      await logger.close();
+    }
+  });
+}
+
+test('what a rollback kept up for the hung forced start of an older stall stays up until that start ends', async () => {
+  const { logger, manager } = setup({
+    startupOptions: { keepStuckDependencies: true },
+    shutdownOptions: { keepStuckDependencies: false },
+  });
+  const retry = deferred();
+  retry.promise.catch(() => {});
+  const bad = new Plain(logger, 'bad', ['db']);
+  bad.start = () => Promise.reject(new Error('bad config'));
+  const app = new Stalls(logger, 'app', ['db']);
+  let starts = 0;
+  app.start = () => (++starts > 1 ? retry.promise : Promise.resolve());
+  setTimeoutOf(app, 'startupTimeoutMS', 20);
+  await manager.registerComponent(new Plain(logger, 'db'));
+  await manager.registerComponent(app);
+  await manager.registerComponent(bad);
+  try {
+    await manager.startComponent('app', { allowNonRunningDependencies: true });
+    expect((await manager.stopComponent('app')).success).toBe(false);
+    await manager.startComponent('app', {
+      allowNonRunningDependencies: true,
+      forceStalled: true,
+    });
+    const startup = await manager.startAllComponents({
+      ignoreStalledComponents: true,
+    });
+    expect(startup.code).toBe('required_component_failed');
+    expect(startup.startedComponents).toEqual(['db']);
+    await sleep(40);
+    expect(manager.getRunningComponentNames()).toEqual(['db']);
+
+    // Only the older stall is left then, and it does not hold the rollback's leftovers.
+    retry.reject(new Error('forced start failed'));
+    await waitFor(() => !manager.isComponentRunning('db'));
+    expect(manager.isComponentRunning('db')).toBe(false);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});
+
+test('a later failed startup does not change the setting recorded for a component an earlier one left stalled', async () => {
+  const { logger, manager } = setup({
+    shutdownOptions: { keepStuckDependencies: false },
+  });
+  const opening = deferred();
+  const db = new Plain(logger, 'db');
+  let dbStarts = 0;
+  db.start = () => (++dbStarts > 1 ? opening.promise : Promise.resolve());
+  db.isOptional = () => true;
+  setTimeoutOf(db, 'startupTimeoutMS', 20);
+  const bad = new Plain(logger, 'bad', ['app']);
+  bad.start = () => Promise.reject(new Error('bad config'));
+  await manager.registerComponent(db);
+  await manager.registerComponent(new Stalls(logger, 'app', ['db']));
+  await manager.registerComponent(bad);
+  try {
+    // Stalls app under the startup setting, true.
+    expect((await manager.startAllComponents()).success).toBe(false);
+    expect(manager.getStalledComponentNames()).toEqual(['app']);
+    await manager.unregisterComponent('bad');
+    await manager.stopComponent('db', { allowStopWithRunningDependents: true });
+    const other = new Plain(logger, 'other');
+    other.start = () => Promise.reject(new Error('bad config'));
+    await manager.insertComponentAt(other, 'start');
+    const second = await manager.startAllComponents({
+      ignoreStalledComponents: true,
+      keepStuckDependencies: false,
+    });
+    expect(second.code).toBe('required_component_failed');
+
+    // A db that comes up late is still held for app by the first startup's setting.
+    await manager.startComponent('db');
+    opening.resolve();
+    await sleep(40);
+    expect(manager.getRunningComponentNames()).toEqual(['db']);
+  } finally {
+    await manager.stopAllComponents();
+    await logger.close();
+  }
+});

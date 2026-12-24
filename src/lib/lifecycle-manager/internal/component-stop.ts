@@ -964,12 +964,13 @@ export class ComponentStop {
     component: BaseComponent,
     context: IndividualStopContext,
   ): boolean {
+    const stall = this.core.state.stalledComponents.get(dependent);
     return (
-      this.core.state.stalledComponents.has(dependent) &&
+      stall !== undefined &&
       (context.keepStuckDependencies ??
         (!isManagersOwnStop(context) ||
           this.core.shutdownPass.isShuttingDown ||
-          this.core.startSettlements.doesStuckComponentHold(component)))
+          this.core.startSettlements.doesStuckComponentHold(component, stall)))
     );
   }
 

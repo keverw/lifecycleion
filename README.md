@@ -119,7 +119,7 @@ await manager.stopAllComponents();
 await logger.close();
 ```
 
-If a component's `start()` may hang, end the process with `logger.exit(1)` after a failed startup. What a hung component depends on is kept running by default, which can keep the process alive after the `throw` above. To stop those dependencies instead, set `keepStuckDependencies: false` on the manager.
+If a component's `start()` may hang, end the process with `logger.exit(1)` after a failed startup. What a hung component depends on is kept running by default, which can keep the process alive after the `throw` above. To stop those dependencies cleanly first, call `await manager.stopAllComponents({ keepStuckDependencies: false })` before exiting.
 
 Lifecycle operations report failures in their results, including unexpected errors. Check `success` and `code` after awaiting them. A completed shutdown attempt can leave components running or stalled, and `logger.close()` can finish at its cleanup deadline with buffered output unflushed. Configure shutdown and logger cleanup budgets for your application and monitor their results/diagnostics.
 
