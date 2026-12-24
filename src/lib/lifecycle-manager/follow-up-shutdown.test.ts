@@ -2190,6 +2190,154 @@ test('a follow-up keeps up what a newer retry of a stall still uses after an ear
   }
 });
 
+test.each([
+  { shouldKeep: true, isRetryStalled: true },
+  { shouldKeep: true, isRetryStalled: false },
+  { shouldKeep: false, isRetryStalled: true },
+  { shouldKeep: false, isRetryStalled: false },
+])(
+  'what a stall retry still running uses is neither warned nor stopped, even in the order a dependency cycle falls back to (keepStuckDependencies: $shouldKeep, retryStalled: $isRetryStalled)',
+  async ({ shouldKeep, isRetryStalled }) => {
+    const { release } = claimReports();
+    const { logger, manager } = setup({
+      keepStuckDependencies: shouldKeep,
+      shutdownWarningTimeoutMS: 50,
+    });
+    const app = new Plain(logger, 'app', ['db']);
+    const database = new Plain(logger, 'db');
+    const left = new Plain(logger, 'left');
+    const right = new Plain(logger, 'right');
+    const retry = deferred();
+    retry.promise.catch(() => {});
+    const calls: string[] = [];
+    const record = (hook: string): void => {
+      calls.push(`${hook} while ${manager.getComponentStatus('app')?.state}`);
+    };
+    let forces = 0;
+    app.stop = () => Promise.reject(new Error('stop failed'));
+    Object.assign(app, {
+      onShutdownForce: (): Promise<void> => {
+        forces++;
+        return forces === 1
+          ? Promise.reject(new Error('force failed'))
+          : retry.promise;
+      },
+    });
+    database.stop = () => {
+      record('stopped');
+      return Promise.resolve();
+    };
+    try {
+      // `app` first, so that reverse registration order reaches `db` before it.
+      for (const component of [app, database, left, right]) {
+        await manager.registerComponent(component);
+      }
+      await manager.startComponent('db');
+      await manager.startComponent('app');
+      await manager.stopComponent('app');
+      await manager.stopAllComponents({ timeoutMS: 200 });
+      expect(forces).toBe(2);
+      expect(manager.getComponentStatus('app')?.state).toBe('force-stopping');
+
+      Object.assign(database, {
+        onShutdownWarning: (): void => record('warned'),
+      });
+      left.getDependencies = () => ['right'];
+      right.getDependencies = () => ['left'];
+      await manager.stopAllComponents({
+        timeoutMS: 200,
+        retryStalled: isRetryStalled,
+      });
+      expect(calls).toEqual([]);
+      expect(manager.isComponentRunning('db')).toBe(true);
+
+      retry.reject(new Error('late force failure'));
+      if (shouldKeep) {
+        await sleep(50);
+        expect(calls).toEqual([]);
+      } else {
+        await waitUntilNothingRuns(manager);
+        expect(calls).toEqual([
+          'warned while stalled',
+          'stopped while stalled',
+        ]);
+      }
+      expect(forces).toBe(2);
+    } finally {
+      release();
+      await logger.close();
+    }
+  },
+);
+
+test('what a stall retry uses is warned once and stopped after that retry finishes within a later shutdown', async () => {
+  const { release } = claimReports();
+  const { logger, manager, retry, forces } = await setupSlowRetry();
+  const database = manager.getComponentInstance('db');
+  const calls: string[] = [];
+  Object.assign(database as object, {
+    onShutdownWarning: (): void => {
+      calls.push(`warned while ${manager.getComponentStatus('app')?.state}`);
+    },
+    stop: (): Promise<void> => {
+      calls.push(`stopped while ${manager.getComponentStatus('app')?.state}`);
+      return Promise.resolve();
+    },
+  });
+  try {
+    // No time for `db`: only the retry of `app` begins.
+    await manager.stopAllComponents({ timeoutMS: 200 });
+    expect(manager.getComponentStatus('app')?.state).toBe('force-stopping');
+    calls.length = 0;
+    const stopping = manager.stopAllComponents();
+    await sleep(50);
+    expect(calls).toEqual([]);
+    retry.resolve();
+    expect((await stopping).success).toBe(true);
+    expect(calls).toEqual(['warned while stopped', 'stopped while stopped']);
+    expect(forces()).toBe(2);
+  } finally {
+    release();
+    await logger.close();
+  }
+});
+
+test.each([{ isRetryStalled: true }, { isRetryStalled: false }])(
+  'what a forced start of a stall uses is warned with everything else (retryStalled: $isRetryStalled)',
+  async ({ isRetryStalled }) => {
+    const { release } = claimReports();
+    const { logger, manager } = await setupSlowRetry();
+    const app = manager.getComponentInstance('app') as Plain;
+    const start = deferred();
+    let warnings = 0;
+    Object.assign(manager.getComponentInstance('db') as object, {
+      onShutdownWarning: (): void => {
+        warnings++;
+      },
+    });
+    app.start = () => start.promise;
+    app.stop = () => Promise.resolve();
+    try {
+      const starting = manager.startComponent('app', { forceStalled: true });
+      const stopping = manager.stopAllComponents({
+        retryStalled: isRetryStalled,
+      });
+      await waitFor(() => warnings > 0);
+      expect(warnings).toBe(1);
+      expect(manager.getComponentStatus('app')?.state).toBe('starting');
+      start.resolve();
+      await starting;
+      await stopping;
+      await waitUntilNothingRuns(manager);
+      expect(manager.getRunningComponentNames()).toEqual([]);
+      expect(warnings).toBe(1);
+    } finally {
+      release();
+      await logger.close();
+    }
+  },
+);
+
 test('a stall retry that fails while a follow-up runs is not retried by it', async () => {
   const { release } = claimReports();
   const retry = deferred();

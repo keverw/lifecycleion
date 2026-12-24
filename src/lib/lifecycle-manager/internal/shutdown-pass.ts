@@ -1301,19 +1301,26 @@ export class ShutdownPassRunner {
       };
 
       // A stall whose force stop is still running - a retry that outlived an earlier
-      // pass's deadline - is a stop in flight, not one this pass may start again: with
-      // `retryStalled` off it is left alone, but its dependencies stay up until that
-      // stop settles, as for any concurrent owner.
+      // pass's deadline - is a stop in flight, not one this pass may start again: its
+      // dependencies are neither warned nor stopped until that stop settles, as for any
+      // concurrent owner. Recorded before the loop, since a dependency can come first in
+      // it: a dependency cycle anywhere makes the order fall back to reverse registration.
       for (const name of stalledComponentNames) {
         if (
-          !shouldRetryStalled &&
-          (this.core.state.componentStates.get(name) === 'force-stopping' ||
-            (this.core.claims.isInFlight(name) &&
-              !canReleaseStartupDependencies(name)))
+          this.core.state.componentStates.get(name) === 'force-stopping' ||
+          (!shouldRetryStalled &&
+            this.core.claims.isInFlight(name) &&
+            !canReleaseStartupDependencies(name))
         ) {
           concurrentOwners.add(name);
         }
       }
+      // Not a forced start of a stall, which the scan above records too: what that uses is
+      // warned with everything else.
+      const retriesInFlight = [...concurrentOwners].filter(
+        (name) =>
+          this.core.state.componentStates.get(name) === 'force-stopping',
+      );
       const isStartStillInProgress = (name: string): boolean =>
         isStartUnfinished(currentStarts.get(name)) ||
         this.core.claims.isInFlight(name);
@@ -1576,6 +1583,12 @@ export class ShutdownPassRunner {
           ) {
             protectDependencies(name, warningExcluded);
           }
+        }
+        // Nor what a force retry still running uses, whether or not this pass would retry
+        // that stall. Warned just before its stop if the pass stops it after all.
+        for (const name of retriesInFlight) {
+          warningExcluded.add(name);
+          protectDependencies(name, warningExcluded);
         }
         // A stall the pass leaves as it found it is not warned: nothing this pass runs
         // will stop it. It holds its dependencies for as long as it stays stalled, so

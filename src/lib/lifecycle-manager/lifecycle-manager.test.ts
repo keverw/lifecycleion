@@ -8207,9 +8207,14 @@ describe('LifecycleManager - Signal Integration', () => {
         },
       );
 
-      await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow-stop', 100),
-      );
+      // Stops only once every request has been made, however slow the runner is.
+      let finishStop = (): void => {};
+      const component = new SlowStopComponent(logger, 'slow-stop', 0);
+      component.stop = () =>
+        new Promise<void>((resolve) => {
+          finishStop = resolve;
+        });
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       const shutdownCompleted = new Promise<void>((resolve) => {
@@ -8223,6 +8228,7 @@ describe('LifecycleManager - Signal Integration', () => {
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
       await sleep(10);
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+      finishStop();
 
       await shutdownCompleted;
 

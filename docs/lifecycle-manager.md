@@ -579,7 +579,7 @@ The setting only matters when the manager is about to stop something. There are 
 
 1. It calls `stop()`.
 2. If that fails or times out, it calls `onShutdownForce()`, if the component has one.
-3. If that fails too, or the component has no `onShutdownForce()`, the component is stuck. `stop()` is not called again, since it already failed and may still be running. The next shutdown tries `onShutdownForce()` again, if there is one. While that retry is running, the manager does not begin stopping what the component depends on, whatever the setting.
+3. If that fails too, or the component has no `onShutdownForce()`, the component is stuck. `stop()` is not called again, since it already failed and may still be running. The next shutdown tries `onShutdownForce()` again, if there is one. While that retry is running, the manager does not begin stopping what the component depends on, or send it `onShutdownWarning()`, whatever the setting.
 
 **Which one to pick:**
 
@@ -683,7 +683,7 @@ Startup rollback likewise preserves dependencies of independent work, such as a 
 The shutdown process has three phases:
 
 1. **Global Warning Phase** (manager-level timeout)
-   - Calls `onShutdownWarning()` on the components running as the pass begins, and on stalled components it will retry (stalled when it began, with `retryStalled` on and an `onShutdownForce()` to run). Dependencies the pass keeps up are left out: those of a requesting start or stop until they are released, and, under `keepStuckDependencies`, those of a start that already timed out or a held stall. A component the manager is about to stop on its own is left out too, and is warned just before the pass stops it if it is left up for a dependent instead. The dependencies of a start the pass waits for are warned with everything else. A component that finishes starting or stalls during the pass gets no warning
+   - Calls `onShutdownWarning()` on the components running as the pass begins, and on stalled components it will retry (stalled when it began, with `retryStalled` on and an `onShutdownForce()` to run). Dependencies the pass keeps up are left out: those of a requesting start or stop until they are released, and, under `keepStuckDependencies`, those of a start that already timed out or a held stall. A component the manager is about to stop on its own is left out too, and is warned just before the pass stops it if it is left up for a dependent instead. What a force retry still running from an earlier shutdown uses is left out too, and warned just before its stop if the pass goes on to stop it. The dependencies of a start the pass waits for are warned with everything else. A component that finishes starting or stalls during the pass gets no warning
    - Best for quick, non-blocking prep (stop accepting new work)
    - Avoid long-running persistence here, treat it as best-effort and minimal
    - Non-blocking - components continue running and there is no cancellation signal
@@ -701,6 +701,7 @@ The shutdown process has three phases:
    - Called if graceful `stop()` times out or throws
    - Also called (skipping graceful) when retrying a previously stalled component via `retryStalled: true`
    - Component is marked as `stalled` if force phase is not implemented, times out, or throws
+   - **Can be called again while an earlier call is still running.** A call that passes `shutdownForceTimeoutMS` counts as failed and has its signal aborted, but the manager cannot cancel it, so a later retry may start beside it. Quit when the signal aborts, and make the method safe to call more than once, for example by [joining work already in progress](#stalled-component-recovery)
    - After a stop failure or refusal, the manager goes on to unrelated components. What the failed component depends on stays up by default (set `keepStuckDependencies: false` to stop what a stalled one depends on)
 
 ```typescript
