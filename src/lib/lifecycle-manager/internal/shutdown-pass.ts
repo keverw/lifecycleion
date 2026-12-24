@@ -72,8 +72,8 @@ interface PendingFollowUp {
   // then cancels the follow-up.
   readonly warned: ReadonlySet<string>;
   // Whether something settled, so it runs whatever is left up. Woken only by a stop that
-  // failed, a stall's retry included, it runs only for a component it could stop
-  // (`hasComponentToStop()`).
+  // failed, a stall's retry included, it runs only if there is something it could stop
+  // (`hasSomethingToStop()`).
   isDue: boolean;
 }
 
@@ -616,13 +616,34 @@ export class ShutdownPassRunner {
   }
 
   /**
-   * Whether a follow-up could stop something now: a component running with no work in
-   * progress, that nothing it would keep up for depends on. That is anything with work
-   * in progress, and a stall under `keepStuckDependencies`. A start the manager gave up
-   * on counts as in progress only under that option, and no pending start does under
-   * `allowStopWithPendingStarts`. Only a guess: the follow-up decides again itself.
+   * Whether a follow-up would retry a stall: one with a force handler to run, and no
+   * retry of it running or failed yet.
    */
-  private hasComponentToStop(followUp: PendingFollowUp): boolean {
+  private hasStallToRetry(followUp: PendingFollowUp): boolean {
+    const { state } = this.core;
+    return (
+      followUp.options.retryStalled &&
+      [...state.stalledComponents].some(
+        ([name, stall]) =>
+          !this.retriesSpent.has(stall) &&
+          state.componentStates.get(name) === 'stalled' &&
+          this.core.componentStop.hasStalledRetryHandler(name),
+      )
+    );
+  }
+
+  /**
+   * Whether a follow-up could stop something now: a stall to retry, or a component
+   * running with no work in progress, that nothing it would keep up for depends on. That
+   * is anything with work in progress, and a stall under `keepStuckDependencies`. A start
+   * the manager gave up on counts as in progress only under that option, and no pending
+   * start does under `allowStopWithPendingStarts`. Only a guess: the follow-up decides
+   * again itself.
+   */
+  private hasSomethingToStop(followUp: PendingFollowUp): boolean {
+    if (this.hasStallToRetry(followUp)) {
+      return true;
+    }
     const { state } = this.core;
     const busy = this.namesWithWorkOrStall();
     const {
@@ -684,7 +705,7 @@ export class ShutdownPassRunner {
       }
       if (
         this.pendingFollowUp === followUp &&
-        (followUp.isDue || this.hasComponentToStop(followUp))
+        (followUp.isDue || this.hasSomethingToStop(followUp))
       ) {
         this.tryFollowUp();
       }
@@ -695,6 +716,10 @@ export class ShutdownPassRunner {
     followUp: PendingFollowUp,
   ): 'none' | 'startup' | 'idle' | 'declined' {
     const { state } = this.core;
+    // Read first, since it reads force handlers, whose getters are caller code: a
+    // shutdown or start one of those begins is seen by the checks below.
+    const hasNothingToStop =
+      state.runningComponents.size === 0 && !this.hasStallToRetry(followUp);
     if (
       this.isShuttingDown ||
       state.stayDownRequestCount !== followUp.stayDownRequests ||
@@ -704,11 +729,8 @@ export class ShutdownPassRunner {
       return 'declined';
     }
     // Nothing up to stop now: kept while work it waits on still runs, which may bring
-    // some up.
-    if (
-      state.runningComponents.size === 0 &&
-      state.stalledComponents.size === 0
-    ) {
+    // some up, or a stall it cannot retry lasts.
+    if (hasNothingToStop) {
       const current = this.namesWithWorkOrStall();
       for (const name of followUp.waitingOn) {
         if (current.has(name)) {

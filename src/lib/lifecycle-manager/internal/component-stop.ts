@@ -300,8 +300,8 @@ export class ComponentStop {
   /**
    * Whether a stalled retry of `name` would have a force handler to run, read as the
    * retry reads it: a stall without one is left as it is (`didRetryAttemptNothing()`),
-   * so a shutdown pass does not warn it. A getter that throws
-   * makes the retry crash, a failure of its own: answered `true`.
+   * so a shutdown pass does not warn it. A getter that throws makes the retry fail, as
+   * a handler that throws does: answered `true`.
    */
   public hasStalledRetryHandler(name: string): boolean {
     const component = this.core.registry.getComponent(name);
@@ -1298,7 +1298,7 @@ export class ComponentStop {
         ? `${name}.shutdownGracefulTimeoutMS`
         : 'stopComponent timeout',
     );
-    const forcePreparation = this.prepareForceShutdown(name, component, true);
+    const forcePreparation = this.prepareForceShutdown(name, component);
     // Those reads ran caller code, before the claim: past the pass's deadline, `stop()`
     // is not called and the component is left as it is, for the pass to report.
     if (passDeadline?.isPast() === true) {
@@ -1386,7 +1386,7 @@ export class ComponentStop {
         startedAt: shutdownStartedAt,
       },
       claim,
-      // A handler `stop()` installed, or one whose getter threw, is read at escalation.
+      // A handler `stop()` installed is found at escalation, prepared there.
       typeof forcePreparation.onShutdownForce === 'function'
         ? forcePreparation
         : undefined,
@@ -1737,21 +1737,20 @@ export class ComponentStop {
    * Capture the force handler and its budget together before any stop phase runs.
    * Immediate and stalled-retry force attempts prepare themselves at their own entry.
    *
-   * With a graceful phase still to run, a getter that throws does not keep `stop()` from
-   * being called: it is read again, and its error counts, only if the stop escalates.
+   * A getter that throws is taken as a handler that throws: `stop()` is still called, and
+   * the error counts as any force failure does, only once the force phase runs.
    */
   private prepareForceShutdown(
     name: string,
     component: BaseComponent,
-    isBeforeGraceful = false,
   ): ForceShutdownPreparation {
     let handler: unknown;
     try {
       handler = Reflect.get(component, 'onShutdownForce');
     } catch (error) {
-      if (!isBeforeGraceful) {
+      handler = (): never => {
         throw error;
-      }
+      };
     }
     const onShutdownForce: unknown = readComponentSetting(handler);
     const hasForceHandler = typeof onShutdownForce === 'function';

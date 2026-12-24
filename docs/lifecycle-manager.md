@@ -783,8 +783,8 @@ So a component that never stops does not keep the manager retrying forever. Retr
 
 **What does not set it off:**
 
-- A stall the shutdown already saw, such as one it kept dependencies up for, until that stall ends. If something else it waits for sets it off first, that follow-up does retry the stall, as the table shows.
-- A retry that fails again, unless the shutdown ran out of budget around that retry and left something up that can be stopped now. A follow-up then stops that, within its own budget. The same goes for a component that stalled during a shutdown that ran out of budget. With `keepStuckDependencies: true` that is only what the stalled component does not depend on.
+- A stall the shutdown already saw, such as one it kept dependencies up for, until that stall ends, apart from the case in the next item. If something else it waits for sets it off first, that follow-up does retry the stall, as the table shows.
+- A retry that fails again, unless the shutdown ran out of budget around that retry and left something that can be stopped now, or a stalled component with a retry left. A follow-up then deals with those, within its own budget. The same goes for a component that stalled during a shutdown that ran out of budget, which gets its one automatic retry then. With `keepStuckDependencies: true` that is only what the stalled component does not depend on.
 - Work begun later on a component it does not wait for, such as your own `stopComponent()`, however it ends.
 - A stop refused before it began, such as one for a component that is not running.
 - A `stop()`, or an `onShutdownForce()` that succeeds, that blocks the event loop past the deadline. It has already finished when the shutdown finds its budget spent, so nothing is left to wait for. Request another shutdown to stop the rest.
@@ -793,7 +793,7 @@ So a component that never stops does not keep the manager retrying forever. Retr
 
 **When it is skipped:** the manager drops the follow-up when there is nothing left to do, or when you have moved on since the shutdown.
 
-- Nothing is left to stop, such as when the component it waited for was the last one up. No follow-up event is sent then, so do not count on getting one.
+- Nothing is left to stop, such as when the component it waited for was the last one up, or when all that is left is a stalled component that it would not retry. No follow-up event is sent then, so do not count on getting one. Now and then one can still run and find it has nothing it may stop.
 - Another shutdown is running, which sets up its own, or one has been requested since.
 - Any start or restart has begun since the shutdown ended, finished or not, even of an unrelated component. That includes a `startAllComponents()` or `startComponent()` that finds everything asked for already running, so a component you asked for is not stopped. Stop what is left with `stopAllComponents()` or `stopComponent()` if you still want it down.
 - A `restartComponent()` counts from the moment its stop takes the component, not when that stop is refused before it began, so a follow-up never stops a component in the middle of a restart.
@@ -2867,8 +2867,6 @@ lifecycle.on<LifecycleManagerEventMap['lifecycle-manager:shutdown-completed']>(
     if (!data.success) {
       console.error('Shutdown issues:', data);
     }
-
-    process.exit(data.success ? 0 : 1);
   },
 );
 ```
@@ -3057,9 +3055,9 @@ Every async method answers with a result object, including when something goes w
 | `triggerReload()`, `triggerInfo()`, `triggerDebug()` | `code: 'operation_crashed'` with `error` |
 | `broadcastMessage()` | an empty array |
 
-Invalid timeout values, option values of the wrong type (a flag that is not a boolean, say), and a non-array (or invalid-length) `broadcastMessage()` `componentNames`, are expected refusals (`invalid_options`) and do not use the global callback-error channel. Inspect their `error` for the named option. The array-only `broadcastMessage()` result has no aggregate error field, so its refusal is logged as a warning instead. The table above describes unexpected failures, including ordinary exceptions thrown by getters.
+Invalid timeout values, option values of the wrong type (a flag that is not a boolean, say), and a non-array (or invalid-length) `broadcastMessage()` `componentNames`, are expected refusals (`invalid_options`) and do not use the global callback-error channel. Inspect their `error` for the named option. The array-only `broadcastMessage()` result has no aggregate error field, so its refusal is logged as a warning instead. The table above describes unexpected failures, including ordinary exceptions thrown by getters, except an `onShutdownForce` getter (see below).
 
-Branch on `code` as usual. `operation_crashed` is never an expected outcome, so treat it as a bug to report rather than a condition to retry around. Every call uses the same pair of codes. `error` means a method you wrote ran and failed: a component's `start()`, `stop()`, `onShutdownForce()`, `healthCheck()`, `onMessage()` or `getValue()` threw, rejected, or (for `healthCheck()` and `getValue()`) returned a malformed result, or a custom `onReloadRequested` / `onInfoRequested` / `onDebugRequested` callback threw or rejected. That is an ordinary failure of that code, not of the manager. `operation_crashed` means something that should never throw did: the manager itself, or a property getter on a component - a handler such as `onMessage`, a timeout such as `healthCheckTimeoutMS`, or `getName()`. A `healthCheck` set to a truthy value that is not a function answers it too. A `getDependencies()` that throws refuses its registration with `operation_crashed`, but once registered it fails only that component's own start, with `missing_dependency`. An array whose `length` is not a whole number from 0 to 10,000 is treated the same way, before any entry is read - the dependency-list counterpart of `broadcastMessage()`'s 100,000-name `componentNames` bound - and `validateDependencies()` lists it under `invalidDependencyLists`.
+Branch on `code` as usual. `operation_crashed` is never an expected outcome, so treat it as a bug to report rather than a condition to retry around. Every call uses the same pair of codes. `error` means a method you wrote ran and failed: a component's `start()`, `stop()`, `onShutdownForce()`, `healthCheck()`, `onMessage()` or `getValue()` threw, rejected, or (for `healthCheck()` and `getValue()`) returned a malformed result, or a custom `onReloadRequested` / `onInfoRequested` / `onDebugRequested` callback threw or rejected. That is an ordinary failure of that code, not of the manager. `operation_crashed` means something that should never throw did: the manager itself, or a property getter on a component - a handler such as `onMessage`, a timeout such as `healthCheckTimeoutMS`, or `getName()`. An `onShutdownForce` getter that throws is the exception: it counts as an `onShutdownForce()` that threw, so `stop()` is still called first, and its error only matters if that fails. A `healthCheck` set to a truthy value that is not a function answers it too. A `getDependencies()` that throws refuses its registration with `operation_crashed`, but once registered it fails only that component's own start, with `missing_dependency`. An array whose `length` is not a whole number from 0 to 10,000 is treated the same way, before any entry is read - the dependency-list counterpart of `broadcastMessage()`'s 100,000-name `componentNames` bound - and `validateDependencies()` lists it under `invalidDependencyLists`.
 
 A stop that crashes still records the component as stalled, so it can be retried or unregistered. Its result carries `status`, whose `stallInfo` describes that stall, and its `reason` says so when the graceful phase had already timed out first. Its `component:stalled` event uses `component_shutdown_timeout` when it crashed while still in the graceful phase after that phase timed out, and `operation_crashed` otherwise - including a crash in the force phase after a graceful timeout (`reason: 'both'`).
 
