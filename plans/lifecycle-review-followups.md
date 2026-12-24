@@ -47,6 +47,10 @@ Two cases end with components up, no work pending and no follow-up shutdown to s
 
 Consider arming a follow-up whenever a pass runs out of budget with components it could still stop, repeated only while each pass stops something. Failed stall retries are already not repeated by follow-ups, so they cannot keep one going.
 
+## Force Handler Reads During Bulk Restart
+
+With a running component whose `stop()` succeeds and whose `onShutdownForce` getter always throws, `stopAllComponents()` stops it successfully. In the same setup, `restartAllComponents()` answers `operation_crashed` for both phases without calling `stop()`. Reproduced with default options. `validateRestartStopBudgets()` in `internal/restart-operations.ts` reads the getter directly during preflight. Cover this case with a regression test and use the same handler read as `prepareForceShutdown()` in `internal/component-stop.ts`. Keep the preflight check for invalid force timeouts before any component stops.
+
 ## Narrower Cases From the Last Review Round
 
 Reported by reviews and not reproduced by us yet. Confirm each with a failing test first, and drop any that does not reproduce.
