@@ -625,7 +625,7 @@ A shutdown encountering an ordinary in-flight start waits for that attempt and i
 
 One rule covers a component's `start()` call still running: until the manager gives up on it, a shutdown does not stop the component, or anything it depends on, while it runs. It is waited for within the budget before its component or what that component depends on is stopped, and so is the stop the manager runs on that start itself if it fulfills during the shutdown. The manager gives up on a start when its own timeout or a bulk deadline passes, or when it cannot observe the promise `start()` returned. It has aborted the start's signal by then, and the start may never settle. It cannot tell whether the component came up, so such a start is treated like a stall: under `keepStuckDependencies`, the default, what it depends on stays up until `start()` settles. With `keepStuckDependencies: false`, what it depends on is stopped like any other component, by a shutdown, by a startup's rollback, or by your own `stopComponent()`, so a hung `start()` does not keep the process alive. A shutdown follows its own `keepStuckDependencies`. `stopComponent()` follows the one in `shutdownOptions`, and a rollback follows the startup's. If a component needs longer to start, raise its `startupTimeoutMS`, or set it to `0` for no limit.
 
-If the start had already timed out before this shutdown pass and remains unresolved, shutdown skips that wait and reports `success: false` with `code: 'cleanup_incomplete'` without consuming another budget on that start. Under `keepStuckDependencies` its dependencies stay up and are left out of shutdown warnings, so their hooks are not asked to drain while they must remain available. Without it they are warned and stopped. The same goes for one that times out while the shutdown waits on it, except that its dependencies may have been warned by then. This also applies when nothing is running: unresolved work is reported as incomplete, not as a clean shutdown. If late-start cleanup is already underway, shutdown still waits for it within its remaining budget, or without a deadline when `timeoutMS: 0`. If the start comes up after all, that cleanup stops it, and holds what it depends on up while it runs. Once that start or its cleanup settles, a [follow-up shutdown](#follow-up-shutdown) stops what the pass kept up for it. Unfinished or unconfirmed cleanup continues to protect dependencies, and so does cleanup that failed with its component still running. Cleanup that ends in a stall keeps up what the component depends on as any stall does, by `keepStuckDependencies` (see [`stopAllComponents(options?)`](#stopallcomponentsoptions)). A start that comes up after a shutdown began is stopped by the manager. Until that stop has been decided, `startComponent()` answers `component_already_stopping` for it and `startAllComponents()` answers `partial_state`, so neither reports it as available. Components that depend on it, messages, `getValue()` and health checks treat it as down too. The stop the manager runs on its own once such a start comes up, or once a timed-out start completes late, waits its turn behind anything still depending on the component. While a dependent is running, stopping, starting or stalled, the component is left up, and a shutdown pass stops it after that dependent. With no pass running, the manager stops it on its own once no dependent is active. It looks again each time a start ends or is given up on, a stop, a cleanup, a `restartComponent()` or a stall ends or a component stops unexpectedly or is unregistered, and waits while a bulk startup runs. A shutdown begun meanwhile takes over, and if it ends with the component still up, the manager goes on looking. Components left up are stopped one at a time, so a slow `stop()` delays the others. A component left up this way can still report an unexpected stop, and a pass that never gets to stop it, because that dependent stalled, say, lists it under `Not attempted:`. An aborted start signal does not by itself prove that raw startup settled: later passes go on reporting unresolved work, while a settled start that owns its late cleanup (`ownsLateStartCleanup: true`) is not reported as incomplete merely because its state remains `starting-timed-out`.
+If the start had already timed out before this shutdown pass and remains unresolved, shutdown skips that wait and reports `success: false` with `code: 'cleanup_incomplete'` without consuming another budget on that start. Under `keepStuckDependencies` its dependencies stay up and are left out of shutdown warnings, so their hooks are not asked to drain while they must remain available. Without it they are warned and stopped. The same goes for one that times out while the shutdown waits on it, except that its dependencies may have been warned by then. This also applies when nothing is running: unresolved work is reported as incomplete, not as a clean shutdown. If late-start cleanup is already underway, shutdown still waits for it within its remaining budget, or without a deadline when `timeoutMS: 0`. If the start comes up after all, that cleanup stops it, and holds what it depends on up while it runs. Once that start or its cleanup settles, a [follow-up shutdown](#follow-up-shutdown) stops what the pass kept up for it. Unfinished or unconfirmed cleanup continues to protect dependencies, and so does cleanup that failed with its component still running. Cleanup that ends in a stall keeps up what the component depends on as any stall does, by `keepStuckDependencies` (see [`stopAllComponents(options?)`](#stopallcomponentsoptions)). A start that comes up after a shutdown began is stopped by the manager. Until that stop has been decided, `startComponent()` and `restartComponent()` answer `component_already_stopping` for it and `startAllComponents()` answers `partial_state`, so neither reports it as available. Components that depend on it, messages, `getValue()` and health checks treat it as down too. The stop the manager runs on its own once such a start comes up, or once a timed-out start completes late, waits its turn behind anything still depending on the component. While a dependent is running, stopping, starting or stalled, the component is left up, and a shutdown pass stops it after that dependent. With no pass running, the manager stops it on its own once no dependent is active. It looks again each time a start ends or is given up on, a stop, a cleanup, a `restartComponent()` or a stall ends or a component stops unexpectedly or is unregistered, and waits while a bulk startup runs. A shutdown begun meanwhile takes over, and if it ends with the component still up, the manager goes on looking. Components left up are stopped one at a time, so a slow `stop()` delays the others. A component left up this way can still report an unexpected stop, and a pass that never gets to stop it, because that dependent stalled, say, lists it under `Not attempted:`. An aborted start signal does not by itself prove that raw startup settled: later passes go on reporting unresolved work, while a settled start that owns its late cleanup (`ownsLateStartCleanup: true`) is not reported as incomplete merely because its state remains `starting-timed-out`.
 
 For an explicit escape hatch from pending starts, whether they have timed out or not, use `allowStopWithPendingStarts: true` on a shutdown call. That pass does not wait for unresolved `start()` calls, leaving its budget available to stop their dependencies. This can shut down resources those calls are still using. On its own it does **not** cancel them or abort their start signals: it decides only what the pass waits for and protects. Add `abortPendingStarts` to abort their signals too (see below). Cleanup already underway, stalled components, and other stop failures retain their normal protection. With `keepStuckDependencies: false`, that leaves out a stalled component whose forced start is still pending: what it depends on is stopped without waiting to retry it, so a retry later in the same pass can run with those dependencies already down. If cleanup begins between dependency stops, the pass preserves its remaining dependencies. That protection lasts while the cleanup runs. Once it has settled, a dependency the pass reaches is stopped, unless the cleanup failed with its component still running or ended in a stall, which follow the rules above. Before it answers, the pass goes back to the dependencies it skipped, and stops those whose cleanup has ended by then under the same rules. Those whose cleanup was still running are left to the [follow-up shutdown](#follow-up-shutdown) that runs once it settles. Any remaining startup work still makes the result unsuccessful (`cleanup_incomplete`, or `shutdown_timeout` if the pass exhausts its budget). Late-start cleanup works as it does on any other pass, including the component's cleanup responsibility when it sets `ownsLateStartCleanup: true`.
 
@@ -742,13 +742,18 @@ Say `worker` lists `db` in its `dependencies` and takes 8 seconds to stop (with 
 - To see how a follow-up went, listen for its own `lifecycle-manager:shutdown-completed` event, which has `isFollowUp: true`:
 
 ```typescript
-lifecycle.on('lifecycle-manager:shutdown-completed', (result) => {
-  if (result.isFollowUp) {
-    logger.info('Automatic cleanup finished', {
-      params: { success: result.success, code: result.code },
-    });
-  }
-});
+import type { LifecycleManagerEventMap } from 'lifecycleion/lifecycle-manager';
+
+lifecycle.on<LifecycleManagerEventMap['lifecycle-manager:shutdown-completed']>(
+  'lifecycle-manager:shutdown-completed',
+  (result) => {
+    if (result.isFollowUp) {
+      logger.info('Automatic cleanup finished', {
+        params: { success: result.success, code: result.code },
+      });
+    }
+  },
+);
 ```
 
 **What happens to a stalled component:** a component is usually stalled because `stop()` failed and so did `onShutdownForce()`, if it has one. Each later attempt is a retry, which calls only `onShutdownForce()`. The table says what a shutdown does with a stalled component once it runs. The stall alone does not mean a follow-up will run, as the lists below explain.
@@ -769,7 +774,7 @@ So a component that never stops does not keep the manager retrying forever. Retr
 - a component that requested the shutdown from its own `stop()`
 - a stalled component, whose stop may still finish late
 
-**What sets it off:** only the components it waits for, when one of them does any of the following. Each time, one follow-up runs one timer turn later. It keeps up what is still in use, as any shutdown does, and can set up another follow-up the same way as it ends. Work that finished after the shutdown's last check sets it off as soon as that shutdown ends.
+**What sets it off:** only the components it waits for, when one of them does any of the following. Each time, one follow-up runs one timer turn later. It keeps up what is still in use, as any shutdown does, does not call an `onShutdownWarning()` the shutdown already called, and can set up another follow-up the same way as it ends. Work that finished after the shutdown's last check sets it off as soon as that shutdown ends.
 
 - its start or late-start cleanup settles, or the manager gives up on its start
 - it is recorded as stopped
@@ -779,7 +784,7 @@ So a component that never stops does not keep the manager retrying forever. Retr
 **What does not set it off:**
 
 - A stall the shutdown already saw, such as one it kept dependencies up for, until that stall ends. If something else it waits for sets it off first, that follow-up does retry the stall, as the table shows.
-- A retry that fails again. The one exception is with `keepStuckDependencies: false`, when the shutdown ran out of budget around that retry. A follow-up then runs to stop what the retry held up, within its own budget.
+- A retry that fails again, unless the shutdown ran out of budget around that retry and left something up that can be stopped now. A follow-up then stops that, within its own budget. The same goes for a component that stalled during a shutdown that ran out of budget. With `keepStuckDependencies: true` that is only what the stalled component does not depend on.
 - Work begun later on a component it does not wait for, such as your own `stopComponent()`, however it ends.
 - A stop refused before it began, such as one for a component that is not running.
 - A `stop()`, or an `onShutdownForce()` that succeeds, that blocks the event loop past the deadline. It has already finished when the shutdown finds its budget spent, so nothing is left to wait for. Request another shutdown to stop the rest.
@@ -1788,7 +1793,7 @@ attachSignals(): void
 
 If `attachSignalsBeforeStartup` is enabled, handlers are auto-attached before `startAllComponents()` or `startComponent()` begins work, so the startup window is covered even if startup fails. If attaching fails, the start is refused with `code: 'signal_attach_failed'` before any work begins.
 
-If `attachSignalsOnStart` is enabled, handlers are auto-attached when the first component comes up (no other component is up) and none are attached. For a start that completes normally, that happens before `component:started` listeners run, so `lifecycle-manager:signals-attached` is emitted first. If attaching fails, its start returns `code: 'signal_attach_failed'` and the manager attempts to stop it, unless caller code the failure ran (a `component:started` listener, a log sink) already began stopping it. The `reason` then says another stop is already stopping it. Listeners still see `component:started` followed by the stop, but until that stop is decided the manager treats the component as stopping: `startComponent()` answers `component_already_stopping`, a component that depends on it is refused with `dependency_not_running` unless `allowNonRunningDependencies` is set, and messages, `getValue()` and health checks leave it out. `startAllComponents()` fails with the same code and attempts rollback, even for an optional component. If the component is left up all the same, such as for a dependent, the next component to come up tries to attach again, and its start fails the same way if that fails too. A `startAllComponents()` that finds everything already running also tries again, and answers `signal_attach_failed` with everything still up if it fails. Calling `detachSignals()` ends these retries. Cleanup can fail or time out. Inspect the result and current component status rather than assuming all resources were released.
+If `attachSignalsOnStart` is enabled, handlers are auto-attached when the first component comes up (no other component is up) and none are attached. For a start that completes normally, that happens before `component:started` listeners run, so `lifecycle-manager:signals-attached` is emitted first. If attaching fails, its start returns `code: 'signal_attach_failed'` and the manager attempts to stop it, unless caller code the failure ran (a `component:started` listener, a log sink) already began stopping it. The `reason` then says another stop is already stopping it. Listeners still see `component:started` followed by the stop, but until that stop is decided the manager treats the component as stopping: `startComponent()` and `restartComponent()` answer `component_already_stopping`, a component that depends on it is refused with `dependency_not_running` unless `allowNonRunningDependencies` is set, and messages, `getValue()` and health checks leave it out. `startAllComponents()` fails with the same code and attempts rollback, even for an optional component. If the component is left up all the same, such as for a dependent, the next component to come up tries to attach again, and its start fails the same way if that fails too. A `startAllComponents()` that finds everything already running also tries again, and answers `signal_attach_failed` with everything still up if it fails. Calling `detachSignals()` ends these retries. Cleanup can fail or time out. Inspect the result and current component status rather than assuming all resources were released.
 
 If `detachSignalsOnStop` is enabled, currently attached handlers are detached when the last running component stops, whether they were attached manually or automatically. If startup fails before anything is running, handlers attached via `attachSignalsBeforeStartup` are detached during startup cleanup. Handlers stay attached while any component is stalled - a stalled component is not counted as running, but Ctrl+C is how the operator retries or forces it - and come off once the last stall clears: by a later stop, by the original `stop()` or `onShutdownForce()` finishing late, or by unregistering it. In a terminal that also keeps the process running, so the stall can still be dealt with. They also stay while anything is still in flight, such as a startup or shutdown, or a component starting or stopping, and come off once it ends, if nothing is left. An `attachSignals()` call made in the meantime cancels that pending detach. A `stopAllComponents()` that stopped the last component detaches them before it emits `lifecycle-manager:shutdown-completed` (one that stopped nothing leaves them alone). One that ends with a component still running, stalled or stopping keeps them, so the next Ctrl+C still reaches escalation.
 
@@ -2626,7 +2631,11 @@ class ApiComponent extends BaseComponent {
   }
 
   async stop() {
-    await this.server.close(); // Finishes the requests already in progress
+    // Finishes the requests already in progress. Node's `close()` takes a callback
+    // rather than returning a promise, so wrap it to make `stop()` wait.
+    await new Promise<void>((resolve, reject) => {
+      this.server.close((error) => (error ? reject(error) : resolve()));
+    });
   }
 }
 ```
@@ -2843,19 +2852,25 @@ Four **synchronous control events** can overtake queued notifications:
 import type { LifecycleManagerEventMap } from 'lifecycleion/lifecycle-manager';
 
 // Type-safe event subscription
-lifecycle.on('component:started', (data) => {
-  console.log(`Component ${data.name} started`);
-});
+lifecycle.on<LifecycleManagerEventMap['component:started']>(
+  'component:started',
+  (data) => {
+    console.log(`Component ${data.name} started`);
+  },
+);
 
-lifecycle.on('lifecycle-manager:shutdown-completed', (data) => {
-  console.log(`Shutdown completed in ${data.durationMS}ms`);
+lifecycle.on<LifecycleManagerEventMap['lifecycle-manager:shutdown-completed']>(
+  'lifecycle-manager:shutdown-completed',
+  (data) => {
+    console.log(`Shutdown completed in ${data.durationMS}ms`);
 
-  if (!data.success) {
-    console.error('Shutdown issues:', data);
-  }
+    if (!data.success) {
+      console.error('Shutdown issues:', data);
+    }
 
-  process.exit(data.success ? 0 : 1);
-});
+    process.exit(data.success ? 0 : 1);
+  },
+);
 ```
 
 ### Event Categories

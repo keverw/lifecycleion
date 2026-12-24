@@ -33,6 +33,7 @@ export async function runShutdownWarningPhase(
   timeoutMS: number,
   deadlineAt?: number,
   afterNotifications?: (operation: () => void) => void,
+  onHookCalled?: (name: string) => void,
 ): Promise<void> {
   if (timeoutMS < 0 || componentNames.length === 0) {
     return;
@@ -207,6 +208,7 @@ export async function runShutdownWarningPhase(
           }
           return;
         }
+        onHookCalled?.(name);
         const returned: unknown = Reflect.apply(hook, component, []);
         didReturnLate = isPastWarningDeadline();
         // Classified once, as every caller-supplied return is: a value with no async

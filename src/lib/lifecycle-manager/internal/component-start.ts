@@ -338,6 +338,17 @@ export class ComponentStart {
     );
   }
 
+  /** What a start or restart of a component whose stop is due answers. */
+  public stopDueRefusal(name: string): ComponentOperationResult {
+    return {
+      success: false,
+      componentName: name,
+      reason: 'Component is up only until the manager stops it again',
+      code: 'component_already_stopping',
+      status: this.statusOf(name),
+    };
+  }
+
   /**
    * Stop again a component whose start failed once it was running, and say how that
    * went, for the failed start's reason. Not when caller code the failure ran - a
@@ -677,13 +688,7 @@ export class ComponentStart {
     // Up only until the manager stops it: `component_already_running` would tell the
     // caller it can be used.
     if (this.isStopDue(name)) {
-      return {
-        success: false,
-        componentName: name,
-        reason: 'Component is up only until the manager stops it again',
-        code: 'component_already_stopping',
-        status: this.statusOf(name),
-      };
+      return this.stopDueRefusal(name);
     }
 
     // Check if already running: internal state, as the stop checks read it - the

@@ -1298,7 +1298,7 @@ export class ComponentStop {
         ? `${name}.shutdownGracefulTimeoutMS`
         : 'stopComponent timeout',
     );
-    const forcePreparation = this.prepareForceShutdown(name, component);
+    const forcePreparation = this.prepareForceShutdown(name, component, true);
     // Those reads ran caller code, before the claim: past the pass's deadline, `stop()`
     // is not called and the component is left as it is, for the pass to report.
     if (passDeadline?.isPast() === true) {
@@ -1386,7 +1386,7 @@ export class ComponentStop {
         startedAt: shutdownStartedAt,
       },
       claim,
-      // A handler `stop()` installed is found at escalation, prepared there.
+      // A handler `stop()` installed, or one whose getter threw, is read at escalation.
       typeof forcePreparation.onShutdownForce === 'function'
         ? forcePreparation
         : undefined,
@@ -1736,14 +1736,24 @@ export class ComponentStop {
   /**
    * Capture the force handler and its budget together before any stop phase runs.
    * Immediate and stalled-retry force attempts prepare themselves at their own entry.
+   *
+   * With a graceful phase still to run, a getter that throws does not keep `stop()` from
+   * being called: it is read again, and its error counts, only if the stop escalates.
    */
   private prepareForceShutdown(
     name: string,
     component: BaseComponent,
+    isBeforeGraceful = false,
   ): ForceShutdownPreparation {
-    const onShutdownForce: unknown = readComponentSetting(
-      Reflect.get(component, 'onShutdownForce'),
-    );
+    let handler: unknown;
+    try {
+      handler = Reflect.get(component, 'onShutdownForce');
+    } catch (error) {
+      if (!isBeforeGraceful) {
+        throw error;
+      }
+    }
+    const onShutdownForce: unknown = readComponentSetting(handler);
     const hasForceHandler = typeof onShutdownForce === 'function';
     const timeoutMS = hasForceHandler
       ? toOperationTimerDelayMS(

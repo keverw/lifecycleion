@@ -68,6 +68,13 @@ interface PendingFollowUp {
   // The components whose work or stall it waits on, as the pass ended: only their
   // settling wakes it, not work an operator begins later on another component.
   readonly waitingOn: ReadonlySet<string>;
+  // What the shutdown it finishes has warned: not warned again, since any start since
+  // then cancels the follow-up.
+  readonly warned: ReadonlySet<string>;
+  // Whether something settled, so it runs whatever is left up. Woken only by a stop that
+  // failed, a stall's retry included, it runs only for a component it could stop
+  // (`hasComponentToStop()`).
+  isDue: boolean;
 }
 
 /**
@@ -169,26 +176,18 @@ export class ShutdownPassRunner {
 
   /**
    * Called as a retry of a stall fails again: no follow-up retries that stall from here
-   * (`retriesSpent`). A retry that outlasted its shutdown held up what the component
-   * depends on while it ran, so without `keepStuckDependencies` a follow-up stops that
-   * now. One that fails while a pass runs is that pass's to act on, or its follow-up's
-   * if it runs out of budget first (`armFollowUpShutdown()`).
+   * (`retriesSpent`). One that outlasted its shutdown may have left it no budget for
+   * other components, so a follow-up stops those now, if there are any it could stop.
+   * One that fails while a pass runs is that pass's to act on, or its follow-up's if it
+   * runs out of budget first (`armFollowUpShutdown()`).
    */
   public noteStallRetryFailed(name: string): void {
     const { state } = this.core;
     const stall = state.stalledComponents.get(name);
-    const pass = state.activeShutdownPass;
-    const followUp = this.pendingFollowUp;
     if (stall !== undefined) {
       this.retriesSpent.add(stall);
-      if (pass !== null) {
-        pass.didStallRetryFail = true;
-      } else if (
-        followUp !== null &&
-        !followUp.options.keepStuckDependencies &&
-        followUp.waitingOn.has(name)
-      ) {
-        this.queueFollowUpCheck(name);
+      if (state.activeShutdownPass === null) {
+        this.queueFollowUpCheck(name, false);
       }
     }
     this.core.leftoverStops.recheck();
@@ -579,9 +578,8 @@ export class ShutdownPassRunner {
     const hasSettledSinceLastLook =
       state.settledWorkCount !== settledWorkAtLastLook;
     // Any stop still running counts here, this pass's own included: one that completes
-    // late is recorded, and that wakes the follow-up, as does a first stall, and,
-    // without `keepStuckDependencies`, a stall retry failing again. A stall counts too:
-    // its stop may finish late.
+    // late is recorded, and that wakes the follow-up, as does a first stall. A stall
+    // counts too: its stop may finish late.
     const waitingOn = this.namesWithWorkOrStall();
     if (
       (pass.isRestartStopPhase && !pass.shutdownRequested) ||
@@ -604,32 +602,79 @@ export class ShutdownPassRunner {
       startAttempts: state.startAttemptsBegun,
       proceededExits: proceededExitsAtPassStart,
       waitingOn,
+      warned: pass.warned,
+      isDue: false,
     };
-    // The pass may have run out of budget before it stopped what the failed retry held up,
-    // and nothing is left to settle and wake a follow-up.
-    const isRetryFailureUnhandled =
-      didTimeOut &&
-      pass.didStallRetryFail &&
-      !pass.options.keepStuckDependencies;
-    if (
-      hasSettledSinceLastLook ||
-      shouldFollowAtOnce ||
-      isRetryFailureUnhandled
-    ) {
+    if (hasSettledSinceLastLook || shouldFollowAtOnce) {
       this.queueFollowUpCheck();
+    } else if (didTimeOut && pass.didStopFail) {
+      // The failed stop may have used up the budget before the pass reached other
+      // components, with nothing left to settle and wake a follow-up. Not for good: a
+      // component stalls once, and no follow-up retries a stall whose retry failed.
+      this.queueFollowUpCheck(undefined, false);
     }
+  }
+
+  /**
+   * Whether a follow-up could stop something now: a component running with no work in
+   * progress, that nothing it would keep up for depends on. That is anything with work
+   * in progress, and a stall under `keepStuckDependencies`. A start the manager gave up
+   * on counts as in progress only under that option, and no pending start does under
+   * `allowStopWithPendingStarts`. Only a guess: the follow-up decides again itself.
+   */
+  private hasComponentToStop(followUp: PendingFollowUp): boolean {
+    const { state } = this.core;
+    const busy = this.namesWithWorkOrStall();
+    const {
+      keepStuckDependencies: shouldKeepStuck,
+      allowStopWithPendingStarts,
+    } = followUp.options;
+    const keptUp = new Set(busy);
+    for (const start of state.runningStarts) {
+      if (
+        allowStopWithPendingStarts ||
+        (!shouldKeepStuck && isHungStart(start))
+      ) {
+        keptUp.delete(start.name);
+      }
+    }
+    for (const name of state.stalledComponents.keys()) {
+      if (shouldKeepStuck) {
+        keptUp.add(name);
+      } else if (state.componentStates.get(name) === 'stalled') {
+        keptUp.delete(name);
+      }
+    }
+    // Grows as it is walked: what each entry depends on is visited in turn.
+    for (const name of keptUp) {
+      const component = this.core.registry.getComponent(name);
+      if (component !== undefined) {
+        for (const dependency of this.core.componentMetadata.readDependencies(
+          component,
+          'shutdown',
+        )) {
+          keptUp.add(dependency);
+        }
+      }
+    }
+    return [...state.runningComponents].some(
+      (name) => !busy.has(name) && !keptUp.has(name),
+    );
   }
 
   // One timer turn after the work settled, so the caller awaiting it sees its answer
   // first: a start or shutdown it begins then is the caller's, and the checks decline.
   // Bound to the record it was queued for: a newer pass's record queues its own.
-  private queueFollowUpCheck(name?: string): void {
+  private queueFollowUpCheck(name?: string, isDue = true): void {
     const followUp = this.pendingFollowUp;
     if (
       followUp === null ||
-      this.followUpCheckQueuedFor === followUp ||
       (name !== undefined && !followUp.waitingOn.has(name))
     ) {
+      return;
+    }
+    followUp.isDue ||= isDue;
+    if (this.followUpCheckQueuedFor === followUp) {
       return;
     }
     this.followUpCheckQueuedFor = followUp;
@@ -637,7 +682,10 @@ export class ShutdownPassRunner {
       if (this.followUpCheckQueuedFor === followUp) {
         this.followUpCheckQueuedFor = null;
       }
-      if (this.pendingFollowUp === followUp) {
+      if (
+        this.pendingFollowUp === followUp &&
+        (followUp.isDue || this.hasComponentToStop(followUp))
+      ) {
         this.tryFollowUp();
       }
     }, 0);
@@ -693,10 +741,14 @@ export class ShutdownPassRunner {
     // through caller sinks, so the checks are made again inside the transition.
     this.core.shutdownEscalation.normalizeRepeatedShutdownRequestStateArmedStatus();
     this.core.dispatcher.withTransition(() => {
-      if (
-        this.pendingFollowUp !== followUp ||
-        this.followUpBlock(followUp) !== 'none'
-      ) {
+      if (this.pendingFollowUp !== followUp) {
+        return;
+      }
+      const blockNow = this.followUpBlock(followUp);
+      if (blockNow !== 'none') {
+        if (blockNow === 'declined') {
+          this.cancelFollowUp();
+        }
         return;
       }
       this.pendingFollowUp = null;
@@ -710,7 +762,7 @@ export class ShutdownPassRunner {
         this.core.shutdownEscalation.resetRepeatedShutdownRequestState();
       }
       const passOptions = followUp.options;
-      const pass = this.createPass(passOptions, true, true);
+      const pass = this.createPass(passOptions, true, followUp);
       this.core.state.stayDownRequestCount++;
       // No requester: the flag the logger exit's own pass uses for that. It takes the
       // latch before its first await, so the line below - caller code, through the
@@ -736,12 +788,13 @@ export class ShutdownPassRunner {
   private createPass(
     passOptions: ShutdownPassOptions,
     isRequestToStayDown: boolean,
-    isFollowUp = false,
+    followUp?: PendingFollowUp,
   ): ShutdownPass {
     return {
       shutdownRequested: false,
       isRestartStopPhase: !isRequestToStayDown,
-      isFollowUp,
+      isFollowUp: followUp !== undefined,
+      warned: new Set(followUp?.warned),
       cameUp: new Set(),
       lateCleanupStops: new Set(),
       stopOrder: [],
@@ -753,7 +806,7 @@ export class ShutdownPassRunner {
       requestingStarts: new Set(),
       requestingComponents: new Set(),
       deadline: undefined,
-      didStallRetryFail: false,
+      didStopFail: false,
     };
   }
 
@@ -1618,6 +1671,7 @@ export class ShutdownPassRunner {
           // with a force handler to run. One that arose since - during the yield above,
           // say - is retried without a warning, as any stall that arises during the pass.
           warningPhase = this.runShutdownWarningPhase(
+            pass,
             runningComponentsToStop.filter(
               (name) =>
                 !warningExcluded.has(name) &&
@@ -2470,6 +2524,7 @@ export class ShutdownPassRunner {
               )
             ) {
               warningPhase = this.runShutdownWarningPhase(
+                pass,
                 [name],
                 this.core.config.shutdownWarningTimeoutMS,
                 effectiveTimeout > 0 ? startTime + effectiveTimeout : undefined,
@@ -3313,19 +3368,22 @@ export class ShutdownPassRunner {
 
   /**
    * The pass's warning phase (see `runShutdownWarningPhase()` in `shutdown-warning.ts`).
+   * A follow-up does not call a hook the shutdown it finishes already called.
    * Kept as a method, not inlined: it is the seam tests use to make a pass crash.
    */
   private runShutdownWarningPhase(
+    pass: ShutdownPass,
     componentNames: string[],
     timeoutMS: number,
     deadlineAt: number | undefined,
   ): Promise<void> {
     return runShutdownWarningPhase(
       this.core.componentAccess,
-      componentNames,
+      componentNames.filter((name) => !pass.warned.has(name)),
       timeoutMS,
       deadlineAt,
       (operation) => this.core.dispatcher.afterNotifications(operation),
+      (name) => pass.warned.add(name),
     );
   }
 }

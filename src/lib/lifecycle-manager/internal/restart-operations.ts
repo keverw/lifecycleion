@@ -538,6 +538,10 @@ export class RestartOperations {
         code: 'component_already_starting',
       };
     }
+    // Up only until the manager stops it again: a restart would undo that stop.
+    if (this.core.componentStart.isStopDue(name)) {
+      return this.core.componentStart.stopDueRefusal(name);
+    }
     const preconditions = this.core.componentStop.checkStopPreconditions(name);
     if ('success' in preconditions) {
       return preconditions;

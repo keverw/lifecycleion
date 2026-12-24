@@ -721,7 +721,7 @@ test.each([
 ] as const)(
   'a warning hook whose promise settles in time is %s when a microtask blocks before the phase resumes',
   async (outcome, shouldFulfill) => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 200 });
     const quick = new Plain(logger, 'quick');
     // Settles at about 5 ms; a microtask queued right after it blocks past the timeout,
     // between the reaction that observes the settlement and the phase's continuation.
@@ -734,7 +734,7 @@ test.each([
             } else {
               reject(new Error('warning failed'));
             }
-            queueMicrotask(() => spin(80));
+            queueMicrotask(() => spin(260));
           }, 5);
         }),
     });

@@ -344,6 +344,10 @@ export class StopOutcomes {
       }
 
       this.core.registry.updateStartedFlag();
+      const pass = this.core.state.activeShutdownPass;
+      if (pass !== null) {
+        pass.didStopFail = true;
+      }
       // A component that newly stalls wakes the follow-up shutdown once, which retries
       // it under its options. A retry that fails again finds it stalled and sets off no
       // further retry, so a stall that never clears cannot follow itself for good.

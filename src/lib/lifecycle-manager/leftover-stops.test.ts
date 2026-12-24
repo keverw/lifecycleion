@@ -671,6 +671,7 @@ for (const cause of ['shutdown', 'signals'] as const) {
   for (const call of [
     'startComponent',
     'startAllComponents',
+    'restartComponent',
     'sendMessageToComponent',
     'broadcastMessage',
     'getValue',
@@ -678,7 +679,7 @@ for (const cause of ['shutdown', 'signals'] as const) {
     'checkAllHealth',
   ] as const) {
     // For `signals`, the asynchronous calls check the component only once its stop has
-    // begun, so there `getValue()` and the two starts are what test the time before it.
+    // begun, so there `getValue()`, the two starts and the restart are what test the time before it.
     test(`a started listener's ${call}() does not reach a component about to be stopped (${cause})`, async () => {
       const { logger, manager } = setup({
         attachSignalsOnStart: cause === 'signals',
@@ -711,6 +712,7 @@ for (const cause of ['shutdown', 'signals'] as const) {
         answer = {
           startComponent: () => manager.startComponent('component'),
           startAllComponents: () => manager.startAllComponents(),
+          restartComponent: () => manager.restartComponent('component'),
           sendMessageToComponent: () =>
             manager.sendMessageToComponent('component', 'hello'),
           broadcastMessage: () => manager.broadcastMessage('hello'),
@@ -733,6 +735,7 @@ for (const cause of ['shutdown', 'signals'] as const) {
         const code = {
           startComponent: 'component_already_stopping',
           startAllComponents: 'partial_state',
+          restartComponent: 'component_already_stopping',
           sendMessageToComponent: 'stopped',
           getValue: 'stopped',
           checkComponentHealth: 'stopped',

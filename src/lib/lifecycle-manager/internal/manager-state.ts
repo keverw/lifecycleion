@@ -134,6 +134,12 @@ export interface ShutdownPass {
   readonly isFollowUp: boolean;
 
   /**
+   * Components whose `onShutdownWarning()` was called for this shutdown, by this pass or,
+   * for a follow-up, by the passes it finishes.
+   */
+  readonly warned: Set<string>;
+
+  /**
    * Every component marked running while this pass is active. A start in flight as the
    * pass began counts as stopped by it only if it came up here or a stop ran on it; read
    * from this record rather than inferred from `startedAt`, which a frozen or coarse
@@ -204,8 +210,8 @@ export interface ShutdownPass {
   /** Settles once the pass's `timeoutMS` passes; `undefined` without one. */
   deadline: Promise<unknown> | undefined;
 
-  /** Whether a retry of a stall failed again while it ran. */
-  didStallRetryFail: boolean;
+  /** Whether a component stalled, or a retry of a stall failed again, while it ran. */
+  didStopFail: boolean;
 }
 
 /** The running bulk startup's ordering snapshot and registration boundary. */

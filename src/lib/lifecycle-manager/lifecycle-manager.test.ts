@@ -2379,14 +2379,20 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
     }, 3000);
 
     test('a force rejection after graceful wins is logged when force timeout is disabled', async () => {
+      // Stops only once the force phase has begun, however slow the runner is.
+      let finishStop = (): void => {};
+      const stopGate = new Promise<void>((resolve) => {
+        finishStop = resolve;
+      });
       class RejectingAbandonedForceComponent extends BaseComponent {
         public start(): void {}
 
-        public async stop(): Promise<void> {
-          await sleep(25);
+        public stop(): Promise<void> {
+          return stopGate;
         }
 
         public async onShutdownForce(): Promise<void> {
+          setTimeout(finishStop, 0);
           await sleep(50);
           throw new Error('late force rejection');
         }
@@ -8209,11 +8215,11 @@ describe('LifecycleManager - Signal Integration', () => {
 
       // Stops only once every request has been made, however slow the runner is.
       let finishStop = (): void => {};
+      const stopGate = new Promise<void>((resolve) => {
+        finishStop = resolve;
+      });
       const component = new SlowStopComponent(logger, 'slow-stop', 0);
-      component.stop = () =>
-        new Promise<void>((resolve) => {
-          finishStop = resolve;
-        });
+      component.stop = () => stopGate;
       await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 

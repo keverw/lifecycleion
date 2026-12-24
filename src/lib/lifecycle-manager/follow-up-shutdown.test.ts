@@ -1538,7 +1538,7 @@ test('unregistering a later stall of another component does not run a follow-up 
   }
 });
 
-test('a stall retry that fails after its pass ended leaves the follow-up to that stall, not to an unrelated stop', async () => {
+test('a stall retry that fails after its shutdown ran out of budget has unrelated components stopped, without another retry', async () => {
   const { logger, manager } = setup();
   const x = new Plain(logger, 'x');
   const y = new Plain(logger, 'y');
@@ -1576,12 +1576,11 @@ test('a stall retry that fails after its pass ended leaves the follow-up to that
     await waitFor(
       () => manager.getComponentStatus('stuck')?.state === 'stalled',
     );
+    await waitUntilNothingRuns(manager);
+    expect(manager.getRunningComponentNames()).toEqual([]);
     await sleep(30);
-    expect((await manager.stopComponent('y')).success).toBe(true);
-    await sleep(60);
-    expect(passes).toBe(1);
+    expect(passes).toBe(2);
     expect(forces).toBe(2);
-    expect(manager.isComponentRunning('x')).toBe(true);
   } finally {
     retry.resolve();
     await manager.stopAllComponents({ keepStuckDependencies: false });
@@ -2100,6 +2099,7 @@ async function setupStallBesidePendingStop(options: {
   force: (attempt: number) => Promise<void>;
   workerDependencies?: string[];
   shouldKeep?: boolean;
+  shutdownWarningTimeoutMS?: number;
 }): Promise<{
   logger: Logger;
   manager: LifecycleManager;
@@ -2109,6 +2109,7 @@ async function setupStallBesidePendingStop(options: {
 }> {
   const { logger, manager } = setup({
     keepStuckDependencies: options.shouldKeep ?? false,
+    shutdownWarningTimeoutMS: options.shutdownWarningTimeoutMS ?? -1,
   });
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
@@ -2168,15 +2169,16 @@ test('a follow-up keeps up what a newer retry of a stall still uses after an ear
   try {
     await manager.stopAllComponents({ timeoutMS: 200 });
     retries[0].reject(new Error('late force failure'));
-    await waitFor(() => followUps() === 1);
-    // Still up for the stop of `worker`.
+    await sleep(50);
+    // Still up for the stop of `worker`, so there is nothing to follow up on yet.
+    expect(followUps()).toBe(0);
     expect(manager.getRunningComponentNames()).toContain('db');
     await manager.stopAllComponents({ timeoutMS: 200 });
     expect(forces()).toBe(3);
 
     await finishWorkerStop();
-    await waitFor(() => followUps() === 2);
-    expect(followUps()).toBe(2);
+    await waitFor(() => followUps() === 1);
+    expect(followUps()).toBe(1);
     expect(manager.getComponentStatus('app')?.state).toBe('force-stopping');
     expect(appStatesAtDatabaseStop).toEqual([]);
 
@@ -2448,6 +2450,230 @@ test.each([
     }
   },
 );
+
+test('a stall retry that uses up the budget and fails has unrelated components stopped and its dependencies kept up', async () => {
+  const { release } = claimReports();
+  const { logger, manager } = setup();
+  const app = new Plain(logger, 'app', ['db']);
+  let forces = 0;
+  app.stop = () => Promise.reject(new Error('stop failed'));
+  Object.assign(app, {
+    onShutdownForce: (): void => {
+      forces++;
+      const until = Date.now() + (forces === 1 ? 0 : 300);
+      while (Date.now() < until) {
+        // Blocks the event loop, so the deadline's timer cannot run.
+      }
+      throw new Error('force failed');
+    },
+  });
+  for (const component of [
+    new Plain(logger, 'other'),
+    new Plain(logger, 'db'),
+    app,
+  ]) {
+    await manager.registerComponent(component);
+  }
+  const followUps = countCompletedFollowUps(manager);
+  try {
+    await manager.startAllComponents();
+    await manager.stopComponent('app');
+    expect((await manager.stopAllComponents({ timeoutMS: 200 })).code).toBe(
+      'shutdown_timeout',
+    );
+    await waitFor(() => followUps() === 1);
+    await sleep(30);
+    expect(manager.getRunningComponentNames()).toEqual(['db']);
+    expect(followUps()).toBe(1);
+    expect(forces).toBe(2);
+  } finally {
+    await manager.stopAllComponents({ keepStuckDependencies: false });
+    release();
+    await logger.close();
+  }
+});
+
+test('a component that stalls as it uses up the budget has unrelated components stopped', async () => {
+  const { release } = claimReports();
+  const { logger, manager } = setup({
+    shutdownOptions: { retryStalled: false },
+  });
+  const app = new Plain(logger, 'app', ['db']);
+  app.stop = () => Promise.reject(new Error('stop failed'));
+  Object.assign(app, {
+    onShutdownForce: (): void => {
+      const until = Date.now() + 300;
+      while (Date.now() < until) {
+        // Blocks the event loop, so the deadline's timer cannot run.
+      }
+      throw new Error('force failed');
+    },
+  });
+  for (const component of [
+    new Plain(logger, 'other'),
+    new Plain(logger, 'db'),
+    app,
+  ]) {
+    await manager.registerComponent(component);
+  }
+  const followUps = countCompletedFollowUps(manager);
+  try {
+    await manager.startAllComponents();
+    expect((await manager.stopAllComponents({ timeoutMS: 200 })).code).toBe(
+      'shutdown_timeout',
+    );
+    await waitFor(() => followUps() === 1);
+    await sleep(30);
+    expect(manager.getRunningComponentNames()).toEqual(['db']);
+    expect(followUps()).toBe(1);
+  } finally {
+    await manager.stopAllComponents({ keepStuckDependencies: false });
+    release();
+    await logger.close();
+  }
+});
+
+test('a failed stall retry has what a pending start uses stopped under allowStopWithPendingStarts', async () => {
+  const { release } = claimReports();
+  const { logger, manager } = setup({
+    shutdownOptions: {
+      keepStuckDependencies: false,
+      allowStopWithPendingStarts: true,
+    },
+  });
+  const app = new Plain(logger, 'app');
+  const { component: worker, start } = pendingWorker(logger, 'worker', ['db']);
+  let forces = 0;
+  app.stop = () => Promise.reject(new Error('stop failed'));
+  Object.assign(app, {
+    onShutdownForce: (): void => {
+      forces++;
+      const until = Date.now() + (forces === 1 ? 0 : 300);
+      while (Date.now() < until) {
+        // Blocks the event loop, so the deadline's timer cannot run.
+      }
+      throw new Error('force failed');
+    },
+  });
+  for (const component of [new Plain(logger, 'db'), app, worker]) {
+    await manager.registerComponent(component);
+  }
+  try {
+    await manager.startComponent('db');
+    await manager.startComponent('app');
+    await manager.stopComponent('app');
+    void manager.startComponent('worker');
+    await sleep(5);
+    expect((await manager.stopAllComponents({ timeoutMS: 200 })).code).toBe(
+      'shutdown_timeout',
+    );
+    expect(manager.isComponentRunning('db')).toBe(true);
+    await waitUntilNothingRuns(manager);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+  } finally {
+    start.resolve();
+    await manager.stopAllComponents();
+    release();
+    await logger.close();
+  }
+});
+
+test('a follow-up that finds nothing left to stop at its last check is dropped', async () => {
+  const { release } = claimReports();
+  const { logger, manager } = setup();
+  const db = new Plain(logger, 'db');
+  const worker = new Plain(logger, 'worker', ['db']);
+  const workerStop = deferred();
+  worker.stop = () => workerStop.promise;
+  await manager.registerComponent(db);
+  await manager.registerComponent(worker);
+  await manager.startAllComponents();
+  const { shutdownPass, shutdownEscalation } = coreOf(manager);
+  const runner = shutdownPass as unknown as { pendingFollowUp: unknown };
+  let calls = 0;
+  try {
+    await manager.stopAllComponents({ timeoutMS: 100 });
+    expect(runner.pendingFollowUp).not.toBeNull();
+    // Runs between the follow-up's two checks. It can log, and a log sink is caller
+    // code, which can have `db` report that it stopped by itself.
+    shutdownEscalation.normalizeRepeatedShutdownRequestStateArmedStatus =
+      () => {
+        calls++;
+        (
+          db as unknown as { reportUnexpectedStop: () => boolean }
+        ).reportUnexpectedStop();
+        return false;
+      };
+    workerStop.resolve();
+    await waitFor(() => calls > 0);
+    await sleep(10);
+    expect(calls).toBe(1);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+    expect(runner.pendingFollowUp).toBeNull();
+  } finally {
+    Reflect.deleteProperty(
+      shutdownEscalation,
+      'normalizeRepeatedShutdownRequestStateArmedStatus',
+    );
+    workerStop.resolve();
+    await manager.stopAllComponents();
+    release();
+    await logger.close();
+  }
+});
+
+test('a failed stall retry sets off no follow-up when all that is left up is still stopping', async () => {
+  const { release } = claimReports();
+  const { logger, manager, finishWorkerStop } =
+    await setupStallBesidePendingStop({
+      force: () => Promise.reject(new Error('force failed')),
+    });
+  let followUps = 0;
+  manager.on('lifecycle-manager:shutdown-initiated', (data) => {
+    followUps += (data as { isFollowUp: boolean }).isFollowUp ? 1 : 0;
+  });
+  try {
+    expect((await manager.stopAllComponents({ timeoutMS: 200 })).code).toBe(
+      'shutdown_timeout',
+    );
+    expect(manager.isComponentRunning('db')).toBe(false);
+    await sleep(50);
+    expect(followUps).toBe(0);
+  } finally {
+    await finishWorkerStop();
+    release();
+    await logger.close();
+  }
+});
+
+test('a follow-up does not warn again what its shutdown warned, but a requested shutdown does', async () => {
+  const { release } = claimReports();
+  const { logger, manager, finishWorkerStop } =
+    await setupStallBesidePendingStop({
+      force: () => Promise.reject(new Error('force failed')),
+      workerDependencies: ['db'],
+      shutdownWarningTimeoutMS: 100,
+    });
+  let warnings = 0;
+  Object.assign(manager.getComponentInstance('db') as object, {
+    onShutdownWarning: (): void => {
+      warnings++;
+    },
+  });
+  try {
+    await manager.stopAllComponents({ timeoutMS: 100 });
+    expect(warnings).toBe(1);
+    await manager.stopAllComponents({ timeoutMS: 100 });
+    expect(warnings).toBe(2);
+    await finishWorkerStop();
+    await waitUntilNothingRuns(manager);
+    expect(manager.getRunningComponentNames()).toEqual([]);
+    expect(warnings).toBe(2);
+  } finally {
+    release();
+    await logger.close();
+  }
+});
 
 test('a restart refused before its stop began does not cancel the follow-up', async () => {
   const { logger, manager } = setup();

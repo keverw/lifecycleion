@@ -78,7 +78,7 @@ test('a stop refused for an invalid timeout keeps up only what its component dep
   expect((await manager.stopAllComponents()).success).toBe(true);
 });
 
-test('continuing after a throwing stop getter protects the still-running component dependencies', async () => {
+test('continuing after a throwing stop timeout getter protects the still-running component dependencies', async () => {
   const { logger, manager } = setup();
   const dependency = new Plain(logger, 'dependency');
   const independent = new Plain(logger, 'independent');
@@ -92,8 +92,8 @@ test('continuing after a throwing stop getter protects the still-running compone
     await manager.registerComponent(component);
   }
   await manager.startAllComponents();
-  const failure = new Error('cannot read force handler');
-  Object.defineProperty(refused, 'onShutdownForce', {
+  const failure = new Error('cannot read stop timeout');
+  Object.defineProperty(refused, 'shutdownGracefulTimeoutMS', {
     configurable: true,
     get() {
       throw failure;
@@ -110,8 +110,8 @@ test('continuing after a throwing stop getter protects the still-running compone
     expect(manager.isComponentRunning('refused')).toBe(true);
     expect(manager.isComponentRunning('dependency')).toBe(true);
     expect(reports).toHaveLength(1);
-    Object.defineProperty(refused, 'onShutdownForce', {
-      value: undefined,
+    Object.defineProperty(refused, 'shutdownGracefulTimeoutMS', {
+      value: 1000,
     });
     expect(
       (await manager.stopAllComponents({ keepStuckDependencies: false }))
@@ -122,6 +122,39 @@ test('continuing after a throwing stop getter protects the still-running compone
     release();
   }
 });
+
+test.each([{ doesStopWork: true }, { doesStopWork: false }])(
+  'a force handler getter that throws matters only once stop() has failed (stop() works: $doesStopWork)',
+  async ({ doesStopWork }) => {
+    const { logger, manager } = setup();
+    const app = new Plain(logger, 'app');
+    let stops = 0;
+    app.stop = () => {
+      stops++;
+      return doesStopWork
+        ? Promise.resolve()
+        : Promise.reject(new Error('stop failed'));
+    };
+    Object.defineProperty(app, 'onShutdownForce', {
+      get() {
+        throw new Error('cannot read force handler');
+      },
+    });
+    await manager.registerComponent(app);
+    await manager.startComponent('app');
+    const { release } = claimReports();
+    try {
+      expect((await manager.stopComponent('app')).success).toBe(doesStopWork);
+      expect(stops).toBe(1);
+      expect(manager.getComponentStatus('app')?.state).toBe(
+        doesStopWork ? 'stopped' : 'stalled',
+      );
+    } finally {
+      release();
+      await logger.close();
+    }
+  },
+);
 
 test('pending startup cleanup outranks an invalid stop timeout in the pass result', async () => {
   const { logger, manager } = setup();
