@@ -88,8 +88,9 @@ export class ShutdownPassRunner {
   // The record a bulk startup put off, run as it ends only if it is still the pending
   // one: a newer record has not been woken, and waits for its own work.
   private followUpPutOff: PendingFollowUp | null = null;
-  // Stalls whose retry outlasted its shutdown and failed: no follow-up retries them, but
-  // a shutdown someone requests does.
+  // Stalls a retry has failed on, whenever it failed: no follow-up retries them, but a
+  // shutdown someone requests does. So a stall that never clears cannot keep follow-ups
+  // going, however slow its retries are.
   private readonly retriesSpent = new WeakSet<ComponentStallInfo>();
   // Bound once, so the startup's waiter set holds it once however often it is added.
   private readonly runPutOffFollowUp: () => void;
@@ -167,10 +168,11 @@ export class ShutdownPassRunner {
   }
 
   /**
-   * Called as a retry of a stall fails again. One that outlasted its shutdown held up what
-   * the component depends on while it ran, so without `keepStuckDependencies` a follow-up
-   * stops that now. No follow-up retries that stall again (`retriesSpent`), so a retry
-   * that outlasts every shutdown cannot follow itself for good.
+   * Called as a retry of a stall fails again: no follow-up retries that stall from here
+   * (`retriesSpent`). A retry that outlasted its shutdown held up what the component
+   * depends on while it ran, so without `keepStuckDependencies` a follow-up stops that
+   * now. One that fails while a pass runs is that pass's to act on, or its follow-up's
+   * if it runs out of budget first (`armFollowUpShutdown()`).
    */
   public noteStallRetryFailed(name: string): void {
     const { state } = this.core;
@@ -178,19 +180,14 @@ export class ShutdownPassRunner {
     const pass = state.activeShutdownPass;
     const followUp = this.pendingFollowUp;
     if (stall !== undefined) {
+      this.retriesSpent.add(stall);
       if (pass !== null) {
-        // Between the pass's deadline and its end, where it no longer looks: counted, so
-        // the pass arms a follow-up that runs at once.
-        if (pass.hasTimedOut && !pass.options.keepStuckDependencies) {
-          this.retriesSpent.add(stall);
-          state.settledWorkCount++;
-        }
+        pass.didStallRetryFail = true;
       } else if (
         followUp !== null &&
         !followUp.options.keepStuckDependencies &&
         followUp.waitingOn.has(name)
       ) {
-        this.retriesSpent.add(stall);
         this.queueFollowUpCheck(name);
       }
     }
@@ -608,7 +605,17 @@ export class ShutdownPassRunner {
       proceededExits: proceededExitsAtPassStart,
       waitingOn,
     };
-    if (hasSettledSinceLastLook || shouldFollowAtOnce) {
+    // The pass may have run out of budget before it stopped what the failed retry held up,
+    // and nothing is left to settle and wake a follow-up.
+    const isRetryFailureUnhandled =
+      didTimeOut &&
+      pass.didStallRetryFail &&
+      !pass.options.keepStuckDependencies;
+    if (
+      hasSettledSinceLastLook ||
+      shouldFollowAtOnce ||
+      isRetryFailureUnhandled
+    ) {
       this.queueFollowUpCheck();
     }
   }
@@ -746,7 +753,7 @@ export class ShutdownPassRunner {
       requestingStarts: new Set(),
       requestingComponents: new Set(),
       deadline: undefined,
-      hasTimedOut: false,
+      didStallRetryFail: false,
     };
   }
 
@@ -1225,10 +1232,16 @@ export class ShutdownPassRunner {
       // tried, not still stopping.
       const startProtectedSkips = new Set<string>();
       // Whether a follow-up leaves the stall of `name` alone (`noteStallRetryFailed()`).
+      // Not while a newer retry of it runs: that is a stop in flight, which holds what the
+      // component depends on up.
       const isRetrySpent = (name: string): boolean => {
         const stall = this.core.state.stalledComponents.get(name);
         return (
-          pass.isFollowUp && stall !== undefined && this.retriesSpent.has(stall)
+          pass.isFollowUp &&
+          stall !== undefined &&
+          this.retriesSpent.has(stall) &&
+          !this.core.claims.isInFlight(name) &&
+          this.core.state.componentStates.get(name) === 'stalled'
         );
       };
 
@@ -1407,7 +1420,6 @@ export class ShutdownPassRunner {
           return;
         }
         hasTimedOut = true;
-        pass.hasTimedOut = true;
         noteLastLook();
         resolveTimeout('timeout');
         this.core.logger.warn(
@@ -2504,8 +2516,8 @@ export class ShutdownPassRunner {
               return;
             }
             attemptedStopNames.add(name);
-            // Its last retry outlasted the shutdown this follows: left as it is, as a
-            // retry with nothing to run is, and it holds nothing up from here.
+            // A retry of it has failed already: left as it is, as a retry with nothing to
+            // run is. From here it holds dependencies up only under `keepStuckDependencies`.
             if (!isRunning && isRetrySpent(name)) {
               continue;
             }

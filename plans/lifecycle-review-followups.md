@@ -38,6 +38,16 @@ An `endsProcessOnExit` getter that calls `exit(5)` while `logger.exit(7)` reads 
 
 When a subclass replaces `exit()` with one that suppresses the request, a log entry's `exitCode` still reads `endsProcessOnExit`. If that getter calls `super.exit(5)`, `reserveEntryExit()` in `src/lib/logger/index.ts` folds the request into the pending exit, but no `exit()` follows to run it: `isPendingExit` stays `true`, `didExit` stays `false`, and a later exit takes on the leftover code. Run the getter's request as an exit of its own when the entry's is suppressed, with a test that the exit completes.
 
+## Components Left Up After a Shutdown Runs Out of Budget
+
+Three cases end with components up, no work pending and no follow-up shutdown to stop them. Another requested shutdown stops them.
+
+- A `stop()`, or an `onShutdownForce()` that succeeds, blocks the event loop past the deadline. Its settlement is counted before the pass takes its last look, so nothing seems to have settled since. The docs describe this one.
+- A follow-up that spends its own budget on such a blocking hook is not followed by another.
+- Under `keepStuckDependencies: true`, a stall retry outlasts the shutdown and then fails. Components unrelated to the stall that the pass did not reach stay up too, while with `false` a follow-up stops them.
+
+Consider arming a follow-up whenever a pass runs out of budget with components it could still stop, repeated only while each pass stops something. Failed stall retries are already not repeated by follow-ups, so they cannot keep one going.
+
 ## Narrower Cases From the Last Review Round
 
 Reported by reviews and not reproduced by us yet. Confirm each with a failing test first, and drop any that does not reproduce.

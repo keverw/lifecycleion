@@ -204,8 +204,8 @@ export interface ShutdownPass {
   /** Settles once the pass's `timeoutMS` passes; `undefined` without one. */
   deadline: Promise<unknown> | undefined;
 
-  /** Whether its budget has run out: it looks at nothing more, and ends. */
-  hasTimedOut: boolean;
+  /** Whether a retry of a stall failed again while it ran. */
+  didStallRetryFail: boolean;
 }
 
 /** The running bulk startup's ordering snapshot and registration boundary. */
