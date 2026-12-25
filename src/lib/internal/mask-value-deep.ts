@@ -1,3 +1,5 @@
+import { CIRCULAR, WITHHELD } from './render-marker';
+import { isObjectLike } from './is-object-like';
 import {
   REDACTED_PLACEHOLDER,
   REDACTION_FAILED_MARKER,
@@ -85,7 +87,13 @@ export function maskValueDeep(
   depth: number = 0,
   budget: RenderBudget = createRenderBudget(),
   reportRender: ReportFormatFailure = NOOP_FORMAT_REPORTER,
+  /** Whether an object is one the renderer is printing already, so {@link CIRCULAR} here. */
+  isCut?: (value: object) => boolean,
 ): unknown {
+  if (isObjectLike(value) && isCut?.(value) === true) {
+    return value === WITHHELD ? WITHHELD : CIRCULAR;
+  }
+
   // Only a plain object or an array is walked. Anything else - an `Error`, a `Date`, a
   // `URL`, a class instance - has no shape worth rebuilding, so it is replaced outright
   // by the caller's mask rather than partially masked. Rendering it and masking a
@@ -259,6 +267,7 @@ export function maskValueDeep(
               depth + 1,
               budget,
               reportRender,
+              isCut,
             ),
           );
         } catch (error) {
@@ -335,6 +344,7 @@ export function maskValueDeep(
               depth + 1,
               budget,
               reportRender,
+              isCut,
             ),
           );
         } catch (error) {
@@ -396,6 +406,7 @@ export function maskValueDeep(
           depth + 1,
           budget,
           reportRender,
+          isCut,
         );
       } catch (error) {
         report(error, key);

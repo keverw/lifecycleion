@@ -2903,6 +2903,33 @@ describe('sensitiveFieldNames and nested objects', () => {
       { onFormatError: () => {} },
     );
 
+  it('mask what an array with a list of its own holds', () => {
+    const withList = (sensitiveFieldNames: unknown): unknown =>
+      Object.assign([{ token: 'hunter2secret', name: 'ann' }], {
+        sensitiveFieldNames,
+      });
+    for (const entry of ['[0].token', '[*].token']) {
+      for (const rendered of [
+        causeOf(withList([entry])),
+        causeOf(undefined, { additionalInfo: { list: withList([entry]) } }),
+      ]) {
+        expect(rendered).not.toContain('hunter2secret');
+        expect(rendered).toContain('ann');
+      }
+    }
+    expect(causeOf(withList('unusable'))).not.toContain('ann');
+
+    // A list hidden from enumeration survives the copy an outer list makes.
+    const hidden = Object.defineProperty(
+      [{ token: 'hunter2secret' }, { id: 1 }],
+      'sensitiveFieldNames',
+      { value: ['[0].token'], enumerable: false },
+    );
+    expect(
+      causeOf({ hidden, sensitiveFieldNames: ['hidden[1].id'] }),
+    ).not.toContain('hunter2secret');
+  });
+
   it('hide the whole object when the list they name is its own', () => {
     const inner = {
       additionalInfo: { token: 'private-value' },
@@ -2976,15 +3003,21 @@ describe('sensitiveFieldNames and nested objects', () => {
       ['x.parent.id', (parent: unknown) => ({ x: { parent } })],
       ['cause.missing', (parent: unknown) => ({ cause: parent })],
       ['cause.x.missing', (parent: unknown) => ({ cause: { x: parent } })],
+      ['parent', (parent: unknown) => ({ parent })],
+      ['ctx', (parent: unknown) => ({ ctx: { parent } })],
+      ['ctx', (parent: unknown) => ({ ctx: [{ parent }] })],
     ] as const) {
       const parent: Record<string, unknown> = {
         message: 'Failed',
         id: 42,
         password: 'hunter2secret',
+        // A mask keeps keys, so a parent that is masked instead of cut would show this one.
+        recipients: { 'alice@example.com': true },
       };
       parent.cause = { ...wrap(parent), sensitiveFieldNames: [entry] };
       const rendered = errorToString(parent);
       expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).not.toContain('alice@example.com');
       expect(rendered).toContain('<circular>');
     }
   });
@@ -3019,6 +3052,33 @@ describe('sensitiveFieldNames and nested objects', () => {
     expect(rendered.length).toBeLessThan(2000);
   });
 
+  it('are not misled by data that spells one of the markers', () => {
+    for (const additionalInfo of ['<circular>', REDACTION_FAILED_MARKER]) {
+      expect(
+        causeOf({
+          additionalInfo,
+          message: 'hunter2secret',
+          sensitiveFieldNames: ['message'],
+        }),
+      ).not.toContain('hunter2secret');
+    }
+  });
+
+  it('leave out the keys an error table leaves out when its additionalInfo is withheld', () => {
+    const owner: Record<string, unknown> = {
+      sensitiveFieldNames: ['id'],
+      id: 1,
+    };
+    owner.child = {
+      password: 'hunter2secret',
+      additionalInfo: Object.assign(new Error('inner'), { owner }),
+      sensitiveFieldNames: [],
+    };
+    const rendered = causeOf(owner);
+    expect(rendered).toContain(REDACTION_FAILED_MARKER);
+    expect(rendered).not.toContain('hunter2secret');
+  });
+
   it('withhold a class value that can read a masked field through its owner', () => {
     class Summary {
       constructor(private readonly owner: { password?: string }) {}
@@ -3039,7 +3099,10 @@ describe('sensitiveFieldNames and nested objects', () => {
     prototype.sensitiveFieldNames = 'unusable';
     prototype.additionalInfo = { stray: 'stray-value' };
     try {
-      const rendered = causeOf({ detail: 'kept' });
+      const rendered = causeOf(
+        { detail: 'kept', other: 1 },
+        { sensitiveFieldNames: ['cause.other'] },
+      );
       expect(rendered).toContain('kept');
       expect(rendered).not.toContain('unreadable');
       expect(rendered).not.toContain('stray-value');
@@ -3152,6 +3215,7 @@ describe('a value that is no object', () => {
         text,
         { message: text },
         { message: `a\n${' '.repeat(62)}${'x'.repeat(200_000)}` },
+        { additionalInfo: text },
         { additionalInfo: { text } },
         { additionalInfo: { [text]: 1 } },
         { additionalInfo: { nested: { [text]: text } } },

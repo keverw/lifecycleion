@@ -8,6 +8,9 @@ import {
   namedArrayKeys,
 } from './container-entries';
 import { isPlainContainer } from './is-plain-container';
+import { isObjectPrototypeMember } from './read-member';
+import { CIRCULAR, WITHHELD } from './render-marker';
+import { isObjectLike } from './is-object-like';
 import { maskValueDeep } from './mask-value-deep';
 import { resolveRedaction } from './resolve-redaction';
 import {
@@ -21,7 +24,6 @@ import {
 import {
   createRenderBudget,
   MAX_RENDER_DEPTH,
-  noteTruncation,
   type RenderBudget,
   TRUNCATED,
   TRUNCATED_LENGTH,
@@ -63,9 +65,6 @@ export type RedactLeafFunction = RedactValueFunction;
  * nothing left on the result.
  */
 export type ForwardingAliases = WeakMap<object, object>;
-
-/** What stands in for a reference back to an object the renderer is already printing. */
-export const CIRCULAR = '<circular>';
 
 /** Whether the walk is already inside `value`, counting the container it forwards to. */
 function isSeen(
@@ -1279,6 +1278,8 @@ interface RedactState {
    * masked copy of one from an object it has not met.
    */
   isBeingRendered?: (value: object) => boolean;
+  /** What stands for a value that could not be masked: {@link WITHHELD} for a renderer. */
+  failedMarker: unknown;
   /**
    * The `'render'`-kind channel, for a leaf whose `toString` throws while it is being
    * masked.
@@ -1310,6 +1311,53 @@ interface RedactState {
   maskBudget: RenderBudget;
 }
 
+/** Whether `value` is, or is a copy of, an object the renderer is printing already. */
+function isCutForRenderer(value: object, state: RedactState): boolean {
+  return (
+    value === CIRCULAR ||
+    value === WITHHELD ||
+    state.isBeingRendered?.(state.aliases?.get(value) ?? value) === true
+  );
+}
+
+/**
+ * Give a masked copy the `sensitiveFieldNames` of what it was made from, where a list that is
+ * hidden from enumeration or inherited was not copied with the rest. Neither the original
+ * nor a live getter is kept. An unreadable list becomes `null`, which fails closed.
+ */
+function keepOwnList(copy: object, source: object): void {
+  if (Object.hasOwn(copy, 'sensitiveFieldNames')) {
+    return;
+  }
+
+  let names: unknown = null;
+
+  try {
+    const raw: unknown = isObjectPrototypeMember(source, 'sensitiveFieldNames')
+      ? undefined
+      : Reflect.get(source, 'sensitiveFieldNames');
+
+    if (raw === undefined) {
+      return;
+    }
+
+    const list = snapshotList(raw);
+
+    if (list?.every((name) => typeof name === 'string') === true) {
+      names = list;
+    }
+  } catch {
+    // Left at `null`.
+  }
+
+  Object.defineProperty(copy, 'sensitiveFieldNames', {
+    value: names,
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
+}
+
 /**
  * Mask every matched path under `value`.
  *
@@ -1339,6 +1387,18 @@ function redactPathsInner(
   report: ReportFormatFailure,
   shouldSkipCandidateScan = false,
 ): unknown {
+  // Before anything is matched, since a mask keeps the keys of what it masks. Not asked of
+  // the value this pass was handed, which is itself being rendered.
+  if (
+    path.length > state.depthOffset &&
+    isObjectLike(value) &&
+    isCutForRenderer(value, state)
+  ) {
+    state.didCutCycle = true;
+
+    return value === WITHHELD ? WITHHELD : CIRCULAR;
+  }
+
   // The index nodes this route is standing on, resolved once. Every question the walk asks
   // of the path list - does this node match, does anything point below it, and which
   // position the memo keys on - is answered off this set and off nothing else about the
@@ -1373,12 +1433,15 @@ function redactPathsInner(
         // The pass's own budget, not a fresh one. See {@link RedactState.maskBudget}.
         state.maskBudget,
         state.reportRender,
+        (object) =>
+          isCutForRenderer(object, state) ||
+          (state.isBeingRendered !== undefined && seen.has(object)),
       );
     } catch (error) {
       // Never fall back to the original: a failed redaction says so instead.
       report(error, matched);
 
-      return REDACTION_FAILED_MARKER;
+      return state.failedMarker;
     }
   }
 
@@ -1440,7 +1503,7 @@ function redactPathsInner(
             pathText(path) || '<root>',
           );
           state.routeDependentResults++;
-          return REDACTION_FAILED_MARKER;
+          return state.failedMarker;
         }
         return cached.snapshot === value ? UNCHANGED : cached.snapshot;
       }
@@ -1485,7 +1548,7 @@ function redactPathsInner(
           pathText(path) || '<root>',
         );
         state.routeDependentResults++;
-        return REDACTION_FAILED_MARKER;
+        return state.failedMarker;
       }
       // Cache only a complete successful inspection. A later occurrence may have
       // different ancestors, so keep its reachable identities rather than a bare
@@ -1530,23 +1593,15 @@ function redactPathsInner(
         // The pass's own budget, not a fresh one. See {@link RedactState.maskBudget}.
         state.maskBudget,
         state.reportRender,
+        (object) =>
+          isCutForRenderer(object, state) ||
+          (state.isBeingRendered !== undefined && seen.has(object)),
       );
     } catch (error) {
       report(error, inside);
 
-      return REDACTION_FAILED_MARKER;
+      return state.failedMarker;
     }
-  }
-
-  // Not asked of the value this pass was handed, which is itself being rendered.
-  if (
-    path.length > state.depthOffset &&
-    state.isBeingRendered?.(state.aliases?.get(value) ?? value) === true
-  ) {
-    noteTruncation(state.maskBudget, 'circular');
-    state.didCutCycle = true;
-
-    return CIRCULAR;
   }
 
   // Bounded like the renderers and like `maskValueDeep`, rather than recursing until the
@@ -1638,7 +1693,13 @@ function redactPathsInner(
     // way back up may be memoized. See {@link RedactState.routeDependentResults}.
     state.routeDependentResults++;
 
-    return REDACTION_FAILED_MARKER;
+    if (state.isBeingRendered !== undefined) {
+      state.didCutCycle = true;
+
+      return CIRCULAR;
+    }
+
+    return state.failedMarker;
   }
 
   // Consult the cache only after checking the current route for a cycle.
@@ -1680,7 +1741,7 @@ function redactPathsInner(
       report(shape.error, pathText(path) || '<root>');
       state.didFailToRead = true;
 
-      return REDACTION_FAILED_MARKER;
+      return state.failedMarker;
     }
 
     if (shape.kind === 'array') {
@@ -1719,7 +1780,7 @@ function redactPathsInner(
           state.didFailToRead = true;
           state.routeDependentResults++;
           didMask = true;
-          copy.push(REDACTION_FAILED_MARKER);
+          copy.push(state.failedMarker);
 
           break;
         }
@@ -1757,7 +1818,7 @@ function redactPathsInner(
           report(error, pathText(elementPath));
           state.didFailToRead = true;
           didMask = true;
-          copy.push(REDACTION_FAILED_MARKER);
+          copy.push(state.failedMarker);
 
           continue;
         }
@@ -1777,7 +1838,7 @@ function redactPathsInner(
           report(error, pathText(elementPath));
           state.didFailToRead = true;
           didMask = true;
-          copy.push(REDACTION_FAILED_MARKER);
+          copy.push(state.failedMarker);
 
           continue;
         }
@@ -1853,7 +1914,7 @@ function redactPathsInner(
           defineEntry(
             copy as unknown as Record<string, unknown>,
             namedKey,
-            REDACTION_FAILED_MARKER,
+            state.failedMarker,
           );
 
           break;
@@ -1884,7 +1945,7 @@ function redactPathsInner(
           defineEntry(
             copy as unknown as Record<string, unknown>,
             namedKey,
-            REDACTION_FAILED_MARKER,
+            state.failedMarker,
           );
 
           continue;
@@ -1904,7 +1965,7 @@ function redactPathsInner(
         } catch (error) {
           report(error, pathText(namedPath));
           state.didFailToRead = true;
-          namedResult = REDACTION_FAILED_MARKER;
+          namedResult = state.failedMarker;
         }
 
         if (namedResult !== UNCHANGED) {
@@ -1919,6 +1980,7 @@ function redactPathsInner(
       }
 
       if (didMask) {
+        keepOwnList(copy, origin ?? value);
         recordWalkResult(value, memoKey, state, copy, routeDependentBefore);
 
         return copy;
@@ -1997,7 +2059,7 @@ function redactPathsInner(
         report(error, pathText(entryPath));
         state.didFailToRead = true;
         didMask = true;
-        results.set(key, REDACTION_FAILED_MARKER);
+        results.set(key, state.failedMarker);
 
         return true;
       }
@@ -2018,7 +2080,7 @@ function redactPathsInner(
         // The walk never saw what was below, so it cannot conclude nothing matched there.
         report(error, pathText(entryPath));
         state.didFailToRead = true;
-        result = REDACTION_FAILED_MARKER;
+        result = state.failedMarker;
       }
 
       if (result !== UNCHANGED) {
@@ -2089,7 +2151,7 @@ function redactPathsInner(
       state.didFailToRead = true;
       state.routeDependentResults++;
       didMask = true;
-      defineEntry(copy, key, REDACTION_FAILED_MARKER);
+      defineEntry(copy, key, state.failedMarker);
     }
 
     // Only a container something was actually masked inside is rebuilt. Anything else is
@@ -2105,34 +2167,7 @@ function redactPathsInner(
     // renderer prints, so a path naming one it does not have reaches nothing - exactly as
     // a typo does, and masking over that would blank a payload for a misspelling.
     if (didMask) {
-      // Keep hidden masking metadata without retaining the original container or
-      // exposing a live getter. Null preserves fail-closed behavior for unreadable lists.
-      if (!Object.hasOwn(copy, 'sensitiveFieldNames')) {
-        let sensitiveNames: unknown;
-        try {
-          const raw: unknown = Reflect.get(
-            origin ?? value,
-            'sensitiveFieldNames',
-          );
-          if (raw !== undefined) {
-            const names = snapshotList(raw);
-            sensitiveNames =
-              names !== null && names.every((name) => typeof name === 'string')
-                ? names
-                : null;
-          }
-        } catch {
-          sensitiveNames = null;
-        }
-        if (sensitiveNames !== undefined) {
-          Object.defineProperty(copy, 'sensitiveFieldNames', {
-            value: sensitiveNames,
-            writable: true,
-            configurable: true,
-            enumerable: false,
-          });
-        }
-      }
+      keepOwnList(copy, origin ?? value);
       recordWalkResult(value, memoKey, state, copy, routeDependentBefore);
 
       return copy;
@@ -2237,6 +2272,8 @@ export function redactMatchedPaths(
     opaqueScan: { scanLeft: MAX_REDACTION_ENTRIES, aliases },
     aliases,
     isBeingRendered,
+    failedMarker:
+      isBeingRendered === undefined ? REDACTION_FAILED_MARKER : WITHHELD,
     reportRender,
     maskBudget,
   };
