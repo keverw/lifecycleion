@@ -60,7 +60,7 @@ const uuid7 = generateID('uuid7'); // "018e8c6e-4f7e-7000-8000-0123456789ab"
 const id = generateID('ulid'); // "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 ```
 
-Pass a `seedTime` (milliseconds) to embed a specific timestamp in the ID. Supported by `objectID`, `uuid7`, and `ulid`. Accepted but ignored by `uuid4` (always random) - however, passing an invalid value still throws. Throws `TypeError` if `seedTime` is provided but is not a non-negative finite number.
+Pass a `seedTime` (milliseconds) to embed a specific timestamp in the ID. Supported by `objectID`, `uuid7`, and `ulid`. Accepted but ignored by `uuid4` (always random) - however, passing an invalid value still throws. Throws `TypeError` if `seedTime` is provided but is not a non-negative finite number, or is past what the format can hold: `281474976710655` (2^48 - 1) for `uuid7` and `ulid`, and `4294967294999` (the year 2106) for `objectID`. A fraction of a millisecond is dropped, and `objectID` holds whole seconds.
 
 > **Note - `objectID` timestamp precision:** ObjectIDs store timestamps at **second-level** granularity. The provided millisecond value is truncated via `Math.floor(ms / 1000)`. Two calls within the same second but with different millisecond values will embed the same timestamp. `uuid7` and `ulid` preserve full millisecond precision.
 

@@ -5,7 +5,7 @@ import {
   validate as uuidValidate,
   version as uuidVersion,
 } from 'uuid';
-import { ulid } from 'ulid';
+import { encodeTime, ulid } from 'ulid';
 import { convertMSToUnix } from './unix-time-helpers';
 import { renderName } from './internal/render-name';
 
@@ -51,6 +51,18 @@ function assertIdentifierType(type: unknown): asserts type is IdentifierType {
   }
 }
 
+/** The first characters of a ULID, which hold its time. */
+const ULID_TIME_LENGTH = 10;
+
+/** The latest time each type can hold, in milliseconds. `uuid4` holds none. */
+const MAX_SEED_TIME: Record<IdentifierType, number> = {
+  // `bson-objectid` wraps the last second its 32 bits could hold around to 0.
+  objectID: (2 ** 32 - 1) * 1000 - 1,
+  uuid4: Infinity,
+  uuid7: 2 ** 48 - 1,
+  ulid: 2 ** 48 - 1,
+};
+
 /**
  * Generates a unique identifier of the specified type.
  *
@@ -65,7 +77,9 @@ function assertIdentifierType(type: unknown): asserts type is IdentifierType {
  *   - Use this for testing or when you need IDs to have a specific timestamp
  * @returns A unique identifier string
  * @throws {TypeError} If an invalid type is provided
- * @throws {TypeError} If `seedTime` is provided but is not a non-negative finite number
+ * @throws {TypeError} If `seedTime` is provided but is not a non-negative finite number,
+ *   or is past what the type can hold: 2^48 - 1 for `uuid7` and `ulid`, and the end
+ *   of second 2^32 - 2 for `objectID`. A fraction is dropped.
  *
  * @example
  * ```typescript
@@ -89,6 +103,17 @@ export function generateID(type: IdentifierType, seedTime?: number): string {
     );
   }
 
+  // Checked here, as the formats disagree on a time they cannot hold: some wrap it around
+  // in silence and others throw an error of their own.
+  const maxSeedTime = MAX_SEED_TIME[type];
+  if (seedTime !== undefined && seedTime >= maxSeedTime + 1) {
+    throw new TypeError(
+      `seedTime for ${type} must be at most ${maxSeedTime} (milliseconds), got: ${seedTime}`,
+    );
+  }
+  // None of them holds a fraction of a millisecond.
+  seedTime = seedTime === undefined ? undefined : Math.floor(seedTime);
+
   if (type === 'objectID') {
     if (seedTime !== undefined) {
       // expects as unix time
@@ -110,7 +135,10 @@ export function generateID(type: IdentifierType, seedTime?: number): string {
   } else if (type === 'ulid') {
     if (seedTime !== undefined) {
       // expect in milliseconds
-      return ulid(seedTime);
+      // `ulid()` takes a seed of 0 for no seed, so its time is encoded here.
+      return seedTime === 0
+        ? encodeTime(0, ULID_TIME_LENGTH) + ulid().slice(ULID_TIME_LENGTH)
+        : ulid(seedTime);
     } else {
       return ulid();
     }
