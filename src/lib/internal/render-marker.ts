@@ -9,10 +9,15 @@ import { REDACTION_FAILED_MARKER } from './default-redact-function';
  * class of its own, so that every walk takes one for a single value and not a container.
  */
 class RenderMarker {
-  constructor(private readonly text: string) {}
+  // Hard private, so that a marker holds nothing a walk could take for a caller's data.
+  readonly #text: string;
+
+  constructor(text: string) {
+    this.#text = text;
+  }
 
   public toString(): string {
-    return this.text;
+    return this.#text;
   }
 }
 

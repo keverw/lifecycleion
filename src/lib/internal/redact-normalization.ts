@@ -296,6 +296,8 @@ export function normalizeAlongRedactPaths(
   paths: RedactPath[],
   aliases: ForwardingAliases,
   report: ReportFormatFailure,
+  /** What stands for a container that had to be withheld. */
+  failedMarker: unknown = REDACTION_FAILED_MARKER,
   /** How many containers a pass may descend into. Tests lower it. */
   maxContainers: number = MAX_REDACTION_ENTRIES,
 ): void {
@@ -417,7 +419,7 @@ export function normalizeAlongRedactPaths(
           // and writable, so this cannot fail - and if it does, the throw is the
           // fallback, since every caller answers a throw out of this pass by failing the
           // whole value closed. See the install below.
-          defineEntry(container, key, REDACTION_FAILED_MARKER);
+          defineEntry(container, key, failedMarker);
 
           continue;
         }
@@ -453,7 +455,7 @@ export function normalizeAlongRedactPaths(
           );
 
           // Not guarded, for the reason the install below gives.
-          defineEntry(container, key, REDACTION_FAILED_MARKER);
+          defineEntry(container, key, failedMarker);
 
           continue;
         }
@@ -496,8 +498,8 @@ export function normalizeAlongRedactPaths(
             '<redactedKeys>',
           );
 
-          defineEntry(container, key, REDACTION_FAILED_MARKER);
-          withholdUnreached([current, ...stack], bag, copies);
+          defineEntry(container, key, failedMarker);
+          withholdUnreached([current, ...stack], bag, copies, failedMarker);
 
           return;
         }
@@ -545,13 +547,14 @@ function withholdUnreached(
   unreached: NormalizationFrame[],
   bag: Record<string, unknown>,
   copies: Map<object, object>,
+  failedMarker: unknown,
 ): void {
   const containers = new Set<unknown>();
 
   for (const frame of unreached) {
     if (frame.parent !== undefined && frame.key !== undefined) {
       containers.add(frame.container);
-      defineEntry(frame.parent, frame.key, REDACTION_FAILED_MARKER);
+      defineEntry(frame.parent, frame.key, failedMarker);
     }
   }
 
@@ -563,11 +566,7 @@ function withholdUnreached(
       const held: unknown = Object.getOwnPropertyDescriptor(holder, key)?.value;
 
       if (containers.has(held)) {
-        defineEntry(
-          holder as Record<string, unknown>,
-          key,
-          REDACTION_FAILED_MARKER,
-        );
+        defineEntry(holder as Record<string, unknown>, key, failedMarker);
       }
     }
   }
