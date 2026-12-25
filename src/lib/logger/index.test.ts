@@ -2286,10 +2286,8 @@ describe('Logger - redaction and non-plain params', () => {
 });
 
 describe('Logger - errorObject redaction reaches diagnostics, not the console', () => {
-  // `prepareErrorObjectLog` rendered the error with the library defaults, so the logger's
-  // own `redactFunction` did not apply and a redaction failure went to `console.error`
-  // even when the caller had supplied a handler - and did so *alongside* the params
-  // report, twice for one call, one of them uninterceptable.
+  // The error is rendered with the logger's own `redactFunction` and failure handler, not
+  // the library defaults, which would report to the console where nothing can intercept it.
   test('a redaction failure while rendering the error reaches diagnostics', async () => {
     const diagnostics: LoggerDiagnostic[] = [];
     const consoleLines: string[] = [];

@@ -1,6 +1,11 @@
 import { containDeferredResult } from '../../internal/adopt-promise';
 import { isObjectLike } from '../../internal/is-object-like';
-import { readUnknownMember } from '../../internal/read-member';
+import {
+  createFormatReporter,
+  type FormatErrorHandler,
+} from '../../internal/format-reporter';
+import { capToMaxRenderLength } from '../../internal/render-budget';
+import { UNRENDERABLE_TEXT } from '../../internal/stringify-template-value';
 import { isErrorValue } from '../../to-error';
 
 /**
@@ -11,10 +16,22 @@ import { isErrorValue } from '../../to-error';
  * An object's fields are never written out. `redactedKeys` names paths in `params`, so
  * nothing would mask a secret in them, whether or not the caller asked for redaction.
  */
-export function describeNonStringMessage(value: unknown): string {
+export function describeNonStringMessage(
+  value: unknown,
+  onFormatError?: FormatErrorHandler,
+): string {
   if (isErrorValue(value)) {
-    const name = readUnknownMember(value, 'name');
-    const message = readUnknownMember(value, 'message');
+    const report = createFormatReporter('render', onFormatError);
+    const readText = (key: 'name' | 'message'): unknown => {
+      try {
+        return value[key];
+      } catch (error) {
+        report(error, key);
+        return UNRENDERABLE_TEXT;
+      }
+    };
+    const name = readText('name');
+    const message = readText('message');
     // A getter can answer with a promise, whose rejection nothing else would observe.
     for (const read of [name, message]) {
       if (isObjectLike(read)) {
@@ -23,9 +40,11 @@ export function describeNonStringMessage(value: unknown): string {
     }
     const label = typeof name === 'string' && name !== '' ? name : 'Error';
 
-    return typeof message === 'string' && message !== ''
-      ? `${label}: ${message}`
-      : label;
+    return capToMaxRenderLength(
+      typeof message === 'string' && message !== ''
+        ? `${label}: ${message}`
+        : label,
+    );
   }
 
   if (typeof value === 'function') {

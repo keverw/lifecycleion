@@ -10,6 +10,7 @@ const HANDLE_LOG_OPTION_KEYS = [
   'serviceName',
   'entityName',
   'error',
+  'isErrorObject',
 ] as const satisfies readonly (keyof HandleLogOptions)[];
 
 /**

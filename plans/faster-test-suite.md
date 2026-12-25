@@ -21,7 +21,7 @@ Most of that time is waiting, not computing: lifecycle manager tests wait out ti
 2. **Try `--parallel` locally** at a few worker counts and compare wall time. Run it several times in a row to find tests that only fail under load.
 3. **Fix what breaks under parallel runs.** Likely causes:
    - fixed ports, fixed temp file or pipe names, or shared directories that two files use at once. Give each file its own (port 0, a unique temp dir).
-   - process-wide state such as signal handlers, `process.exitCode`, or environment variables. Each worker is its own process, so this only matters for files that already relied on running alone, which `--isolate` should surface.
+   - process-wide state such as signal handlers, `process.exitCode`, or environment variables. Each worker is its own process, so this only matters for files that already relied on running alone, which `--isolate` should surface. A reviewer of PR #35 saw 11 tests that expect console output fail when every test file outside `src/lib/lifecycle-manager/` was passed to `bun test` as an explicit list, and pass when those files ran on their own. The same list in sorted order passed here, so an earlier file may leave a global listener or console spy behind only in some orders.
    - timing assumptions that break when the machine is busy: fixed sleeps that expect a timer to have fired. Gate these on events instead, as the macOS CI fixes already did.
    - the Playwright browser tests, which may need a lower worker count or their own run.
 

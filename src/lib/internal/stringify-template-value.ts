@@ -51,7 +51,7 @@ const UNRENDERABLE_KEYS = '[unrenderable: keys]';
 const UNRENDERABLE_VALUE = '[unrenderable: value]';
 
 /** A value was readable but could not be turned into text. */
-const UNRENDERABLE_TEXT = '[unrenderable: text]';
+export const UNRENDERABLE_TEXT = '[unrenderable: text]';
 
 /**
  * Whether a value carries a `toString` of its own worth using.

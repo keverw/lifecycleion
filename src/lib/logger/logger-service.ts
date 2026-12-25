@@ -13,20 +13,6 @@ export class LoggerService {
     template: string,
     options?: SnapshotLogOptions,
   ) => void;
-  /**
-   * Renders an error for `errorObject`, supplied by the `Logger` that made this.
-   *
-   * Handed down rather than called here, so a service logger masks with the logger's own
-   * `redactFunction` and reports a redaction failure to its `onFormatError`. Calling
-   * the shared helper directly instead left this the one surface that rendered an error
-   * with the library defaults - masking differently from the same logger's `errorObject`
-   * and from its params, and writing failures to the console the caller had replaced.
-   */
-  private renderErrorObject: (
-    prefix: string,
-    error: unknown,
-    willRender: boolean,
-  ) => string;
   private serviceName: string;
   private entityName?: string;
 
@@ -36,16 +22,10 @@ export class LoggerService {
       template: string,
       options?: SnapshotLogOptions,
     ) => void,
-    renderErrorObject: (
-      prefix: string,
-      error: unknown,
-      willRender: boolean,
-    ) => string,
     serviceName: string,
     entityName?: string,
   ) {
     this.handleLog = handleLog;
-    this.renderErrorObject = renderErrorObject;
     this.serviceName = serviceName;
     this.entityName = entityName;
   }
@@ -54,12 +34,7 @@ export class LoggerService {
    * Create a scoped logger for a specific entity within this service
    */
   public entity(entityName: string): LoggerService {
-    return new LoggerService(
-      this.handleLog,
-      this.renderErrorObject,
-      this.serviceName,
-      entityName,
-    );
+    return new LoggerService(this.handleLog, this.serviceName, entityName);
   }
 
   /**
@@ -81,18 +56,12 @@ export class LoggerService {
     error: unknown,
     options?: LogOptions,
   ): void {
-    const logOptions = snapshotLogOptions(options);
-    const message = this.renderErrorObject(
-      prefix,
-      error,
-      Boolean(logOptions.params),
-    );
-
-    this.handleLog('error', message, {
-      ...logOptions,
+    this.handleLog('error', prefix, {
+      ...snapshotLogOptions(options),
       serviceName: this.serviceName,
       entityName: this.entityName,
       error,
+      isErrorObject: true,
     });
   }
 

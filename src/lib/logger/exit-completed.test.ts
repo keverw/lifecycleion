@@ -1770,6 +1770,8 @@ for (const isWithParams of [false, true]) {
       const message = sink.logs.at(-1)?.message ?? '';
       expect(message).toStartWith(isWithParams ? 'job 7: ' : 'job {{id}}: ');
       expect(message).toContain(text);
+      // Nothing is escaped for the render, so the template holds the same text.
+      expect(sink.logs.at(-1)?.template).toContain(text);
     }
     await logger.close();
   });
@@ -1788,3 +1790,139 @@ test.each([undefined, null])(
     expect(logger.exitCode).toBe(3);
   },
 );
+
+for (const scope of ['root', 'service', 'entity']) {
+  const targetOf = (logger: Logger) => {
+    if (scope === 'root') {
+      return logger;
+    }
+    const service = logger.service('jobs');
+    return scope === 'service' ? service : service.entity('worker');
+  };
+
+  test(`errorObject() on ${scope} loggers records its exit before the error is rendered`, async () => {
+    const pending: Array<number | undefined> = [];
+    const logger = new Logger({
+      sinks: [new ArraySink()],
+      callProcessExit: false,
+      redactFunction: () => {
+        pending.push(logger.pendingExitCode);
+        logger.exit(0);
+        return '[hidden]';
+      },
+    });
+    const error = Object.assign(new Error('fatal'), {
+      additionalInfo: { token: 'x' },
+      sensitiveFieldNames: ['token'],
+    });
+    targetOf(logger).errorObject('failed', error, { exitCode: 3 });
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(pending).toEqual([3]);
+    expect(logger.exitCode).toBe(3);
+  });
+
+  test(`errorObject() on ${scope} loggers keeps the error's text when redaction replaces null params`, async () => {
+    const sink = new ArraySink();
+    const logger = new Logger({
+      sinks: [sink],
+      diagnosticSinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    const error = new Error(String.raw`bad {{id}} x\}} y`);
+    error.stack = undefined;
+    targetOf(logger).errorObject('cfg {{', error, {
+      params: null as unknown as Record<string, unknown>,
+      redactedKeys: ['id'],
+    });
+    expect(sink.logs[0].message).toStartWith('cfg {{: ');
+    expect(sink.logs[0].message).toContain(error.message);
+    await logger.close();
+  });
+}
+
+test('an Error passed as the message is held to the render limit', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  logger.error(new Error('x'.repeat(2_000_000)) as unknown as string);
+  for (const text of [sink.logs[0].message, sink.logs[0].template]) {
+    expect(text.length).toBeLessThan(1_000_100);
+    expect(text).toEndWith('[max length exceeded]');
+  }
+  await logger.close();
+});
+
+test.each(['name', 'message'])(
+  'an Error passed as the message whose %s cannot be read is reported',
+  async (key) => {
+    const sink = new ArraySink();
+    const logger = new Logger({
+      sinks: [sink],
+      diagnosticSinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    const failures: unknown[] = [];
+    logger.on('diagnostic', (diagnostic) => {
+      const { kind, path, error } = diagnostic as Record<string, unknown>;
+      failures.push({ kind, path, error });
+    });
+    const cause = new Error('cannot read');
+    const error = new Error('boom');
+    Object.defineProperty(error, key, {
+      get: () => {
+        throw cause;
+      },
+    });
+    logger.error(error as unknown as string, { params: { id: 1 } });
+    expect(sink.logs[0].message).toBe(
+      key === 'name'
+        ? '[unrenderable: text]: boom'
+        : 'Error: [unrenderable: text]',
+    );
+    await logger.close();
+    expect(failures).toEqual([{ kind: 'render', path: key, error: cause }]);
+  },
+);
+
+test('an Error passed as the errorObject() prefix that cannot be read is reported to diagnostics', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({
+    sinks: [sink],
+    diagnosticSinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const failures: unknown[] = [];
+  logger.on('diagnostic', (diagnostic) => {
+    failures.push((diagnostic as { error?: unknown }).error);
+  });
+  let reads = 0;
+  const pending: Array<number | undefined> = [];
+  const cause = new Error('cannot read');
+  const prefix = new Error('boom');
+  Object.defineProperty(prefix, 'message', {
+    get: () => {
+      reads++;
+      pending.push(logger.pendingExitCode);
+      throw cause;
+    },
+  });
+  const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const target of [logger, logger.service('jobs')]) {
+      target.errorObject(prefix as unknown as string, new Error('late'));
+    }
+    logger.errorObject(prefix as unknown as string, new Error('late'), {
+      exitCode: 3,
+    });
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(sink.logs).toHaveLength(3);
+    expect(sink.logs[0].message).toStartWith('Error: [unrenderable: text]: ');
+    expect(failures).toEqual([cause, cause, cause]);
+    expect(pending).toEqual([undefined, undefined, 3]);
+    // A closed logger writes nothing, so it does not read the prefix either.
+    logger.errorObject(prefix as unknown as string, new Error('late'));
+    expect(reads).toBe(3);
+    expect(consoleSpy).not.toHaveBeenCalled();
+  } finally {
+    consoleSpy.mockRestore();
+  }
+});

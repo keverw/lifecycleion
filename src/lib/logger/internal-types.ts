@@ -13,4 +13,6 @@ export interface HandleLogOptions extends LogOptions {
   serviceName?: string;
   entityName?: string;
   error?: unknown;
+  /** An `errorObject()` call: the message is the prefix, and `error` is rendered after it. */
+  isErrorObject?: boolean;
 }

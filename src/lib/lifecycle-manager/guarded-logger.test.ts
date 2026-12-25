@@ -1137,11 +1137,7 @@ test('passthrough accessors preserve the service receiver', () => {
       return this.#value;
     }
   }
-  const service = new Service(
-    () => {},
-    () => '',
-    'test',
-  );
+  const service = new Service(() => {}, 'test');
   const guarded = createGuardedLoggerService(service);
   expect(Reflect.get(guarded, 'value')).toBe(42);
 });

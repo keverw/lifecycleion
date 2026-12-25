@@ -10,7 +10,6 @@ Status: not started. These modules were not touched by PR #34; the review rounds
   - `CurlyBrackets(CurlyBrackets.escape('{"a":{"b":1}}'), {})` gives `{"a":{"b":1\}}`.
   - `CurlyBrackets(CurlyBrackets.escape('only close }} here'), {})` gives `only close \}} here`.
 - **Fix:** the renderer turns every `\{{` into `{{` and every `\}}` into `}}`, paired or not. Test that `render(escape(s), {}) === s` for strings with lone, paired and nested braces.
-- **Then:** `escapePlaceholders()` in `src/lib/logger/utils/error-object.ts` works around this, so replace it with `CurlyBrackets.escape()` if that now gives any text back exactly, backslashes included.
 
 ## 2. `chopBeginningCharacter` / `chopEndingCharacter` always remove one UTF-16 unit
 
@@ -148,3 +147,10 @@ Status: not started. These modules were not touched by PR #34; the review rounds
 - **Problem:** when no other sink can take the report, the console line includes the thrown error's message, which can quote a value the entry masks. The logger's own failures and the file and pipe sinks print generic text there.
 - **Repro:** log with `redactedKeys: ['password']` to a lone `ArraySink` whose transformer throws `new Error('cannot read ' + entry.params.password)`. The console shows the password.
 - **Fix:** print the same generic line as the other sinks. The cause is already on `diagnostic.error`. A comment calls the text console-only, so check first whether it is deliberate.
+
+## 18. A promise from an async `toString()` or an error's getter is left unobserved
+
+- **Where:** the `String(value)` at the end of `stringifyTemplateValue()` in `src/lib/internal/stringify-template-value.ts`, and the member reads in `src/lib/error-to-string.ts` (`Message`, `Name` and the others in that list).
+- **Problem:** a value whose `toString()` is async makes `String()` throw. The renderer catches that and prints a marker, but the promise is dropped, so its rejection goes unhandled and ends a Node or Bun process with code 1. The same goes for an error-like value whose `name` or `message` getter returns a promise that rejects.
+- **Repro:** `logger.error('{{item}}', { params: { item } })`, or an error with `item` as its `cause` under `errorObject()`, where `item` is a class instance with `async toString() { throw new Error('x') }`.
+- **Fix:** read and call the conversion method in one shared guarded helper that observes a promise it returns (`containDeferredResult()` in `src/lib/internal/adopt-promise.ts`), and use it here and for item 15. Observe the promise-valued member reads the same way. Test with an `unhandledRejection` listener.
