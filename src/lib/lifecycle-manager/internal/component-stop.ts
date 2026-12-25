@@ -617,6 +617,9 @@ export class ComponentStop {
     if (result.code === 'has_running_dependents') {
       this.core.leftoverStops.addRefusedStop(name);
     }
+    if (!result.success) {
+      this.core.startSettlements.noteAutomaticStopFailed(name, result.code);
+    }
     return result;
   }
 

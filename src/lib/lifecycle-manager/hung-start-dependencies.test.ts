@@ -1335,9 +1335,10 @@ for (const shouldKeep of [true, false]) {
           await waitFor(() => manager.isComponentRunning('app'));
         }
         expect(manager.isComponentRunning('app')).toBe(true);
-        expect((await manager.startComponent('app')).code).toBe(
-          'component_already_running',
-        );
+        // Either cancels the follow-up shutdown. Only asking for `app` takes it over.
+        expect(
+          (await manager.startComponent(isTakenOver ? 'app' : 'db')).code,
+        ).toBe('component_already_running');
         release.resolve();
         await sleep(20);
         expect(manager.isComponentRunning('app')).toBe(true);
@@ -1353,6 +1354,69 @@ for (const shouldKeep of [true, false]) {
         opening.resolve();
         await sleep(40);
         expect(dbStarts).toBe(2);
+        expect(manager.isComponentRunning('db')).toBe(shouldKeep);
+      } finally {
+        release.resolve();
+        await manager.stopAllComponents({ keepStuckDependencies: false });
+        await logger.close();
+      }
+    });
+  }
+
+  for (const isHeldUp of [false, true]) {
+    test(`a late start the manager gave up stopping after a shutdown follows the configured setting when a later stop of it fails (${shouldKeep}, ${isHeldUp ? 'once its dependent stopped' : 'at once'})`, async () => {
+      const { logger, manager } = setup({
+        shutdownOptions: { keepStuckDependencies: shouldKeep },
+      });
+      const release = deferred();
+      const opening = deferred();
+      const appStart = deferred();
+      const db = new Plain(logger, 'db');
+      db.start = () => opening.promise;
+      Object.defineProperty(db, 'startupTimeoutMS', { value: 20 });
+      const app = new Stalls(logger, 'app', ['db']);
+      app.start = () => appStart.promise;
+      Object.defineProperty(app, 'startupTimeoutMS', { value: 20 });
+      // Refuses every stop that is given no timeout of its own, as the manager's are not.
+      Object.defineProperty(app, 'shutdownGracefulTimeoutMS', { value: NaN });
+      const user = new Plain(logger, 'user', ['app']);
+      const other = new Plain(logger, 'other');
+      other.stop = () => release.promise;
+      for (const component of [db, app, user, other]) {
+        await manager.registerComponent(component);
+      }
+      try {
+        await manager.startComponent('other');
+        await manager.startComponent('app', {
+          allowNonRunningDependencies: true,
+        });
+        await manager.stopAllComponents({
+          timeoutMS: 20,
+          keepStuckDependencies: !shouldKeep,
+        });
+        // Starting anything cancels the follow-up shutdown.
+        await manager.startComponent('user', {
+          allowNonRunningDependencies: true,
+        });
+        if (!isHeldUp) {
+          await manager.stopComponent('user');
+        }
+        appStart.resolve();
+        await waitFor(() => manager.isComponentRunning('app'));
+        release.resolve();
+        await sleep(20);
+        if (isHeldUp) {
+          await manager.stopComponent('user');
+          await sleep(20);
+        }
+        expect(manager.isComponentRunning('app')).toBe(true);
+        await manager.stopComponent('app', { timeout: 100 });
+        expect(manager.getStalledComponentNames()).toEqual(['app']);
+        expect((await manager.startComponent('db')).code).toBe(
+          'component_startup_timeout',
+        );
+        opening.resolve();
+        await sleep(40);
         expect(manager.isComponentRunning('db')).toBe(shouldKeep);
       } finally {
         release.resolve();

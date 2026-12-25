@@ -163,7 +163,9 @@ export class LateStartRecovery {
           timeoutError = this.core.state.componentErrors.get(name) ?? null;
         }
 
-        // A forced start still owes cleanup if the old stalled stop finished first.
+        // A forced start still owes cleanup if the old stalled stop finished first, which
+        // leaves `registered` when that stop was the cleanup of a component's first start,
+        // one that failed because it could not be observed.
         // So does any start, forced or not, that reported an unexpected stop before its
         // deadline: `start()` fulfilled anyway, and what it brought up is owned by nothing.
         // The instance and startup token must still belong to this attempt; a retry it
@@ -186,7 +188,8 @@ export class LateStartRecovery {
             !(
               (wasForcedFromStall || didStopUnexpectedly) &&
               timeoutState === 'stopped'
-            ))
+            ) &&
+            !(wasForcedFromStall && timeoutState === 'registered'))
         ) {
           return;
         }

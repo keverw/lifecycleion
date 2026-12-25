@@ -1,6 +1,10 @@
 import type { BaseComponent } from '../base-component';
 import { StartupInterruptedByShutdownError } from '../errors';
-import type { ComponentStallInfo, ShutdownMethod } from '../types';
+import type {
+  ComponentOperationResult,
+  ComponentStallInfo,
+  ShutdownMethod,
+} from '../types';
 import type { ManagerCore } from './manager-core';
 import type { StartSettlement } from './manager-state';
 
@@ -92,6 +96,28 @@ export class StartSettlements {
     if (component !== undefined) {
       this.keptByShutdown.delete(component);
     }
+  }
+
+  /**
+   * An automatic stop of `name` has failed. Returns whether the manager is done with it:
+   * not while its dependents hold it up, or another stop or a shutdown has it. One still
+   * up then is left running like any other, so no shutdown before that counts for it.
+   */
+  public noteAutomaticStopFailed(
+    name: string,
+    code: ComponentOperationResult['code'],
+  ): boolean {
+    if (
+      code === 'has_running_dependents' ||
+      code === 'shutdown_in_progress' ||
+      code === 'component_already_stopping'
+    ) {
+      return false;
+    }
+    if (this.core.registry.isComponentUp(name)) {
+      this.forgetShutdownSetting(name);
+    }
+    return true;
   }
 
   /**

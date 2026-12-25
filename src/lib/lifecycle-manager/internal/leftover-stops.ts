@@ -311,9 +311,8 @@ export class LeftoverStops {
     );
     // A stop that failed for any other reason is not tried again.
     if (
-      result.code !== 'has_running_dependents' &&
-      result.code !== 'shutdown_in_progress' &&
-      result.code !== 'component_already_stopping'
+      result.success ||
+      this.core.startSettlements.noteAutomaticStopFailed(name, result.code)
     ) {
       this.drop(name, leftover);
     }

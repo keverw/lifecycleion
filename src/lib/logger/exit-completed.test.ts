@@ -1603,6 +1603,34 @@ test("a log entry's exit runs when an overridden emit throws for its log event",
   expect(logger.exitCode).toBe(3);
 });
 
+for (const isPending of [false, true]) {
+  test(`a log entry's exit runs when rendering its message throws${isPending ? ', with an exit already pending' : ''}`, async () => {
+    const logger = new Logger({
+      sinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    if (isPending) {
+      logger.setBeforeExitCallback(async ({ isFirstExit }) => {
+        if (!isFirstExit) {
+          return { action: 'wait' };
+        }
+        await sleep(10);
+        return { action: 'proceed' };
+      });
+      logger.exit(0);
+      expect(logger.isPendingExit).toBe(true);
+    }
+    // Not a string, as from a JavaScript caller or a caught `any`.
+    const message = new Error('boom') as unknown as string;
+    expect(() =>
+      logger.error(message, { params: { id: 1 }, exitCode: 3 }),
+    ).toThrow(TypeError);
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(logger.isPendingExit).toBe(false);
+    expect(logger.exitCode).toBe(3);
+  });
+}
+
 test("the endsProcessOnExit getter sees a log entry's valid exit code pending on its first read", () => {
   const reads: Array<number | undefined> = [];
   class ReadingLogger extends Logger {
