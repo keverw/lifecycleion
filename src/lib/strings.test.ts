@@ -304,3 +304,31 @@ describe('isString', () => {
     expect(isString(true)).toBe(false);
   });
 });
+
+test.each([
+  ['a flag', '🇺🇸🇬🇧', ['🇺🇸', '🇬🇧']],
+  ['a variation selector', '❤️!', ['❤️', '!']],
+  ['a skin tone', '👍🏽👍', ['👍🏽', '👍']],
+  ['a keycap', '1️⃣2', ['1️⃣', '2']],
+  [
+    'decomposed Hangul',
+    '\u1112\u1161\u11ab\u1100',
+    ['\u1112\u1161\u11ab', '\u1100'],
+  ],
+])('splitGraphemes keeps %s whole', (_name, text, expected) => {
+  expect(splitGraphemes(text)).toEqual(expected);
+});
+
+test('the chop functions remove the whole of what they match', () => {
+  expect(chopBeginningCharacter('😀abc', '😀')).toBe('abc');
+  expect(chopBeginningCharacter('--abc', '--')).toBe('abc');
+  expect(chopEndingCharacter('abc😀', '😀')).toBe('abc');
+  expect(chopEndingCharacter('abc--', '--')).toBe('abc');
+  expect(chopBothBeginningAndEndingCharacters('--abc--', '--')).toBe('abc');
+});
+
+test('the chop functions leave a string alone when given nothing to remove', () => {
+  expect(chopBeginningCharacter('abc', '')).toBe('abc');
+  expect(chopEndingCharacter('abc', '')).toBe('abc');
+  expect(chopBothBeginningAndEndingCharacters('abc', '')).toBe('abc');
+});

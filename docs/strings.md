@@ -103,7 +103,7 @@ toConstantCase(['---a-b-c----', '--d-e-f-g--']); // "A_B_C_D_E_F_G"
 
 ### splitGraphemes
 
-Splits a string into an array of grapheme clusters, correctly handling combining marks, surrogate pairs, and ZWJ emoji sequences.
+Splits a string into an array of grapheme clusters, so a letter with its combining marks, a flag, or an emoji with a skin tone or joined parts is one item. It uses `Intl.Segmenter`. A runtime without that splits by code point instead.
 
 ```typescript
 splitGraphemes('café'); // ["c", "a", "f", "é"]
@@ -150,7 +150,7 @@ characterAllowedOnly(
 
 ### chopBeginningCharacter
 
-Removes the leading `char` if present (at most one occurrence).
+Removes the leading `char` if present (at most one occurrence). It can be more than one character long, and an empty one removes nothing.
 
 ```typescript
 chopBeginningCharacter('/foo/bar', '/'); // "foo/bar"
@@ -159,7 +159,7 @@ chopBeginningCharacter('foo/bar', '/'); // "foo/bar"
 
 ### chopEndingCharacter
 
-Removes the trailing `char` if present (at most one occurrence).
+Removes the trailing `char` if present (at most one occurrence). It can be more than one character long, and an empty one removes nothing.
 
 ```typescript
 chopEndingCharacter('foo/bar/', '/'); // "foo/bar"
@@ -168,7 +168,7 @@ chopEndingCharacter('foo/bar', '/'); // "foo/bar"
 
 ### chopBothBeginningAndEndingCharacters
 
-Removes a matching `char` from both ends of `str` (at most one from each end).
+Removes a matching `char` from both ends of `str` (at most one from each end). It can be more than one character long, and an empty one removes nothing.
 
 ```typescript
 chopBothBeginningAndEndingCharacters('/foo/bar/', '/'); // "foo/bar"
