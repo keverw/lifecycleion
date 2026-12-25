@@ -75,13 +75,13 @@ export const TRUNCATED_LENGTH = '[max length exceeded]';
  *
  * A key does not only carry text, it *names where the render stopped*: the truncation
  * branch emits `"c":"[max length exceeded]"` so a reader learns which entry was cut, and
- * cutting the key against a budget that is already spent replaced that name with the
- * marker too - leaving `"[max length exceeded]":"[max length exceeded]"` and no way to
- * tell where the render got to. This floor is what keeps an ordinary key whole there.
+ * cutting the key against a budget that is already spent would replace that name with the
+ * marker too, leaving `"[max length exceeded]":"[max length exceeded]"` and no way to tell
+ * where the render got to. This floor is what keeps an ordinary key whole there.
  *
  * The caller's own cap still wins over it: a render asked for `maxRenderLength: 1` gets
  * one character and not this, since a floor that outranked the cap would be a bound the
- * caller set and this module quietly ignored - the very thing the key path was fixed for.
+ * caller set and this module quietly ignored.
  * Naming where the render stopped is what a floor *within* the allowance buys.
  */
 export const MIN_KEY_ALLOWANCE = 256;
@@ -220,10 +220,9 @@ function graphemeSafeCut(text: string, limit: number): number {
  * How long a key this render may still emit.
  *
  * What is left of the budget, never more than the whole allowance and never less than
- * {@link MIN_KEY_ALLOWANCE}. Reading the whole allowance alone - which is what this did -
- * bounded *one* key and not a render: each key was measured against a cap none of its
- * siblings had spent, so two 900 KB keys emitted 1,800,011 characters against a
- * 1,000,000 cap, and any number of them scaled from there.
+ * {@link MIN_KEY_ALLOWANCE}. Read against what is left, not the whole allowance alone, which
+ * would bound one key and not a render: two 900 KB keys would emit 1,800,011 characters
+ * against a 1,000,000 cap, and any number of them would scale from there.
  */
 export function keyAllowance(budget: RenderBudget): number {
   return Math.min(budget.limit, Math.max(budget.remaining, MIN_KEY_ALLOWANCE));
@@ -333,10 +332,8 @@ export interface RenderBudget {
    * The whole allowance this render opened with, unchanged as `remaining` is spent.
    *
    * Kept because a key is cut against the render's *total* rather than against what is
-   * left of it - see {@link capKey} - and the total was previously read from the
-   * {@link MAX_RENDER_LENGTH} constant, which is not what the caller asked for: a render
-   * given `maxRenderLength: Infinity` still had its keys cut at one megabyte, and one
-   * given a smaller cap let a single key run past it.
+   * left of it - see {@link capKey}. The caller's own total, not {@link MAX_RENDER_LENGTH}:
+   * `maxRenderLength: Infinity` leaves keys whole, and a smaller cap holds them too.
    */
   limit: number;
   /**
@@ -365,6 +362,13 @@ export interface RenderBudget {
    */
   droppedChars: number;
   /**
+   * How many containers have written a marker in place of the tail they dropped. A
+   * container that sees this rise while it renders its entries holds one that marked where
+   * the render stopped, so it drops its own tail without a marker: one per open container
+   * would let the output pass the cap by more the deeper the value is.
+   */
+  tailMarks: number;
+  /**
    * Which bound stopped this render first, or `undefined` if none did.
    *
    * The first rather than the last: once a budget is spent everything after it degrades
@@ -385,7 +389,13 @@ export interface RenderBudget {
 export function createRenderBudget(
   limit: number = MAX_RENDER_LENGTH,
 ): RenderBudget {
-  return { remaining: limit, limit, truncations: 0, droppedChars: 0 };
+  return {
+    remaining: limit,
+    limit,
+    truncations: 0,
+    droppedChars: 0,
+    tailMarks: 0,
+  };
 }
 
 /**
@@ -615,10 +625,9 @@ export function chargeNestedText(
   const kept = cutAt(text, Math.floor(budget.remaining / factor));
   const emitted = `${kept}${TRUNCATED_LENGTH}`;
 
-  // Counted like every other cut. Missed here, a rendered error - whose nested rows are
-  // the *only* thing that reaches this function - reported an intact render while its
-  // `AdditionalInfo` had been shortened, which is precisely the surface a caller sets a
-  // handler to watch.
+  // Counted like every other cut. A rendered error's nested rows are the only thing that
+  // reaches this function, and its `AdditionalInfo` is what a caller sets a handler to
+  // watch.
   noteTruncation(budget, 'length', text.length - kept.length);
   chargeUnits(budget, emitted.length * factor);
 

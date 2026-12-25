@@ -35,11 +35,11 @@ export type RedactLeafFunction = RedactValueFunction;
  *
  * `normalizeParamsBag` and `forwardingContainerCopy` hand the walk a *copy* whose keys
  * forward to the caller's container, and install that copy in place of the original. The
- * walk's cycle guard keys on object identity, so a back-edge elsewhere in the payload -
- * still pointing at the original - was no longer recognized as the node being walked. The
- * guard never fired, the original subtree was handed back by reference, and a key named in
- * `redactedKeys` reached every sink in clear text: `const c = { password: 's' }; c.self =
- * c;` rendered the secret through `self`.
+ * walk's cycle guard keys on object identity, so without this a back-edge elsewhere in the
+ * payload - still pointing at the original - is not recognized as the node being walked. The
+ * original subtree would then be handed back by reference, and a key named in
+ * `redactedKeys` would reach every sink in clear text: `const c = { password: 's' };
+ * c.self = c;` renders the secret through `self`.
  *
  * **Passed in, not marked on the object, and that is deliberate.** The obvious
  * implementation is a symbol property on the copy, and it is wrong three ways here:
@@ -87,10 +87,8 @@ function isSeen(
  * for 1.3 seconds *synchronously inside `logger.info()`*, and `2 ** 32 - 1` is about twenty
  * minutes of it. A real `new Array(20_000_000)` costs the same, for the same reason.
  *
- * Every other walk over caller data in this library is bounded - `renderContainer` breaks
- * on `budget.remaining <= 0`, `maskValueDeep` charges per element - and this was the one
- * that was not. A million entries is far past any payload worth logging and leaves the cap
- * invisible to every pass that is not running away.
+ * A million entries is far past any payload worth logging and leaves the cap invisible to
+ * every pass that is not running away.
  */
 export const MAX_REDACTION_ENTRIES = 1_000_000;
 // Bound each opaque graph independently so one large record cannot spend the
@@ -453,14 +451,12 @@ interface RedactPathNode {
 /**
  * Built once per list, then reused for every node the walk visits.
  *
- * Both lookups below used to be a linear scan of the whole list, run once per visited
- * node, so the cost of a pass was `paths x nodes`. Each factor is capped on its own -
- * {@link MAX_REDACT_LIST_ENTRIES} and {@link MAX_REDACTION_ENTRIES} - and nothing capped
- * the product: 5,000 entries over a 6,000-node payload measured 349 ms, and the permitted
- * maxima extrapolate to roughly twenty minutes synchronously inside `logger.info()`, which
- * is the exact stall `MAX_REDACTION_ENTRIES` exists to close. A prefix tree answers both
- * questions in the length of the path being asked about, which is bounded by the payload's
- * depth rather than by the size of the list.
+ * A prefix tree, so both lookups below take the length of the path being asked about, which
+ * is bounded by the payload's depth rather than by the size of the list. A scan of the list
+ * at every visited node costs `paths x nodes`, and capping each on its own -
+ * {@link MAX_REDACT_LIST_ENTRIES} and {@link MAX_REDACTION_ENTRIES} - does not cap the
+ * product: the permitted maxima come to roughly twenty minutes synchronously inside
+ * `logger.info()`.
  *
  * Keyed on the array so callers keep handing round a plain `RedactPath[]`. The lists are
  * built by `parseRedactPaths` and never mutated afterwards; a caller that did mutate one
@@ -1161,11 +1157,9 @@ interface RedactState {
    *
    * Beside {@link RedactState.didSnapshotUnstable} and for the same reason: the copy the
    * walk built is the only value that carries what the cap did. The cap replaces the tail
-   * it refused to walk with {@link TRUNCATED}, and a pass that masked nothing elsewhere
-   * used to hand the caller their own value back instead - which is the *untruncated*
-   * payload, with every key the walk never reached still on it. A list naming one key past
-   * the cap therefore masked it at the last level before the cut and printed it in the
-   * clear at the first level after, with nothing reported.
+   * it refused to walk with {@link TRUNCATED}. Handing back the caller's own value, as a pass
+   * that masked nothing elsewhere does, would return the *untruncated* payload, with every
+   * key the walk never reached still on it and in the clear.
    *
    * So a cut a path pointed past is a change like any other: it forces the rebuilt copy
    * out, and what the caller gets is the value the walk actually vetted. A cut with no path

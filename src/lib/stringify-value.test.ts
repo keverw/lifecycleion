@@ -17,6 +17,7 @@ import {
   type StringifyValueOptions,
   type TruncationInfo,
 } from './stringify-value';
+import { CurlyBrackets } from './curly-brackets';
 import { cutAt, TRUNCATED_LENGTH } from './internal/render-budget';
 import { applyRedaction } from './logger/utils/redaction';
 import * as redactPaths from './internal/redact-paths';
@@ -3196,4 +3197,115 @@ test('a synthetic redaction root does not consume rendered depth', () => {
     redactFunction: () => 's',
   });
   expect(redacted).toBe(stringifyValue(input));
+});
+
+describe('a value cut deep inside is marked where it was cut', () => {
+  const nest = (depth: number, keyLength: number): unknown => {
+    let value: unknown = 'x'.repeat(100_000);
+    for (let level = 0; level < depth; level++) {
+      value = { a: value, ['k'.repeat(keyLength)]: 1 };
+    }
+    return value;
+  };
+
+  test.each([
+    [1, 1000],
+    [50, 3],
+    [50, 1000],
+    [200, 300],
+  ])(
+    'objects %i deep with %i-character keys stay near the cap',
+    (depth, keyLength) => {
+      const text = stringifyValue(nest(depth, keyLength), {
+        maxRenderLength: 1000,
+      });
+      // The cap, one cut key and its marker, and the braces already opened.
+      expect(text.length).toBeLessThan(1000 + 500);
+      expect(text.split('[max length exceeded]').length - 1).toBeLessThan(4);
+      expect(() => JSON.parse(text) as unknown).not.toThrow();
+    },
+  );
+
+  test('the innermost cut names its key, and arrays follow the same rule', () => {
+    expect(
+      stringifyValue(
+        { a: { b: 'x'.repeat(50), c: 1, d: 2 }, e: 3 },
+        { maxRenderLength: 20 },
+      ),
+    ).toEndWith('"c":"[max length exceeded]"}}');
+    expect(
+      stringifyValue([[['x'.repeat(50), 1], 2], 3], { maxRenderLength: 20 }),
+    ).toEndWith('"[max length exceeded]"]]]');
+  });
+
+  test('each value of one template is marked on its own', () => {
+    const cut = { a: 'x'.repeat(50), b: 1 };
+    const text = CurlyBrackets(
+      '{{first}} {{second}}',
+      {
+        first: cut,
+        second: cut,
+      },
+      '(null)',
+      { maxRenderLength: 30 },
+    );
+    expect(text).toContain('"b":"[max length exceeded]"');
+    expect(text).toEndWith('[max length exceeded]');
+  });
+});
+
+describe('redaction at the edge of its budget', () => {
+  const redact = (length: number, element: () => unknown) => {
+    const failures: string[] = [];
+    const result = redactValue(
+      { items: Array.from({ length }, element) },
+      {
+        redactedKeys: ['items[*].x.y'],
+        onFormatError: (error) => {
+          failures.push(error.message);
+        },
+      },
+    ) as { items: unknown };
+    return { items: result.items, failures };
+  };
+
+  // The value itself and its `items` array take two of the million containers.
+  test('a value that needs exactly the budget is not withheld', () => {
+    const { items, failures } = redact(999_998, () => ({ x: 1 }));
+    expect(Array.isArray(items)).toBe(true);
+    expect((items as unknown[])[0]).toEqual({ x: 1 });
+    // Nothing was refused. The masking walk after this has a limit of its own, which marks
+    // where it stopped in the array.
+    expect(failures).toEqual([]);
+  }, 30_000);
+
+  test('an object held in two slots is withheld in both when the budget runs out', () => {
+    // A key its owner hides from enumeration, which only a property read can find.
+    const shared = {
+      inner: new Proxy(
+        { v: 1, password: 'hunter2secret' },
+        { ownKeys: () => ['v'] },
+      ),
+    };
+    const big = Array.from({ length: 1_000_000 }, () => ({ a: {} }));
+    const result = redactValue(
+      { items: [shared, shared, { big }] },
+      {
+        redactedKeys: ['items[*].inner.password', 'items[*].big[*].a.b'],
+        onFormatError: () => {},
+      },
+    );
+    for (const slot of [0, 1]) {
+      expect(
+        CurlyBrackets(`{{r.items[${slot}].inner.password}}`, { r: result }),
+      ).not.toContain('hunter2secret');
+    }
+  }, 30_000);
+
+  test('one container more stops, reports and withholds', () => {
+    const { items, failures } = redact(999_999, () => ({ x: 1 }));
+    expect(items).toBe(REDACTION_FAILED_MARKER);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain('normalization stopped');
+  }, 30_000);
 });
