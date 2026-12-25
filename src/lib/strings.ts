@@ -1,3 +1,4 @@
+import { splitGraphemes as splitIntoGraphemes } from './internal/graphemes';
 import { removeEmptyStringsFromArray } from './arrays';
 
 export function isString(value: unknown): value is string {
@@ -141,64 +142,13 @@ export function toConstantCase(input: string | string[]): string {
   return parts.join('_').toUpperCase();
 }
 
+/**
+ * Splits a string into user-perceived characters, so an emoji sequence, a flag or a letter
+ * with its combining marks is one item. A runtime without `Intl.Segmenter` splits by code
+ * point instead.
+ */
 export function splitGraphemes(text: string): string[] {
-  const graphemes: string[] = [];
-  let grapheme = '';
-  let zwjSequence = '';
-
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    const nextChar = text[i + 1] || '';
-    const code = char.charCodeAt(0);
-
-    // Handling combining marks and zero width joiner
-    if (
-      (code >= 0x0300 && code <= 0x036f) || // Combining Diacritical Marks
-      (code >= 0x1ab0 && code <= 0x1aff) || // Combining Diacritical Marks Extended
-      (code >= 0x1dc0 && code <= 0x1dff) || // Combining Diacritical Marks Supplement
-      (code >= 0xfe20 && code <= 0xfe2f) || // Combining Half Marks
-      (code >= 0x0e31 && code <= 0x0e3a) || // Thai combining marks
-      (code >= 0x0e47 && code <= 0x0e4e)
-    ) {
-      // Thai combining marks
-      grapheme += char;
-    } else if (char === '\u200d') {
-      // Zero Width Joiner (ZWJ)
-      zwjSequence += grapheme + char;
-      grapheme = '';
-    } else {
-      if (grapheme) {
-        if (zwjSequence) {
-          graphemes.push(zwjSequence + grapheme);
-          zwjSequence = '';
-        } else {
-          graphemes.push(grapheme);
-        }
-      }
-      grapheme = char;
-
-      // Handle surrogate pairs (needed for certain characters including emojis)
-      if (
-        char >= '\ud800' &&
-        char <= '\udbff' &&
-        nextChar >= '\udc00' &&
-        nextChar <= '\udfff'
-      ) {
-        grapheme += nextChar;
-        i++;
-      }
-    }
-  }
-
-  if (grapheme) {
-    if (zwjSequence) {
-      graphemes.push(zwjSequence + grapheme);
-    } else {
-      graphemes.push(grapheme);
-    }
-  }
-
-  return graphemes;
+  return splitIntoGraphemes(text);
 }
 
 export function skipTrailingNewLines(str: string): string {
@@ -222,12 +172,12 @@ export function skipTrailingNewLines(str: string): string {
  * @example
  * // Case-insensitive usage, removing disallowed characters
  * characterAllowedOnly("Hello123!", ["h", "E", "L", "O"], true);
- * // Returns: "Hello"
+ * // Returns: "hello"
  *
  * @example
  * // Using replacement character
  * characterAllowedOnly("Hello123!", ["H", "e", "l", "o"], false, "-");
- * // Returns: "Hello---"
+ * // Returns: "Hello----"
  */
 
 export function characterAllowedOnly(
@@ -261,32 +211,24 @@ export function characterAllowedOnly(
 // functions to chop characters from a string.
 
 /**
- * Will remove the matching first character from a string
+ * Will remove `char` from the beginning of a string, once, whatever its length
  * @param str
  * @param char
  * @returns
  */
 
 export function chopBeginningCharacter(str: string, char: string): string {
-  if (str.startsWith(char)) {
-    return str.slice(1);
-  } else {
-    return str;
-  }
+  return str.startsWith(char) ? str.slice(char.length) : str;
 }
 
 /**
- * Will remove the matching last character from the string
+ * Will remove `char` from the end of a string, once, whatever its length
  * @param str
  * @param char
  * @returns
  */
 export function chopEndingCharacter(str: string, char: string): string {
-  if (str.endsWith(char)) {
-    return str.slice(0, -1);
-  } else {
-    return str;
-  }
+  return str.endsWith(char) ? str.slice(0, str.length - char.length) : str;
 }
 
 /**
