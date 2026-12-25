@@ -157,10 +157,10 @@ export function maskDomain(
  * Mask an email address as a local part and a domain, keeping the `@`.
  *
  * The local part is masked with {@link maskString} at `userPercent`, the domain with
- * {@link maskDomain} at `domainPercent`. Only the text up to the first `@` and the text
- * between the first and second are used - an address with a second `@` loses what follows
- * it, which is a safe direction for a mask to err in. A value with no `@` at all is masked
- * as one string at `userPercent`.
+ * {@link maskDomain} at `domainPercent`. The domain starts after the last `@`. With more
+ * than one, everything before the last is hidden, since a value like that can hold more than
+ * one address and the ends of it would show one. A `userPercent` of 0 still hides nothing. A
+ * value with no `@` at all is masked as one string at `userPercent`.
  *
  * @example
  * ```typescript
@@ -181,7 +181,13 @@ export function maskEmail(
     return maskString(value, maskChar, userPercent);
   }
 
-  const [user = '', domain = ''] = value.split('@');
+  const at = value.lastIndexOf('@');
+  const user = value.slice(0, at);
+  const domain = value.slice(at + 1);
+
+  if (user.includes('@') && userPercent > 0) {
+    userPercent = 100;
+  }
 
   return `${maskString(user, maskChar, userPercent)}@${maskDomain(domain, maskChar, domainPercent)}`;
 }
