@@ -1,6 +1,6 @@
 # Plan: Make the Test Suite Faster, Mostly by Running Files in Parallel
 
-Status: not started. Tooling only, no change to shipped code. Do it after PR #35 has merged, on a new branch from main (for example `chore-parallel-tests`). It can go before any other plan, since every later plan's review rounds run the suite many times.
+Status: not started. Tooling only, no change to shipped code. Do it on a new branch from main (for example `chore-parallel-tests`). It can go before any other plan, since every later plan's review rounds run the suite many times.
 
 ## What It Is Now
 
@@ -21,7 +21,7 @@ Most of that time is waiting, not computing: lifecycle manager tests wait out ti
 2. **Try `--parallel` locally** at a few worker counts and compare wall time. Run it several times in a row to find tests that only fail under load.
 3. **Fix what breaks under parallel runs.** Likely causes:
    - fixed ports, fixed temp file or pipe names, or shared directories that two files use at once. Give each file its own (port 0, a unique temp dir).
-   - process-wide state such as signal handlers, `process.exitCode`, or environment variables. Each worker is its own process, so this only matters for files that already relied on running alone, which `--isolate` should surface. A reviewer of PR #35 saw 11 tests that expect console output fail when every test file outside `src/lib/lifecycle-manager/` was passed to `bun test` as an explicit list, and pass when those files ran on their own. The same list in sorted order passed here, so an earlier file may leave a global listener or console spy behind only in some orders.
+   - process-wide state such as signal handlers, `process.exitCode`, or environment variables. Each worker is its own process, so this only matters for files that already relied on running alone, which `--isolate` should surface.
    - timing assumptions that break when the machine is busy: fixed sleeps that expect a timer to have fired. Gate these on events instead, as the macOS CI fixes already did.
    - the Playwright browser tests, which may need a lower worker count or their own run.
 

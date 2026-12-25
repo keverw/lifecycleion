@@ -1,6 +1,6 @@
 # Plan: publish `isPlainRecord` next to `isPlainObject`
 
-Status: not started. Do this after PR #35 has merged, on a new branch from main (for example `feat-is-plain-record`).
+Status: not started. Do this on a new branch from main (for example `feat-is-plain-record`).
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # Plan: drop the guards against a replaced or polyfilled environment
 
-Status: not started. Do it on a new branch from main after PR #34 and PR #35 have merged (for example `refactor-threat-model-trim`), one commit per section below.
+Status: not started. Do it on a new branch from main (for example `refactor-threat-model-trim`), one commit per section below.
 
 ## Why
 

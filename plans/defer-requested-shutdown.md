@@ -1,6 +1,6 @@
 # Plan: Defer a Shutdown Requested From Inside `start()`
 
-Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `defer-requested-shutdown`), before the state machine refactor. Breaking, so it ships with 0.2.0.
+Status: not started. Do it on a new branch from main (for example `defer-requested-shutdown`), before the state machine refactor. Breaking, so it ships with 0.2.0.
 
 ## Problem
 

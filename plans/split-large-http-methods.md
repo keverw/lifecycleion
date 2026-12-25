@@ -1,6 +1,6 @@
 # Plan: split NodeAdapter's and HTTPClient's largest methods
 
-Status: not started. Do it after PR #34 and PR #35 have merged, on a new branch from main (for example `refactor-http-large-methods`). It changes no behavior, so it needs no changelog entry beyond a line under internal changes, if any.
+Status: not started. Do it on a new branch from main (for example `refactor-http-large-methods`). It changes no behavior, so it needs no changelog entry beyond a line under internal changes, if any.
 
 ## What it is now
 

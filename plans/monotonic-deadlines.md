@@ -1,6 +1,6 @@
 # Plan: Measure Lifecycle Manager Deadlines With a Monotonic Clock
 
-Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `fix-monotonic-deadlines`). Easier after the state machine refactor, which gathers the timing code in fewer places.
+Status: not started. Do it on a new branch from main (for example `fix-monotonic-deadlines`). Easier after the state machine refactor, which gathers the timing code in fewer places.
 
 ## Problem
 
