@@ -20,7 +20,10 @@ import {
   isGlobalEventTargetAvailable,
 } from '../global-event-target';
 import { CurlyBrackets } from '../curly-brackets';
-import { MAX_RENDER_LENGTH } from '../internal/render-budget';
+import {
+  capToMaxRenderLength,
+  MAX_RENDER_LENGTH,
+} from '../internal/render-budget';
 import {
   adoptResult,
   containDeferredResult,
@@ -68,7 +71,7 @@ import {
   joinErrorObject,
   prepareErrorObjectPrefix,
 } from './utils/error-object';
-import { ERROR_OBJECT_ENTRY } from './internal-types';
+import { ERROR_OBJECT_ENTRY, ERROR_OBJECT_TOKEN } from './internal-types';
 import { LoggerService } from './logger-service';
 import { diagnosticEntry } from './internal/diagnostic-entry';
 import { registerSinkFailureReporter } from './internal/sink-failure-routing';
@@ -677,7 +680,7 @@ export class Logger extends EventEmitter {
     this.handleLog('error', prefix, {
       ...snapshotLogOptions(options),
       error,
-      [ERROR_OBJECT_ENTRY]: ERROR_OBJECT_ENTRY,
+      [ERROR_OBJECT_ENTRY]: ERROR_OBJECT_TOKEN,
     });
   }
 
@@ -1570,7 +1573,7 @@ export class Logger extends EventEmitter {
     // rendered as a template: that text is data, not one the caller wrote.
     const isTemplate = typeof template === 'string';
     // An `errorObject()` entry's template is its prefix, which the rendered error follows.
-    const isErrorObject = options?.[ERROR_OBJECT_ENTRY] === ERROR_OBJECT_ENTRY;
+    const isErrorObject = options?.[ERROR_OBJECT_ENTRY] === ERROR_OBJECT_TOKEN;
     let messageTemplate: string;
     if (isErrorObject) {
       messageTemplate = prepareErrorObjectPrefix(
@@ -1586,26 +1589,9 @@ export class Logger extends EventEmitter {
       );
     }
 
-    // The logger's own handler, carried into the render. Without it this was the widest
-    // silent surface in the library: every `{{...}}` in every log line goes through here,
-    // and a placeholder whose value refused to be read rendered the same `(null)` a typo
-    // does. The options object is built only when a handler exists, so an ordinary log
-    // call allocates nothing for it.
     const renderedMessage =
       isTemplate && messageParams
-        ? CurlyBrackets(messageTemplate, messageParams, undefined, {
-            onFormatError: this.formatErrorHandler(),
-            // Pinned rather than inherited. `maxRenderLength` exists for callers rendering
-            // templates for something other than a log line - an email body, a document -
-            // who may raise it or turn it off for their own payloads. A log line is the
-            // other case entirely: this bounds what every sink is handed per line, so it
-            // must not move because the template default did.
-            //
-            // No truncation handler: the `[max length exceeded]` marker lands in the
-            // message a reader already sees, and a callback per truncated line is the flood
-            // every other bound in this file exists to avoid.
-            maxRenderLength: MAX_RENDER_LENGTH,
-          })
+        ? this.renderTemplate(messageTemplate, messageParams)
         : messageTemplate;
 
     // Appended rather than rendered as part of the template, since text in the error that
@@ -1861,6 +1847,36 @@ export class Logger extends EventEmitter {
         path,
       });
     };
+  }
+
+  /** Fill in a message's placeholders. Never throws. */
+  private renderTemplate(
+    template: string,
+    params: Record<string, unknown>,
+  ): string {
+    // The logger's own handler, so a placeholder whose value cannot be read is reported.
+    // It renders the same `(null)` a typo does.
+    const onFormatError = this.formatErrorHandler();
+    try {
+      return CurlyBrackets(template, params, undefined, {
+        onFormatError,
+        // Pinned rather than inherited. `maxRenderLength` exists for callers rendering
+        // templates for something other than a log line - an email body, a document -
+        // who may raise it or turn it off for their own payloads. A log line is the
+        // other case entirely: this bounds what every sink is handed per line, so it
+        // must not move because the template default did.
+        //
+        // No truncation handler: the `[max length exceeded]` marker lands in the
+        // message a reader already sees, and a callback per truncated line is the flood
+        // every other bound in this file exists to avoid.
+        maxRenderLength: MAX_RENDER_LENGTH,
+      });
+    } catch (error) {
+      // A template near the engine's string limit can pass it once its values are filled
+      // in. The entry is written with what it has, so its exit is not left pending.
+      createFormatReporter('render', onFormatError)(error, '<message>');
+      return capToMaxRenderLength(template);
+    }
   }
 
   /**

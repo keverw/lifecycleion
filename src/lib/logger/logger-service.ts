@@ -1,5 +1,5 @@
 import type { LogType, LogOptions } from './types';
-import { ERROR_OBJECT_ENTRY } from './internal-types';
+import { ERROR_OBJECT_ENTRY, ERROR_OBJECT_TOKEN } from './internal-types';
 import {
   snapshotLogOptions,
   type SnapshotLogOptions,
@@ -62,7 +62,7 @@ export class LoggerService {
       serviceName: this.serviceName,
       entityName: this.entityName,
       error,
-      [ERROR_OBJECT_ENTRY]: ERROR_OBJECT_ENTRY,
+      [ERROR_OBJECT_ENTRY]: ERROR_OBJECT_TOKEN,
     });
   }
 

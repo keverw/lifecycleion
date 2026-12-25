@@ -6,12 +6,18 @@
 import type { LogOptions } from './types';
 
 /**
- * Marks the options of an `errorObject()` call. A symbol, not a named option: a caller's
- * own options object can hold any name beside an `error`, and would then have that error
- * written out by an ordinary log call. Its value is the symbol itself, so an options
- * `Proxy` that answers `true` for every key does not set it either.
+ * Marks the options of an `errorObject()` call: the key, whose value must be
+ * {@link ERROR_OBJECT_TOKEN}. A symbol, so that it survives a `handleLog()` override that
+ * spreads the options it forwards, and no name a caller's own options hold can be it.
  */
 export const ERROR_OBJECT_ENTRY = Symbol('errorObject entry');
+
+/**
+ * The value of {@link ERROR_OBJECT_ENTRY}. A separate object, since the key is handed to
+ * any `Proxy` a caller passes as options, which can answer with it. An ordinary log call
+ * must never write out an `error` its options happen to hold.
+ */
+export const ERROR_OBJECT_TOKEN: object = Object.freeze({});
 
 /**
  * Internal options for handleLog method
@@ -22,5 +28,5 @@ export interface HandleLogOptions extends LogOptions {
   entityName?: string;
   error?: unknown;
   /** An `errorObject()` call: the message is the prefix, and `error` is rendered after it. */
-  [ERROR_OBJECT_ENTRY]?: typeof ERROR_OBJECT_ENTRY;
+  [ERROR_OBJECT_ENTRY]?: object;
 }
