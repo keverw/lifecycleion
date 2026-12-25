@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { CurlyBrackets } from './curly-brackets';
+import { sleep } from './sleep';
 import stringWidth from 'string-width';
 import {
   muteConsoleError,
@@ -2852,4 +2854,79 @@ it.each([
   expect(keys.length).toBeGreaterThan(0);
   expect(keys.every((key) => key === entry)).toBe(true);
   expect(result).toContain('CUSTOM_MASK');
+});
+
+describe("a thrown plain object's own sensitiveFieldNames", () => {
+  it('mask its own keys when it is printed as a cause', () => {
+    const rendered = errorToString(
+      new Error('wrapper', {
+        cause: {
+          password: 'hunter2secret',
+          user: { token: 'hunter2secret', name: 'ann' },
+          sensitiveFieldNames: ['password', 'user.token'],
+        },
+      }),
+    );
+    expect(rendered).not.toContain('hunter2secret');
+    expect(rendered).toContain('ann');
+  });
+
+  it('withhold it when they are not a usable list', () => {
+    for (const sensitiveFieldNames of ['password', null, [1]]) {
+      const rendered = errorToString(
+        new Error('wrapper', {
+          cause: { password: 'hunter2secret', sensitiveFieldNames },
+        }),
+        undefined,
+        { onFormatError: () => {} },
+      );
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('sensitiveFieldNames unreadable');
+    }
+  });
+});
+
+describe('promises a rendered value answers with', () => {
+  it('are observed, so rendering cannot end the process', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (error: unknown): void => {
+      unhandled.push(error);
+    };
+    const reject = (): Promise<never> =>
+      Promise.reject(new Error('unobserved'));
+    class AsyncText {
+      public toString(): string {
+        return reject() as unknown as string;
+      }
+    }
+    class AsyncPrimitive extends AsyncText {
+      public [Symbol.toPrimitive](): unknown {
+        return reject();
+      }
+    }
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const options = { onFormatError: () => {} };
+      for (const cause of [new AsyncText(), new AsyncPrimitive()]) {
+        errorToString(new Error('x', { cause }), undefined, options);
+        CurlyBrackets('{{cause}}', { cause }, undefined, options);
+      }
+      errorToString(
+        {
+          get name() {
+            return reject();
+          },
+          get message() {
+            return reject();
+          },
+        },
+        undefined,
+        options,
+      );
+      await sleep(10);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });

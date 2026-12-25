@@ -20,6 +20,7 @@ import {
   REDACTION_FAILED_MARKER,
   type RedactValueFunction,
 } from './internal/default-redact-function';
+import { containDeferredResult } from './internal/adopt-promise';
 import { describeContainer } from './internal/container-entries';
 import { isPlainContainer } from './internal/is-plain-container';
 import { readMember, snapshotMembers } from './internal/read-member';
@@ -1094,6 +1095,8 @@ function errorToASCIITable(
 
       let value = read;
       if (value !== null && typeof value === 'object') {
+        // A getter can answer with a promise, whose rejection nothing else would observe.
+        containDeferredResult(value);
         if (ownPaths === undefined) {
           ownPaths = readOwnSensitivePaths(err, report);
         }
@@ -2134,13 +2137,7 @@ function stringifyValueInner(
       // table, dropping every key it had. An object this cannot address stays on the walk
       // below, where its keys still render.
       //
-      // The cost of staying on the walk is that such an object's *sibling* keys are printed
-      // rather than dropped, and `sensitiveFieldNames` cannot mask them: the list names
-      // paths into `additionalInfo`, so it never addressed them on the table path either -
-      // they were merely invisible there, because the table prints four rows and not the
-      // object's own keys. Keeping them is the deliberate trade this release made, and it
-      // is why this gate does *not* simply track the widened `hasInfo` at the top of the
-      // table.
+      // On that walk its `sensitiveFieldNames` name its own keys instead.
       const asRecord = value as Record<string, unknown>;
       const ownInfo = readMemberOrThrew(asRecord, 'additionalInfo');
       const ownCause = readMemberOrThrew(asRecord, 'cause');
@@ -2202,7 +2199,36 @@ function stringifyValueInner(
       // one that genuinely held nothing, which is the silent collapse the comment above
       // rules out for a throwing accessor and then allowed one line lower for a refused
       // enumeration.
-      const shape = describeContainer(value);
+      // Under its own `sensitiveFieldNames`, which name its own keys here. Whoever threw a
+      // plain object has nowhere else to say so, since the error holding it as its `cause`
+      // is one the library made.
+      let walked: unknown = value;
+
+      if (rawOwnList !== undefined) {
+        const ownPaths = readOwnSensitivePaths(asRecord, report);
+
+        if (ownPaths === null) {
+          return '*** (sensitiveFieldNames unreadable)';
+        }
+
+        walked = redactAddressedValue(
+          value,
+          ownPaths,
+          redactFunction,
+          report,
+          reportRender,
+          budget,
+        );
+
+        if (walked === null || typeof walked !== 'object') {
+          return chargeText(
+            budget,
+            safeStringify(walked, path, reportRender, budget),
+          );
+        }
+      }
+
+      const shape = describeContainer(walked as object);
 
       if (shape.kind === 'unreadable') {
         reportRender(shape.error, path);
@@ -2260,7 +2286,7 @@ function stringifyValueInner(
         let val: unknown;
 
         try {
-          val = (value as Record<string, unknown>)[key];
+          val = (walked as Record<string, unknown>)[key];
         } catch (error) {
           reportRender(error, joinPath(path, key));
           entries.push({ key: renderedKey, value: UNRENDERABLE_VALUE });

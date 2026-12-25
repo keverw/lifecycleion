@@ -5,7 +5,6 @@ import {
 } from '../../internal/container-entries';
 import { adoptResult, UnreadableReturn } from '../../internal/adopt-promise';
 import { observeRejection } from '../../internal/promise-reactions';
-import { describeError } from '../../to-error';
 import { isConsoleReportActive } from '../../internal/report-to-console';
 import { isPlainContainer } from '../../internal/is-plain-container';
 import { MAX_REDACTION_ENTRIES } from '../../internal/redact-paths';
@@ -565,8 +564,10 @@ export class ArraySink implements LogSink {
                 context: 'write',
                 path,
                 message: `ArraySink ${kind} failed`,
+                // Without the cause, which can quote a value the entry masks. It is on
+                // `diagnostic.error`.
                 terminalLine: () =>
-                  `${kind === 'redaction' ? 'Redaction' : kind === 'render' ? 'Render' : 'Transform'} failed for ${path}: ${describeError(error)}`,
+                  `${kind === 'redaction' ? 'Redaction' : kind === 'render' ? 'Render' : 'Transform'} failed for ${path}`,
               })
             ) {
               consoleFormatHandler()(error, kind, path);
