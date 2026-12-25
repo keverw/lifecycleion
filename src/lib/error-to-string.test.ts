@@ -2984,6 +2984,55 @@ describe('sensitiveFieldNames and nested objects', () => {
     ).not.toContain('hunter2secret');
   });
 
+  it('mask a class instance whose text can hold what its own list names', () => {
+    class Details {
+      readonly #names: unknown;
+      constructor(names: unknown) {
+        this.#names = names;
+      }
+      public get sensitiveFieldNames(): unknown {
+        return this.#names;
+      }
+      public toString(): string {
+        return 'text with hunter2secret';
+      }
+    }
+    for (const place of [
+      (value: unknown) => causeOf(value),
+      (value: unknown) => causeOf({ value }),
+      (value: unknown) => causeOf(undefined, { additionalInfo: value }),
+      (value: unknown) => causeOf(undefined, { additionalInfo: { value } }),
+    ]) {
+      expect(place(new Details(['token']))).not.toContain('hunter2secret');
+      expect(place(new Details('unusable'))).not.toContain('hunter2secret');
+      expect(place(new Details([]))).toContain('hunter2secret');
+      expect(place(new Details(undefined))).toContain('hunter2secret');
+    }
+  });
+
+  it('keep the marker of a mask that failed when a second list names the same field', () => {
+    let calls = 0;
+    const rendered = errorToString(
+      {
+        additionalInfo: {
+          auth: { token: 'hunter2secret' },
+          sensitiveFieldNames: ['auth'],
+        },
+        sensitiveFieldNames: ['auth.token'],
+      },
+      undefined,
+      {
+        onFormatError: () => {},
+        redactFunction: () => {
+          calls++;
+          throw new Error('mask failed');
+        },
+      },
+    );
+    expect(rendered).toContain(REDACTION_FAILED_MARKER);
+    expect(calls).toBe(1);
+  });
+
   it('keep an error table, and its marker, when its additionalInfo cannot be read', () => {
     const masked: string[] = [];
     const child = {
