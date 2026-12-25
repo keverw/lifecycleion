@@ -1,5 +1,6 @@
 import { DOUBLE_EOL } from '../../constants';
 import type { FormatErrorHandler } from '../../internal/format-reporter';
+import { capToMaxRenderLength } from '../../internal/render-budget';
 import { describeNonStringMessage } from './non-string-message';
 
 /**
@@ -11,11 +12,12 @@ export function prepareErrorObjectPrefix(
   prefix: unknown,
   onFormatError?: FormatErrorHandler,
 ): string {
-  const text = (
-    typeof prefix === 'string'
+  const text = capToMaxRenderLength(
+    (typeof prefix === 'string'
       ? prefix
       : describeNonStringMessage(prefix ?? '', onFormatError)
-  ).trim();
+    ).trim(),
+  );
 
   return text === '' ? '' : `${text}: ${DOUBLE_EOL}`;
 }

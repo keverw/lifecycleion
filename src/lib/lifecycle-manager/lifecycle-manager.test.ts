@@ -9886,10 +9886,10 @@ describe('LifecycleManager - Signal Integration', () => {
         'manual',
       );
 
+      // Back to back: they have to land within `withinMS`, which a slow runner can overrun
+      // with timers between them.
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
       releaseRetryForceStop();
 

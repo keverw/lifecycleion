@@ -13,6 +13,12 @@ describe('prepareErrorObjectPrefix', () => {
     expect(prepareErrorObjectPrefix(prefix)).toBe('');
   });
 
+  test('holds the prefix to the render limit', () => {
+    const prefix = prepareErrorObjectPrefix('x'.repeat(2_000_000));
+    expect(prefix.length).toBeLessThan(1_000_100);
+    expect(prefix).toEndWith(`[max length exceeded]: ${DOUBLE_EOL}`);
+  });
+
   test('does not write the fields of a prefix that is an object', () => {
     expect(prepareErrorObjectPrefix({ password: 'hunter2' })).toBe(
       `[message is an object, not a string]: ${DOUBLE_EOL}`,

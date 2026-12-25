@@ -24,7 +24,10 @@ export function describeNonStringMessage(
     const report = createFormatReporter('render', onFormatError);
     const readText = (key: 'name' | 'message'): unknown => {
       try {
-        return value[key];
+        const read: unknown = value[key];
+        // Held to the limit before the two are joined, since joining strings near the
+        // engine's own limit throws.
+        return typeof read === 'string' ? capToMaxRenderLength(read) : read;
       } catch (error) {
         report(error, key);
         return UNRENDERABLE_TEXT;

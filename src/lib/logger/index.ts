@@ -20,7 +20,10 @@ import {
   isGlobalEventTargetAvailable,
 } from '../global-event-target';
 import { CurlyBrackets } from '../curly-brackets';
-import { MAX_RENDER_LENGTH } from '../internal/render-budget';
+import {
+  capToMaxRenderLength,
+  MAX_RENDER_LENGTH,
+} from '../internal/render-budget';
 import {
   adoptResult,
   containDeferredResult,
@@ -65,6 +68,7 @@ import { applyRedaction, markAllRedactionFailed } from './utils/redaction';
 import { snapshotList } from '../internal/redact-paths';
 import { describeNonStringMessage } from './utils/non-string-message';
 import { prepareErrorObjectPrefix } from './utils/error-object';
+import { ERROR_OBJECT_ENTRY } from './internal-types';
 import { LoggerService } from './logger-service';
 import { diagnosticEntry } from './internal/diagnostic-entry';
 import { registerSinkFailureReporter } from './internal/sink-failure-routing';
@@ -673,7 +677,7 @@ export class Logger extends EventEmitter {
     this.handleLog('error', prefix, {
       ...snapshotLogOptions(options),
       error,
-      isErrorObject: true,
+      [ERROR_OBJECT_ENTRY]: true,
     });
   }
 
@@ -1566,7 +1570,7 @@ export class Logger extends EventEmitter {
     // rendered as a template: that text is data, not one the caller wrote.
     const isTemplate = typeof template === 'string';
     // An `errorObject()` entry's template is its prefix, which the rendered error follows.
-    const isErrorObject = options?.isErrorObject === true;
+    const isErrorObject = options?.[ERROR_OBJECT_ENTRY] === true;
     let messageTemplate: string;
     if (isErrorObject) {
       messageTemplate = prepareErrorObjectPrefix(
@@ -1610,7 +1614,10 @@ export class Logger extends EventEmitter {
     const errorText = isErrorObject
       ? this.renderErrorObject(options.error)
       : '';
-    const message = renderedMessage + errorText;
+    // Each part is held to the limit on its own, and the two together here.
+    const message = isErrorObject
+      ? capToMaxRenderLength(renderedMessage + errorText)
+      : renderedMessage;
 
     const entryExitCode = entryExit?.code;
 
@@ -1620,7 +1627,9 @@ export class Logger extends EventEmitter {
       type,
       serviceName,
       entityName,
-      template: messageTemplate + errorText,
+      template: isErrorObject
+        ? capToMaxRenderLength(messageTemplate + errorText)
+        : messageTemplate,
       message,
       params,
       redactedParams,
@@ -1645,7 +1654,12 @@ export class Logger extends EventEmitter {
     // successfully did not throw just because its result has a broken then getter.
     // Lists are owned and replaced on mutation, so capturing one reference gives
     // stable membership without a per-entry copy. Re-entry affects later entries.
-    const sinks = this.sinks;
+    //
+    // Rendering runs caller code, such as a `redactFunction`, which can close the logger or
+    // make an exit that does. Its sinks are closed then, so the entry is dropped as any
+    // logged after that is. Its own exit request still runs below.
+    const isClosedByRender = this._closed;
+    const sinks = isClosedByRender ? [] : this.sinks;
     // eslint-disable-next-line unicorn/no-for-loop
     for (let sinkIndex = 0; sinkIndex < sinks.length; sinkIndex++) {
       const sink = sinks[sinkIndex];
@@ -1681,12 +1695,14 @@ export class Logger extends EventEmitter {
 
     try {
       // Emit log event
-      this.emit('logger', {
-        eventType: 'log',
-        logType: type,
-        message,
-        timestamp,
-      });
+      if (!isClosedByRender) {
+        this.emit('logger', {
+          eventType: 'log',
+          logType: type,
+          message,
+          timestamp,
+        });
+      }
     } finally {
       // Handle exit if requested (any number, `NaN` included; see
       // `isExitCodeRequest`). Run even when the event's emit throws - an overridden

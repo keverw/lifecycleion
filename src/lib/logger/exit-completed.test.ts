@@ -1926,3 +1926,98 @@ test('an Error passed as the errorObject() prefix that cannot be read is reporte
     consoleSpy.mockRestore();
   }
 });
+
+for (const how of ['errorObject', 'error']) {
+  for (const ending of ['close', 'exit']) {
+    test(`${how}() does not write to a sink its redactFunction closed with ${ending}()`, async () => {
+      const events: string[] = [];
+      const logger = new Logger({
+        callProcessExit: false,
+        sinks: [
+          {
+            write: () => {
+              events.push('write');
+            },
+            close: () => {
+              events.push('close');
+            },
+          },
+        ],
+        redactFunction: () => {
+          events.push('mask');
+          if (ending === 'exit') {
+            logger.exit(0);
+          } else {
+            void logger.close();
+          }
+          return '[hidden]';
+        },
+      });
+      logger.on('logger', (event) => {
+        if ((event as { eventType: string }).eventType === 'log') {
+          events.push('log event');
+        }
+      });
+      if (how === 'error') {
+        logger.error('token={{token}}', {
+          params: { token: 'x' },
+          redactedKeys: ['token'],
+          exitCode: 3,
+        });
+      } else {
+        const error = Object.assign(new Error('fatal'), {
+          additionalInfo: { token: 'x' },
+          sensitiveFieldNames: ['token'],
+        });
+        logger.errorObject('failed', error, { exitCode: 3 });
+      }
+      await waitFor(() => logger.didExit && !logger.isFinishingExit);
+      expect(events).toEqual(['mask', 'close']);
+      expect(logger.exitCode).toBe(3);
+      expect(logger.isPendingExit).toBe(false);
+    });
+  }
+}
+
+test('an ordinary log call does not write out an error its options hold, whatever else they hold', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const options = {
+    params: { token: 'hunter2' },
+    redactedKeys: ['token'],
+    isErrorObject: true,
+    'errorObject entry': true,
+    error: Object.assign(new Error('details'), {
+      additionalInfo: { token: 'hunter2' },
+    }),
+  };
+  logger.info('Started', options);
+  logger.service('jobs').warn('Started', options);
+  logger.service('jobs').entity('worker').raw('Started', options);
+  for (const { message, template } of sink.logs) {
+    expect([message, template]).toEqual(['Started', 'Started']);
+  }
+  expect(sink.logs).toHaveLength(3);
+  await logger.close();
+});
+
+test('an errorObject() entry is held to the render limit as a whole', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const big = 'x'.repeat(2_000_000);
+  const named = new Error(big);
+  named.name = big;
+  for (const prefix of ['failed', big, named as unknown as string]) {
+    for (const params of [undefined, { id: 1 }]) {
+      logger.errorObject(prefix, new Error(big), { params });
+    }
+  }
+  expect(sink.logs).toHaveLength(6);
+  for (const { message, template } of sink.logs) {
+    for (const text of [message, template]) {
+      expect(text.length).toBeLessThan(1_000_100);
+      expect(text).toEndWith('[max length exceeded]');
+    }
+  }
+  await logger.close();
+});
