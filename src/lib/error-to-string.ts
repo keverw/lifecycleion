@@ -4,7 +4,6 @@ import {
   KeyValueASCIITable,
 } from './ascii-tables/key-value-ascii-table';
 import {
-  CIRCULAR,
   parseRedactPaths,
   redactMatchedPaths,
   type ForwardingAliases,
@@ -21,10 +20,15 @@ import {
   REDACTION_FAILED_MARKER,
   type RedactValueFunction,
 } from './internal/default-redact-function';
+import { CIRCULAR, WITHHELD } from './internal/render-marker';
 import { containDeferredResult } from './internal/adopt-promise';
 import { describeContainer } from './internal/container-entries';
 import { isPlainContainer } from './internal/is-plain-container';
-import { readMember, snapshotMembers } from './internal/read-member';
+import {
+  isObjectPrototypeMember,
+  readMember,
+  snapshotMembers,
+} from './internal/read-member';
 import {
   noteLeafCut,
   renderLeafWithinBudget,
@@ -183,28 +187,6 @@ function isReadFailure(value: unknown): value is ReadFailure {
   } catch {
     return false;
   }
-}
-
-/**
- * Whether `key` reaches `value` only from `Object.prototype`, where a JSON merge of
- * untrusted input can put one. Such a member is not the value's own, so it counts as absent.
- */
-function isObjectPrototypeMember(value: object, key: string): boolean {
-  if (!Object.hasOwn(Object.prototype, key)) {
-    return false;
-  }
-
-  let owner: object | null = value;
-
-  while (owner !== null && owner !== Object.prototype) {
-    if (Object.hasOwn(owner, key)) {
-      return false;
-    }
-
-    owner = Object.getPrototypeOf(owner) as object | null;
-  }
-
-  return owner !== null;
 }
 
 function readMemberOrThrew(
@@ -646,7 +628,7 @@ function redactAddressedValue(
       aliases.set(normalized, origin);
     }
 
-    return unwrapRedactionRoot(
+    const masked = unwrapRedactionRoot(
       redactMatchedPaths(
         bag,
         rootedPaths,
@@ -659,6 +641,9 @@ function redactAddressedValue(
         isBeingRendered,
       ),
     );
+
+    // The callers here read a whole value that failed as text.
+    return masked === WITHHELD ? REDACTION_FAILED_MARKER : masked;
   } catch (error) {
     report(error, '<sensitiveFieldNames>');
 
@@ -1269,12 +1254,12 @@ function errorToASCIITable(
     if (
       hasInfo &&
       typeof additionalInfo === 'object' &&
-      seen.has(additionalInfo)
+      (additionalInfo === CIRCULAR || seen.has(additionalInfo))
     ) {
       // An object already being rendered, whose keys would be printed here again without
       // the masking its own `sensitiveFieldNames` gave them there.
       noteTruncation(budget, 'circular');
-      table.addRow('AdditionalInfo', CIRCULAR);
+      table.addRow('AdditionalInfo', '<circular>');
     } else if (hasInfo) {
       if (sensitivePaths === null) {
         table.addRow('AdditionalInfo', '*** (sensitiveFieldNames unreadable)');
@@ -1395,7 +1380,7 @@ function errorToASCIITable(
         if (masked === null || typeof masked !== 'object') {
           table.addRow(
             'AdditionalInfo',
-            chargeNestedText(
+            chargeCellText(
               budget,
               safeStringify(
                 masked,
@@ -1403,7 +1388,9 @@ function errorToASCIITable(
                 reportRender,
                 budget,
               ),
-              rowTextLevels(maxRowLength, depth, 'AdditionalInfo'.length),
+              maxRowLength,
+              depth,
+              'AdditionalInfo'.length,
             ),
           );
 
@@ -1988,11 +1975,15 @@ function stringifyValue(
   // reuses one object, which is not circular and would read as a bug in the caller's data.
   const isTracked = typeof value === 'object' && value !== null;
 
+  if (value === WITHHELD) {
+    return REDACTION_FAILED_MARKER;
+  }
+
   if (isTracked) {
-    if (seen.has(value)) {
+    if (value === CIRCULAR || seen.has(value)) {
       noteTruncation(budget, 'circular');
 
-      return CIRCULAR;
+      return '<circular>';
     }
 
     // Releasing `seen` on the way out is what makes a shared subtree render once per
@@ -2037,6 +2028,51 @@ function stringifyValue(
   }
 }
 
+/**
+ * A plain object or array under its own `sensitiveFieldNames`, which name what it holds.
+ * Whoever threw one has nowhere else to say so, since the error holding it as its `cause` is
+ * one the library made.
+ *
+ * @returns The value to print, itself when it has no list, or the text to print instead.
+ */
+function maskUnderOwnList(
+  value: object,
+  rawList: unknown,
+  path: string,
+  seen: WeakSet<object>,
+  budget: RenderBudget,
+  redactFunction: RedactFieldFunction | undefined,
+  report: ReportFormatFailure,
+  reportRender: ReportFormatFailure,
+): object | string {
+  if (rawList === undefined) {
+    return value;
+  }
+
+  const ownPaths = readOwnSensitivePaths(
+    value as Record<string, unknown>,
+    report,
+  );
+
+  if (ownPaths === null) {
+    return '*** (sensitiveFieldNames unreadable)';
+  }
+
+  const masked = redactAddressedValue(
+    value,
+    ownPaths,
+    redactFunction,
+    report,
+    reportRender,
+    budget,
+    seen,
+  );
+
+  return masked === null || typeof masked !== 'object'
+    ? chargeText(budget, safeStringify(masked, path, reportRender, budget))
+    : masked;
+}
+
 function stringifyValueInner(
   value: unknown,
   path: string,
@@ -2071,7 +2107,25 @@ function stringifyValueInner(
     // `join` would then be resolved off that subclass too. Either throw escapes every
     // per-value guard here and reaches only the top-level backstop, which discards the
     // error's message, name, and stack over a single bad value.
-    const source = arrayValue;
+    const masked = maskUnderOwnList(
+      arrayValue,
+      readMemberOrThrew(
+        arrayValue as unknown as Record<string, unknown>,
+        'sensitiveFieldNames',
+      ),
+      path,
+      seen,
+      budget,
+      redactFunction,
+      report,
+      reportRender,
+    );
+
+    if (typeof masked === 'string') {
+      return masked;
+    }
+
+    const source = masked as unknown[];
     const parts: string[] = [];
 
     // The shared enumeration. Called inside the branch rather than once at the top: the
@@ -2284,13 +2338,9 @@ function stringifyValueInner(
         reportRender(ownCause.error, joinPath(path, 'cause'));
       }
 
-      // So does one that a redaction pass withheld, such as a reference back to an object
-      // being rendered: the table never prints the object's other keys, and the walk would.
       const isErrorShaped =
         isReadFailure(ownInfo) ||
         isReadFailure(ownCause) ||
-        ownInfo === REDACTION_FAILED_MARKER ||
-        ownInfo === CIRCULAR ||
         (Boolean(ownInfo) && typeof ownInfo === 'object') ||
         (ownCause !== undefined && ownCause !== null);
 
@@ -2330,37 +2380,22 @@ function stringifyValueInner(
       // one that genuinely held nothing, which is the silent collapse the comment above
       // rules out for a throwing accessor and then allowed one line lower for a refused
       // enumeration.
-      // Under its own `sensitiveFieldNames`, which name its own keys here. Whoever threw a
-      // plain object has nowhere else to say so, since the error holding it as its `cause`
-      // is one the library made.
-      let walked: unknown = value;
+      const walked = maskUnderOwnList(
+        value,
+        rawOwnList,
+        path,
+        seen,
+        budget,
+        redactFunction,
+        report,
+        reportRender,
+      );
 
-      if (rawOwnList !== undefined) {
-        const ownPaths = readOwnSensitivePaths(asRecord, report);
-
-        if (ownPaths === null) {
-          return '*** (sensitiveFieldNames unreadable)';
-        }
-
-        walked = redactAddressedValue(
-          value,
-          ownPaths,
-          redactFunction,
-          report,
-          reportRender,
-          budget,
-          seen,
-        );
-
-        if (walked === null || typeof walked !== 'object') {
-          return chargeText(
-            budget,
-            safeStringify(walked, path, reportRender, budget),
-          );
-        }
+      if (typeof walked === 'string') {
+        return walked;
       }
 
-      const shape = describeContainer(walked as object);
+      const shape = describeContainer(walked);
 
       if (shape.kind === 'unreadable') {
         reportRender(shape.error, path);
