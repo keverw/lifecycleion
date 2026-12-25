@@ -1927,3 +1927,27 @@ test('a replacement made inside a console report is counted for the commit summa
     output.mockRestore();
   }
 });
+
+test('a real exit requested with a message that is not a string prints it first', async () => {
+  const loggerURL = new URL('./index.ts', import.meta.url).href;
+  const script = `
+    const { ConsoleSink, Logger } = await import(${JSON.stringify(loggerURL)});
+    const logger = new Logger({ sinks: [new ConsoleSink()] });
+    const main = async () => {
+      logger.error(new Error('real failure'), { params: { id: 1 }, exitCode: 3 });
+    };
+    void main();
+  `;
+  const child = Bun.spawn([process.execPath, '-e', script], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+
+  expect(exitCode).toBe(3);
+  expect(stdout + stderr).toContain('Error: real failure');
+});

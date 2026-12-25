@@ -312,7 +312,6 @@ export class ComponentStart {
       }
     } finally {
       this.announcedStarts.delete(claim);
-      this.keepCleanupOutcome(settlement);
       try {
         this.core.claims.release(name, claim);
       } finally {
@@ -442,24 +441,6 @@ export class ComponentStart {
       }
     }
     return undefined;
-  }
-
-  /**
-   * A forced start that did not come up leaves the stall it was made over. When that stall
-   * is a late start's cleanup, its stop still leaves the timeout and its error, so the
-   * record of them moves to this attempt, whose token is the current one now.
-   */
-  private keepCleanupOutcome({ name, token }: StartSettlement): void {
-    const { state } = this.core;
-    const outcome = state.lateStartCleanupOutcomes.get(name);
-    if (
-      outcome !== undefined &&
-      token !== undefined &&
-      state.stalledComponents.has(name) &&
-      state.componentStartAttemptTokens.get(name) === token
-    ) {
-      state.lateStartCleanupOutcomes.set(name, { ...outcome, token });
-    }
   }
 
   /**

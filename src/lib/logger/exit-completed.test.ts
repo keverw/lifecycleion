@@ -1604,11 +1604,9 @@ test("a log entry's exit runs when an overridden emit throws for its log event",
 });
 
 for (const isPending of [false, true]) {
-  test(`a log entry's exit runs when rendering its message throws${isPending ? ', with an exit already pending' : ''}`, async () => {
-    const logger = new Logger({
-      sinks: [new ArraySink()],
-      callProcessExit: false,
-    });
+  test(`a log entry whose message is not a string is written as text and its exit runs${isPending ? ', with an exit already pending' : ''}`, async () => {
+    const sink = new ArraySink();
+    const logger = new Logger({ sinks: [sink], callProcessExit: false });
     if (isPending) {
       logger.setBeforeExitCallback(async ({ isFirstExit }) => {
         if (!isFirstExit) {
@@ -1621,15 +1619,45 @@ for (const isPending of [false, true]) {
       expect(logger.isPendingExit).toBe(true);
     }
     // Not a string, as from a JavaScript caller or a caught `any`.
-    const message = new Error('boom') as unknown as string;
-    expect(() =>
-      logger.error(message, { params: { id: 1 }, exitCode: 3 }),
-    ).toThrow(TypeError);
+    const message = new Error('boom {{id}}') as unknown as string;
+    logger.error(message, { params: { id: 1 }, exitCode: 3 });
+    expect(sink.logs.map((entry) => entry.message)).toEqual([
+      'Error: boom {{id}}',
+    ]);
     await waitFor(() => logger.didExit && !logger.isFinishingExit);
     expect(logger.isPendingExit).toBe(false);
     expect(logger.exitCode).toBe(3);
   });
 }
+
+test('a message whose text cannot be read does not throw out of the log call', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({
+    sinks: [sink],
+    diagnosticSinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+  const hostile = new Proxy(
+    {},
+    {
+      get: () => {
+        throw new Error('cannot read');
+      },
+      ownKeys: () => {
+        throw new Error('cannot list');
+      },
+    },
+  );
+  for (const message of [hostile, Symbol('s'), null, undefined, 5]) {
+    logger.error(message as string, { params: { id: 1 } });
+    logger.error(message as string);
+  }
+  expect(sink.logs).toHaveLength(10);
+  expect(sink.logs.every((entry) => typeof entry.message === 'string')).toBe(
+    true,
+  );
+  await logger.close();
+});
 
 test("the endsProcessOnExit getter sees a log entry's valid exit code pending on its first read", () => {
   const reads: Array<number | undefined> = [];

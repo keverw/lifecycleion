@@ -291,6 +291,7 @@ logger.error('Non-fatal error'); // Process continues
 - The exit code is included in the `LogEntry` that sinks receive, so custom sinks can see when a log will trigger an exit
 - The `exitCode` must be a number. Non-numeric values (including numeric strings) are ignored and won't trigger exit. `NaN` is a number, so it is not ignored: the entry exits exactly as `logger.exit(NaN)` does - code 1 for a real exit (recorded as `entry.exitCode: 1`, with one exception described in [Exit Behavior](#exit-behavior)), or a simulated exit that keeps `NaN` as a failure code
 - When several exits overlap, the last non-zero code wins until the exit is committed, as described in [Exit Behavior](#exit-behavior)
+- A message is typed as a string, but one that is not, such as a caught `Error` passed from JavaScript, is logged as its text (`Error: boom`) without filling in `params`, and its `exitCode` counts as usual
 - An `exitCode` still counts after the logger has closed. That includes an exit that is committing, which closes the logger. The entry itself is not written, but the request reaches `exit()` exactly as a direct call would. So it can replace a pending code, be reported as ignored behind a committed real exit, or start the next simulated exit
 
 ### Template Strings With Parameters

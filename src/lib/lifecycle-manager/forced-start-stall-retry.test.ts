@@ -244,3 +244,180 @@ test('a hung forced start that comes up late is stopped when the stall it was ma
     await logger.close();
   }
 });
+
+for (const { when, state, error } of [
+  {
+    when: 'just after the forced start fails',
+    state: 'starting-timed-out',
+    error: 'original',
+  },
+  {
+    when: 'as the forced start is aborted',
+    state: 'starting-timed-out',
+    error: 'original',
+  },
+  {
+    when: 'while the forced start is pending, which then fails',
+    state: 'stopped',
+    error: 'retry failed',
+  },
+]) {
+  test(`a stalled late-start cleanup that finishes ${when} leaves ${state}`, async () => {
+    const { logger, manager } = setup();
+    const first = deferred();
+    const second = deferred();
+    const cleanup = deferred();
+    second.promise.catch(() => {});
+    let startCalls = 0;
+    let stopCalls = 0;
+    const isAbort = when === 'as the forced start is aborted';
+
+    class Component extends BaseComponent {
+      constructor() {
+        super(logger, { name: 'late' });
+      }
+
+      public start(signal?: AbortSignal): Promise<void> {
+        startCalls++;
+        if (startCalls === 1) {
+          return first.promise;
+        }
+        if (isAbort) {
+          signal?.addEventListener('abort', () => cleanup.resolve(), {
+            once: true,
+          });
+        }
+        return second.promise;
+      }
+
+      public stop(): Promise<void> {
+        stopCalls++;
+        return stopCalls === 1 ? cleanup.promise : Promise.resolve();
+      }
+
+      public onShutdownForce(): void {
+        throw new Error('force failed');
+      }
+    }
+
+    const component = new Component();
+    Object.defineProperty(component, 'startupTimeoutMS', { value: 50 });
+    Object.defineProperty(component, 'shutdownGracefulTimeoutMS', {
+      value: 20,
+    });
+    await manager.registerComponent(component);
+    try {
+      const timedOut = await manager.startComponent('late');
+      first.resolve();
+      for (
+        let waited = 0;
+        manager.getStalledComponentNames().length === 0 && waited < 5000;
+        waited += 10
+      ) {
+        await sleep(10);
+      }
+      expect(manager.getStalledComponentNames()).toEqual(['late']);
+      const stoppedStates: unknown[] = [];
+      manager.on('component:stopped', (event) => {
+        stoppedStates.push(
+          (event as { status?: { state?: string } }).status?.state,
+        );
+      });
+      const forced = manager.startComponent('late', { forceStalled: true });
+      if (when === 'just after the forced start fails') {
+        second.reject(new Error('retry failed'));
+        await Promise.resolve();
+        cleanup.resolve();
+      } else if (!isAbort) {
+        cleanup.resolve();
+        await sleep(10);
+        expect(manager.getStalledComponentNames()).toEqual([]);
+        second.reject(new Error('retry failed'));
+      }
+      expect((await forced).success).toBe(false);
+      await sleep(20);
+      const status = manager.getComponentStatus('late');
+      expect(status?.state).toBe(state as never);
+      if (error === 'original') {
+        expect(status?.lastError).toBe(timedOut.error);
+        expect(stoppedStates).toEqual([state]);
+      } else {
+        expect(status?.lastError?.message).toBe(error);
+      }
+      // Nothing is left holding the first start's error.
+      expect(
+        (
+          manager as unknown as {
+            state: { lateStartCleanupOutcomes: Map<string, unknown> };
+          }
+        ).state.lateStartCleanupOutcomes.size,
+      ).toBe(0);
+    } finally {
+      cleanup.resolve();
+      second.resolve();
+      await sleep(20);
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
+
+for (const ending of ['resolves', 'rejects']) {
+  test(`a forced start that reported an unexpected stop is not brought back when the stalled late-start cleanup finishes and its start() then ${ending}`, async () => {
+    const { logger, manager } = setup();
+    const component = new Plain(logger, 'late');
+    const first = deferred();
+    const second = deferred();
+    const cleanup = deferred();
+    second.promise.catch(() => {});
+    let startCalls = 0;
+    component.start = () => {
+      startCalls++;
+      return startCalls === 1 ? first.promise : second.promise;
+    };
+    component.stop = () => cleanup.promise;
+    component.onShutdownForce = () => {
+      throw new Error('force failed');
+    };
+    Object.defineProperty(component, 'startupTimeoutMS', { value: 50 });
+    Object.defineProperty(component, 'shutdownGracefulTimeoutMS', {
+      value: 20,
+    });
+    await manager.registerComponent(component);
+    try {
+      await manager.startComponent('late');
+      first.resolve();
+      for (
+        let waited = 0;
+        manager.getStalledComponentNames().length === 0 && waited < 5000;
+        waited += 10
+      ) {
+        await sleep(10);
+      }
+      expect(manager.getStalledComponentNames()).toEqual(['late']);
+      const forced = manager.startComponent('late', { forceStalled: true });
+      const crash = new Error('connection lost');
+      (
+        component as unknown as { reportUnexpectedStop: (e: Error) => void }
+      ).reportUnexpectedStop(crash);
+      cleanup.resolve();
+      await sleep(10);
+      expect(manager.getStalledComponentNames()).toEqual([]);
+      expect(manager.getComponentStatus('late')?.state).toBe('stopped');
+      if (ending === 'resolves') {
+        second.resolve();
+      } else {
+        second.reject(new Error('retry failed'));
+      }
+      expect((await forced).code).toBe('component_unexpected_stop');
+      const status = manager.getComponentStatus('late');
+      expect(status?.state).toBe('stopped');
+      expect(status?.lastError).toBe(crash);
+    } finally {
+      cleanup.resolve();
+      second.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}

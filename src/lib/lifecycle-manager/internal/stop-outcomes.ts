@@ -185,6 +185,9 @@ export class StopOutcomes {
         !isCompletedDuringStallRetry
       ) {
         this.core.state.stalledComponents.delete(name);
+        // What a late start's cleanup would have left goes with its stall: the newer
+        // attempt decides the status now, and the record holds an error.
+        this.core.state.lateStartCleanupOutcomes.delete(name);
         this.core.registry.updateStartedFlag();
         this.core.lifecycleEvents.componentStalledResolved(
           name,
@@ -258,14 +261,27 @@ export class StopOutcomes {
    */
   public markComponentStopped(name: string): void {
     return this.core.dispatcher.withTransition(() => {
+      // A forced start that reported an unexpected stop and has not answered yet - its
+      // claim is still held, though `start()` may have settled: the stop finishing here
+      // is the old stall's, and the error and the flag are that start's, which it
+      // answers with. Kept, and the state is `stopped`, which that start answers by.
+      const claim = this.core.state.componentClaims.get(name);
+      const isUnexpectedStopOfPendingStart =
+        this.core.state.componentUnexpectedStopHadError.has(name) &&
+        claim !== undefined &&
+        claim.stop === undefined &&
+        this.core.state.claimsTaken.has(claim.claim);
       // A late-start cleanup's stop leaves the state the cleanup recorded - usually
       // `starting-timed-out` with the timeout error - not `stopped`: the start that
-      // brought the component up timed out, and the status says so.
+      // brought the component up timed out, and the status says so. One that stalled is
+      // still that stop, whatever forced starts have failed over it since.
       const lateCleanup = this.core.state.lateStartCleanupOutcomes.get(name);
       const isLateStartCleanupStop =
         lateCleanup !== undefined &&
-        this.core.state.componentStartAttemptTokens.get(name) ===
-          lateCleanup.token;
+        !isUnexpectedStopOfPendingStart &&
+        (this.core.state.stalledComponents.has(name) ||
+          this.core.state.componentStartAttemptTokens.get(name) ===
+            lateCleanup.token);
       this.core.state.componentStates.set(
         name,
         isLateStartCleanupStop ? lateCleanup.state : 'stopped',
@@ -281,16 +297,6 @@ export class StopOutcomes {
       this.core.shutdownPass.noteWorkSettled(name);
       // The stop is over, so no earlier attempt of it is left to finish it.
       this.core.state.stalledStopEarlierTokens.delete(name);
-      // A forced start that reported an unexpected stop and has not answered yet - its
-      // claim is still held, though `start()` may have settled: the stop finishing here
-      // is the old stall's, and the error and the flag are that start's, which it
-      // answers with. Kept.
-      const claim = this.core.state.componentClaims.get(name);
-      const isUnexpectedStopOfPendingStart =
-        this.core.state.componentUnexpectedStopHadError.has(name) &&
-        claim !== undefined &&
-        claim.stop === undefined &&
-        this.core.state.claimsTaken.has(claim.claim);
       // Clear the stall/timeout error so lastError reflects a clean stop.
       if (!isUnexpectedStopOfPendingStart) {
         this.core.state.componentErrors.set(

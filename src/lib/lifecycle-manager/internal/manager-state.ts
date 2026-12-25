@@ -382,7 +382,7 @@ export class LifecycleManagerState {
   // come up in the same turn would otherwise each leave the attach to the other.
   public componentsAwaitingSignalCheck = new Set<string>();
   // The state and error a late-start cleanup's stop leaves its component in, keyed by
-  // name with the cleanup's start token. Written by `markComponentStopped()` itself, so
+  // name with the cleanup's start token. Kept while that stop is stalled. Written by `markComponentStopped()` itself, so
   // the cleanup's `component:stopped` carries the status the component keeps rather than
   // a `stopped` the cleanup then rewrote without an event.
   public lateStartCleanupOutcomes = new Map<string, LateStartCleanupOutcome>();

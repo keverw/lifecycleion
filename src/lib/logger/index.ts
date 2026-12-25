@@ -21,6 +21,7 @@ import {
 } from '../global-event-target';
 import { CurlyBrackets } from '../curly-brackets';
 import { MAX_RENDER_LENGTH } from '../internal/render-budget';
+import { stringifyValue } from '../stringify-value';
 import {
   adoptResult,
   containDeferredResult,
@@ -1272,64 +1273,6 @@ export class Logger extends EventEmitter {
   }
 
   /**
-   * Report a failure from one of this logger's own `'logger'` event handlers.
-   *
-   * Deliberately does **not** use the standard `'error'` channel the base class uses.
-   * Logging emits a `'logger'` event, so a handler failure reported on that channel is
-   * logged, which emits again, which fails again. The logger sends it through the separate
-   * diagnostic event and sink path instead. A failure in a diagnostic listener itself is
-   * already on the terminal path and goes directly to the guarded console rung.
-   *
-   * Failures from handlers on *other* Lifecycleion emitters are unaffected and still
-   * reach this logger's sinks through `registerReportErrorListener()`.
-   */
-  protected override handleEventHandlerFailure(
-    event: string,
-    error: unknown,
-    data?: unknown,
-  ): void {
-    if (isConsoleReportActive()) {
-      return;
-    }
-    // Normalized rather than trusted: a handler is free to `throw null` or reject with a
-    // string, and reading `.message` off that directly would throw a `TypeError` out of
-    // the log call that emitted the event.
-    const cause = toError(error);
-    // Rendered as the base class does: a JavaScript caller can emit a symbol, which a
-    // template literal would throw on.
-    const eventName = renderEventName(event);
-
-    const failure = new Error(
-      `Error in a logger event handler for ${eventName}: ${describeError(cause)}`,
-      { cause },
-    );
-
-    // The diagnostic event is already the logger's failure channel. A failure in one of
-    // its listeners cannot be sent through it again, so it ends at the console rung. Keep
-    // the original diagnostic in that terminal line too: when this listener is the only
-    // destination, reporting only its secondary failure would discard the first one. The
-    // payload is still untrusted because `Logger` inherits public `emit()`; a caller can
-    // emit this event with a primitive or a throwing `message` accessor.
-    if (event === 'diagnostic') {
-      const message = readUnknownMember(data, 'message');
-      reportToConsole(
-        typeof message !== 'string'
-          ? failure.message
-          : `${message} (diagnostic listener also failed: ${describeError(cause)})`,
-      );
-      return;
-    }
-
-    this.reportDiagnostic({
-      timestamp: ms(),
-      kind: 'event-handler',
-      error: failure,
-      message: failure.message,
-      event: eventName,
-    });
-  }
-
-  /**
    * Internal method to handle all log operations
    */
   protected handleLog(
@@ -1380,44 +1323,6 @@ export class Logger extends EventEmitter {
     const entryExit = isExitCodeRequest(exitCode)
       ? this.reserveEntryExit(exitCode, this.isOriginalExit())
       : undefined;
-    try {
-      this.writeEntry(
-        type,
-        template,
-        options,
-        timestamp,
-        entryExit?.code,
-        shouldSuppressFailureReport,
-      );
-    } finally {
-      // Handle exit if requested (any number, `NaN` included; see
-      // `isExitCodeRequest`). Run even when writing the entry throws - a message that is
-      // not a string, an overridden `emit` - so a recorded request is never left pending
-      // without its `exit()`.
-      if (isExitCodeRequest(exitCode)) {
-        this._isEntryExitReserved = entryExit?.isReserved === true;
-        try {
-          this.exitForEntry(exitCode);
-        } finally {
-          this._isEntryExitReserved = false;
-        }
-      }
-    }
-  }
-
-  /**
-   * Render a log entry, hand it to every sink and emit its `'logger'` event.
-   * `entryExitCode` is the code of the exit the entry requests, which `handleLog()` runs
-   * once this is done.
-   */
-  private writeEntry(
-    type: LogType,
-    template: string,
-    options: ReturnType<typeof snapshotLogOptions>,
-    timestamp: number,
-    entryExitCode: number | undefined,
-    shouldSuppressFailureReport: boolean,
-  ): void {
     // Control characters are stripped as well as the ends trimmed. The text sinks frame
     // these as `[service] [entity]` prefixes with nothing escaped, so a name carrying a
     // line break - one built from request data, say - ended the line early and started
@@ -1659,26 +1564,37 @@ export class Logger extends EventEmitter {
 
     const messageParams = redactedParams ?? params;
 
+    // A message that is not a string - an `Error` a JavaScript caller or a caught `any`
+    // passed - is written as its text, so the log call neither throws nor loses it. Not
+    // rendered as a template: that text is data, not one the caller wrote.
+    const isTemplate = typeof template === 'string';
+    const messageTemplate = isTemplate
+      ? template
+      : stringifyValue(template, { onFormatError: this.formatErrorHandler() });
+
     // The logger's own handler, carried into the render. Without it this was the widest
     // silent surface in the library: every `{{...}}` in every log line goes through here,
     // and a placeholder whose value refused to be read rendered the same `(null)` a typo
     // does. The options object is built only when a handler exists, so an ordinary log
     // call allocates nothing for it.
-    const message = messageParams
-      ? CurlyBrackets(template, messageParams, undefined, {
-          onFormatError: this.formatErrorHandler(),
-          // Pinned rather than inherited. `maxRenderLength` exists for callers rendering
-          // templates for something other than a log line - an email body, a document -
-          // who may raise it or turn it off for their own payloads. A log line is the
-          // other case entirely: this bounds what every sink is handed per line, so it
-          // must not move because the template default did.
-          //
-          // No truncation handler: the `[max length exceeded]` marker lands in the
-          // message a reader already sees, and a callback per truncated line is the flood
-          // every other bound in this file exists to avoid.
-          maxRenderLength: MAX_RENDER_LENGTH,
-        })
-      : template;
+    const message =
+      isTemplate && messageParams
+        ? CurlyBrackets(template, messageParams, undefined, {
+            onFormatError: this.formatErrorHandler(),
+            // Pinned rather than inherited. `maxRenderLength` exists for callers rendering
+            // templates for something other than a log line - an email body, a document -
+            // who may raise it or turn it off for their own payloads. A log line is the
+            // other case entirely: this bounds what every sink is handed per line, so it
+            // must not move because the template default did.
+            //
+            // No truncation handler: the `[max length exceeded]` marker lands in the
+            // message a reader already sees, and a callback per truncated line is the flood
+            // every other bound in this file exists to avoid.
+            maxRenderLength: MAX_RENDER_LENGTH,
+          })
+        : messageTemplate;
+
+    const entryExitCode = entryExit?.code;
 
     // Create log entry
     const entry: LogEntry = {
@@ -1686,7 +1602,7 @@ export class Logger extends EventEmitter {
       type,
       serviceName,
       entityName,
-      template,
+      template: messageTemplate,
       message,
       params,
       redactedParams,
@@ -1745,12 +1661,84 @@ export class Logger extends EventEmitter {
       }
     }
 
-    // Emit log event
-    this.emit('logger', {
-      eventType: 'log',
-      logType: type,
-      message,
-      timestamp,
+    try {
+      // Emit log event
+      this.emit('logger', {
+        eventType: 'log',
+        logType: type,
+        message,
+        timestamp,
+      });
+    } finally {
+      // Handle exit if requested (any number, `NaN` included; see
+      // `isExitCodeRequest`). Run even when the event's emit throws - an overridden
+      // `emit` - so a recorded request is never left pending without its `exit()`.
+      if (isExitCodeRequest(exitCode)) {
+        this._isEntryExitReserved = entryExit?.isReserved === true;
+        try {
+          this.exitForEntry(exitCode);
+        } finally {
+          this._isEntryExitReserved = false;
+        }
+      }
+    }
+  }
+
+  /**
+   * Report a failure from one of this logger's own `'logger'` event handlers.
+   *
+   * Deliberately does **not** use the standard `'error'` channel the base class uses.
+   * Logging emits a `'logger'` event, so a handler failure reported on that channel is
+   * logged, which emits again, which fails again. The logger sends it through the separate
+   * diagnostic event and sink path instead. A failure in a diagnostic listener itself is
+   * already on the terminal path and goes directly to the guarded console rung.
+   *
+   * Failures from handlers on *other* Lifecycleion emitters are unaffected and still
+   * reach this logger's sinks through `registerReportErrorListener()`.
+   */
+  protected override handleEventHandlerFailure(
+    event: string,
+    error: unknown,
+    data?: unknown,
+  ): void {
+    if (isConsoleReportActive()) {
+      return;
+    }
+    // Normalized rather than trusted: a handler is free to `throw null` or reject with a
+    // string, and reading `.message` off that directly would throw a `TypeError` out of
+    // the log call that emitted the event.
+    const cause = toError(error);
+    // Rendered as the base class does: a JavaScript caller can emit a symbol, which a
+    // template literal would throw on.
+    const eventName = renderEventName(event);
+
+    const failure = new Error(
+      `Error in a logger event handler for ${eventName}: ${describeError(cause)}`,
+      { cause },
+    );
+
+    // The diagnostic event is already the logger's failure channel. A failure in one of
+    // its listeners cannot be sent through it again, so it ends at the console rung. Keep
+    // the original diagnostic in that terminal line too: when this listener is the only
+    // destination, reporting only its secondary failure would discard the first one. The
+    // payload is still untrusted because `Logger` inherits public `emit()`; a caller can
+    // emit this event with a primitive or a throwing `message` accessor.
+    if (event === 'diagnostic') {
+      const message = readUnknownMember(data, 'message');
+      reportToConsole(
+        typeof message !== 'string'
+          ? failure.message
+          : `${message} (diagnostic listener also failed: ${describeError(cause)})`,
+      );
+      return;
+    }
+
+    this.reportDiagnostic({
+      timestamp: ms(),
+      kind: 'event-handler',
+      error: failure,
+      message: failure.message,
+      event: eventName,
     });
   }
 
