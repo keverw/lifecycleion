@@ -122,43 +122,32 @@ export class MultiColumnASCIITable {
 
     const numColumns = this.headers.length;
 
-    if (widthMode === 'fixed') {
-      const availableWidth = tableWidth - (numColumns + 1) * 3 + 1;
-      const columnWidth = Math.floor(availableWidth / numColumns);
-      const extraWidth = availableWidth % numColumns;
-      const columnWidths = new Array(numColumns).fill(columnWidth);
-
-      // if there is any remaining width (extraWidth), we distribute it evenly among the columns starting from the first column.
-      for (let i = 0; i < extraWidth; i++) {
-        columnWidths[i] += 1;
-      }
-
-      return columnWidths as number[];
-    }
-
-    const availableWidth = tableWidth - (numColumns + 1) * 3 + 1;
-    const maxColumnWidth = Math.floor(availableWidth / numColumns);
-    const totalContentWidth = this.headers.reduce(
-      (sum, header) => sum + stringWidth(header),
+    // Each column adds a border and a space on either side, and the last one its border.
+    // At least one character is left per column, as at `getMinimumWidth()`.
+    const availableWidth = Math.max(
+      numColumns,
+      tableWidth - numColumns * 3 - 1,
+    );
+    // In `flex` mode a column starts at the width of its header, when they all fit.
+    const headerWidths = this.headers.map((header) => stringWidth(header));
+    const totalHeaderWidth = headerWidths.reduce(
+      (sum, width) => sum + width,
       0,
     );
+    const baseWidths =
+      widthMode === 'flex' && totalHeaderWidth <= availableWidth
+        ? headerWidths
+        : headerWidths.map(() => 0);
 
-    if (availableWidth >= totalContentWidth) {
-      const remainingWidth = availableWidth - totalContentWidth;
-      const extraCharWidth = Math.floor(remainingWidth / numColumns);
-      const extraCharRemainder = remainingWidth % numColumns;
+    // What is left is split evenly, the first columns taking what does not divide.
+    const remainingWidth =
+      availableWidth - baseWidths.reduce((sum, width) => sum + width, 0);
+    const extraWidth = Math.floor(remainingWidth / numColumns);
+    const remainder = remainingWidth % numColumns;
 
-      const columnWidths = this.headers.map((header, index) => {
-        const extraWidth = index < extraCharRemainder ? 1 : 0;
-        return stringWidth(header) + extraCharWidth + extraWidth;
-      });
-
-      return columnWidths;
-    } else {
-      const columnWidths = this.headers.map(() => maxColumnWidth);
-
-      return columnWidths;
-    }
+    return baseWidths.map(
+      (width, index) => width + extraWidth + (index < remainder ? 1 : 0),
+    );
   }
 
   private renderRow(row: string[], columnWidths: number[]): string {
