@@ -29,9 +29,9 @@ describe('joinErrorObject', () => {
     expect(joinErrorObject('', 'boom')).toBe('boom');
   });
 
-  test('holds the prefix to the render limit and keeps the error', () => {
+  test('holds the prefix to a tenth of the render limit and keeps the error', () => {
     const line = joinErrorObject('x'.repeat(2_000_000), 'boom');
-    expect(line.length).toBeLessThan(1_000_100);
+    expect(line.length).toBeLessThan(100_100);
     expect(line).toEndWith(`[max length exceeded]: ${DOUBLE_EOL}boom`);
   });
 });

@@ -1995,7 +1995,11 @@ test('an ordinary log call does not write out an error its options hold, whateve
     get: (target, key): unknown =>
       typeof key === 'symbol' ? true : Reflect.get(target, key),
   });
-  for (const options of [plain, answersAnySymbol]) {
+  const echoesSymbols = new Proxy(plain, {
+    get: (target, key): unknown =>
+      typeof key === 'symbol' ? key : Reflect.get(target, key),
+  });
+  for (const options of [plain, answersAnySymbol, echoesSymbols]) {
     logger.info('Started', options);
     logger.service('jobs').warn('Started', options);
     logger.service('jobs').entity('worker').raw('Started', options);
@@ -2003,27 +2007,32 @@ test('an ordinary log call does not write out an error its options hold, whateve
   for (const { message, template } of sink.logs) {
     expect([message, template]).toEqual(['Started', 'Started']);
   }
-  expect(sink.logs).toHaveLength(6);
+  expect(sink.logs).toHaveLength(9);
   await logger.close();
 });
 
-test('an errorObject() entry holds its prefix and its error to the render limit', async () => {
+test('an errorObject() entry holds its error to the render limit', async () => {
   const sink = new ArraySink();
   const logger = new Logger({ sinks: [sink], callProcessExit: false });
-  const big = 'x'.repeat(2_000_000);
-  const named = new Error(big);
-  named.name = big;
-  for (const prefix of ['failed', big, named as unknown as string]) {
-    for (const params of [undefined, { id: 1 }]) {
-      logger.errorObject(prefix, new Error(big), { params });
-    }
+  const error = new Error('x'.repeat(1_100_000));
+  error.stack = undefined;
+  logger.errorObject('failed', error);
+  for (const text of [sink.logs[0].message, sink.logs[0].template]) {
+    expect(text.length).toBeLessThan(1_000_100);
+    expect(text).toEndWith('[max length exceeded]');
   }
-  expect(sink.logs).toHaveLength(6);
-  for (const { message, template } of sink.logs) {
-    for (const text of [message, template]) {
-      expect(text.length).toBeLessThan(2_000_200);
-      expect(text).toEndWith('[max length exceeded]');
-    }
+  await logger.close();
+});
+
+test('an errorObject() prefix that is a huge Error is held to the prefix limit', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const prefix = new Error('x'.repeat(1_100_000));
+  prefix.name = prefix.message;
+  logger.errorObject(prefix as unknown as string, new Error('boom'));
+  for (const text of [sink.logs[0].message, sink.logs[0].template]) {
+    expect(text.length).toBeLessThan(110_000);
+    expect(text).toContain('boom');
   }
   await logger.close();
 });
@@ -2045,3 +2054,66 @@ test('a long errorObject() prefix does not push out the error or cut a placehold
   expect(padded).toContain('database unavailable');
   await logger.close();
 });
+
+test('an errorObject() call still writes its error through a handleLog() override that spreads the options', async () => {
+  class TaggingLogger extends Logger {
+    protected override handleLog(
+      ...[type, template, options]: Parameters<Logger['handleLog']>
+    ): void {
+      super.handleLog(type, template, { ...options, tags: ['app'] });
+    }
+  }
+  const sink = new ArraySink();
+  const logger = new TaggingLogger({ sinks: [sink], callProcessExit: false });
+  logger.errorObject('failed', new Error('boom'));
+  logger.service('jobs').errorObject('failed', new Error('boom'));
+  for (const entry of sink.logs) {
+    expect(entry.message).toContain('boom');
+    expect(entry.tags).toEqual(['app']);
+  }
+  expect(sink.logs).toHaveLength(2);
+  await logger.close();
+});
+
+for (const how of ['error', 'errorObject'] as const) {
+  test(`${how}() writes the entry and runs its exit when filling in the message throws`, async () => {
+    const sink = new ArraySink();
+    const logger = new Logger({
+      sinks: [sink],
+      diagnosticSinks: [new ArraySink()],
+      callProcessExit: false,
+    });
+    const failures: unknown[] = [];
+    logger.on('diagnostic', (diagnostic) => {
+      failures.push((diagnostic as { error?: unknown }).error);
+    });
+    // As the engine does for a template near its string limit, which takes about 512 MB.
+    const tooLong = new RangeError('Invalid string length');
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const realReplace = String.prototype.replace;
+    const spy = spyOn(String.prototype, 'replace').mockImplementation(function (
+      this: string,
+      ...args: unknown[]
+    ): string {
+      if (String(this) === 'job {{id}}') {
+        throw tooLong;
+      }
+      return Reflect.apply(realReplace, this, args) as string;
+    });
+    try {
+      const options = { params: { id: 7 }, exitCode: 3 };
+      if (how === 'error') {
+        logger.error('job {{id}}', options);
+      } else {
+        logger.errorObject('job {{id}}', new Error('boom'), options);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(logger.exitCode).toBe(3);
+    expect(sink.logs).toHaveLength(1);
+    expect(sink.logs[0].message).toStartWith('job {{id}}');
+    expect(failures).toEqual([tooLong]);
+  });
+}
