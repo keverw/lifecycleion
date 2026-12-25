@@ -113,7 +113,10 @@ interface CurlyBracketsFunction {
 // `\s*` on both sides of a lazy `[^{}]+?`, so an unclosed `{{` followed by whitespace
 // made the regexp engine retry every possible division of that whitespace. A few hundred
 // spaces already took seconds. Trimming belongs below, after the one linear match.
-const PLACEHOLDER_PATTERN = /(?:\\)?{{([^{}]+?)(?:\\)?}}/g;
+//
+// The last branch is an escaped `{{` or `}}` that is part of no placeholder, such as the
+// end of nested JSON that went through `escape()`.
+const PLACEHOLDER_PATTERN = /(?:\\)?{{([^{}]+?)(?:\\)?}}|\\({{|}})/g;
 
 /**
  * Whether template lookup may read `key` from `value`.
@@ -217,7 +220,7 @@ const CurlyBrackets: CurlyBracketsFunction = function (
   options?: CurlyBracketsOptions,
 ): string {
   // Short-circuit if no brackets - no need to process
-  if (!str.includes('{{')) {
+  if (!str.includes('{{') && !str.includes('\\}}')) {
     return str;
   }
 
@@ -325,9 +328,9 @@ CurlyBrackets.compileTemplate = function (
       },
     });
 
-    return str.replace(PLACEHOLDER_PATTERN, (match, p1: string) => {
+    return str.replace(PLACEHOLDER_PATTERN, (match, p1?: string) => {
       if (typeof p1 !== 'string') {
-        return match;
+        return match.slice(1);
       }
 
       const hasLeadingEscape = match.startsWith('\\');
@@ -492,6 +495,8 @@ function rootPathAt(placeholder: string, path: string): string {
 
 /**
  * Escapes placeholders in a string by prefixing them with a backslash, preventing them from being replaced when processed.
+ * Every `{{` and `}}` is escaped, part of a placeholder or not, and rendering gives each back. One already escaped
+ * is left as it is, so it renders without its backslash.
  *
  * @param {string} str - The string in which to escape placeholders.
  * @returns {string} - The string with placeholders escaped.
