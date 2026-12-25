@@ -35,7 +35,7 @@ describe('toError', () => {
     };
 
     expect(toError(hostile).message).toBe(
-      'Non-error value thrown: unknown value',
+      'Non-error value thrown: [object Object]',
     );
     expect(toError(hostile).cause).toBe(hostile);
   });
@@ -45,7 +45,9 @@ describe('toError', () => {
 
     // Asserted on the returned value rather than with `.not.toThrow()`: Bun's matcher
     // treats a *returned* Error as a thrown one, and returning an Error is the whole job.
-    expect(toError(bare).message).toBe('Non-error value thrown: unknown value');
+    expect(toError(bare).message).toBe(
+      'Non-error value thrown: [object Object]',
+    );
     expect(toError(bare).cause).toBe(bare);
   });
 });
@@ -300,4 +302,39 @@ test('proxy-wrapped errors follow the runtime brand check', () => {
   } else {
     expect(result).toBe(proxy);
   }
+});
+
+describe('a thrown object is not described by its own text', () => {
+  class Token {
+    public toString(): string {
+      return 'hunter2';
+    }
+  }
+
+  test.each([
+    ['an array', ['hunter2'], '[object Object]'],
+    ['a URL', new URL('https://user:hunter2@host.test/'), '[object Object]'],
+    ['a class with toString()', new Token(), '[object Object]'],
+    ['a function', () => 'hunter2', '[function]'],
+  ])('%s', (_name, value, description) => {
+    const error = toError(value);
+    expect(error.message).toBe(`Non-error value thrown: ${description}`);
+    expect(error.cause).toBe(value);
+    expect(describeError(value)).toBe(error.message);
+  });
+
+  test('an async toString() is not called, so nothing rejects unobserved', async () => {
+    let calls = 0;
+    const value = {
+      toString: () => {
+        calls++;
+        return Promise.reject(new Error('unobserved'));
+      },
+    };
+    toError(value);
+    describeError(value);
+    describeError(Object.assign(new Error('x'), { message: value }));
+    await Promise.resolve();
+    expect(calls).toBe(0);
+  });
 });

@@ -4099,7 +4099,7 @@ describe('HTTPClient — adapter marker flags', () => {
     expect(response.isCanceled).toBe(false);
     expect(builder.error?.code).toBe('adapter_error');
     expect(builder.error?.cause?.message).toBe(
-      'Non-error value thrown: unknown value',
+      'Non-error value thrown: [object Object]',
     );
   });
 

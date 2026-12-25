@@ -1500,3 +1500,31 @@ for (const doesConsoleReenter of [false, true]) {
     }
   });
 }
+
+test('a transformer failure that reaches the console leaves out its cause, which can quote a masked value', async () => {
+  const captured = muteConsoleError();
+  try {
+    const logger = new Logger({
+      sinks: [
+        new ArraySink({
+          transformer: (entry) => {
+            throw new Error(
+              `cannot read ${String(entry.params?.['password'])}`,
+            );
+          },
+        }),
+      ],
+      callProcessExit: false,
+    });
+    logger.info('pw={{password}}', {
+      params: { password: 'hunter2secret' },
+      redactedKeys: ['password'],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(captured.join('\n')).toContain('Transform failed for <transformer>');
+    expect(captured.join('\n')).not.toContain('hunter2secret');
+    await logger.close();
+  } finally {
+    restoreConsoleError();
+  }
+});
