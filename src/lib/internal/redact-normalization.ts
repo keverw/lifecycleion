@@ -296,6 +296,8 @@ export function normalizeAlongRedactPaths(
   paths: RedactPath[],
   aliases: ForwardingAliases,
   report: ReportFormatFailure,
+  /** How many containers a pass may descend into. Tests lower it. */
+  maxContainers: number = MAX_REDACTION_ENTRIES,
 ): void {
   const copies = new Map<object, object>();
 
@@ -359,7 +361,7 @@ export function normalizeAlongRedactPaths(
   // over-masking is the safe direction, and it costs one write per stacked pair rather than
   // the scan that ran out. Still *said*, since a marker only says that a value was withheld
   // and this is the why.
-  let budget = MAX_REDACTION_ENTRIES;
+  let budget = maxContainers;
 
   // The `(container, node)` pairs already descended. Re-descending one is a strict no-op -
   // the copy comes back from `copies`, `defineEntry` rewrites the identical value, and the
@@ -489,7 +491,7 @@ export function normalizeAlongRedactPaths(
         if (budget <= 0) {
           report(
             new Error(
-              `redactedKeys normalization stopped after ${String(MAX_REDACTION_ENTRIES)} containers; every container not yet reached was withheld`,
+              `redactedKeys normalization stopped after ${String(maxContainers)} containers; every container not yet reached was withheld`,
             ),
             '<redactedKeys>',
           );
