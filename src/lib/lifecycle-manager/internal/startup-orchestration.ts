@@ -63,7 +63,16 @@ class StartupRun {
   // rolls back too - neither stops the same component twice nor skips the ones it had
   // not reached.
   public readonly rolledBackNames = new Set<string>();
-  public readonly bulkStartup: ActiveBulkStartup;
+  public readonly bulkStartup: ActiveBulkStartup = {
+    dependencyReads: new Map<BaseComponent, DependencyRead>(),
+    isRollingBack: false,
+    isOrdering: true,
+    isCompleting: false,
+    initialOrderNames: new Set<string>(),
+    reachedNames: new Set<string>(),
+    frozenAutoStarts: new Set<string>(),
+    keptLateStarts: new Set<string>(),
+  };
   // The order the next drain of the batch loop starts with: the initial order, then
   // empty for the drains that only own follow-up batches.
   public startupOrder: string[] = [];
@@ -79,20 +88,7 @@ class StartupRun {
     // The stalls recorded when this startup began, by record: rollback does not hold
     // back what this startup started for them, but does for a stall recorded since.
     public readonly stallsBeforeStartup: WeakSet<ComponentStallInfo>,
-    // What a start that hangs while this startup runs goes by.
-    shouldKeepStuckDependencies: boolean,
   ) {
-    this.bulkStartup = {
-      dependencyReads: new Map<BaseComponent, DependencyRead>(),
-      isRollingBack: false,
-      isOrdering: true,
-      isCompleting: false,
-      initialOrderNames: new Set<string>(),
-      reachedNames: new Set<string>(),
-      frozenAutoStarts: new Set<string>(),
-      keptLateStarts: new Set<string>(),
-      shouldKeepStuckDependencies,
-    };
     // Counted from when the startup was called: its option reads, signal attach and
     // `signals-attached` listeners are caller code that spends the budget too.
     this.deadline =
@@ -348,6 +344,8 @@ export class StartupOrchestration {
     // waits until the attach has succeeded and no shutdown has begun, so a refusal
     // releases the latch, which also reports the handed-off auto-starts as abandoned.
     this.core.state.isStarting = true;
+    this.core.state.bulkStartupKeepStuckDependencies =
+      shouldKeepStuckDependencies;
     // The startup that actually takes the latch owns the current registry, even if
     // a listener started it before the original restart resumed. Transfer every
     // pending handoff before signal attachment can run caller code, and empty each
@@ -432,7 +430,6 @@ export class StartupOrchestration {
       didAutoAttachSignalsForBulkStartup,
       hasShutdownBegun,
       new WeakSet(this.core.state.stalledComponents.values()),
-      shouldKeepStuckDependencies,
     );
     // The startup deadline bounds starts. Rollback has its own stop timeouts. Armed
     // with what the budget has left, as it counts from when the startup was called.
@@ -2052,6 +2049,7 @@ export class StartupOrchestration {
 
       // `isStarting` first of all: the detach below defers while it is set.
       this.core.state.isStarting = false;
+      this.core.state.bulkStartupKeepStuckDependencies = undefined;
       this.core.state.autoAttachedSignalsDuringStartup = false;
       this.core.state.activeBulkStartup = null;
       this.core.state.deferredAutoStartNames.clear();

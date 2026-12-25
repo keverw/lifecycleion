@@ -216,8 +216,6 @@ export interface ShutdownPass {
 
 /** The running bulk startup's ordering snapshot and registration boundary. */
 export interface ActiveBulkStartup {
-  /** What a start that hangs while this startup runs goes by. */
-  readonly shouldKeepStuckDependencies: boolean;
   readonly dependencyReads: Map<BaseComponent, DependencyRead>;
   // Registrations made from rollback callbacks are refused auto-start.
   isRollingBack: boolean;
@@ -475,6 +473,8 @@ export class LifecycleManagerState {
 
   // State flags
   public isStarting = false;
+  // The `keepStuckDependencies` of the bulk startup that holds that latch.
+  public bulkStartupKeepStuckDependencies: boolean | undefined;
   // Called once each as a bulk startup releases its latch: work that a running startup
   // only put off, such as a requester's follow-up shutdown.
   public readonly startupEndWaiters = new Set<() => void>();

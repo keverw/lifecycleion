@@ -1,12 +1,14 @@
 import { expect, test } from 'bun:test';
+import { Logger } from '../logger';
 import { sleep } from '../sleep';
-import type { LifecycleManager } from './lifecycle-manager';
+import { LifecycleManager } from './lifecycle-manager';
 import {
   claimReports,
   deferred,
   fakeSignals,
   Plain,
   setup,
+  Stalls,
 } from './test-helpers';
 import type { LifecycleManagerOptions, StartupOptions } from './types';
 
@@ -1015,6 +1017,9 @@ for (const ending of ['runs out of budget', 'crashes'] as const) {
       using.resolve();
       await starting;
       expect(running(manager)).toEqual(['db', 'app']);
+      // The shutdown that crashes reaches nothing, so this stop is under way before it.
+      const stopped =
+        ending === 'crashes' ? manager.stopComponent('app') : undefined;
       if (ending === 'crashes') {
         manager.isComponentRunning = () => {
           throw new Error('override exploded');
@@ -1030,8 +1035,6 @@ for (const ending of ['runs out of budget', 'crashes'] as const) {
       );
       // Cancels the follow-up shutdown, which would carry the call's options.
       await manager.startComponent('other');
-      const stopped =
-        ending === 'crashes' ? manager.stopComponent('app') : undefined;
       stopping.reject(new Error('stop failed'));
       await stopped;
       await waitFor(() => manager.getStalledComponentNames().length > 0);
@@ -1178,34 +1181,186 @@ for (const shouldKeep of [true, false]) {
   });
 
   test(`a later failed startup does not change the setting of a start still hung (${shouldKeep})`, async () => {
-    const { logger, manager, db, app, opening, end } = registerLateDatabase({
+    const { logger, manager } = setup({
       startupOptions: { keepStuckDependencies: shouldKeep },
-      shutdownOptions: { keepStuckDependencies: !shouldKeep },
+      // So that only the hung start can hold db, not the stall it was forced over.
+      shutdownOptions: { keepStuckDependencies: false },
     });
-    const bad = new Plain(logger, 'bad');
+    const using = deferred();
+    using.promise.catch(() => {});
+    const app = new Stalls(logger, 'app', ['db']);
+    let starts = 0;
+    app.start = () => (++starts > 1 ? using.promise : Promise.resolve());
+    Object.defineProperty(app, 'startupTimeoutMS', { value: 20 });
+    const bad = new Plain(logger, 'bad', ['db']);
     bad.start = () => Promise.reject(new Error('bad config'));
-    for (const component of [bad, db, app]) {
+    for (const component of [new Plain(logger, 'db'), app, bad]) {
       await manager.registerComponent(component);
     }
     try {
+      await manager.startComponent('app', {
+        allowNonRunningDependencies: true,
+      });
+      await manager.stopComponent('app');
+      expect(manager.getStalledComponentNames()).toEqual(['app']);
       const hung = await manager.startComponent('app', {
         allowNonRunningDependencies: true,
+        forceStalled: true,
       });
       expect(hung.code).toBe('component_startup_timeout');
       const startup = await manager.startAllComponents({
+        ignoreStalledComponents: true,
         keepStuckDependencies: !shouldKeep,
       });
-      expect(startup.success).toBe(false);
-      expect((await manager.startComponent('db')).code).toBe(
-        'component_startup_timeout',
-      );
-      opening.resolve();
-      await sleep(40);
+      expect(startup.code).toBe('required_component_failed');
+      await sleep(20);
       expect(running(manager)).toEqual(shouldKeep ? ['db'] : []);
+      using.reject(new Error('gave up'));
+      await waitFor(() => running(manager).length === 0);
+      expect(running(manager)).toEqual([]);
     } finally {
-      await end();
+      using.resolve();
+      await manager.stopAllComponents();
+      await logger.close();
     }
   });
+
+  for (const began of [
+    'from a component',
+    'from its first log line',
+  ] as const) {
+    test(`a start begun ${began} during startAllComponents() keeps that call's setting when it hangs (${shouldKeep})`, async () => {
+      let onLog = (): void => {};
+      const logger = new Logger({
+        sinks: [
+          {
+            write: (entry) => {
+              if (entry.message === 'Starting all components') {
+                onLog();
+              }
+            },
+          },
+        ],
+        callProcessExit: false,
+      });
+      const manager = new LifecycleManager({
+        logger,
+        startupOptions: { keepStuckDependencies: !shouldKeep },
+      });
+      const using = deferred();
+      const app = new Plain(logger, 'app', ['db']);
+      app.start = () => using.promise;
+      Object.defineProperty(app, 'startupTimeoutMS', { value: 30 });
+      const begin = (): void => {
+        void manager.startComponent('app', {
+          allowDuringBulkStartup: true,
+          allowNonRunningDependencies: true,
+        });
+      };
+      const other = new Plain(logger, 'other');
+      other.start = () => {
+        if (began === 'from a component') {
+          begin();
+        }
+        return Promise.reject(new Error('bad config'));
+      };
+      for (const component of [new Plain(logger, 'db'), other, app]) {
+        await manager.registerComponent(component);
+      }
+      if (began === 'from its first log line') {
+        onLog = begin;
+      }
+      try {
+        const startup = await manager.startAllComponents({
+          keepStuckDependencies: shouldKeep,
+        });
+        expect(startup.code).toBe('required_component_failed');
+        expect(manager.getComponentStatus('app')?.state).toBe('starting');
+        expect(running(manager)).toEqual(['db']);
+        await waitFor(
+          () =>
+            manager.getComponentStatus('app')?.state === 'starting-timed-out',
+        );
+        await sleep(30);
+        expect(running(manager)).toEqual(shouldKeep ? ['db'] : []);
+      } finally {
+        using.resolve();
+        await sleep(20);
+        await manager.stopAllComponents({ keepStuckDependencies: false });
+        await logger.close();
+      }
+    });
+  }
+
+  for (const isTakenOver of [false, true]) {
+    test(`a stop that fails long after a shutdown, of a component back in use, follows the configured setting (${shouldKeep}, ${isTakenOver ? 'late start taken over' : 'never reached'})`, async () => {
+      const { logger, manager } = setup({
+        shutdownOptions: { keepStuckDependencies: shouldKeep },
+      });
+      const release = deferred();
+      const opening = deferred();
+      const appStart = deferred();
+      const db = new Plain(logger, 'db');
+      let dbStarts = 0;
+      db.start = () => (++dbStarts > 1 ? opening.promise : Promise.resolve());
+      Object.defineProperty(db, 'startupTimeoutMS', { value: 20 });
+      const app = new Stalls(logger, 'app', ['db']);
+      // Something of the caller's that keeps a late app up, as its automatic stop is refused.
+      const user = new Plain(logger, 'user', ['app']);
+      const other = new Plain(logger, 'other');
+      other.stop = () => release.promise;
+      for (const component of [db, app, user, other]) {
+        await manager.registerComponent(component);
+      }
+      try {
+        await manager.startComponent('db');
+        await manager.startComponent('other');
+        if (isTakenOver) {
+          app.start = () => appStart.promise;
+          Object.defineProperty(app, 'startupTimeoutMS', { value: 20 });
+          await manager.startComponent('app');
+        } else {
+          await manager.startComponent('app');
+        }
+        const shutdown = await manager.stopAllComponents({
+          timeoutMS: 20,
+          keepStuckDependencies: !shouldKeep,
+        });
+        expect(shutdown.success).toBe(false);
+        if (isTakenOver) {
+          await manager.startComponent('user', {
+            allowNonRunningDependencies: true,
+          });
+          appStart.resolve();
+          await waitFor(() => manager.isComponentRunning('app'));
+        }
+        expect(manager.isComponentRunning('app')).toBe(true);
+        expect((await manager.startComponent('app')).code).toBe(
+          'component_already_running',
+        );
+        release.resolve();
+        await sleep(20);
+        expect(manager.isComponentRunning('app')).toBe(true);
+        if (isTakenOver) {
+          await manager.stopComponent('user');
+        }
+        await manager.stopComponent('app');
+        expect(manager.getStalledComponentNames()).toEqual(['app']);
+        await manager.stopComponent('db', {
+          allowStopWithRunningDependents: true,
+        });
+        expect((await manager.startComponent('db')).success).toBe(false);
+        opening.resolve();
+        await sleep(40);
+        expect(dbStarts).toBe(2);
+        expect(manager.isComponentRunning('db')).toBe(shouldKeep);
+      } finally {
+        release.resolve();
+        await manager.stopAllComponents({ keepStuckDependencies: false });
+        await logger.close();
+      }
+    });
+  }
 
   test(`a hung start that comes up late and cannot be stopped follows the shutdown setting from then on (${shouldKeep})`, async () => {
     const { manager, db, app, opening, using, end } = registerLateDatabase({
@@ -1229,4 +1384,68 @@ for (const shouldKeep of [true, false]) {
       await end();
     }
   });
+}
+
+for (const shouldKeep of [true, false]) {
+  for (const timing of ['during', 'after'] as const) {
+    test(`a late start that came up ${timing} a shutdown and was left up for its dependent keeps that shutdown's setting when its stop fails (${shouldKeep})`, async () => {
+      const { logger, manager } = setup({ keepStuckDependencies: !shouldKeep });
+      const dbStart = deferred();
+      const appStart = deferred();
+      const userStop = deferred();
+      const db = new Plain(logger, 'db');
+      db.start = () => dbStart.promise;
+      const app = new Stalls(logger, 'app', ['db']);
+      app.start = () => appStart.promise;
+      for (const component of [db, app]) {
+        Object.defineProperty(component, 'startupTimeoutMS', { value: 20 });
+      }
+      const user = new Plain(logger, 'user', ['app']);
+      user.stop = () => userStop.promise;
+      for (const component of [db, app, user, new Plain(logger, 'other')]) {
+        await manager.registerComponent(component);
+      }
+      const comeUp = async (): Promise<void> => {
+        appStart.resolve();
+        dbStart.resolve();
+        await waitFor(
+          () =>
+            manager.isComponentRunning('app') &&
+            manager.isComponentRunning('db'),
+        );
+        expect(manager.isComponentRunning('app')).toBe(true);
+        expect(manager.isComponentRunning('db')).toBe(true);
+      };
+      try {
+        await manager.startComponent('db');
+        for (const name of ['app', 'user']) {
+          await manager.startComponent(name, {
+            allowNonRunningDependencies: true,
+          });
+        }
+        const stopping = manager.stopAllComponents({
+          keepStuckDependencies: shouldKeep,
+          timeoutMS: 200,
+        });
+        if (timing === 'during') {
+          await comeUp();
+        }
+        expect((await stopping).code).toBe('shutdown_timeout');
+        // Cancels the follow-up shutdown, which would carry the call's options.
+        await manager.startComponent('other');
+        if (timing === 'after') {
+          await comeUp();
+        }
+        userStop.resolve();
+        await waitFor(() => manager.getStalledComponentNames().length > 0);
+        await sleep(40);
+        expect(manager.getStalledComponentNames()).toEqual(['app']);
+        expect(manager.isComponentRunning('db')).toBe(shouldKeep);
+      } finally {
+        userStop.resolve();
+        await manager.stopAllComponents({ keepStuckDependencies: false });
+        await logger.close();
+      }
+    });
+  }
 }

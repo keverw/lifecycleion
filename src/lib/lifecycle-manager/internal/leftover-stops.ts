@@ -81,6 +81,12 @@ export class LeftoverStops {
     );
   }
 
+  /** Whether `name` is up only because its automatic stop was refused, and still owed. */
+  public isStopOwed(name: string): boolean {
+    const leftover = this.leftovers.get(name);
+    return leftover?.isRefusedStop === true && this.isSameRun(name, leftover);
+  }
+
   /**
    * Runs `stop`, a stop the manager makes of `name`, so that a late start left up ends
    * as its own cleanup would leave it - `starting-timed-out` or `failed`, with its error -
@@ -119,10 +125,7 @@ export class LeftoverStops {
     for (const name of names) {
       const earlier = this.leftovers.get(name);
       // A refused automatic stop has its own reason to be stopped, whatever starts.
-      const refused =
-        earlier?.isRefusedStop === true && this.isSameRun(name, earlier)
-          ? earlier
-          : undefined;
+      const refused = this.isStopOwed(name) ? earlier : undefined;
       const isLateStart = this.isLateStart(name);
       this.leftovers.delete(name);
       this.add(
@@ -144,6 +147,7 @@ export class LeftoverStops {
     if (this.isLateStart(name)) {
       this.core.state.componentErrors.set(name, null);
     }
+    this.core.startSettlements.forgetShutdownSetting(name);
     this.leftovers.delete(name);
     this.core.shutdownPass.cancelFollowUp();
   }

@@ -1041,11 +1041,12 @@ export interface StartupOptions {
   /** Startup time budget in milliseconds, excluding failure rollback (default: constructor's startupTimeoutMS) */
   timeoutMS?: number | null;
   /**
-   * Whether what a start that hangs during this startup depends on stays up: one the
-   * manager gave up on whose `start()` is still pending. It counts until that start
-   * settles or a shutdown runs. A stop that fails while the startup is rolled back
-   * follows `shutdownOptions.keepStuckDependencies` instead. (default: the constructor's
-   * `startupOptions.keepStuckDependencies`, then its `keepStuckDependencies`)
+   * Whether what a start begun during this startup depends on stays up if it hangs: if
+   * the manager gives up on it with its `start()` still pending, after this call has
+   * answered too. It counts until that start settles or a shutdown runs. A stop that
+   * fails while the startup is rolled back follows `shutdownOptions.keepStuckDependencies`
+   * instead. (default: the constructor's `startupOptions.keepStuckDependencies`, then its
+   * `keepStuckDependencies`)
    */
   keepStuckDependencies?: boolean | null;
 }
