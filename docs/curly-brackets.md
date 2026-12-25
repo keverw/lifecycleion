@@ -214,6 +214,8 @@ const escaped = CurlyBrackets.escape('This {{will}} be escaped.');
 console.log(escaped); // Outputs: "This \\{{will\\}} be escaped."
 ```
 
+Every `{{` and `}}` is escaped, part of a placeholder or not, and rendering gives the text back as it was. One already escaped in the text is left alone, so rendering removes its backslash.
+
 ## Credits / Inspiration
 
 This was originally an internal fork of https://github.com/bjarneo/y8 but expanded to support TypeScript and can set a fallback instead of defaulting undefined. Later it was rewritten completely to support escaped brackets, `compileTemplate` if reusing a string for multiple replacements. Now the only in-common is some of the unit tests, and function interface mainly.
