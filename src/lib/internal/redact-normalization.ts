@@ -369,11 +369,6 @@ export function normalizeAlongRedactPaths(
   // that threw is the answer redaction should give.
   const descended = new WeakMap<object, Set<RedactPrefixNode>>();
 
-  // Where else a container already descended, or waiting to be, was installed. One object
-  // held in two slots is stacked once, and both slots have to be withheld if the walk runs
-  // out before reaching it.
-  const repeats: NormalizationFrame[] = [];
-
   while (stack.length > 0) {
     const current = stack.pop() as NormalizationFrame;
     const { container, node } = current;
@@ -484,13 +479,6 @@ export function normalizeAlongRedactPaths(
         }
 
         if (alreadyUnder.has(child)) {
-          repeats.push({
-            container: copy as Record<string, unknown>,
-            node: child,
-            parent: container,
-            key,
-          });
-
           continue;
         }
 
@@ -507,7 +495,7 @@ export function normalizeAlongRedactPaths(
           );
 
           defineEntry(container, key, REDACTION_FAILED_MARKER);
-          withholdUnreached([current, ...stack], repeats);
+          withholdUnreached([current, ...stack], bag, copies);
 
           return;
         }
@@ -538,7 +526,9 @@ interface NormalizationFrame {
 
 /**
  * Withhold every container the normalization did not get to: the one it was inside when
- * the budget ran out, and every one still stacked behind it, wherever each is held.
+ * the budget ran out, and every one still stacked behind it, wherever each is held. One
+ * object held in two slots is stacked once, so the other slots are found by looking through
+ * what the walk copied, which costs nothing unless the budget ran out.
  *
  * Each is replaced at its parent's key with the marker, as a container that could not be
  * copied is. The root bag has no parent; what the walk had not reached beneath it is
@@ -551,17 +541,33 @@ interface NormalizationFrame {
  */
 function withholdUnreached(
   unreached: NormalizationFrame[],
-  repeats: NormalizationFrame[],
+  bag: Record<string, unknown>,
+  copies: Map<object, object>,
 ): void {
-  const containers = new Set<object>(unreached.map((frame) => frame.container));
-  const elsewhere = repeats.filter((frame) => containers.has(frame.container));
+  const containers = new Set<unknown>();
 
-  for (const frame of [...unreached, ...elsewhere]) {
-    if (frame.parent === undefined || frame.key === undefined) {
-      continue;
+  for (const frame of unreached) {
+    if (frame.parent !== undefined && frame.key !== undefined) {
+      containers.add(frame.container);
+      defineEntry(frame.parent, frame.key, REDACTION_FAILED_MARKER);
     }
+  }
 
-    defineEntry(frame.parent, frame.key, REDACTION_FAILED_MARKER);
+  // The map holds a copy under itself as well as under its original.
+  for (const holder of [bag, ...new Set(copies.values())]) {
+    for (const key of Object.keys(holder)) {
+      // Read from the descriptor: a slot the walk did not install is still a getter onto
+      // the caller's own container.
+      const held: unknown = Object.getOwnPropertyDescriptor(holder, key)?.value;
+
+      if (containers.has(held)) {
+        defineEntry(
+          holder as Record<string, unknown>,
+          key,
+          REDACTION_FAILED_MARKER,
+        );
+      }
+    }
   }
 }
 
