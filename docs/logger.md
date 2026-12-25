@@ -633,7 +633,7 @@ A standalone `stringifyValue()`, `errorToString()`, `serializeError()`, or `Curl
 
 The cause is not put into the ordinary log line. It came from caller-owned code such as a getter, `toString`, or `redactFunction`, and may itself contain the value. It is available on `LoggerDiagnostic.error`. Treat it like exception telemetry when forwarding it.
 
-`errorObject()` formats the error and its params separately, so each operation can emit one diagnostic per kind. A value that fails both redaction and rendering emits both kinds.
+`errorObject()` formats the error and its params separately, so each operation can emit one diagnostic per kind. The lengths are separate too: the rendered error is held to 1,000,000 characters and the prefix to 100,000, so a long prefix cannot push the error off the line. A value that fails both redaction and rendering emits both kinds.
 
 The guarantee is about redaction _failing_: a key that this attempts to redact never keeps its original value. It is not a guarantee that every sensitive value is found. A valid `redactedKeys` entry that matches nothing redacts nothing and is skipped. Invalid syntax is reported as a redaction diagnostic, and an ambiguous dotted entry covers both its nested and literal readings.
 

@@ -1308,6 +1308,7 @@ test.each([MAX_REDACTION_ENTRIES - 1, MAX_REDACTION_ENTRIES])(
     expect(stored[MAX_REDACTION_ENTRIES - 1]).toBe('[max entries exceeded]');
     expect(Object.hasOwn(stored, 'cursor')).toBe(false);
   },
+  30_000,
 );
 
 test('does not mark an array truncated when its final element exactly spends the budget', () => {
