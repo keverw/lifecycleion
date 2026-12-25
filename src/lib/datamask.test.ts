@@ -222,9 +222,13 @@ describe('maskEmail', () => {
     expect(maskEmail('not-an-email', '*', 50)).toBe('not******ail');
   });
 
-  test('uses only the text up to the second @', () => {
-    // The same lossy reading the package had, and a safe direction to err in.
-    expect(maskEmail('a@b@c.com')).toBe('a@b');
+  test('takes the domain after the last @, and hides all before it when there are more', () => {
+    expect(maskEmail('a@b@c.com')).toBe('***@c.com');
+    expect(maskEmail('"a@b"@example.com')).toBe('*****@e****le.com');
+    expect(maskEmail('bob@corp.com, sue@corp.com')).toBe(
+      `${'*'.repeat(17)}@${maskDomain('corp.com')}`,
+    );
+    expect(maskEmail('a@b@c.com', null, 0, 0)).toBe('a@b@c.com');
   });
 
   test('masks an empty local part or an empty domain as empty', () => {

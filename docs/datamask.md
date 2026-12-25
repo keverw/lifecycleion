@@ -47,7 +47,7 @@ maskDomain('mail.example.co.uk', '*', 50); // 'm**l.ex***le.*o.uk'
 
 ### maskEmail
 
-Masks the local part at `userPercent` (default `50`) and the domain, through `maskDomain`, at `domainPercent` (default `60`), keeping the `@` between them. Only the text up to a second `@` is used, as in the original package, so `a@b@c.com` gives `a@b`. A value with no `@` is masked as one string at `userPercent`.
+Masks the local part at `userPercent` (default `50`) and the domain, through `maskDomain`, at `domainPercent` (default `60`), keeping the `@` between them. The domain starts after the last `@`. A value with more than one can hold several addresses, so everything before the last `@` is hidden: `a@b@c.com` gives `***@c.com`. A `userPercent` of `0` still hides nothing. A value with no `@` is masked as one string at `userPercent`.
 
 ```typescript
 maskEmail('test@example.com'); // 't**t@e****le.com'
