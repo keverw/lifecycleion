@@ -2117,3 +2117,22 @@ for (const how of ['error', 'errorObject'] as const) {
     expect(failures).toEqual([tooLong]);
   });
 }
+
+test.each([
+  ['a plain object', { message: 'custom failure', code: 'E42' }, 'E42'],
+  ['a string', 'custom failure', '+--'],
+  ['null', null, '+--'],
+  ['undefined', undefined, '+--'],
+])(
+  'errorObject() logs %s passed as the error and runs its exit',
+  async (_name, error, expected) => {
+    const sink = new ArraySink();
+    const logger = new Logger({ sinks: [sink], callProcessExit: false });
+    logger.errorObject('failed', error, { exitCode: 3 });
+    expect(sink.logs[0].message).toStartWith('failed: ');
+    expect(sink.logs[0].message).toContain(expected);
+    expect(sink.logs[0].error).toBe(error);
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(logger.exitCode).toBe(3);
+  },
+);

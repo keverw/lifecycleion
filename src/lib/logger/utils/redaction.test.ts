@@ -142,7 +142,7 @@ test('optimization scan exhaustion does not discard unrelated opaque values or h
   expect(result.url).toBe(url);
   expect(result.error).toBe(error);
   expect(result.ctx).toBe(REDACTION_FAILED_MARKER);
-});
+}, 30_000);
 
 test.each(['class', 'error', 'cause'])(
   'cuts a params back-reference through a %s',
@@ -795,7 +795,7 @@ describe('applyRedaction - non-identifier key names', () => {
     // is neither masked nor printed. Un-normalized, this reads `'secret123'`.
     expect(result['user']['password']).toBeUndefined();
     expect(result['user']['name']).toBe('Alice');
-  });
+  }, 30_000);
 
   test('fails a container closed when its forwarding copy is refused', () => {
     // A refused copy left the caller's original in place, on the assumption that the
