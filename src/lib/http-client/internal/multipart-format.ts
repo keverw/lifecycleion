@@ -84,11 +84,13 @@ function formatFilename(filename: string): string {
  *
  * Browser and Node.js `File.type` values are normally clean, but a
  * programmatically constructed File could carry CR/LF sequences that would
- * inject extra headers into the multipart part. Stripping line breaks
- * eliminates that risk while still forwarding the intended media type.
+ * inject extra headers into the multipart part. Those are stripped, and so are
+ * the other control characters, which a strict parser refuses the whole form for.
  */
 export function sanitizeContentType(raw: string): string {
-  return raw.replace(/\r\n|\r|\n/g, '');
+  // Tab is kept: a header value may hold one.
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\u0000-\u0008\u000a-\u001f\u007f]/g, '');
 }
 
 /** A string part, whole - its Content-Disposition, value and trailing CRLF - as it is sent. */
