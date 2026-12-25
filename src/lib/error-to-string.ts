@@ -4,6 +4,7 @@ import {
   KeyValueASCIITable,
 } from './ascii-tables/key-value-ascii-table';
 import {
+  CIRCULAR,
   parseRedactPaths,
   redactMatchedPaths,
   type ForwardingAliases,
@@ -579,6 +580,7 @@ function redactAddressedValue(
   report: ReportFormatFailure,
   reportRender: ReportFormatFailure,
   budget: RenderBudget,
+  seen: WeakSet<object>,
   origin?: object,
 ): unknown {
   if (paths.length === 0) {
@@ -587,6 +589,7 @@ function redactAddressedValue(
 
   const maskedPaths = paths.map(withListOwner);
   const maskBudget = createSiblingBudget(budget);
+  const isBeingRendered = (object: object): boolean => seen.has(object);
 
   try {
     // `reportRender` as well as `report`, the same split this file already keeps
@@ -604,6 +607,8 @@ function redactAddressedValue(
         // This render's own allowance, so masking and the table that follows spend one
         // budget between them. See `StringifyValueOptions.maxRenderLength`.
         maskBudget,
+        0,
+        isBeingRendered,
       );
     }
 
@@ -651,6 +656,7 @@ function redactAddressedValue(
         unrootedReport(reportRender),
         maskBudget,
         1,
+        isBeingRendered,
       ),
     );
   } catch (error) {
@@ -1144,6 +1150,7 @@ function errorToASCIITable(
             report,
             reportRender,
             budget,
+            seen,
           );
           value =
             masked !== null && typeof masked === 'object'
@@ -1182,10 +1189,12 @@ function errorToASCIITable(
             (typeof value !== 'object' ||
               value === null ||
               ArrayBuffer.isView(value))
-            ? chargeNestedText(
+            ? chargeCellText(
                 budget,
                 rendered,
-                cellTextLevels(rendered, maxRowLength, depth, label.length),
+                maxRowLength,
+                depth,
+                label.length,
               )
             : rendered,
         );
@@ -1265,7 +1274,7 @@ function errorToASCIITable(
       // An object already being rendered, whose keys would be printed here again without
       // the masking its own `sensitiveFieldNames` gave them there.
       noteTruncation(budget, 'circular');
-      table.addRow('AdditionalInfo', '<circular>');
+      table.addRow('AdditionalInfo', CIRCULAR);
     } else if (hasInfo) {
       if (sensitivePaths === null) {
         table.addRow('AdditionalInfo', '*** (sensitiveFieldNames unreadable)');
@@ -1315,6 +1324,7 @@ function errorToASCIITable(
             report,
             reportRender,
             budget,
+            seen,
           );
           const maskedInfo =
             maskedBag !== null && typeof maskedBag === 'object'
@@ -1370,6 +1380,7 @@ function errorToASCIITable(
                 report,
                 reportRender,
                 budget,
+                seen,
                 typeof additionalInfo === 'object' &&
                   additionalInfo !== null &&
                   bag !== additionalInfo
@@ -1484,6 +1495,7 @@ function errorToASCIITable(
             budget,
             key,
             keyTextLevels(maxRowLength, depth),
+            lineCost(maxRowLength, depth),
           );
 
           chargeUnits(budget, rowFrameCost(maxRowLength, depth));
@@ -1541,11 +1553,7 @@ function errorToASCIITable(
     const text = safeStringify(error, path, reportRender, budget);
     table.addRow(
       'Value',
-      chargeNestedText(
-        budget,
-        text,
-        cellTextLevels(text, maxRowLength, depth, 'Value'.length),
-      ),
+      chargeCellText(budget, text, maxRowLength, depth, 'Value'.length),
     );
   }
 
@@ -1604,6 +1612,7 @@ function addErrorTail(
         report,
         reportRender,
         budget,
+        seen,
       );
 
       // The same guard the `additionalInfo` branch carries. A walk that fails the whole
@@ -1654,6 +1663,7 @@ function addErrorTail(
           report,
           reportRender,
           budget,
+          seen,
         );
         renderedStack =
           masked !== null && typeof masked === 'object'
@@ -1680,11 +1690,12 @@ function addErrorTail(
           renderedStack !== null &&
           !ArrayBuffer.isView(renderedStack)
           ? stackText
-          : chargeNestedText(
+          : chargeLines(
               budget,
               stackText,
               // Text stacks occupy full-width rows rather than a key/value cell.
-              ownRowTextLevels(stackText, maxRowLength, depth),
+              rowTextLevels(maxRowLength, depth),
+              lineCost(maxRowLength, depth),
             ),
       );
     } else {
@@ -1711,7 +1722,7 @@ const MIN_ROW_COST = 8;
  * 400,000 one-character `additionalInfo` values rendered 1.88 MB against the 1 MB cap.
  *
  * This is the *framing* of one row, which is constant. A row whose value is written on its
- * own lines pays per line of that value too, and {@link ownRowTextLevels} is where that is
+ * own lines pays per line of that value too, and {@link chargeLines} is where that is
  * charged.
  */
 const LINES_PER_ROW = 2;
@@ -1798,10 +1809,32 @@ function chargeKeyRow(
   budget: RenderBudget,
   key: string,
   levels: number,
+  breakCost: number,
 ): string {
-  const rendered = capNestedKey(budget, key, levels);
+  // Each line break in a key starts a row, so what is left has to pay for those as well.
+  let lines = Math.max(1, Math.floor(budget.remaining / breakCost));
+  let end = key.indexOf('\n');
+  let breaks = 0;
 
-  chargeUnits(budget, rendered.length * Math.max(1, levels));
+  while (end !== -1 && --lines > 0) {
+    breaks++;
+    end = key.indexOf('\n', end + 1);
+  }
+
+  if (end !== -1) {
+    noteTruncation(budget, 'length', key.length - end);
+  }
+
+  const rendered = capNestedKey(
+    budget,
+    end === -1 ? key : `${key.slice(0, end)}${TRUNCATED_LENGTH}`,
+    levels,
+  );
+
+  chargeUnits(
+    budget,
+    rendered.length * Math.max(1, levels) + breaks * breakCost,
+  );
 
   return rendered;
 }
@@ -1829,67 +1862,86 @@ function keyTextLevels(maxRowLength: number, depth: number): number {
   return ((depth + 1) * width) / keyColumn;
 }
 
-/**
- * How many lines `text` is written over before any wrapping.
- *
- * Counted rather than split: the value is caller data - a `stack` is as long as the engine
- * made it - and `split('\n')` on it allocates an array of every line to learn one number.
- */
-function countLines(text: string): number {
-  let lines = 1;
-  let index = text.indexOf('\n');
-
-  while (index !== -1) {
-    lines++;
-    index = text.indexOf('\n', index + 1);
-  }
-
-  return lines;
+/** What one more line of a row costs: the table pads each to its width, at every level. */
+function lineCost(maxRowLength: number, depth: number): number {
+  return Math.max(MIN_ROW_COST, maxRowLength) * (depth + 1);
 }
 
 /**
- * {@link rowTextLevels} for a value written on its own row, which pays per *line*.
+ * Charge text written into a table, cutting it where the budget runs out.
  *
- * An own row - the `Stack` row, and the nested tables - is emitted line by line, and
- * `KeyValueASCIITable` pads every one of those lines out to the full table width. For a
- * value whose lines are long, wrapping dominates and {@link rowTextLevels} already charges
- * it; for a value with many *short* lines nothing did, and a stack is precisely that shape:
- * `'a\n'.repeat(400_000)` rendered 32,400,890 characters against the one-megabyte cap,
- * because 400,000 one-character lines were billed as 800,000 characters and emitted as
- * 400,000 padded rows of eighty.
- *
- * So a character costs the wrapping it provokes *plus* its share of the padding every line
- * it ends carries. Measured on the text as handed over: a cut made against this factor
- * keeps a prefix, whose line count is never higher, so the estimate can only overshoot -
- * the safe direction for a cap.
+ * Every line break starts a row padded out to the table width, whose cost no count of
+ * characters sees: `'a\n'.repeat(400_000)` rendered 32,400,890 characters against the
+ * one-megabyte cap. The breaks are charged where they fall, since an average over the whole
+ * text undercharges one that has its short lines first and is cut among them.
  */
-function ownRowTextLevels(
+function chargeLines(
+  budget: RenderBudget,
   text: string,
-  maxRowLength: number,
-  depth: number,
-): number {
-  const width = Math.max(MIN_ROW_COST, maxRowLength);
-  const perLinePadding = (width * countLines(text)) / Math.max(1, text.length);
+  levels: number,
+  breakCost: number,
+): string {
+  let cost = 0;
+  let start = 0;
 
-  return rowTextLevels(maxRowLength, depth) + (depth + 1) * perLinePadding;
+  for (;;) {
+    const next = text.indexOf('\n', start);
+    const end = next === -1 ? text.length : next;
+    const left = budget.remaining - cost;
+
+    if ((end - start) * levels > left) {
+      return cutText(budget, text, start + Math.max(0, left / levels), levels);
+    }
+
+    cost += (end - start) * levels;
+
+    if (next === -1) {
+      chargeUnits(budget, cost);
+
+      return text;
+    }
+
+    cost += levels + breakCost;
+
+    if (cost > budget.remaining) {
+      return cutText(budget, text, end, levels);
+    }
+
+    start = end + 1;
+  }
 }
 
-/**
- * {@link rowTextLevels} for a value in a table cell, where every line break starts another
- * row padded out to the table width. The first line's row is charged as the row's framing.
- */
-function cellTextLevels(
+/** Cut `text` at `length`, where it has used up the budget, and mark the cut. */
+function cutText(
+  budget: RenderBudget,
+  text: string,
+  length: number,
+  levels: number,
+): string {
+  const kept = cutAt(text, Math.floor(length));
+
+  noteTruncation(budget, 'length', text.length - kept.length);
+  chargeUnits(
+    budget,
+    Math.max(0, budget.remaining) + TRUNCATED_LENGTH.length * levels,
+  );
+
+  return `${kept}${TRUNCATED_LENGTH}`;
+}
+
+/** {@link chargeLines} for a value in a table cell, whose first row is already charged. */
+function chargeCellText(
+  budget: RenderBudget,
   text: string,
   maxRowLength: number,
   depth: number,
   keyWidth = 0,
-): number {
-  const width = Math.max(MIN_ROW_COST, maxRowLength);
-  const perLinePadding =
-    (width * (countLines(text) - 1)) / Math.max(1, text.length);
-
-  return (
-    rowTextLevels(maxRowLength, depth, keyWidth) + (depth + 1) * perLinePadding
+): string {
+  return chargeLines(
+    budget,
+    text,
+    rowTextLevels(maxRowLength, depth, keyWidth),
+    lineCost(maxRowLength, depth),
   );
 }
 
@@ -1922,11 +1974,7 @@ function stringifyValue(
     // does not know the row it will sit in, so it is billed as though the whole width were
     // available to it. That under-bills a long key - which leaves less of the row for the
     // value and so wraps it harder - and the cap holds approximately rather than exactly.
-    return chargeNestedText(
-      budget,
-      value,
-      cellTextLevels(value, maxRowLength, depth),
-    );
+    return chargeCellText(budget, value, maxRowLength, depth);
   }
 
   // A payload that points back at itself would otherwise recurse until the stack runs
@@ -1944,7 +1992,7 @@ function stringifyValue(
     if (seen.has(value)) {
       noteTruncation(budget, 'circular');
 
-      return '<circular>';
+      return CIRCULAR;
     }
 
     // Releasing `seen` on the way out is what makes a shared subtree render once per
@@ -2188,11 +2236,7 @@ function stringifyValueInner(
         levels,
       );
       const truncationsBeforeCharge = budget.truncations;
-      const charged = chargeNestedText(
-        budget,
-        leaf.text,
-        cellTextLevels(leaf.text, maxRowLength, depth),
-      );
+      const charged = chargeCellText(budget, leaf.text, maxRowLength, depth);
 
       // Counted here only if the charge above did not cut the same leaf again. See
       // `noteLeafCut`.
@@ -2246,6 +2290,7 @@ function stringifyValueInner(
         isReadFailure(ownInfo) ||
         isReadFailure(ownCause) ||
         ownInfo === REDACTION_FAILED_MARKER ||
+        ownInfo === CIRCULAR ||
         (Boolean(ownInfo) && typeof ownInfo === 'object') ||
         (ownCause !== undefined && ownCause !== null);
 
@@ -2289,17 +2334,12 @@ function stringifyValueInner(
       // plain object has nowhere else to say so, since the error holding it as its `cause`
       // is one the library made.
       let walked: unknown = value;
-      const maskedKeys = new Set<string>();
 
       if (rawOwnList !== undefined) {
         const ownPaths = readOwnSensitivePaths(asRecord, report);
 
         if (ownPaths === null) {
           return '*** (sensitiveFieldNames unreadable)';
-        }
-
-        for (const ownPath of ownPaths) {
-          maskedKeys.add(ownPath.parts[0]);
         }
 
         walked = redactAddressedValue(
@@ -2309,6 +2349,7 @@ function stringifyValueInner(
           report,
           reportRender,
           budget,
+          seen,
         );
 
         if (walked === null || typeof walked !== 'object') {
@@ -2370,6 +2411,7 @@ function stringifyValueInner(
           budget,
           key,
           keyTextLevels(maxRowLength, depth),
+          lineCost(maxRowLength, depth),
         );
 
         chargeUnits(budget, rowFrameCost(maxRowLength, depth));
@@ -2377,12 +2419,7 @@ function stringifyValueInner(
         let val: unknown;
 
         try {
-          // A key no path starts at is read from the value itself. The masked copy also
-          // copies what such a key refers back to, and `seen` knows only the originals, so
-          // an object already being rendered would be printed again instead of `<circular>`.
-          val = (
-            (maskedKeys.has(key) ? walked : value) as Record<string, unknown>
-          )[key];
+          val = (walked as Record<string, unknown>)[key];
         } catch (error) {
           reportRender(error, joinPath(path, key));
           entries.push({ key: renderedKey, value: UNRENDERABLE_VALUE });

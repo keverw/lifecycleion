@@ -21,6 +21,7 @@ import {
 import {
   createRenderBudget,
   MAX_RENDER_DEPTH,
+  noteTruncation,
   type RenderBudget,
   TRUNCATED,
   TRUNCATED_LENGTH,
@@ -62,6 +63,9 @@ export type RedactLeafFunction = RedactValueFunction;
  * nothing left on the result.
  */
 export type ForwardingAliases = WeakMap<object, object>;
+
+/** What stands in for a reference back to an object the renderer is already printing. */
+export const CIRCULAR = '<circular>';
 
 /** Whether the walk is already inside `value`, counting the container it forwards to. */
 function isSeen(
@@ -1265,6 +1269,17 @@ interface RedactState {
    */
   aliases: ForwardingAliases | undefined;
   /**
+   * Whether {@link CIRCULAR} stands in for an object somewhere in the result. The value the
+   * pass was handed can hold a copy of that object instead, which the renderer would print.
+   */
+  didCutCycle: boolean;
+  /**
+   * Whether the renderer this pass is for is already printing an object, which holds the
+   * value being walked. It prints such an object as {@link CIRCULAR}, and could not tell a
+   * masked copy of one from an object it has not met.
+   */
+  isBeingRendered?: (value: object) => boolean;
+  /**
    * The `'render'`-kind channel, for a leaf whose `toString` throws while it is being
    * masked.
    *
@@ -1521,6 +1536,17 @@ function redactPathsInner(
 
       return REDACTION_FAILED_MARKER;
     }
+  }
+
+  // Not asked of the value this pass was handed, which is itself being rendered.
+  if (
+    path.length > state.depthOffset &&
+    state.isBeingRendered?.(state.aliases?.get(value) ?? value) === true
+  ) {
+    noteTruncation(state.maskBudget, 'circular');
+    state.didCutCycle = true;
+
+    return CIRCULAR;
   }
 
   // Bounded like the renderers and like `maskValueDeep`, rather than recursing until the
@@ -2193,6 +2219,7 @@ export function redactMatchedPaths(
   reportRender: ReportFormatFailure = NOOP_FORMAT_REPORTER,
   maskBudget: RenderBudget = createRenderBudget(),
   depthOffset = 0,
+  isBeingRendered?: (value: object) => boolean,
 ): unknown {
   const state: RedactState = {
     depthOffset,
@@ -2200,6 +2227,7 @@ export function redactMatchedPaths(
     didFailToRead: false,
     didSnapshotUnstable: false,
     didTruncate: false,
+    didCutCycle: false,
     walkResults: new WeakMap(),
     routeDependentResults: 0,
     entriesLeft: MAX_REDACTION_ENTRIES,
@@ -2208,6 +2236,7 @@ export function redactMatchedPaths(
     ancestors: [],
     opaqueScan: { scanLeft: MAX_REDACTION_ENTRIES, aliases },
     aliases,
+    isBeingRendered,
     reportRender,
     maskBudget,
   };
@@ -2236,7 +2265,8 @@ export function redactMatchedPaths(
   // redacted key sits there, and handing back the original would return it in the clear.
   // The depth cap is excluded for exactly that reason - it is the walk declining to look -
   // and a snapshot is excluded because handing the original back undoes it. See
-  // {@link RedactState.didTruncate}.
+  // {@link RedactState.didTruncate}. So is a cycle cut for the renderer, for the reason
+  // {@link RedactState.didCutCycle} gives.
   if (result === UNCHANGED) {
     return value;
   }
@@ -2244,7 +2274,8 @@ export function redactMatchedPaths(
   return state.didMaskAnything ||
     state.didFailToRead ||
     state.didSnapshotUnstable ||
-    state.didTruncate
+    state.didTruncate ||
+    state.didCutCycle
     ? result
     : value;
 }
