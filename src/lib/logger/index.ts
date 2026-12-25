@@ -20,10 +20,7 @@ import {
   isGlobalEventTargetAvailable,
 } from '../global-event-target';
 import { CurlyBrackets } from '../curly-brackets';
-import {
-  capToMaxRenderLength,
-  MAX_RENDER_LENGTH,
-} from '../internal/render-budget';
+import { MAX_RENDER_LENGTH } from '../internal/render-budget';
 import {
   adoptResult,
   containDeferredResult,
@@ -67,7 +64,10 @@ import { CONSOLE_SINK_BRAND, ConsoleSink } from './sinks/console';
 import { applyRedaction, markAllRedactionFailed } from './utils/redaction';
 import { snapshotList } from '../internal/redact-paths';
 import { describeNonStringMessage } from './utils/non-string-message';
-import { prepareErrorObjectPrefix } from './utils/error-object';
+import {
+  joinErrorObject,
+  prepareErrorObjectPrefix,
+} from './utils/error-object';
 import { ERROR_OBJECT_ENTRY } from './internal-types';
 import { LoggerService } from './logger-service';
 import { diagnosticEntry } from './internal/diagnostic-entry';
@@ -677,7 +677,7 @@ export class Logger extends EventEmitter {
     this.handleLog('error', prefix, {
       ...snapshotLogOptions(options),
       error,
-      [ERROR_OBJECT_ENTRY]: true,
+      [ERROR_OBJECT_ENTRY]: ERROR_OBJECT_ENTRY,
     });
   }
 
@@ -1570,7 +1570,7 @@ export class Logger extends EventEmitter {
     // rendered as a template: that text is data, not one the caller wrote.
     const isTemplate = typeof template === 'string';
     // An `errorObject()` entry's template is its prefix, which the rendered error follows.
-    const isErrorObject = options?.[ERROR_OBJECT_ENTRY] === true;
+    const isErrorObject = options?.[ERROR_OBJECT_ENTRY] === ERROR_OBJECT_ENTRY;
     let messageTemplate: string;
     if (isErrorObject) {
       messageTemplate = prepareErrorObjectPrefix(
@@ -1614,9 +1614,8 @@ export class Logger extends EventEmitter {
     const errorText = isErrorObject
       ? this.renderErrorObject(options.error)
       : '';
-    // Each part is held to the limit on its own, and the two together here.
     const message = isErrorObject
-      ? capToMaxRenderLength(renderedMessage + errorText)
+      ? joinErrorObject(renderedMessage, errorText)
       : renderedMessage;
 
     const entryExitCode = entryExit?.code;
@@ -1628,7 +1627,7 @@ export class Logger extends EventEmitter {
       serviceName,
       entityName,
       template: isErrorObject
-        ? capToMaxRenderLength(messageTemplate + errorText)
+        ? joinErrorObject(messageTemplate, errorText)
         : messageTemplate,
       message,
       params,

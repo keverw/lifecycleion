@@ -62,7 +62,7 @@ export class LoggerService {
       serviceName: this.serviceName,
       entityName: this.entityName,
       error,
-      [ERROR_OBJECT_ENTRY]: true,
+      [ERROR_OBJECT_ENTRY]: ERROR_OBJECT_ENTRY,
     });
   }
 

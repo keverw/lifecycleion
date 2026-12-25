@@ -1982,7 +1982,7 @@ for (const how of ['errorObject', 'error']) {
 test('an ordinary log call does not write out an error its options hold, whatever else they hold', async () => {
   const sink = new ArraySink();
   const logger = new Logger({ sinks: [sink], callProcessExit: false });
-  const options = {
+  const plain = {
     params: { token: 'hunter2' },
     redactedKeys: ['token'],
     isErrorObject: true,
@@ -1991,17 +1991,23 @@ test('an ordinary log call does not write out an error its options hold, whateve
       additionalInfo: { token: 'hunter2' },
     }),
   };
-  logger.info('Started', options);
-  logger.service('jobs').warn('Started', options);
-  logger.service('jobs').entity('worker').raw('Started', options);
+  const answersAnySymbol = new Proxy(plain, {
+    get: (target, key): unknown =>
+      typeof key === 'symbol' ? true : Reflect.get(target, key),
+  });
+  for (const options of [plain, answersAnySymbol]) {
+    logger.info('Started', options);
+    logger.service('jobs').warn('Started', options);
+    logger.service('jobs').entity('worker').raw('Started', options);
+  }
   for (const { message, template } of sink.logs) {
     expect([message, template]).toEqual(['Started', 'Started']);
   }
-  expect(sink.logs).toHaveLength(3);
+  expect(sink.logs).toHaveLength(6);
   await logger.close();
 });
 
-test('an errorObject() entry is held to the render limit as a whole', async () => {
+test('an errorObject() entry holds its prefix and its error to the render limit', async () => {
   const sink = new ArraySink();
   const logger = new Logger({ sinks: [sink], callProcessExit: false });
   const big = 'x'.repeat(2_000_000);
@@ -2015,9 +2021,27 @@ test('an errorObject() entry is held to the render limit as a whole', async () =
   expect(sink.logs).toHaveLength(6);
   for (const { message, template } of sink.logs) {
     for (const text of [message, template]) {
-      expect(text.length).toBeLessThan(1_000_100);
+      expect(text.length).toBeLessThan(2_000_200);
       expect(text).toEndWith('[max length exceeded]');
     }
   }
+  await logger.close();
+});
+
+test('a long errorObject() prefix does not push out the error or cut a placeholder', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const error = new Error('database unavailable');
+  logger.errorObject('Request {{body}}', error, {
+    params: { body: 'x'.repeat(1_100_000) },
+  });
+  logger.errorObject(`Job {{${' '.repeat(1_000_005)}id}} done`, error, {
+    params: { id: 7 },
+  });
+  const [body, padded] = sink.logs.map((entry) => entry.message);
+  expect(body).toContain('[max length exceeded]');
+  expect(body).toContain('database unavailable');
+  expect(padded).toStartWith('Job 7 done: ');
+  expect(padded).toContain('database unavailable');
   await logger.close();
 });

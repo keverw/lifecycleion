@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { DOUBLE_EOL } from '../../constants';
-import { prepareErrorObjectPrefix } from './error-object';
+import { joinErrorObject, prepareErrorObjectPrefix } from './error-object';
 
 describe('prepareErrorObjectPrefix', () => {
-  test('sets the trimmed prefix apart from the error', () => {
+  test('trims the prefix', () => {
     expect(prepareErrorObjectPrefix('  Failed to process  ')).toBe(
-      `Failed to process: ${DOUBLE_EOL}`,
+      'Failed to process',
     );
   });
 
@@ -13,15 +13,25 @@ describe('prepareErrorObjectPrefix', () => {
     expect(prepareErrorObjectPrefix(prefix)).toBe('');
   });
 
-  test('holds the prefix to the render limit', () => {
-    const prefix = prepareErrorObjectPrefix('x'.repeat(2_000_000));
-    expect(prefix.length).toBeLessThan(1_000_100);
-    expect(prefix).toEndWith(`[max length exceeded]: ${DOUBLE_EOL}`);
-  });
-
   test('does not write the fields of a prefix that is an object', () => {
     expect(prepareErrorObjectPrefix({ password: 'hunter2' })).toBe(
-      `[message is an object, not a string]: ${DOUBLE_EOL}`,
+      '[message is an object, not a string]',
     );
+  });
+});
+
+describe('joinErrorObject', () => {
+  test('sets the prefix apart from the error', () => {
+    expect(joinErrorObject('Failed', 'boom')).toBe(`Failed: ${DOUBLE_EOL}boom`);
+  });
+
+  test('is the error alone with no prefix', () => {
+    expect(joinErrorObject('', 'boom')).toBe('boom');
+  });
+
+  test('holds the prefix to the render limit and keeps the error', () => {
+    const line = joinErrorObject('x'.repeat(2_000_000), 'boom');
+    expect(line.length).toBeLessThan(1_000_100);
+    expect(line).toEndWith(`[max length exceeded]: ${DOUBLE_EOL}boom`);
   });
 });

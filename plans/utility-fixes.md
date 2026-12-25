@@ -154,3 +154,18 @@ Status: not started. These modules were not touched by PR #34; the review rounds
 - **Problem:** a value whose `toString()` is async makes `String()` throw. The renderer catches that and prints a marker, but the promise is dropped, so its rejection goes unhandled and ends a Node or Bun process with code 1. The same goes for an error-like value whose `name` or `message` getter returns a promise that rejects.
 - **Repro:** `logger.error('{{item}}', { params: { item } })`, or an error with `item` as its `cause` under `errorObject()`, where `item` is a class instance with `async toString() { throw new Error('x') }`.
 - **Fix:** read and call the conversion method in one shared guarded helper that observes a promise it returns (`containDeferredResult()` in `src/lib/internal/adopt-promise.ts`), and use it here and for item 15. Observe the promise-valued member reads the same way. Test with an `unhandledRejection` listener.
+
+## 19. An exit made from a sink or an options getter can lose the entry or its code
+
+Both existed before PR #35 and were reproduced. Decide first whether they are worth code: `docs/design-scope.md` does not guarantee the combined outcome of such re-entrant calls, but `docs/logger.md` says each destination gets the entry, so at least one of the two needs to change.
+
+- **A sink that calls `exit(0)` from `write()`:** when nothing holds the exit back, the logger closes every sink on the spot, so the sinks after it in the list are closed before they are handed the entry. The exit code is right. Repro: `new Logger({ sinks: [exitingSink, arraySink], callProcessExit: false }).error('fatal', { exitCode: 3 })` leaves `arraySink` empty.
+- **An options getter that calls `exit(0)`:** the options are read before the entry's `exitCode` is recorded, so a `params` getter that exits commits 0 and the entry's 3 is ignored.
+
+## 20. HTTP client points a review raised from reading
+
+Not reproduced. Confirm each with a failing test first, and drop any that does not reproduce.
+
+- **Unguarded callbacks:** a throw from `onWindow` or `readProgress()` in the grace-window timer of `src/lib/http-client/adapters/node-adapter.ts`, or from `onAbandon` in `awaitAdapterSend` in `src/lib/http-client/http-client.ts`, would escape, and in the second case leave `send()` pending. The current callers pass guarded functions.
+- **A `'close'` listener that cannot be removed:** each request on a long-lived writable whose `removeListener()` throws would leave one more listener on it.
+- **Control characters in a multipart part's `Content-Type`:** `sanitizeContentType()` in `src/lib/http-client/internal/multipart-format.ts` strips only line breaks. A strict parser may refuse the others.

@@ -4660,8 +4660,15 @@ describe('FileSink - holds lines while its log file cannot be opened', () => {
       return realOpen(context);
     };
 
-    // No traffic at all: the timer alone drives the attempts.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // No traffic at all: the timer alone drives the attempts. Waited for rather than given
+    // a fixed time, which a slow runner can overrun.
+    for (
+      let waited = 0;
+      attemptedAt.length < 3 && waited < 3000;
+      waited += 10
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
 
     expect(attemptedAt.length).toBeGreaterThanOrEqual(3);
 
