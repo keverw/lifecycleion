@@ -9,7 +9,7 @@ import { isObjectLike } from './is-object-like';
  * @throws What the methods throw, or a `TypeError` when none returns a primitive.
  */
 export function objectToString(value: object): string {
-  const call = (method: unknown, args: unknown[]): { text?: string } => {
+  const call = (method: unknown, args: unknown[]): string | undefined => {
     const result: unknown = Reflect.apply(
       method as (...args: unknown[]) => unknown,
       value,
@@ -19,24 +19,24 @@ export function objectToString(value: object): string {
     if (isObjectLike(result)) {
       containDeferredResult(result);
 
-      return {};
+      return undefined;
     }
 
     // A template literal, which refuses a symbol as `String()` of the object would.
-    return { text: `${result as string}` };
+    return `${result as string}`;
   };
 
   const toPrimitive: unknown = Reflect.get(value, Symbol.toPrimitive, value);
   let text: string | undefined;
 
   if (toPrimitive !== undefined && toPrimitive !== null) {
-    text = call(toPrimitive, ['string']).text;
+    text = call(toPrimitive, ['string']);
   } else {
     for (const name of ['toString', 'valueOf']) {
       const method: unknown = Reflect.get(value, name, value);
 
       if (typeof method === 'function') {
-        text = call(method, []).text;
+        text = call(method, []);
       }
 
       if (text !== undefined) {

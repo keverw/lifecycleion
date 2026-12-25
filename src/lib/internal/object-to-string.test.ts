@@ -44,3 +44,14 @@ test.each([
   expect(() => String(value)).toThrow(TypeError);
   expect(() => objectToString(value)).toThrow(TypeError);
 });
+
+test('a member added to Object.prototype is not taken for the text', () => {
+  const prototype = Object.prototype as { text?: string };
+  prototype.text = 'inherited';
+  try {
+    const value = { toString: () => ({}), valueOf: (): number => 7 };
+    expect(objectToString(value)).toBe('7');
+  } finally {
+    delete prototype.text;
+  }
+});
