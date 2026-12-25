@@ -275,7 +275,7 @@ export interface RedactPath {
  * The check does not fire on anything legitimate. A genuinely empty `[]` has no index keys
  * at all. A sparse `new Array(3)` with one element has key `'0'` against a length of 3 -
  * inside the range, so it passes, and its holes read `undefined` and are refused below as
- * non-strings, which is the existing behaviour.
+ * non-strings, which is the existing behavior.
  *
  * Read by index rather than iterated, and returned as a plain array so every later reader
  * sees one snapshot. Iteration resolves `Symbol.iterator` off the value, which on a

@@ -1096,10 +1096,12 @@ describe('Logger', () => {
       const callbackCalls: Array<{ exitCode: number; isFirstExit: boolean }> =
         [];
 
-      logger.setBeforeExitCallback((exitCode, isFirstExit) => {
-        callbackCalls.push({ exitCode, isFirstExit });
-        return { action: 'proceed' };
-      });
+      logger.setBeforeExitCallback(
+        ({ requestedCode: exitCode, isFirstExit }) => {
+          callbackCalls.push({ exitCode, isFirstExit });
+          return { action: 'proceed' };
+        },
+      );
 
       logger.exit(0);
 
@@ -1117,14 +1119,14 @@ describe('Logger', () => {
 
       const firstLogger = new Logger({
         callProcessExit: false,
-        beforeExitCallback: (exitCode) => {
+        beforeExitCallback: ({ requestedCode: exitCode }) => {
           firstCalls.push(exitCode);
           return { action: 'proceed' };
         },
       });
 
       // Overwrite with new callback
-      firstLogger.setBeforeExitCallback((exitCode) => {
+      firstLogger.setBeforeExitCallback(({ requestedCode: exitCode }) => {
         secondCalls.push(exitCode);
         return { action: 'proceed' };
       });
@@ -1143,7 +1145,7 @@ describe('Logger', () => {
 
       const testLogger = new Logger({
         callProcessExit: false,
-        beforeExitCallback: (exitCode) => {
+        beforeExitCallback: ({ requestedCode: exitCode }) => {
           callbackCalls.push(exitCode);
           return { action: 'proceed' };
         },
@@ -1163,7 +1165,7 @@ describe('Logger', () => {
     test('should work with async callback', async () => {
       const callbackCalls: number[] = [];
 
-      logger.setBeforeExitCallback(async (exitCode) => {
+      logger.setBeforeExitCallback(async ({ requestedCode: exitCode }) => {
         await sleep(5);
         callbackCalls.push(exitCode);
         return { action: 'proceed' };
@@ -1263,11 +1265,11 @@ describe('Logger', () => {
         const originalConsoleError = console.error;
         console.error = (): void => {};
 
-        let wasNotCancelled = true;
+        let wasNotCanceled = true;
 
         try {
           expect(() => {
-            wasNotCancelled = globalThis.dispatchEvent(
+            wasNotCanceled = globalThis.dispatchEvent(
               new ErrorEvent('error', { error: payload, cancelable: true }),
             );
           }).not.toThrow();
@@ -1277,7 +1279,7 @@ describe('Logger', () => {
         }
 
         // Claimed, so the report is not written twice.
-        expect(wasNotCancelled).toBe(false);
+        expect(wasNotCanceled).toBe(false);
       }
     });
 
@@ -1316,24 +1318,24 @@ describe('Logger', () => {
 
       // Dispatched against the real global EventTarget: a stubbed dispatchEvent would
       // return whatever the stub chose and would pass even without `cancelable: true`.
-      const wasNotCancelled = globalThis.dispatchEvent(
+      const wasNotCanceled = globalThis.dispatchEvent(
         new ErrorEvent('error', {
-          error: new Error('Cancelled by the logger'),
+          error: new Error('Canceled by the logger'),
           cancelable: true,
         }),
       );
 
       logger.unregisterReportErrorListener();
 
-      expect(wasNotCancelled).toBe(false);
+      expect(wasNotCanceled).toBe(false);
     });
 
-    test('leaves the event uncancelled when preventDefault is opted out', () => {
+    test('leaves the event uncanceled when preventDefault is opted out', () => {
       logger.registerReportErrorListener('Uncaught exception', {
         preventDefault: false,
       });
 
-      const wasNotCancelled = globalThis.dispatchEvent(
+      const wasNotCanceled = globalThis.dispatchEvent(
         new ErrorEvent('error', {
           error: new Error('Left for the console'),
           cancelable: true,
@@ -1342,7 +1344,7 @@ describe('Logger', () => {
 
       logger.unregisterReportErrorListener();
 
-      expect(wasNotCancelled).toBe(true);
+      expect(wasNotCanceled).toBe(true);
     });
 
     test('logs an error event that carries only a message', () => {
@@ -1382,7 +1384,7 @@ describe('Logger', () => {
 
       expect(closingLogger.isReportErrorListenerRegistered()).toBe(false);
 
-      // A closed logger's handleLog is a no-op, so cancelling would leave the error with
+      // A closed logger's handleLog is a no-op, so canceling would leave the error with
       // nowhere to go: not a sink, and not the console either.
       const consoled: unknown[] = [];
       const originalConsoleError = console.error;
@@ -1623,7 +1625,7 @@ describe('Logger', () => {
       // What the guard actually protects: a sink is user code, and one that drives
       // safeHandleCallback with a failing callback reports on the same 'error' channel
       // synchronously, while this listener is still logging. The nested report is left
-      // uncancelled and unlogged, so safe-handle-callback's console fall-through takes
+      // uncanceled and unlogged, so safe-handle-callback's console fall-through takes
       // it once instead of feeding it back into the sink that is already failing.
       const sink = new ArraySink();
       const reentrantSink = {
@@ -1975,7 +1977,7 @@ describe('Logger', () => {
     test('keeps the registration when a live unregister could not take it off', async () => {
       // Clearing the state unconditionally was right only on the `close()` path, where the
       // listener is inert because `_closed` is set first. On a live logger it left the
-      // closure attached and still cancelling events while
+      // closure attached and still canceling events while
       // `isReportErrorListenerRegistered()` answered `false`, so the next `register` put a
       // *second* one on and every reported error was logged twice.
       const liveLogger = new Logger({ sinks: [], callProcessExit: false });
@@ -1997,7 +1999,7 @@ describe('Logger', () => {
       }
 
       // And said so. `'success'` claimed the listener was off while the closure went on
-      // receiving every global `'error'` and cancelling it, and it contradicted
+      // receiving every global `'error'` and canceling it, and it contradicted
       // `isReportErrorListenerRegistered()` below - so a caller had no way to tell a
       // removal that happened from one that did not. `'not_available'` is what the
       // matching `register` answers for the same refusal.
@@ -2284,10 +2286,8 @@ describe('Logger - redaction and non-plain params', () => {
 });
 
 describe('Logger - errorObject redaction reaches diagnostics, not the console', () => {
-  // `prepareErrorObjectLog` rendered the error with the library defaults, so the logger's
-  // own `redactFunction` did not apply and a redaction failure went to `console.error`
-  // even when the caller had supplied a handler - and did so *alongside* the params
-  // report, twice for one call, one of them uninterceptable.
+  // The error is rendered with the logger's own `redactFunction` and failure handler, not
+  // the library defaults, which would report to the console where nothing can intercept it.
   test('a redaction failure while rendering the error reaches diagnostics', async () => {
     const diagnostics: LoggerDiagnostic[] = [];
     const consoleLines: string[] = [];
@@ -2790,7 +2790,7 @@ describe('Logger - a redactedKeys list that will not be read twice', () => {
     // `tags && tags.length > 0` was an unguarded read of a caller-supplied list, in the
     // same object literal where `redactedKeys` is snapshotted for exactly this reason: a
     // `length` that throws threw straight out of the log call, and the caller's own array
-    // travelled to every sink by reference with its traps still attached.
+    // traveled to every sink by reference with its traps still attached.
     const sink = new ArraySink();
     const logger = new Logger({
       sinks: [sink],

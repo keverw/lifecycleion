@@ -662,7 +662,7 @@ test('a cancel after the adapter answered reports the answered status', async ()
     })
     .send();
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(statuses).toEqual([200]);
 });
 
@@ -675,8 +675,8 @@ test('an attempt reports its end once, even if the retry path throws after annou
   });
   // The client's own retry wait failing - nothing in it is meant to throw.
   (
-    client as unknown as { _cancellableDelay: () => Promise<void> }
-  )._cancellableDelay = () => Promise.reject(new Error('retry wait failed'));
+    client as unknown as { _cancelableDelay: () => Promise<void> }
+  )._cancelableDelay = () => Promise.reject(new Error('retry wait failed'));
   const events: Array<{ attemptNumber: number; willRetry: boolean }> = [];
 
   await client
@@ -1411,7 +1411,7 @@ test('a misspelled config or request option is refused rather than read as absen
   expect(() => client.get('/x', { [passphrase]: 1 } as never)).toThrow(
     'HTTPRequestOptions has no field by that name',
   );
-  // Nor with a capitalised word or an acronym after it.
+  // Nor with a capitalized word or an acronym after it.
   for (const key of [`${passphrase}Secret`, `${passphrase}AB`]) {
     expect(() => new HTTPClient({ adapter, [key]: 1 })).toThrow(
       'HTTPClient config has no field by that name',
@@ -1525,9 +1525,9 @@ test('a cancel reason or request ID that is not a string is refused rather than 
   expect(() => builder.cancel(7 as never)).toThrow(
     'HTTPRequestBuilder.cancel() reason must be a string (got number)',
   );
-  // Refused, not applied: the builder can still be cancelled, or sent.
+  // Refused, not applied: the builder can still be canceled, or sent.
   expect(builder.state).toBe('pending');
-  expect(builder.cancel('logout')).toBe('cancelled');
+  expect(builder.cancel('logout')).toBe('canceled');
   expect(client.cancelAll()).toBe(0);
 });
 
@@ -1653,7 +1653,7 @@ test('a plain object from another realm is accepted as a JSON body', async () =>
   );
 });
 
-test("only the first cancel of a request in flight returns 'cancelled'", async () => {
+test("only the first cancel of a request in flight returns 'canceled'", async () => {
   const adapter: HTTPAdapter = {
     getType: () => 'node',
     send: (request) =>
@@ -1668,13 +1668,13 @@ test("only the first cancel of a request in flight returns 'cancelled'", async (
   const sending = builder.send();
   await Promise.resolve();
 
-  expect(builder.cancel('first')).toBe('cancelled');
-  expect(builder.cancel('second')).toBe('already_cancelled');
+  expect(builder.cancel('first')).toBe('canceled');
+  expect(builder.cancel('second')).toBe('already_canceled');
 
   const response = await sending;
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(builder.error?.cancelReason).toBe('first');
-  expect(builder.cancel()).toBe('already_cancelled');
+  expect(builder.cancel()).toBe('already_canceled');
 });
 
 test('a per-request retryNonIdempotentMethods must be a boolean', () => {
@@ -1752,8 +1752,8 @@ test('a cancel counts only when it is what cancels the request', async () => {
   await Promise.resolve();
 
   expect(client.cancel(builder.requestID, 'by client')).toBe(1);
-  // Already cancelled, by the client.
-  expect(builder.cancel('by builder')).toBe('already_cancelled');
+  // Already canceled, by the client.
+  expect(builder.cancel('by builder')).toBe('already_canceled');
   expect(client.cancelAll()).toBe(0);
 
   await sending;
@@ -2267,7 +2267,7 @@ test("a request the caller's signal aborted is not counted by the client's cance
 
   expect(client.cancel(builder.requestID)).toBe(0);
   expect(client.cancelAll()).toBe(0);
-  expect(builder.cancel()).toBe('already_cancelled');
+  expect(builder.cancel()).toBe('already_canceled');
   await sending;
 });
 
@@ -2437,7 +2437,7 @@ test('an AbortSignal subclass with a tag of its own is taken, as signal() and as
     controller.abort();
     const response = await pending;
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
   }
 
   expect(() =>
@@ -2492,7 +2492,7 @@ test('a nullish signal() clears the signal, as the signal option and the other s
       .send();
 
     expect(response.status).toBe(200);
-    expect(response.isCancelled).toBe(false);
+    expect(response.isCanceled).toBe(false);
   }
 
   // The `signal` option takes `null` too, as its type says.
@@ -2545,7 +2545,7 @@ test('a cancel from a final observer neither cancels nor counts the decided requ
   const response = await builder.send();
 
   expect(counts).toEqual([0]);
-  expect(response.isCancelled).toBe(false);
+  expect(response.isCanceled).toBe(false);
   expect(builder.state).toBe('completed');
 });
 
@@ -2737,7 +2737,7 @@ test('a redirect interceptor that cancels reports the hop as it was before it ra
 
   const response = await client.get('/start').send();
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(response.requestURL).toBe('http://example.test/next');
   expect(response.redirectHistory).toEqual(['http://example.test/next']);
 });
@@ -3148,7 +3148,7 @@ test('FetchAdapter refuses a GET or HEAD with a body once, without retrying', as
 });
 
 test('cancelAll does not count or cancel a request started while it runs', async () => {
-  let cleanup: Promise<{ isCancelled: boolean }> | undefined;
+  let cleanup: Promise<{ isCanceled: boolean }> | undefined;
   const client: HTTPClient = new HTTPClient({
     baseURL: 'http://a.test',
     adapter: {
@@ -3175,8 +3175,8 @@ test('cancelAll does not count or cancel a request started while it runs', async
   await new Promise((resolve) => setTimeout(resolve, 5));
 
   expect(client.cancelAll()).toBe(1);
-  expect((await pending).isCancelled).toBe(true);
-  expect((await cleanup)?.isCancelled).toBe(false);
+  expect((await pending).isCanceled).toBe(true);
+  expect((await cleanup)?.isCanceled).toBe(false);
 });
 
 test('an empty filter list is refused when the callback is added, phases included', () => {
@@ -4158,8 +4158,8 @@ test('a cancel that lands while interceptors or redirect observers run ends the 
 
     const response = await builder.send();
 
-    expect(response.isCancelled).toBe(true);
-    expect(builder.state).toBe('cancelled');
+    expect(response.isCanceled).toBe(true);
+    expect(builder.state).toBe('canceled');
     expect(sent).toHaveLength(phase === 'initial' ? 0 : 1);
   }
 });
@@ -4248,7 +4248,7 @@ async function sendThroughInterceptorPhase(
 test('a cancel that lands mid-chain reports the request as it was before the interceptors ran', async () => {
   for (const [phase, path, reportedURL] of INTERCEPTOR_PHASE_CASES) {
     // The first cancels, and hands on a request the client would refuse to send; the
-    // second never runs. The chain ends cancelled, so that request is never read.
+    // second never runs. The chain ends canceled, so that request is never read.
     const { response, builder, sent, observed } =
       await sendThroughInterceptorPhase(phase, path, [
         (request, builder) => {
@@ -4258,8 +4258,8 @@ test('a cancel that lands mid-chain reports the request as it was before the int
         (request) => request,
       ]);
 
-    expect(response.isCancelled).toBe(true);
-    expect(builder.error?.code).toBe('cancelled');
+    expect(response.isCanceled).toBe(true);
+    expect(builder.error?.code).toBe('canceled');
     expect(builder.error?.cancelReason).toBe('stop');
     expect(response.requestURL).toBe(reportedURL);
     expect(observed.map((request) => request.requestURL)).toEqual([
@@ -4269,7 +4269,7 @@ test('a cancel that lands mid-chain reports the request as it was before the int
   }
 });
 
-test('an interceptor that edits the request in place and is then cancelled leaves the reported URL and headers as the client built them', async () => {
+test('an interceptor that edits the request in place and is then canceled leaves the reported URL and headers as the client built them', async () => {
   for (const [phase, path, reportedURL] of INTERCEPTOR_PHASE_CASES) {
     const { response, builder, sent, observed } =
       await sendThroughInterceptorPhase(
@@ -4291,14 +4291,14 @@ test('an interceptor that edits the request in place and is then cancelled leave
         { a: 1 },
       );
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(builder.error?.cancelReason).toBe('stop');
     expect(response.requestURL).toBe(reportedURL);
     expect(observed).toHaveLength(1);
     expect(observed[0].requestURL).toBe(reportedURL);
     expect(observed[0].headers).not.toHaveProperty('authorization');
     // A JSON body is frozen for every phase's interceptors, and a body assigned in its
-    // place goes nowhere once the request is cancelled.
+    // place goes nowhere once the request is canceled.
     expect(observed[0].rawBody).toEqual({ a: 1 });
     // Nor did the edit reach the hop that answered, in the redirect phase.
     expect(sent.map((request) => 'authorization' in request.headers)).toEqual(
@@ -4326,7 +4326,7 @@ test('an interceptor that edits the request in place and returns it sends the ed
   }
 });
 
-test('a cancel made while an interceptor runs ends the request cancelled, whatever it then returns or throws', async () => {
+test('a cancel made while an interceptor runs ends the request canceled, whatever it then returns or throws', async () => {
   for (const ending of ['return undefined', 'throw'] as const) {
     for (const [phase, path, reportedURL] of INTERCEPTOR_PHASE_CASES) {
       const { response, builder, observed } = await sendThroughInterceptorPhase(
@@ -4345,8 +4345,8 @@ test('a cancel made while an interceptor runs ends the request cancelled, whatev
       );
 
       // A cancel, not the `interceptor_error` the value or the throw would be alone.
-      expect(response.isCancelled).toBe(true);
-      expect(builder.error?.code).toBe('cancelled');
+      expect(response.isCanceled).toBe(true);
+      expect(builder.error?.code).toBe('canceled');
       expect(builder.error?.cancelReason).toBe('stop');
       expect(builder.error?.cause).toBeUndefined();
       expect(response.requestURL).toBe(reportedURL);
@@ -4375,8 +4375,8 @@ test("a cancel made while the chain's result is copied ends the request as a can
       ],
     );
 
-    expect(response.isCancelled).toBe(true);
-    expect(builder.error?.code).toBe('cancelled');
+    expect(response.isCanceled).toBe(true);
+    expect(builder.error?.code).toBe('canceled');
     expect(builder.error?.cancelReason).toBe('stop');
     expect(response.requestURL).toBe(reportedURL);
     expect(response.redirectHistory).toEqual(
@@ -4576,8 +4576,8 @@ test('a cancel between redirect hops starts no further attempt', async () => {
 
   const response = await builder.send();
 
-  expect(response.isCancelled).toBe(true);
-  // The cancelled hop starts no attempt at all, so nothing can write `sending` over it.
+  expect(response.isCanceled).toBe(true);
+  // The canceled hop starts no attempt at all, so nothing can write `sending` over it.
   expect(states).toEqual(['sending']);
   expect(client.listRequests().requests).toEqual([]);
 });
@@ -4624,7 +4624,7 @@ test('an interceptor body mistake on a refused GET is the interceptor error; obs
   expect(bad.error?.code).toBe('interceptor_error');
 });
 
-test('a cancel that lands after the answer but before the request settles is honoured', async () => {
+test('a cancel that lands after the answer but before the request settles is honored', async () => {
   const adapter = new MockAdapter();
   adapter.routes.get('/x', () => ({ status: 200 }));
   const client = new HTTPClient({ adapter, baseURL: 'http://api.test' });
@@ -4637,11 +4637,11 @@ test('a cancel that lands after the answer but before the request settles is hon
 
   const response = await builder.send();
 
-  expect(cancelResult).toBe('cancelled');
-  expect(response.isCancelled).toBe(true);
-  expect(builder.state).toBe('cancelled');
+  expect(cancelResult).toBe('canceled');
+  expect(response.isCanceled).toBe(true);
+  expect(builder.state).toBe('canceled');
   expect(builder.error?.cancelReason).toBe('late');
-  expect(builder.cancel()).toBe('already_cancelled');
+  expect(builder.cancel()).toBe('already_canceled');
 });
 
 test('an interceptor that rewrites the caller request in place into another refusal is the interceptor error', async () => {
@@ -4662,7 +4662,7 @@ test('an interceptor that rewrites the caller request in place into another refu
   expect(builder.error?.code).toBe('interceptor_error');
 });
 
-test('a late cancel on an answer that failed ends the request cancelled too', async () => {
+test('a late cancel on an answer that failed ends the request canceled too', async () => {
   // An answer whose JSON body is not bytes: the request fails as adapter_error.
   const client = new HTTPClient({
     baseURL: 'http://api.test',
@@ -4685,13 +4685,13 @@ test('a late cancel on an answer that failed ends the request cancelled too', as
 
   const response = await builder.send();
 
-  expect(cancelResult).toBe('cancelled');
-  expect(response.isCancelled).toBe(true);
-  expect(builder.state).toBe('cancelled');
+  expect(cancelResult).toBe('canceled');
+  expect(response.isCanceled).toBe(true);
+  expect(builder.state).toBe('canceled');
   expect(builder.error?.cancelReason).toBe('late');
 });
 
-test("a cancel made while an interceptor's failed result is read for the report ends the request cancelled", async () => {
+test("a cancel made while an interceptor's failed result is read for the report ends the request canceled", async () => {
   const client = new HTTPClient({
     adapter: new MockAdapter(),
     baseURL: 'http://api.test',
@@ -4715,9 +4715,9 @@ test("a cancel made while an interceptor's failed result is read for the report 
   builder = client.get('/x');
   const response = await builder.send();
 
-  expect(cancelResult).toBe('cancelled');
-  expect(response.isCancelled).toBe(true);
-  expect(builder.state).toBe('cancelled');
+  expect(cancelResult).toBe('canceled');
+  expect(response.isCanceled).toBe(true);
+  expect(builder.state).toBe('canceled');
   expect(builder.error?.cancelReason).toBe('in-report');
 });
 
@@ -4778,17 +4778,17 @@ for (const phase of ['redirect', 'retry'] as const) {
     const hopURL =
       phase === 'redirect' ? 'https://a.test/next' : 'https://a.test/start';
 
-    expect(cancelResult).toBe('cancelled');
-    expect(builder.state).toBe('cancelled');
+    expect(cancelResult).toBe('canceled');
+    expect(builder.state).toBe('canceled');
     expect(builder.error?.cancelReason).toBe('in-report');
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(response.requestURL).toBe(hopURL);
-    expect(observed).toEqual([`cancelled ${hopURL}`]);
+    expect(observed).toEqual([`canceled ${hopURL}`]);
   });
 }
 
 for (const phase of ['initial', 'redirect', 'retry'] as const) {
-  test(`a cancel made while ${phase === 'initial' ? 'an' : 'a'} ${phase} interceptor's failed result is reported to the error observers ends it cancelled, in every phase alike`, async () => {
+  test(`a cancel made while ${phase === 'initial' ? 'an' : 'a'} ${phase} interceptor's failed result is reported to the error observers ends it canceled, in every phase alike`, async () => {
     let sends = 0;
     const adapter: HTTPAdapter = {
       getType: () => 'mock' as const,
@@ -4845,10 +4845,10 @@ for (const phase of ['initial', 'redirect', 'retry'] as const) {
     builder = client.get('/start');
     const response = await builder.send();
 
-    expect(cancelResult).toBe('cancelled');
-    expect(builder.state).toBe('cancelled');
+    expect(cancelResult).toBe('canceled');
+    expect(builder.state).toBe('canceled');
     expect(builder.error?.cancelReason).toBe('in-report');
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
   });
 }
 
@@ -4907,7 +4907,7 @@ for (const phase of ['initial', 'redirect', 'retry'] as const) {
   });
 }
 
-test('a cancel made before an early failure ends the request cancelled, as its true says', async () => {
+test('a cancel made before an early failure ends the request canceled, as its true says', async () => {
   // An initial interceptor that cancels, then throws.
   const client = new HTTPClient({
     adapter: new MockAdapter(),
@@ -4923,9 +4923,9 @@ test('a cancel made before an early failure ends the request cancelled, as its t
   builder = client.get('/x');
   const response = await builder.send();
 
-  expect(cancelResult).toBe('cancelled');
-  expect(response.isCancelled).toBe(true);
-  expect(builder.state).toBe('cancelled');
+  expect(cancelResult).toBe('canceled');
+  expect(response.isCanceled).toBe(true);
+  expect(builder.state).toBe('canceled');
   expect(builder.error?.cancelReason).toBe('mine');
 
   // A redirect observer that cancels, then a cookie jar that throws between hops.
@@ -4956,13 +4956,13 @@ test('a cancel made before an early failure ends the request cancelled, as its t
   jarBuilder = jarClient.get('/a');
   const jarResponse = await jarBuilder.send();
 
-  expect(jarCancelResult).toBe('cancelled');
-  expect(jarResponse.isCancelled).toBe(true);
-  expect(jarBuilder.state).toBe('cancelled');
+  expect(jarCancelResult).toBe('canceled');
+  expect(jarResponse.isCanceled).toBe(true);
+  expect(jarBuilder.state).toBe('canceled');
 });
 
 test('late cancels: a timeout, a redirect hop, an earlier reason, redirect callbacks and the tracker', async () => {
-  // A late cancel after a timed-out final attempt ends the request cancelled.
+  // A late cancel after a timed-out final attempt ends the request canceled.
   const timeoutClient = new HTTPClient({
     baseURL: 'http://api.test',
     timeout: 30,
@@ -4984,7 +4984,7 @@ test('late cancels: a timeout, a redirect hop, an earlier reason, redirect callb
     },
   });
   const timedResponse = await timed.send();
-  expect(timedResponse.isCancelled).toBe(true);
+  expect(timedResponse.isCanceled).toBe(true);
   expect(timed.error?.cancelReason).toBe('late');
 
   // A redirect-phase interceptor that cancels and throws reports the hop's history,
@@ -5011,7 +5011,7 @@ test('late cancels: a timeout, a redirect hop, an earlier reason, redirect callb
   );
   hop = redirectClient.get('/a');
   const hopResponse = await hop.send();
-  expect(hopResponse.isCancelled).toBe(true);
+  expect(hopResponse.isCanceled).toBe(true);
   expect(hopResponse.redirectHistory).toEqual(['http://api.test/b']);
 
   const observed: string[] = [];
@@ -5031,10 +5031,10 @@ test('late cancels: a timeout, a redirect hop, an earlier reason, redirect callb
       quiet.cancel();
     },
   });
-  expect((await quiet.send()).isCancelled).toBe(true);
+  expect((await quiet.send()).isCanceled).toBe(true);
   expect(observed).toEqual([]);
 
-  // An interceptor cancel keeps the reason of an earlier cancel() that returned 'cancelled'.
+  // An interceptor cancel keeps the reason of an earlier cancel() that returned 'canceled'.
   const reasonClient = new HTTPClient({ adapter, baseURL: 'http://api.test' });
   // eslint-disable-next-line prefer-const -- assigned after the interceptor that reads it
   let reasoned: ReturnType<HTTPClient['get']>;
@@ -5046,7 +5046,7 @@ test('late cancels: a timeout, a redirect hop, an earlier reason, redirect callb
   await reasoned.send();
   expect(reasoned.error?.cancelReason).toBe('mine');
 
-  // builder.cancel() marks the tracked request cancelled, as client.cancel does.
+  // builder.cancel() marks the tracked request canceled, as client.cancel does.
   const trackedClient = new HTTPClient({
     adapter,
     baseURL: 'http://api.test',
@@ -5062,7 +5062,7 @@ test('late cancels: a timeout, a redirect hop, an earlier reason, redirect callb
     },
   });
   await tracked.send();
-  expect(states).toEqual(['cancelled']);
+  expect(states).toEqual(['canceled']);
 });
 
 test('a cancel at a phase boundary starts no attempt and runs no later callbacks', async () => {
@@ -5088,7 +5088,7 @@ test('a cancel at a phase boundary starts no attempt and runs no later callbacks
     },
   });
   const firstResponse = await first.send();
-  expect(firstResponse.isCancelled).toBe(true);
+  expect(firstResponse.isCanceled).toBe(true);
   expect(log).toEqual(['cancelAll=1']);
   expect(first.attemptCount).toBeNull();
 
@@ -5118,10 +5118,10 @@ test('a cancel at a phase boundary starts no attempt and runs no later callbacks
     onAttemptStart: ({ attemptNumber }) =>
       hopLog.push(`start ${attemptNumber}`),
   });
-  expect((await hop.send()).isCancelled).toBe(true);
+  expect((await hop.send()).isCanceled).toBe(true);
   expect(hopLog).toEqual(['start 1']);
   expect(hop.attemptCount).toBe(1);
-  expect(hop.state).toBe('cancelled');
+  expect(hop.state).toBe('canceled');
 
   // A cancel from onAttemptEnd({ willRetry: true }) runs no retry-phase observer.
   const retryClient = new HTTPClient({
@@ -5141,7 +5141,7 @@ test('a cancel at a phase boundary starts no attempt and runs no later callbacks
       retried.cancel('z');
     },
   });
-  expect((await retried.send()).isCancelled).toBe(true);
+  expect((await retried.send()).isCanceled).toBe(true);
   expect(retryLog).toEqual([]);
 });
 
@@ -5156,15 +5156,15 @@ test('builder.cancel() marks the tracked request at once; the builder settles wi
   const pending = builder.send();
   await new Promise((resolve) => setTimeout(resolve, 5));
 
-  expect(builder.cancel('x')).toBe('cancelled');
+  expect(builder.cancel('x')).toBe('canceled');
   expect(client.listRequests().requests.map((entry) => entry.state)).toEqual([
-    'cancelled',
+    'canceled',
   ]);
   // Not terminal before the request has settled: no completion time stamped yet.
   expect(builder.state).toBe('sending');
 
   await pending;
-  expect(builder.state).toBe('cancelled');
+  expect(builder.state).toBe('canceled');
 });
 
 test('a cancel ends an interceptor chain, and an interceptor or factory cancel answers a later cancel() false', async () => {
@@ -5191,19 +5191,19 @@ test('a cancel ends an interceptor chain, and an interceptor or factory cancel a
     },
     { phases: ['retry'] },
   );
-  expect((await client.get('/flaky').send()).isCancelled).toBe(true);
+  expect((await client.get('/flaky').send()).isCanceled).toBe(true);
   expect(log).toEqual(['first']);
 
-  const cancelling = new HTTPClient({
+  const canceling = new HTTPClient({
     adapter,
     baseURL: 'http://api.test',
     retryPolicy: { strategy: 'fixed', maxRetryAttempts: 1, delayMS: 0 },
   });
-  cancelling.addRequestInterceptor(() => ({ cancel: true, reason: 'A' }), {
+  canceling.addRequestInterceptor(() => ({ cancel: true, reason: 'A' }), {
     phases: ['retry'],
   });
   let lateCancelResult: RequestCancelResult | undefined;
-  const builder: ReturnType<HTTPClient['get']> = cancelling.get('/flaky', {
+  const builder: ReturnType<HTTPClient['get']> = canceling.get('/flaky', {
     onAttemptEnd: ({ attemptNumber }) => {
       if (attemptNumber === 2) {
         lateCancelResult = builder.cancel('B');
@@ -5212,11 +5212,11 @@ test('a cancel ends an interceptor chain, and an interceptor or factory cancel a
   });
   await builder.send();
 
-  expect(lateCancelResult).toBe('already_cancelled');
+  expect(lateCancelResult).toBe('already_canceled');
   expect(builder.error?.cancelReason).toBe('A');
 });
 
-test("the tracker reads cancelled once the caller's own signal aborts", async () => {
+test("the tracker reads canceled once the caller's own signal aborts", async () => {
   const adapter = new MockAdapter();
   adapter.routes.get('/slow', async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -5230,7 +5230,7 @@ test("the tracker reads cancelled once the caller's own signal aborts", async ()
   controller.abort('caller');
 
   expect(client.listRequests().requests.map((entry) => entry.state)).toEqual([
-    'cancelled',
+    'canceled',
   ]);
   await pending;
 });
@@ -5259,8 +5259,8 @@ test('a cancel made while send() sets the request up is applied, not dropped', a
 
   const response = await builder.send();
 
-  expect(cancelResult).toBe('cancelled');
-  expect(response.isCancelled).toBe(true);
+  expect(cancelResult).toBe('canceled');
+  expect(response.isCanceled).toBe(true);
   expect(builder.error?.cancelReason).toBe('setup');
   expect(sent).toEqual([]);
 });
@@ -5290,7 +5290,7 @@ test('a redirect-phase interceptor cancel aborts the hop that answered', async (
 
   const response = await client.put('/a', { body: 'x' }).send();
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(signals.map((signal) => signal.aborted)).toEqual([true]);
 });
 
@@ -5300,7 +5300,7 @@ test('a cancel held during setup holds against a setup throw and a caller signal
     baseURL: 'http://api.test',
   });
 
-  // A later setup value throws: send() still rejects, but the builder ends cancelled.
+  // A later setup value throws: send() still rejects, but the builder ends canceled.
   let held: RequestCancelResult | undefined;
   const throwing: ReturnType<HTTPClient['get']> = client.get('/x').headers({
     'x-a': {
@@ -5319,28 +5319,28 @@ test('a cancel held during setup holds against a setup throw and a caller signal
     () => undefined,
     (error: unknown) => error,
   );
-  expect(held).toBe('cancelled');
+  expect(held).toBe('canceled');
   expect((rejection as Error).message).toBe('boom');
-  expect(throwing.state).toBe('cancelled');
+  expect(throwing.state).toBe('canceled');
 
-  // The caller's signal already aborted: the setup cancel answers already_cancelled.
+  // The caller's signal already aborted: the setup cancel answers already_canceled.
   const controller = new AbortController();
   controller.abort('sig');
   let answer: RequestCancelResult | undefined;
-  const signalled: ReturnType<HTTPClient['get']> = client
+  const signaled: ReturnType<HTTPClient['get']> = client
     .get('/x')
     .signal(controller.signal)
     .headers({
       'x-a': {
         toString() {
-          answer ??= signalled.cancel('setup');
+          answer ??= signaled.cancel('setup');
           return 'v';
         },
       } as unknown as string,
     });
-  await signalled.send();
-  expect(answer).toBe('already_cancelled');
-  expect(signalled.error?.cancelReason).toBe('sig');
+  await signaled.send();
+  expect(answer).toBe('already_canceled');
+  expect(signaled.error?.cancelReason).toBe('sig');
 
   // The signal aborts after the held cancel: the held cancel's reason stands.
   const later = new AbortController();
@@ -5441,8 +5441,8 @@ test('a held setup cancel answers consistently, and a first cancel keeps its own
   );
   const again = builder.cancel('again');
   await sending;
-  expect(again).toBe('already_cancelled');
-  expect(builder.cancel()).toBe('already_cancelled');
+  expect(again).toBe('already_canceled');
+  expect(builder.cancel()).toBe('already_canceled');
 
   // A reasonless cancel() that came first is not given the interceptor's reason.
   const reasonClient = new HTTPClient({
@@ -5469,11 +5469,11 @@ test('numeric IPv4 host entries, label null, and a FormData changed mid-upload',
   client.addResponseObserver(() => {}, { hosts: ['127.0.0.1'] })();
 
   // label: null in request options means no label, as null means unset elsewhere.
-  const unlabelled = new HTTPClient({ adapter: new MockAdapter() }).get(
+  const unlabeled = new HTTPClient({ adapter: new MockAdapter() }).get(
     'http://api.test/x',
     { label: null as unknown as string },
   );
-  expect(unlabelled.state).toBe('pending');
+  expect(unlabeled.state).toBe('pending');
 
   // A FormData changed mid-upload: the form was read once, before it was sized, so a field
   // appended or deleted then changes nothing that is sent.
@@ -5604,7 +5604,7 @@ test('MockAdapter refuses a cookie maxAge that is not a number', async () => {
   expect(builder.error?.code).toBe('adapter_error');
 });
 
-test('transport refusals are not retried, Mock honours a 0% cancel, a bad set-cookie is the adapter', async () => {
+test('transport refusals are not retried, Mock honors a 0% cancel, a bad set-cookie is the adapter', async () => {
   // NodeAdapter: a header value Node refuses fails once.
   let hits = 0;
   const server = http.createServer((_req, res) => {
@@ -5644,7 +5644,7 @@ test('transport refusals are not retried, Mock honours a 0% cancel, a bad set-co
       }
     },
   });
-  expect((await charge.send()).isCancelled).toBe(true);
+  expect((await charge.send()).isCanceled).toBe(true);
   expect(handled).toBe(0);
 
   // A set-cookie value that is not a string is the adapter's malformed answer.
@@ -5759,7 +5759,7 @@ test('request builder validation, json(), the query kept as written, send() orde
     'http://a.test/x?a=1&b=2#h#i',
   );
 
-  // A second send() says once-only, even when the first ended cancelled by a signal.
+  // A second send() says once-only, even when the first ended canceled by a signal.
   const controller = new AbortController();
   controller.abort();
   const once = client.get('/x').signal(controller.signal);
@@ -6406,7 +6406,7 @@ test('a stream factory that fails after headers keeps the cookie and status; pro
         },
         code: 'stream_setup_error',
       },
-      { factory: () => null, code: 'cancelled' },
+      { factory: () => null, code: 'canceled' },
       {
         factory: () => new Promise(() => {}),
         code: 'stream_setup_error',
@@ -6523,7 +6523,7 @@ test("a cancel from FetchAdapter's final upload event, once a 302's headers arri
     });
     const response = await builder.send();
 
-    expect(builder.error?.code).toBe('cancelled');
+    expect(builder.error?.code).toBe('canceled');
     expect(statuses).toEqual([302]);
     // As a cancel after an answer resolved reports it: no status, the redirect kept.
     expect(response.status).toBe(0);
@@ -6536,7 +6536,7 @@ test("a cancel from FetchAdapter's final upload event, once a 302's headers arri
   }
 });
 
-test('a stream factory that declines an answer reports its status to onAttemptEnd, and ends cancelled', async () => {
+test('a stream factory that declines an answer reports its status to onAttemptEnd, and ends canceled', async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(206, { 'content-type': 'text/plain' });
     res.end('partial');
@@ -6555,7 +6555,7 @@ test('a stream factory that declines an answer reports its status to onAttemptEn
         });
       await builder.send();
 
-      expect(builder.error?.code).toBe('cancelled');
+      expect(builder.error?.code).toBe('canceled');
       expect(statuses).toEqual([206]);
     }
   } finally {
@@ -6584,7 +6584,7 @@ test('a cancel from the final download event of a chunked body keeps its cookie;
       }
     });
     await builder.send();
-    expect(builder.error?.code).toBe('cancelled');
+    expect(builder.error?.code).toBe('canceled');
     expect(jar.getCookieHeaderString(`${baseURL}/`)).toBe('sid=abc');
   } finally {
     server.close();
@@ -6791,7 +6791,7 @@ test('a cancel before a detected redirect is followed names it; a 303 HEAD drops
       });
     }
     const response = await builder.send();
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(response.wasRedirectDetected).toBe(true);
     expect(response.wasRedirectFollowed).toBe(false);
     expect(response.detectedRedirectURL).toBe('https://a.test/next');
@@ -6849,10 +6849,10 @@ test('label and scope arguments are checked', async () => {
   expect(client.listRequests({ label: null as never }).count).toBe(1);
 
   const response = await pending;
-  expect(response.isCancelled).toBe(false);
+  expect(response.isCanceled).toBe(false);
 });
 
-test('a followed hop that redirects to its own URL still counts as followed when cancelled', async () => {
+test('a followed hop that redirects to its own URL still counts as followed when canceled', async () => {
   const adapter = new MockAdapter();
   adapter.routes.get('/a', () => ({
     status: 302,
@@ -6873,7 +6873,7 @@ test('a followed hop that redirects to its own URL still counts as followed when
     }
   });
   const response = await builder.send();
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(response.redirectHistory).toEqual(['http://api.test/b']);
   expect(response.wasRedirectFollowed).toBe(true);
   expect(response.detectedRedirectURL).toBe('http://api.test/b');
@@ -7426,7 +7426,7 @@ test('a shared factory error does not mix requests; cancel and timeout are exclu
   }).get('/x');
   setTimeout(() => raced.cancel(), 60);
   const racedResponse = await raced.send();
-  expect(racedResponse.isCancelled).toBe(true);
+  expect(racedResponse.isCanceled).toBe(true);
   expect(racedResponse.isTimeout).toBe(false);
 
   const redirecting = new MockAdapter();
@@ -8240,7 +8240,7 @@ test('redirect_disabled carries no cause from the hop body', async () => {
 });
 
 test("a custom adapter's stream code is held to the stream codes; attribute size counts wire octets", async () => {
-  for (const code of ['cancelled', 'bogus', 42]) {
+  for (const code of ['canceled', 'bogus', 42]) {
     const builder = new HTTPClient({
       adapter: {
         getType: () => 'node',
@@ -8834,7 +8834,7 @@ test('a cancel between hops carries no cause from the 3xx it leaves', async () =
   });
   const builder = client.get('/a');
   await builder.send();
-  expect(builder.error?.code).toBe('cancelled');
+  expect(builder.error?.code).toBe('canceled');
   expect(builder.error?.cause).toBeUndefined();
 });
 
@@ -9400,7 +9400,7 @@ test('MockAdapter echoes req.params; NodeAdapter joins case-variant header names
   }
 });
 
-test('a redirect hop cancelled before it went out is detected, not followed', async () => {
+test('a redirect hop canceled before it went out is detected, not followed', async () => {
   const adapter = new MockAdapter();
   const hits: string[] = [];
   adapter.routes.get('/g', () => {
@@ -9424,7 +9424,7 @@ test('a redirect hop cancelled before it went out is detected, not followed', as
   });
   const response = await builder.send();
   expect(hits).toEqual(['/g']);
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(response.wasRedirectFollowed).toBe(false);
   expect(response.detectedRedirectURL).toBe('http://api.test/h');
 });
@@ -9593,7 +9593,7 @@ test('a late cancel keeps a redirect detected with no target to name', async () 
     builder.cancel();
   });
   const response = await builder.send();
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(response.wasRedirectDetected).toBe(true);
   expect(builder.error?.wasRedirectDetected).toBe(true);
 });
@@ -11462,7 +11462,7 @@ test("a caller's own AbortError under a non-retryable carrier is an adapter_erro
   }).get('/x');
   const response = await builder.send();
 
-  expect(response.isCancelled).toBe(false);
+  expect(response.isCanceled).toBe(false);
   expect(builder.error?.code).toBe('adapter_error');
   expect(ran).toBe(1);
 });
@@ -11537,7 +11537,7 @@ test("an adapter's flagged non-retryable AbortError is its failure, not a cancel
     }).get('/x');
     const response = await builder.send();
 
-    expect(response.isCancelled).toBe(false);
+    expect(response.isCanceled).toBe(false);
     expect(builder.error?.code).toBe('adapter_error');
     expect(sends).toBe(1);
   }
@@ -11562,7 +11562,7 @@ test('a flagged AbortError while the caller did cancel is still the cancel', asy
       send: (request: AdapterRequest) =>
         new Promise((_resolve, reject) => {
           request.signal?.addEventListener('abort', () => {
-            const error = new DOMException('cancelled', 'AbortError');
+            const error = new DOMException('canceled', 'AbortError');
             Object.defineProperty(
               error,
               NON_RETRYABLE_HTTP_ADAPTER_ERROR_FLAG,
@@ -11580,7 +11580,7 @@ test('a flagged AbortError while the caller did cancel is still the cancel', asy
   builder.cancel();
   const response = await pending;
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
 });
 
 test('FetchAdapter and MockAdapter refuse a signal whose aborted getter throws as non-retryable', async () => {
@@ -12216,7 +12216,7 @@ test('the AbortSignal.any fallback reads a caller signal by the shared rule', as
       } as unknown as AbortSignal)
       .send();
 
-    expect(response.isCancelled).toBe(false);
+    expect(response.isCanceled).toBe(false);
     expect(sends).toBe(1);
   } finally {
     AbortSignal.any = originalAny;
@@ -12570,7 +12570,7 @@ test('a deflate write held on the replay limit fails with the error the decoder 
   inflate.write(zlibWithEmptyBlocks(1600), (error) => {
     results.push(error);
   });
-  const cancel = new Error('cancelled');
+  const cancel = new Error('canceled');
   inflate.destroy(cancel);
   await new Promise((resolve) => inflate.once('close', resolve));
   await sleep(20);
@@ -12599,7 +12599,7 @@ test('a deflate write waiting on its inflater to drain fails with the error the 
     inflate.write(body.subarray(100), (error) => {
       results.push(error);
     });
-    const cancel = new Error('cancelled');
+    const cancel = new Error('canceled');
     inflate.destroy(cancel);
     await new Promise((resolve) => inflate.once('close', resolve));
     await sleep(20);
@@ -12636,7 +12636,7 @@ test('a deflate write held while its reader is paused fails with the error the d
     await sleep(20);
     expect(results).toEqual([]);
 
-    const cancel = new Error('cancelled');
+    const cancel = new Error('canceled');
     inflate.destroy(cancel);
     await new Promise((resolve) => inflate.once('close', resolve));
 
@@ -13129,7 +13129,7 @@ test('a HEAD answered 200 does not call the streamResponse factory', async () =>
       expect(factoryCalls).toBe(0);
       expect(response.status).toBe(200);
       expect(response.isStreamed).toBe(false);
-      expect(response.isCancelled).toBe(false);
+      expect(response.isCanceled).toBe(false);
       expect(response.body).toBeNull();
     },
   );
@@ -13481,15 +13481,15 @@ test("detectedRedirectURL does not copy the request's userinfo onto a relative L
     );
   }
 
-  // A hop the client loop detected and then did not follow: cancelled before it went out.
-  const cancelling = new HTTPClient({ adapter, followRedirects: true });
-  cancelling.addRequestInterceptor(() => ({ cancel: true as const }), {
+  // A hop the client loop detected and then did not follow: canceled before it went out.
+  const canceling = new HTTPClient({ adapter, followRedirects: true });
+  canceling.addRequestInterceptor(() => ({ cancel: true as const }), {
     phases: ['redirect'],
   });
-  const cancelled = await cancelling.get(`${credentialedURL}/x`).send();
+  const canceled = await canceling.get(`${credentialedURL}/x`).send();
 
-  expect(cancelled.isCancelled).toBe(true);
-  expect(cancelled.detectedRedirectURL).toBe(`${baseURL}/x?q`);
+  expect(canceled.isCanceled).toBe(true);
+  expect(canceled.detectedRedirectURL).toBe(`${baseURL}/x?q`);
 });
 
 test('a Location that does not resolve reports no detectedRedirectURL', async () => {
@@ -13538,7 +13538,7 @@ test('a late cancel at a Location that does not resolve counts no followed hop',
       followRedirects: true,
     });
     const builder = client.get('/x');
-    // Cancelled from the interceptor, which then throws: the `interceptor_error` this
+    // Canceled from the interceptor, which then throws: the `interceptor_error` this
     // ends with is turned into a cancel after the loop.
     client.addRequestInterceptor(
       () => {
@@ -13551,14 +13551,14 @@ test('a late cancel at a Location that does not resolve counts no followed hop',
 
     expect({
       location,
-      isCancelled: response.isCancelled,
+      isCanceled: response.isCanceled,
       wasRedirectDetected: response.wasRedirectDetected,
       wasRedirectFollowed: response.wasRedirectFollowed,
       detectedRedirectURL: response.detectedRedirectURL,
       redirectHistory: response.redirectHistory,
     }).toEqual({
       location,
-      isCancelled: true,
+      isCanceled: true,
       wasRedirectDetected: true,
       wasRedirectFollowed: false,
       detectedRedirectURL: location === '/ok' ? 'http://a.test/ok' : undefined,
@@ -13692,7 +13692,7 @@ test('detectedRedirectURL drops server-written userinfo on another origin', asyn
   expect(disabled.error?.detectedRedirectURL).toBe('https://other.test/y');
 });
 
-test('a hop cancelled from the redirect phase reports the target its observers saw', async () => {
+test('a hop canceled from the redirect phase reports the target its observers saw', async () => {
   for (const where of ['observer', 'interceptor'] as const) {
     const adapter = new MockAdapter();
     adapter.routes.get('/same', () => ({
@@ -13727,7 +13727,7 @@ test('a hop cancelled from the redirect phase reports the target its observers s
     const builder = client.get('/same');
     const response = await builder.send();
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(seen).toEqual(['https://a.test/z']);
     expect(response.detectedRedirectURL).toBe('https://a.test/z');
   }
@@ -15214,7 +15214,7 @@ test('an adapter that never settles is ended by the per-attempt timeout', async 
   const response = await builder.send();
 
   expect(response.isTimeout).toBe(true);
-  expect(response.isCancelled).toBe(false);
+  expect(response.isCanceled).toBe(false);
   expect(builder.error?.code).toBe('timeout');
   expect(ends).toEqual([{ status: 0, willRetry: false }]);
   expect(pending).toHaveLength(1);
@@ -15269,18 +15269,18 @@ test('cancel() ends a request whose adapter never settles', async () => {
 
   const sending = builder.send();
   await sleep(20);
-  expect(builder.cancel('stop')).toBe('cancelled');
+  expect(builder.cancel('stop')).toBe('canceled');
   const response = await sending;
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(response.isTimeout).toBe(false);
-  expect(builder.error?.code).toBe('cancelled');
+  expect(builder.error?.code).toBe('canceled');
   expect(builder.error?.cancelReason).toBe('stop');
 
   // A late answer changes nothing.
   pending[0]?.resolve({ status: 200, headers: {}, body: null });
   await sleep(10);
-  expect(builder.state).toBe('cancelled');
+  expect(builder.state).toBe('canceled');
 });
 
 test('a bare status 0 answered after the timer fired is a timeout, as an isTransportError one is', async () => {
@@ -15738,8 +15738,8 @@ test('an adapter that honors its signal is not held by the abort grace', async (
   const sending = beforeGrace(builder.send());
   await sleep(20);
   builder.cancel('stop');
-  const cancelled = await sending;
-  expect(cancelled !== 'held' && cancelled.isCancelled).toBe(true);
+  const canceled = await sending;
+  expect(canceled !== 'held' && canceled.isCanceled).toBe(true);
 });
 
 /**
@@ -15973,7 +15973,7 @@ test('an attempt abandoned after its stream factory was called is a stream error
           },
           { signal: new AbortController().signal },
         );
-        return new Promise<AdapterResponse>(() => {});
+        return await new Promise<AdapterResponse>(() => {});
       },
     };
     const sinks: PassThrough[] = [];
@@ -16568,7 +16568,7 @@ test('a cancel once the stream factory was announced an answer reports that stat
 
   const response = await builder.send();
 
-  expect(response.isCancelled).toBe(true);
+  expect(response.isCanceled).toBe(true);
   expect(statuses).toEqual([200]);
 });
 
@@ -16746,7 +16746,7 @@ test('a tagged stream abort named AbortError is no decline where the cookie jar 
   const response = await builder.send();
 
   // The jar's failure, as for the same tagged failure under any other name.
-  expect(response.isCancelled).toBe(false);
+  expect(response.isCanceled).toBe(false);
   expect(builder.error?.code).toBe('adapter_error');
 });
 
@@ -16857,8 +16857,8 @@ test("a custom adapter's untagged decline is a cancel even where the cookie jar 
 
   const response = await builder.send();
 
-  expect(response.isCancelled).toBe(true);
-  expect(builder.error?.code).toBe('cancelled');
+  expect(response.isCanceled).toBe(true);
+  expect(builder.error?.code).toBe('canceled');
 });
 
 test.each([
@@ -17812,7 +17812,7 @@ test("an abandoned attempt with a body reports its upload's outcome unknown, not
       getType: () => 'node',
       send: () => new Promise<AdapterResponse>(() => {}),
     };
-    return send(
+    return await send(
       new HTTPClient({ adapter, baseURL: 'http://x.test', timeout: 50 }),
     ).send();
   };
@@ -20478,7 +20478,7 @@ test('a Location sent as raw UTF-8 bytes is followed to the URL it names, on Nod
 });
 
 test('a cancel does not wait on an interceptor that never settles', async () => {
-  // A token refresh that hung: `cancel()` answers that it cancelled the request, so
+  // A token refresh that hung: `cancel()` answers that it canceled the request, so
   // `send()` settles as that cancel, in each phase the interceptor can hang in.
   const adapter: HTTPAdapter = {
     getType: () => 'mock',
@@ -20515,12 +20515,12 @@ test('a cancel does not wait on an interceptor that never settles', async () => 
     const pending = builder.send();
     await reached;
 
-    expect(builder.cancel('give up')).toBe('cancelled');
+    expect(builder.cancel('give up')).toBe('canceled');
     const response = await pending;
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(builder.error?.cancelReason).toBe('give up');
-    expect(builder.state).toBe('cancelled');
+    expect(builder.state).toBe('canceled');
     expect(client.listRequests().count).toBe(0);
   }
 });
@@ -21193,7 +21193,7 @@ test("an adapter's own AbortError that no one asked for is its non-retryable fai
   const response = await builder.send();
 
   expect(sends).toBe(1);
-  expect(response.isCancelled).toBe(false);
+  expect(response.isCanceled).toBe(false);
   expect(builder.error?.code).toBe('adapter_error');
   expect(builder.error?.cause).toBe(failure);
 });
@@ -21225,8 +21225,8 @@ test.each([
     const response = await builder.send();
 
     expect(sends).toBe(1);
-    expect(response.isCancelled).toBe(true);
-    expect(builder.error?.code).toBe('cancelled');
+    expect(response.isCanceled).toBe(true);
+    expect(builder.error?.code).toBe('canceled');
     expect(builder.error?.cancelReason).toBe(reason);
   },
 );
@@ -21257,7 +21257,7 @@ test.each([
     });
     const response = await builder.send();
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     const outcome = await Promise.race([
       response.requestBodySettled,
       new Promise((resolve) => setTimeout(() => resolve('pending'), 2500)),

@@ -97,7 +97,7 @@ stringifyValue(value, { maxRenderLength: Infinity }); // no bound
 
 The cap bounds the _content_. Every cut leaves a short `[max length exceeded]` marker where it stopped, and the markers are not charged against it, so the output can run past `maxRenderLength` by a marker or two - never by more than a small, fixed amount, since a container that has spent its allowance drops its tail rather than marking every entry. `maxRenderLength: 1` renders a few dozen characters, not one. Set the cap for the size you can carry and read `onTruncate` for whether it held.
 
-`Infinity` is the only way to render unbounded. Anything else unusable - a negative, zero, `NaN`, a non-number - takes the default rather than being honoured, because this is the bound that makes an untrusted payload safe to render and a typo must not be what switches it off.
+`Infinity` is the only way to render unbounded. Anything else unusable - a negative, zero, `NaN`, a non-number - takes the default rather than being honored, because this is the bound that makes an untrusted payload safe to render and a typo must not be what switches it off.
 
 Truncation is a degradation rather than a failure, so it does **not** reach `onFormatError` - that channel means something _refused_ to render and hands you an error. There is no error here. The walk succeeded but could not represent everything. Ask for `onTruncate` instead:
 
@@ -229,7 +229,7 @@ redactValue({ err: new Error('boom') }, { redactedKeys: ['err.message'] });
 
 This is what keeps the guarantee that **redacted output differs from unredacted output only where a value was masked**. Descending into such a value instead would rebuild it as a plain object, and the renderer would then print its fields rather than its string form - so redacting one field would expose every other field beside it, which is the opposite of what was asked for.
 
-A `toJSON` method is **not** called. `JSON.stringify` honours it, but this does not. Invoking it would run caller code on the logging path, where it is free to throw, to be slow, or to return something different each call. Everything is walked by this library instead, so what prints is what the value actually holds, and an object with a `toJSON` redacts like any other. To keep a field out of a log line, name it in `redactedKeys`.
+A `toJSON` method is **not** called. `JSON.stringify` honors it, but this does not. Invoking it would run caller code on the logging path, where it is free to throw, to be slow, or to return something different each call. Everything is walked by this library instead, so what prints is what the value actually holds, and an object with a `toJSON` redacts like any other. To keep a field out of a log line, name it in `redactedKeys`.
 
 Masking a value the renderer prints whole replaces it with a **string** - nothing is rebuilt for it. That is what keeps the shape stable: `"[Map]"` before, `"***REDACTED***"` after. Only plain objects and arrays are ever rebuilt, because they are the only things either walk enters.
 

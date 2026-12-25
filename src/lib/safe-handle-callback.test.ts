@@ -1008,7 +1008,7 @@ describe('runCallbackSafely - thisArg', () => {
     runCallbackSafely(
       'greeter.record',
       // Deliberately unbound: supplying `thisArg` is what makes this work, and is the
-      // behaviour under test. `unbound-method` is flagging the very hazard being covered.
+      // behavior under test. `unbound-method` is flagging the very hazard being covered.
       // eslint-disable-next-line @typescript-eslint/unbound-method
       greeter.record,
       ['hello'],

@@ -21,7 +21,12 @@ import {
 } from '../global-event-target';
 import { CurlyBrackets } from '../curly-brackets';
 import { MAX_RENDER_LENGTH } from '../internal/render-budget';
-import { adoptResult, UnreadableReturn } from '../internal/adopt-promise';
+import {
+  adoptResult,
+  containDeferredResult,
+  UnreadableReturn,
+} from '../internal/adopt-promise';
+import { errorToString } from '../error-to-string';
 import { describeError, isErrorValue, toError } from '../to-error';
 import { readMember, readUnknownMember } from '../internal/read-member';
 import { renderEventName } from '../internal/render-name';
@@ -46,6 +51,9 @@ import type {
   LogOptions,
   BeforeExitResult,
   LoggerDiagnostic,
+  LoggerExitPhase,
+  LoggerExitRequest,
+  LoggerExitState,
 } from './types';
 import {
   snapshotLogOptions,
@@ -55,13 +63,21 @@ import { ArraySink } from './sinks/array';
 import { CONSOLE_SINK_BRAND, ConsoleSink } from './sinks/console';
 import { applyRedaction, markAllRedactionFailed } from './utils/redaction';
 import { snapshotList } from '../internal/redact-paths';
-import { prepareErrorObjectLog } from './utils/error-object';
+import { describeNonStringMessage } from './utils/non-string-message';
+import {
+  joinErrorObject,
+  prepareErrorObjectPrefix,
+} from './utils/error-object';
+import { ERROR_OBJECT_ENTRY } from './internal-types';
 import { LoggerService } from './logger-service';
 import { diagnosticEntry } from './internal/diagnostic-entry';
 import { registerSinkFailureReporter } from './internal/sink-failure-routing';
 import { resolveTimeoutMS } from '../internal/timer-limits';
 import { readCopiedIndex } from '../internal/array-indices';
-import { describeValue } from '../internal/describe-value';
+import {
+  describeNumberOrType,
+  describeValue,
+} from '../internal/describe-value';
 import { raceDeadline } from '../internal/race-deadline';
 
 const DEFAULT_LOGGER_CLOSE_TIMEOUT_MS = 60_000;
@@ -75,11 +91,13 @@ interface PendingExit {
   code: number;
   replacementReport: ConsoleReportOnce;
   suppressedReplacements: number;
+  // Where the exit stands, the code it committed once it has, and the read-only
+  // `LoggerExitState` over them that `beforeExitCallback` is passed.
+  phase: LoggerExitPhase;
+  committedCode: number | undefined;
+  state: LoggerExitState;
 }
 
-/**
- * Main Logger class with sink-based architecture and EventEmitter support
- */
 /**
  * Whether the event was dispatched on a DOM element rather than on the global object.
  *
@@ -116,7 +134,7 @@ function isElementTarget(event: Event): boolean {
  *
  * {@link describeResourceTarget} already refuses one, but only on the element path, so a
  * `CustomEvent` aimed at `window` or `document` fell through to being logged as "Unknown
- * error reported by an error event" *and* cancelled, flipping the `dispatchEvent()` answer
+ * error reported by an error event" *and* canceled, flipping the `dispatchEvent()` answer
  * its dispatcher reads.
  */
 function isForeignCustomEvent(event: Event): boolean {
@@ -178,7 +196,7 @@ function describeResourceTarget(event: Event): string | undefined {
   // `this.dispatchEvent(new Event('error'))` — is an element target, a bare `Event`, and
   // names a resource, so it satisfies every other test here while never having failed a
   // load this listener saw. Describing it would log a load failure that did not happen,
-  // and cancelling it would change the answer its dispatcher branches on.
+  // and canceling it would change the answer its dispatcher branches on.
   //
   // Read through the guard, and compared against `true` rather than coerced: the event is
   // whatever was dispatched, so `isTrusted` may be an accessor that throws or a plain
@@ -188,7 +206,7 @@ function describeResourceTarget(event: Event): string | undefined {
   }
 
   // A real resource failure is a bare `Event`. Anything richer belongs to whoever
-  // dispatched it; claiming and cancelling it would change their semantics. Kept
+  // dispatched it; claiming and canceling it would change their semantics. Kept
   // alongside the trust check rather than replaced by it: the trust check rules out
   // everything the *page* dispatched, and this rules out a trusted event that carries its
   // own payload — an `ErrorEvent` the user agent aimed at an element describes itself
@@ -202,7 +220,7 @@ function describeResourceTarget(event: Event): string | undefined {
     }
   } catch {
     // A hostile or exotic global: treat the event as not classifiable rather than
-    // guessing, since guessing wrong means cancelling somebody else's event.
+    // guessing, since guessing wrong means canceling somebody else's event.
     return undefined;
   }
 
@@ -223,7 +241,7 @@ function describeResourceTarget(event: Event): string | undefined {
 
   // `data` alongside the three obvious ones: `<object data="...">` names its resource
   // there and nowhere else, so a broken `<object>` failed to classify and its load
-  // failure was neither logged nor cancelled, unlike an equivalent `<img>` or `<script>`.
+  // failure was neither logged nor canceled, unlike an equivalent `<img>` or `<script>`.
   for (const key of ['src', 'href', 'currentSrc', 'data']) {
     const url = read(key);
 
@@ -256,6 +274,9 @@ function sanitizeScopeName(name: unknown): string | undefined {
   return cleaned || undefined;
 }
 
+/**
+ * Main Logger class with sink-based architecture and EventEmitter support
+ */
 export class Logger extends EventEmitter {
   public readonly isLoggerClass = true;
 
@@ -269,8 +290,7 @@ export class Logger extends EventEmitter {
   private callProcessExit: boolean;
   private closeTimeoutMS: number;
   private beforeExitCallback?: (
-    exitCode: number,
-    isFirstExit: boolean,
+    request: LoggerExitRequest,
   ) => BeforeExitResult | Promise<BeforeExitResult>;
   private _didExit = false;
   private _exitCode: number = 0;
@@ -288,9 +308,19 @@ export class Logger extends EventEmitter {
   // Whether a request is writing its console reports or running its `exit-called`
   // listeners: an `exit()` made then is absorbed into it (see `exit`).
   private _isAbsorbingExitRequests = false;
+  // Held while `endsProcessOnExit` is read (`readEndsProcessOnExit`). A request that
+  // getter makes, directly or through a log entry's exit code, is queued in
+  // `_modeReadRequests` rather than read the mode again, which would call the getter
+  // again without bound, and joins the exit once the read that made it is done.
+  private _isReadingExitMode = false;
+  private readonly _modeReadRequests: number[] = [];
   // The last failure code a request absorbed during that emit stood for, so the
   // `beforeExit` that follows is told it (see `exit`). Undefined otherwise.
   private _absorbedExitCode: number | undefined;
+  // Set by the log path around the `exit()` its entry requests when the entry's request
+  // was already recorded as its options were read (see `reserveEntryExit`): that
+  // `exit()` announces it without recording it again. Taken and cleared as it starts.
+  private _isEntryExitReserved = false;
   private _hasScheduledProcessExit = false;
   // Whether a committed exit is still closing the sinks: from `processExit` committing its
   // code until the close it joined settles, real or simulated. A request made then belongs
@@ -341,7 +371,7 @@ export class Logger extends EventEmitter {
   /**
    * The code of the last exit to commit (0 before any has). It changes when an exit
    * commits, not while one is pending: during a later simulated exit it still reads the
-   * previous exit's code until that exit publishes `exit-process`.
+   * previous exit's code until that exit commits, just before it publishes `exit-process`.
    */
   public get exitCode(): number {
     return this._exitCode;
@@ -349,9 +379,10 @@ export class Logger extends EventEmitter {
 
   /**
    * Whether an exit has been requested and has not yet committed its code - true from its
-   * first `exit()` until `exit-process`, for every exit, including a simulated exit made
-   * after an earlier one completed. A request ignored because an exit has already
-   * committed - real, or simulated and still closing its sinks - starts nothing, so it
+   * first `exit()` until that commit, just before `exit-process`, for every exit,
+   * including a simulated exit made after an earlier one completed. A request ignored
+   * because an exit has already committed - real, or simulated and still closing its
+   * sinks - starts nothing, so it
    * leaves this false.
    */
   public get isPendingExit(): boolean {
@@ -372,7 +403,7 @@ export class Logger extends EventEmitter {
    * The code the pending exit will commit, while {@link isPendingExit} is true; otherwise
    * `undefined`. Every request made for that exit settles it - the last non-zero code
    * wins - so it can differ from the code of the request that started the exit, and from
-   * the `exitCode` a `beforeExitCallback` is called with. Normalized as `exit()`
+   * the `requestedCode` a `beforeExitCallback` request carries. Normalized as `exit()`
    * normalizes it (an invalid code reads `1` for a real exit).
    */
   public get pendingExitCode(): number | undefined {
@@ -399,9 +430,11 @@ export class Logger extends EventEmitter {
   }
 
   /**
-   * Exit the process with the specified code
+   * Exit the process with the specified code, or 0 when none is given. Unlike
+   * `process.exit()`, an omitted code does not read `process.exitCode`. An `exit()` with
+   * no code overlapping a pending failure never downgrades it.
    */
-  public exit(code: number): void {
+  public exit(code: number = 0): void {
     // Keep real exits in the portable 0–255 range; larger codes can wrap to
     // success at the OS boundary. Decide before closing sinks so a bad caller
     // value cannot strand a live process with a closed logger. Simulated exits
@@ -410,9 +443,28 @@ export class Logger extends EventEmitter {
     // Only a request that runs is normalized and reported: one ignored behind an exit
     // that has already committed its code leaves the invalid-code report for a request
     // that would use it. Normalized before every other early return, so those paths - an
-    // absorbed request included - judge the code the request stands for.
+    // absorbed request included - judge the code the request stands for. A request queued
+    // during a mode read is the exception: it is normalized when it is folded in, in the
+    // mode that read answers.
     const requestedCode = code;
+    // A log entry's request, recorded - or queued - as its options were read, so before
+    // anything its getters, its sinks or the mode getter request while it is written.
+    // This call announces it, and records nothing again.
+    const isReserved = this._isEntryExitReserved;
+    this._isEntryExitReserved = false;
     if (this.ignoreAfterCommit(requestedCode)) {
+      return;
+    }
+    // Made by an `endsProcessOnExit` getter while the mode is read - an override that
+    // calls back into the logger. Queued, and folded into the exit once the read that
+    // made it is done (`recordModeReadRequests`): after the request whose read it was,
+    // when `exit()` read the mode, and before the sinks run, when a log entry's exit code
+    // was being normalized. It counts under the last-non-zero rule, with no notification
+    // or callback of its own.
+    if (this._isReadingExitMode) {
+      if (!isReserved) {
+        this._modeReadRequests.push(requestedCode);
+      }
       return;
     }
     // Console reports wait until this request's state is recorded: a console shim may
@@ -420,10 +472,11 @@ export class Logger extends EventEmitter {
     // half-made. They are written where `exit-called` listeners run, so such a request is
     // absorbed as a listener's is. See `flushReports`.
     const reports: string[] = [];
-    if (this.isInvalidExitCode(code)) {
-      if (this._invalidExitCodeReport.claim()) {
+    const doesEndProcess = this.readEndsProcessOnExit();
+    if (this.isInvalidExitCode(code, doesEndProcess)) {
+      if (!isReserved && this._invalidExitCodeReport.claim()) {
         reports.push(
-          `Logger exit code ${String(code)} is invalid; treating it as code 1`,
+          `Logger exit code ${describeNumberOrType(code)} is invalid; treating it as code 1`,
         );
       }
       code = 1;
@@ -435,16 +488,25 @@ export class Logger extends EventEmitter {
     // exit is already in flight and carries this request: its code still counts toward
     // the pending one, but it runs no listeners or `beforeExit` of its own.
     if (this._isAbsorbingExitRequests) {
-      this.recordExitRequest(requestedCode, code, reports);
-      if (code !== 0) {
-        this._absorbedExitCode = code;
+      // A reserved entry's code was noted as absorbed when it was recorded, so a failure
+      // requested while the entry was written stays the later one.
+      if (!isReserved) {
+        this.recordExitRequest(requestedCode, code, reports);
+        if (code !== 0) {
+          this._absorbedExitCode = code;
+        }
       }
+      this.recordModeReadRequests(doesEndProcess, reports);
       flushReports(reports);
       return;
     }
     // Recorded before `exit-called` and `beforeExit` run, so a request either of them
     // makes - and one `beforeExit` answers 'wait' for - is judged against this one.
-    const pendingExit = this.recordExitRequest(requestedCode, code, reports);
+    const pendingExit =
+      isReserved && this._pendingExit !== undefined
+        ? this._pendingExit
+        : this.recordExitRequest(requestedCode, code, reports);
+    this.recordModeReadRequests(doesEndProcess, reports);
     const isFirstExit = !this._exitRequested;
 
     this._exitRequested = true;
@@ -452,8 +514,8 @@ export class Logger extends EventEmitter {
     // Neither these listeners nor `beforeExit` is the sink close hook that may have
     // called this; see `withoutActiveSinkClose`.
     const beforeExit = this.withoutActiveSinkClose(() => {
-      // Only the emit is guarded, not `beforeExit`: that callback is told `isFirstExit`
-      // and decides repeats itself (`LifecycleManager` relies on seeing them).
+      // Only the emit is guarded, not `beforeExit`: its request carries `isFirstExit`,
+      // and the callback decides repeats itself (`LifecycleManager` relies on seeing them).
       //
       // The event names this request's code: it fires before its listeners run, so it
       // cannot describe what they go on to request. `beforeExit` runs after them and is
@@ -476,8 +538,11 @@ export class Logger extends EventEmitter {
         ? safeHandleCallbackAndWait<BeforeExitResult>(
             'beforeExit',
             this.beforeExitCallback,
-            beforeExitCode,
-            isFirstExit,
+            Object.freeze({
+              requestedCode: beforeExitCode,
+              isFirstExit,
+              exitState: pendingExit.state,
+            }) satisfies LoggerExitRequest,
           )
         : undefined;
     });
@@ -544,14 +609,15 @@ export class Logger extends EventEmitter {
    * proceed with exit anyway to prevent the process from hanging. The error will be
    * reported on the standard global `'error'` channel.
    *
-   * @param callback - Function to call before process exit (receives exitCode and isFirstExit).
-   *                   `exitCode` is this request's code (normalized as `exit()` normalizes
-   *                   it), or the last failure code an `exit-called` listener requested
-   *                   during it, since those requests run no callback of their own. It is
-   *                   not the code the exit will settle on: overlapping requests settle
-   *                   on the last non-zero one, so read `logger.pendingExitCode` for
-   *                   the code the exit will use (or the `exit-process` event once it
-   *                   commits).
+   * @param callback - Function to call before process exit. It receives one
+   *                   `LoggerExitRequest`: `requestedCode`, `isFirstExit`, and the
+   *                   `exitState` of the exit the request belongs to.
+   *                   `requestedCode` is this request's code (normalized as `exit()`
+   *                   normalizes it), or the last failure code an `exit-called` listener
+   *                   requested during it, since those requests run no callback of their
+   *                   own. It is not the code the exit will settle on: overlapping
+   *                   requests settle on the last non-zero one, which `exitState.code`
+   *                   reports.
    *                   Must return BeforeExitResult indicating whether to proceed with exit or wait.
    *                   Return `{ action: 'proceed' }` to continue with exit.
    *                   Return `{ action: 'wait' }` to prevent exit (e.g., shutdown already in progress).
@@ -565,21 +631,17 @@ export class Logger extends EventEmitter {
    * const lifecycle = new LifecycleManager({ logger });
    *
    * // Set callback after both are constructed
-   * let isExitInProgress = false;
-   * logger.setBeforeExitCallback(async () => {
-   *   // A repeat while the first exit is still stopping components - a component that
-   *   // fails while stopping and logs `exitCode: 1` - must wait: 'proceed' would commit
-   *   // the exit there, closing the sinks and calling process.exit() mid-shutdown. Its
-   *   // code still counts toward the exit the first request proceeds with.
-   *   if (isExitInProgress) {
+   * let handledExit: LoggerExitState | undefined;
+   * logger.setBeforeExitCallback(async ({ exitState }) => {
+   *   // A repeat of the exit being handled - a component that fails while stopping and
+   *   // logs `exitCode: 1` - shares its `exitState` and must wait until the logger
+   *   // commits it: 'proceed' would commit the exit there, closing the sinks and calling
+   *   // process.exit() mid-shutdown. Its code still counts toward that exit.
+   *   if (exitState === handledExit) {
    *     return { action: 'wait' };
    *   }
-   *   isExitInProgress = true;
-   *   try {
-   *     await lifecycle.stopAllComponents();
-   *   } finally {
-   *     isExitInProgress = false;
-   *   }
+   *   handledExit = exitState;
+   *   await lifecycle.stopAllComponents();
    *   return { action: 'proceed' };
    * });
    *
@@ -590,8 +652,7 @@ export class Logger extends EventEmitter {
   public setBeforeExitCallback(
     callback:
       | ((
-          exitCode: number,
-          isFirstExit: boolean,
+          request: LoggerExitRequest,
         ) => BeforeExitResult | Promise<BeforeExitResult>)
       | undefined,
   ): void {
@@ -613,9 +674,11 @@ export class Logger extends EventEmitter {
     error: unknown,
     options?: LogOptions,
   ): void {
-    const message = this.renderErrorObject(prefix, error);
-
-    this.handleLog('error', message, { ...snapshotLogOptions(options), error });
+    this.handleLog('error', prefix, {
+      ...snapshotLogOptions(options),
+      error,
+      [ERROR_OBJECT_ENTRY]: ERROR_OBJECT_ENTRY,
+    });
   }
 
   /**
@@ -664,13 +727,7 @@ export class Logger extends EventEmitter {
    * Create a scoped logger with a service name
    */
   public service(serviceName: string): LoggerService {
-    return new LoggerService(
-      this.handleLog.bind(this),
-      // Bound rather than passing the settings themselves, so a service logger renders an
-      // error exactly as `this.errorObject` does, reading them when it is called.
-      (prefix, error) => this.renderErrorObject(prefix, error),
-      serviceName,
-    );
+    return new LoggerService(this.handleLog.bind(this), serviceName);
   }
 
   /**
@@ -749,7 +806,7 @@ export class Logger extends EventEmitter {
       // `handleEventHandlerFailure` is overridden below to keep those off the global
       // channel entirely, so they never re-enter here.
       //
-      // The cost is that such a nested report is neither logged nor cancelled, so
+      // The cost is that such a nested report is neither logged nor canceled, so
       // `safe-handle-callback`'s console fall-through reports it once, without this
       // logger's formatting, instead of feeding it back through the failing sink.
       if (this._isHandlingReportedError) {
@@ -757,7 +814,7 @@ export class Logger extends EventEmitter {
       }
 
       // A closed logger cannot record anything: `handleLog` returns early, so logging
-      // here writes nothing. Cancelling the event as well would leave the error with
+      // here writes nothing. Canceling the event as well would leave the error with
       // nowhere to go at all, since the cancel is what suppresses the console fall-through.
       // `close()` unregisters this listener, so reaching here means a close raced with a
       // report already in flight.
@@ -773,7 +830,7 @@ export class Logger extends EventEmitter {
       // belongs to whoever dispatched it — a component's own
       // `new CustomEvent('error', { cancelable: true })`, say, whose result that
       // component is about to branch on. Leave it entirely alone: not logged, and above
-      // all not cancelled.
+      // all not canceled.
       //
       // Keyed on the target being an element rather than on it not being `globalThis`,
       // because on Node the reports meant for this listener arrive through the polyfill's
@@ -781,10 +838,10 @@ export class Logger extends EventEmitter {
       //
       // Deliberately *not* excluded: a bare, untrusted `new Event('error')` dispatched on
       // the global object with no payload. It is logged as an unknown error and, by
-      // default, cancelled. The channel is open to anything that wants to report rather
+      // default, canceled. The channel is open to anything that wants to report rather
       // than swallow a failure - that is the library's reporting pattern - and the global
       // object is where reports go. A page that wants a global `'error'` event of its own
-      // to stay uncancelled dispatches a `CustomEvent`, which is left alone above. See
+      // to stay uncanceled dispatches a `CustomEvent`, which is left alone above. See
       // the "Scope" note in the logger docs.
       if (
         resource === undefined &&
@@ -871,7 +928,7 @@ export class Logger extends EventEmitter {
       } catch (error_) {
         // Logging is user code all the way down: a sink, a redaction rule, or rendering
         // an error whose `stack` accessor throws can all fail here. Letting that escape
-        // would leave the event uncancelled and, on Bun and Node, terminate the process
+        // would leave the event uncanceled and, on Bun and Node, terminate the process
         // from a listener whose whole job is reporting a failure. The console is the only
         // rung left, as it is for a failing sink.
         //
@@ -889,7 +946,7 @@ export class Logger extends EventEmitter {
         // `result.catch(...)`, which lands after this body and so escapes the guard - but
         // it also holds the guard for the remainder of the current task, and every
         // *unrelated* report raised in that same task is then neither logged nor
-        // cancelled. `for (const failure of failures) reportError(failure)` loses all but
+        // canceled. `for (const failure of failures) reportError(failure)` loses all but
         // the first, which is a far more ordinary shape than the loop it would close.
         //
         // So the bound this gives is synchronous re-entry only: a sink that reports on
@@ -978,13 +1035,13 @@ export class Logger extends EventEmitter {
       // that could not be taken off is still attached: after `close()` that is harmless,
       // since `_closed` is set first and the listener returns early on it, so the state is
       // cleared below exactly as before - but a direct `unregisterReportErrorListener()`
-      // on a live logger left the closure attached and still logging and cancelling
+      // on a live logger left the closure attached and still logging and canceling
       // events while `isReportErrorListenerRegistered()` answered `false`, so the next
       // `register...()` attached a *second* one and every reported error was logged twice.
       // Keeping the registration is the honest answer to a removal that did not happen,
       // and it is what stops the duplicate. So is the return code: `'success'` here said
       // the listener was off while the closure went on receiving every global `'error'`
-      // and, by default, cancelling it - and it contradicted
+      // and, by default, canceling it - and it contradicted
       // `isReportErrorListenerRegistered()`, which still answered `true`, so a caller had
       // no way to tell the two apart. `'not_available'` is what the matching `add` answers
       // for the same refusal.
@@ -1240,7 +1297,7 @@ export class Logger extends EventEmitter {
     if (this._closed) {
       const closedExitCode = readUnknownMember(callerOptions, 'exitCode');
       if (isExitCodeRequest(closedExitCode)) {
-        this.exit(closedExitCode);
+        this.exitForEntry(closedExitCode);
       }
       return;
     }
@@ -1256,6 +1313,17 @@ export class Logger extends EventEmitter {
 
     // Extract options
     const exitCode = options?.exitCode;
+    // The entry's exit request is made with the log call, so it is recorded as soon as
+    // its options are read: before the entry is rendered, its exit mode is read or it
+    // reaches the sinks. A request any of those make is then the later one, and a sink's
+    // `exit(0)` that commits on the spot exits with the entry's failure.
+    //
+    // Unless `exit()` is replaced - a test's mock, or a subclass that maps or suppresses
+    // codes: the request then goes through that `exit()` alone, when the entry has been
+    // written, so what it does with the code is what counts.
+    const entryExit = isExitCodeRequest(exitCode)
+      ? this.reserveEntryExit(exitCode, this.isOriginalExit())
+      : undefined;
     // Control characters are stripped as well as the ends trimmed. The text sinks frame
     // these as `[service] [entity]` prefixes with nothing escaped, so a name carrying a
     // line break - one built from request data, say - ended the line early and started
@@ -1409,7 +1477,7 @@ export class Logger extends EventEmitter {
       // Per kind, because collapsing them loses a failure. `applyRedaction` raises both -
       // a `redactFunction` that throws is `'redaction'`, a leaf whose `toString` throws on
       // the way to the mask is `'render'` - and it splits its reporters for exactly that
-      // reason. Funnelled into a single `'redaction'` reporter here, a params bag that
+      // reason. Funneled into a single `'redaction'` reporter here, a params bag that
       // failed both ways emitted once, with the kind of whichever failure arrived first
       // first written over it, and the other failure was never mentioned to anyone.
       const backstopReporters = new Map<
@@ -1497,26 +1565,60 @@ export class Logger extends EventEmitter {
 
     const messageParams = redactedParams ?? params;
 
+    // A message that is not a string - an `Error` a JavaScript caller or a caught `any`
+    // passed - is written as its text, so the log call neither throws nor loses it. Not
+    // rendered as a template: that text is data, not one the caller wrote.
+    const isTemplate = typeof template === 'string';
+    // An `errorObject()` entry's template is its prefix, which the rendered error follows.
+    const isErrorObject = options?.[ERROR_OBJECT_ENTRY] === ERROR_OBJECT_ENTRY;
+    let messageTemplate: string;
+    if (isErrorObject) {
+      messageTemplate = prepareErrorObjectPrefix(
+        template,
+        this.formatErrorHandler(),
+      );
+    } else if (isTemplate) {
+      messageTemplate = template;
+    } else {
+      messageTemplate = describeNonStringMessage(
+        template,
+        this.formatErrorHandler(),
+      );
+    }
+
     // The logger's own handler, carried into the render. Without it this was the widest
     // silent surface in the library: every `{{...}}` in every log line goes through here,
     // and a placeholder whose value refused to be read rendered the same `(null)` a typo
     // does. The options object is built only when a handler exists, so an ordinary log
     // call allocates nothing for it.
-    const message = messageParams
-      ? CurlyBrackets(template, messageParams, undefined, {
-          onFormatError: this.formatErrorHandler(),
-          // Pinned rather than inherited. `maxRenderLength` exists for callers rendering
-          // templates for something other than a log line - an email body, a document -
-          // who may raise it or turn it off for their own payloads. A log line is the
-          // other case entirely: this bounds what every sink is handed per line, so it
-          // must not move because the template default did.
-          //
-          // No truncation handler: the `[max length exceeded]` marker lands in the
-          // message a reader already sees, and a callback per truncated line is the flood
-          // every other bound in this file exists to avoid.
-          maxRenderLength: MAX_RENDER_LENGTH,
-        })
-      : template;
+    const renderedMessage =
+      isTemplate && messageParams
+        ? CurlyBrackets(messageTemplate, messageParams, undefined, {
+            onFormatError: this.formatErrorHandler(),
+            // Pinned rather than inherited. `maxRenderLength` exists for callers rendering
+            // templates for something other than a log line - an email body, a document -
+            // who may raise it or turn it off for their own payloads. A log line is the
+            // other case entirely: this bounds what every sink is handed per line, so it
+            // must not move because the template default did.
+            //
+            // No truncation handler: the `[max length exceeded]` marker lands in the
+            // message a reader already sees, and a callback per truncated line is the flood
+            // every other bound in this file exists to avoid.
+            maxRenderLength: MAX_RENDER_LENGTH,
+          })
+        : messageTemplate;
+
+    // Appended rather than rendered as part of the template, since text in the error that
+    // looks like a placeholder is data. Rendered here rather than by the caller, since that
+    // runs caller code, which must find the entry's exit already recorded.
+    const errorText = isErrorObject
+      ? this.renderErrorObject(options.error)
+      : '';
+    const message = isErrorObject
+      ? joinErrorObject(renderedMessage, errorText)
+      : renderedMessage;
+
+    const entryExitCode = entryExit?.code;
 
     // Create log entry
     const entry: LogEntry = {
@@ -1524,7 +1626,9 @@ export class Logger extends EventEmitter {
       type,
       serviceName,
       entityName,
-      template,
+      template: isErrorObject
+        ? joinErrorObject(messageTemplate, errorText)
+        : messageTemplate,
       message,
       params,
       redactedParams,
@@ -1536,15 +1640,12 @@ export class Logger extends EventEmitter {
       redactedKeys: didRequestRedaction ? inertKeys : undefined,
       error: options?.error,
       // The code this entry's exit request stands for, normalized as `exit()` normalizes
-      // it, so a sink never records `300` for a request that means 1. `exit()` gets the
-      // requested value and reports the fix. A request, not an outcome: when other exits
-      // overlap it, the process uses the code `exit()` settles on (see
-      // `recordExitRequest`).
-      exitCode: isExitCodeRequest(exitCode)
-        ? this.isInvalidExitCode(exitCode)
-          ? 1
-          : exitCode
-        : undefined,
+      // it, so a sink never records `300` for a request that means 1 - unless an
+      // `endsProcessOnExit` getter logs it while it is read, when the mode is not known
+      // yet. `exit()` gets the requested value and reports the fix. A request, not an
+      // outcome: when other exits overlap it, the process uses the code `exit()` settles
+      // on (see `recordExitRequest`).
+      exitCode: entryExitCode,
       tags: tags !== null && tags.length > 0 ? tags : undefined,
     };
 
@@ -1552,7 +1653,12 @@ export class Logger extends EventEmitter {
     // successfully did not throw just because its result has a broken then getter.
     // Lists are owned and replaced on mutation, so capturing one reference gives
     // stable membership without a per-entry copy. Re-entry affects later entries.
-    const sinks = this.sinks;
+    //
+    // Rendering runs caller code, such as a `redactFunction`, which can close the logger or
+    // make an exit that does. Its sinks are closed then, so the entry is dropped as any
+    // logged after that is. Its own exit request still runs below.
+    const isClosedByRender = this._closed;
+    const sinks = isClosedByRender ? [] : this.sinks;
     // eslint-disable-next-line unicorn/no-for-loop
     for (let sinkIndex = 0; sinkIndex < sinks.length; sinkIndex++) {
       const sink = sinks[sinkIndex];
@@ -1586,17 +1692,28 @@ export class Logger extends EventEmitter {
       }
     }
 
-    // Emit log event
-    this.emit('logger', {
-      eventType: 'log',
-      logType: type,
-      message,
-      timestamp,
-    });
-
-    // Handle exit if requested (any number, `NaN` included; see `isExitCodeRequest`)
-    if (isExitCodeRequest(exitCode)) {
-      this.exit(exitCode);
+    try {
+      // Emit log event
+      if (!isClosedByRender) {
+        this.emit('logger', {
+          eventType: 'log',
+          logType: type,
+          message,
+          timestamp,
+        });
+      }
+    } finally {
+      // Handle exit if requested (any number, `NaN` included; see
+      // `isExitCodeRequest`). Run even when the event's emit throws - an overridden
+      // `emit` - so a recorded request is never left pending without its `exit()`.
+      if (isExitCodeRequest(exitCode)) {
+        this._isEntryExitReserved = entryExit?.isReserved === true;
+        try {
+          this.exitForEntry(exitCode);
+        } finally {
+          this._isEntryExitReserved = false;
+        }
+      }
     }
   }
 
@@ -1658,6 +1775,52 @@ export class Logger extends EventEmitter {
     });
   }
 
+  /**
+   * Whether `exit()` is still this class's own. A lookup that throws - a mock's `exit`
+   * accessor - counts as a replacement: the entry is still written, and the same
+   * lookup failing again in `exitForEntry()` is reported there.
+   */
+  private isOriginalExit(): boolean {
+    try {
+      return this.exit === ORIGINAL_EXIT;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * `exit()` for a log entry's `exitCode`. The log call contains its failure, as it does a
+   * sink's: a throw, or - from an `async` override of the `void` method, which it cannot
+   * wait for - a rejection. Reported on the console, as a failed `process.exit()` is: an
+   * error listener that logs with `exitCode` would otherwise feed each report into the
+   * same failing `exit()`. Not reported at all for an entry logged from inside a console
+   * report - a `console.error` subscriber that logs with `exitCode`, say - whose
+   * rejection lands after that report's guard has cleared: it is still observed, but a
+   * report of it would start the same cycle again.
+   */
+  private exitForEntry(code: number): void {
+    const shouldSuppressFailureReport = isConsoleReportActive();
+    const report = (error: unknown): void => {
+      if (shouldSuppressFailureReport) {
+        return;
+      }
+      reportToConsole(`Logger exit(${code}) failed: ${describeError(error)}`);
+    };
+    let answer: unknown;
+    try {
+      answer = this.exit(code);
+    } catch (error) {
+      report(error);
+      return;
+    }
+    const adopted = adoptResult(answer);
+    if (adopted instanceof UnreadableReturn) {
+      report(adopted);
+    } else if (adopted !== undefined) {
+      adopted.then(noop, report);
+    }
+  }
+
   /** Adapt the formatter callback shape to the logger's diagnostic channel. */
   private formatErrorHandler(): FormatErrorHandler {
     return (error: Error, kind: FormatFailureKind, path: string): void => {
@@ -1701,20 +1864,11 @@ export class Logger extends EventEmitter {
   }
 
   /**
-   * Render an error for `errorObject`, here and in every `LoggerService` below this.
-   *
-   * One place, so a service or entity logger cannot drift from the logger that made it.
+   * Render an error for `errorObject`, the logger's own and every `LoggerService`'s, so
+   * none of them can mask or report differently from the others.
    */
-  private renderErrorObject(prefix: string, error: unknown): string {
-    // A closed logger writes nothing - `handleLog` only honours the entry's `exitCode` -
-    // so the render would be thrown away. Skipped rather than run, since it is not free:
-    // it walks caller-owned values and can fail into a 'Render failed' console report for
-    // a line no sink will ever see. One place for both `errorObject`s, as `LoggerService`
-    // renders through this too.
-    if (this._closed) {
-      return '';
-    }
-    return prepareErrorObjectLog(prefix, error, {
+  private renderErrorObject(error: unknown): string {
+    return errorToString(error, undefined, {
       // The logger's own masking and its failure handler, so an error rendered here masks
       // the way params do and a failure reaches diagnostics rather than the console.
       redactFunction: this.redactFunction,
@@ -1742,7 +1896,7 @@ export class Logger extends EventEmitter {
       // A later malformed return must still name the destination we actually closed.
       const logSinks = this.sinks;
       const diagnosticSinks = this.diagnosticSinks;
-      // Each sink closes once, labelled by its first position in the configured lists
+      // Each sink closes once, labeled by its first position in the configured lists
       // (log sinks first), not by the merged close order.
       const sinksToClose: DiagnosticSink[] = [];
       const labels: string[] = [];
@@ -2103,13 +2257,162 @@ export class Logger extends EventEmitter {
   }
 
   /**
+   * `endsProcessOnExit`, as an override answers it: only `true` ends the process. A
+   * promise there - from a getter that is accidentally `async` - is no decision, so the
+   * exit stays simulated rather than taking a truthy object for a real exit, and its
+   * rejection is observed. A getter that throws is no decision either: the exit stays
+   * simulated rather than throwing out of `exit()` or the log call that asked for it.
+   * The commit passes `onUnreadable`, and reports that failure once the exit's state is
+   * published, once per exit, on the standard host path: a process that stays up says
+   * why.
+   */
+  private readEndsProcessOnExit(
+    onUnreadable?: (error: unknown) => void,
+  ): boolean {
+    // A read the getter itself causes - a log entry's exit code it writes, say - does
+    // not call it again. Its answer is not known yet, so the entry is judged simulated,
+    // and the request it makes is queued (see `exit()`).
+    if (this._isReadingExitMode) {
+      return false;
+    }
+    // Held through the inspection of a non-boolean answer too: reading its `then` runs
+    // caller code as well.
+    this._isReadingExitMode = true;
+    try {
+      const endsProcess: unknown = this.endsProcessOnExit;
+      if (endsProcess === true) {
+        return true;
+      }
+      if (isObjectLike(endsProcess)) {
+        void containDeferredResult(endsProcess);
+      }
+      return false;
+    } catch (error) {
+      onUnreadable?.(error);
+      return false;
+    } finally {
+      this._isReadingExitMode = false;
+    }
+  }
+
+  /**
+   * Fold the requests an `endsProcessOnExit` getter made during the last mode read into
+   * the pending exit, after the request whose read it was: normalized in `doesEndProcess`,
+   * the mode that read answered, and reported as `exit()` reports an invalid code.
+   */
+  private recordModeReadRequests(
+    doesEndProcess: boolean,
+    reports: string[],
+  ): void {
+    // By count, not by the value taken, so no queued value can end the drain early.
+    while (this._modeReadRequests.length > 0) {
+      const requested = this._modeReadRequests.shift() as number;
+      let code = requested;
+      if (this.isInvalidExitCode(code, doesEndProcess)) {
+        if (this._invalidExitCodeReport.claim()) {
+          reports.push(
+            `Logger exit code ${describeNumberOrType(code)} is invalid; treating it as code 1`,
+          );
+        }
+        code = 1;
+      }
+      this.recordExitRequest(requested, code, reports);
+    }
+  }
+
+  /**
+   * Record a log entry's exit request as its options are read, ahead of the `exit()` the
+   * log path makes once the entry is written. Answers the code the entry records -
+   * normalized in the mode read here, or as written when the `endsProcessOnExit` getter
+   * logs it while it is read - and whether the request was recorded, so that `exit()`
+   * only announces it.
+   *
+   * A code that is valid for a real exit means the same in either mode, so it is recorded
+   * before the mode is read, and the getter sees it pending. Any other code waits for
+   * that read, which decides whether it stands for 1. A request the getter makes during
+   * the read folds in after the entry's. One the getter logs during another read is
+   * queued, in its place ahead of what its sinks request, for that read's caller to fold.
+   *
+   * Nothing is recorded once an exit has committed its code: the entry's `exit()` is
+   * ignored then, and reports a failure it ignores, as a direct call does. Nor when
+   * `shouldRecord` is false, for a replaced `exit()`: the mode is still read, to
+   * normalize the entry's code and fold in the getter's requests.
+   */
+  private reserveEntryExit(
+    requested: number,
+    shouldRecord: boolean,
+  ): { code: number; isReserved: boolean } {
+    const isCommitted = this._hasScheduledProcessExit || this._isFinishingExit;
+    const shouldReserve = shouldRecord && !isCommitted;
+    if (this._isReadingExitMode) {
+      if (shouldReserve) {
+        this._modeReadRequests.push(requested);
+      }
+      return { code: requested, isReserved: shouldReserve };
+    }
+    const reports: string[] = [];
+    const isPortable = !this.isInvalidExitCode(requested, true);
+    if (shouldReserve && isPortable) {
+      this.recordEntryRequest(requested, requested, reports);
+    }
+    const doesEndProcess = this.readEndsProcessOnExit();
+    const isInvalid = this.isInvalidExitCode(requested, doesEndProcess);
+    const code = isInvalid ? 1 : requested;
+    if (shouldReserve && !isPortable) {
+      if (isInvalid && this._invalidExitCodeReport.claim()) {
+        reports.push(
+          `Logger exit code ${describeNumberOrType(requested)} is invalid; treating it as code 1`,
+        );
+      }
+      this.recordEntryRequest(requested, code, reports);
+    }
+    this.recordModeReadRequests(doesEndProcess, reports);
+    this.flushReportsAbsorbingExits(reports);
+    return { code, isReserved: shouldReserve };
+  }
+
+  /**
+   * Record a log entry's request, noting it as absorbed when it is made where a request
+   * is absorbed - from an `exit-called` listener - as `exit()` notes one.
+   */
+  private recordEntryRequest(
+    requested: number,
+    code: number,
+    reports: string[],
+  ): void {
+    this.recordExitRequest(requested, code, reports);
+    if (this._isAbsorbingExitRequests && code !== 0) {
+      this._absorbedExitCode = code;
+    }
+  }
+
+  /**
+   * Write reports from the log path's entry request and the getter requests folded after
+   * it, where no `exit()` is in flight yet. A console shim's `exit()` from one is
+   * absorbed, as it is from an `exit()`'s own reports: the entry's own exit request follows once the sinks run and
+   * announces the exit, so the shim's request counts toward its code with no
+   * `exit-called` or `beforeExit` of its own.
+   */
+  private flushReportsAbsorbingExits(reports: string[]): void {
+    if (reports.length === 0) {
+      return;
+    }
+    const wasAbsorbing = this._isAbsorbingExitRequests;
+    this._isAbsorbingExitRequests = true;
+    try {
+      flushReports(reports);
+    } finally {
+      this._isAbsorbingExitRequests = wasAbsorbing;
+    }
+  }
+
+  /**
    * Whether a real exit must replace `code` with 1. Kept in the portable 0–255 range:
    * larger codes can wrap to success at the OS boundary. Simulated exits keep any code.
    */
-  private isInvalidExitCode(code: number): boolean {
+  private isInvalidExitCode(code: number, doesEndProcess: boolean): boolean {
     return (
-      this.endsProcessOnExit &&
-      (!Number.isInteger(code) || code < 0 || code > 255)
+      doesEndProcess && (!Number.isInteger(code) || code < 0 || code > 255)
     );
   }
 
@@ -2155,12 +2458,23 @@ export class Logger extends EventEmitter {
   ): PendingExit {
     const pendingExit = this._pendingExit;
     if (pendingExit === undefined) {
-      this._pendingExit = {
+      const created: PendingExit = {
         code,
         replacementReport: new ConsoleReportOnce(),
         suppressedReplacements: 0,
+        phase: 'pending',
+        committedCode: undefined,
+        state: Object.freeze({
+          get phase(): LoggerExitPhase {
+            return created.phase;
+          },
+          get code(): number {
+            return created.committedCode ?? created.code;
+          },
+        }),
       };
-      return this._pendingExit;
+      this._pendingExit = created;
+      return created;
     }
     const pendingCode = pendingExit.code;
     // `Object.is`, so a repeated simulated `exit(NaN)` is a repeat, not a replacement.
@@ -2182,8 +2496,8 @@ export class Logger extends EventEmitter {
       return pendingExit;
     }
     reports.push(
-      `Logger exit(${String(requested)}) replaces the pending exit code ${String(pendingCode)}${
-        Object.is(requested, code) ? '' : ` with ${String(code)}`
+      `Logger exit(${describeNumberOrType(requested)}) replaces the pending exit code ${describeNumberOrType(pendingCode)}${
+        Object.is(requested, code) ? '' : ` with ${describeNumberOrType(code)}`
       }`,
     );
     return pendingExit;
@@ -2220,7 +2534,7 @@ export class Logger extends EventEmitter {
       return true;
     }
     reportToConsole(
-      `Logger exit(${String(requested)}) ignored: the logger is already exiting with code 0`,
+      `Logger exit(${describeNumberOrType(requested)}) ignored: the logger is already exiting with code 0`,
     );
     return true;
   }
@@ -2268,9 +2582,21 @@ export class Logger extends EventEmitter {
     // request). No special case is needed to keep it out of a later exit: it is cleared
     // here, a request made while this exit closes the sinks is ignored, and one made after
     // that starts a new pending exit.
+    //
+    // The mode is read once, first, while the exit is still pending: `endsProcessOnExit`
+    // can be an overridden getter, and a request it makes joins this exit (see `exit()`).
+    // Everything below uses this one read.
+    let unreadableExitMode: { error: unknown } | undefined;
+    const doesEndProcess = this.readEndsProcessOnExit((error) => {
+      unreadableExitMode = { error };
+    });
+    // Written once the code is published, with the commit's other reports: a console
+    // shim that exits from one is then ignored behind this exit.
+    const modeReadReports: string[] = [];
+    this.recordModeReadRequests(doesEndProcess, modeReadReports);
     this._pendingExit = undefined;
     this._isFinishingExit = true;
-    this._hasScheduledProcessExit = this.endsProcessOnExit;
+    this._hasScheduledProcessExit = doesEndProcess;
     // Each request was normalized in the mode that held when it was made, but the mode
     // that counts is the one this commit runs in. A code kept by a simulated request -
     // `exit(256)` while `process.exit` was absent - would otherwise reach a real
@@ -2278,22 +2604,38 @@ export class Logger extends EventEmitter {
     // success. A real commit happens once per exit, so its report below is bounded as the
     // exit's other reports are.
     const isInvalidForRealExit =
-      this._hasScheduledProcessExit && this.isInvalidExitCode(pendingExit.code);
+      doesEndProcess &&
+      this.isInvalidExitCode(pendingExit.code, doesEndProcess);
     const exitCode = isInvalidForRealExit ? 1 : pendingExit.code;
     // Published before any console report below: a console shim may call `exit()` from
     // one, and `ignoreAfterCommit` judges that request against the code committed here.
     this._didExit = true;
     this._exitCode = exitCode;
+    // Its `LoggerExitState` turns 'finishing' with the committed code in place, not
+    // before: a caller reading it then sees the code `exit-process` publishes.
+    pendingExit.committedCode = exitCode;
+    pendingExit.phase = 'finishing';
+    // Reported outside a sink's `close()` that requested the exit, as the exit's events
+    // are: a listener that closes the logger joins the cleanup rather than re-entering.
+    if (unreadableExitMode !== undefined) {
+      const { error } = unreadableExitMode;
+      this.withoutActiveSinkClose(() => {
+        reportCallbackError('endsProcessOnExit', error);
+      });
+    }
+    for (const report of modeReadReports) {
+      reportToConsole(report);
+    }
     // Replacements past the first were counted rather than reported (see
     // `recordExitRequest`); say once what they settled on, so the bound costs no answer.
     if (pendingExit.suppressedReplacements > 0) {
       reportToConsole(
-        `Logger exit code settled on ${String(pendingExit.code)} after ${String(pendingExit.suppressedReplacements)} replacement${pendingExit.suppressedReplacements === 1 ? '' : 's'} not reported`,
+        `Logger exit code settled on ${describeNumberOrType(pendingExit.code)} after ${String(pendingExit.suppressedReplacements)} replacement${pendingExit.suppressedReplacements === 1 ? '' : 's'} not reported`,
       );
     }
     if (isInvalidForRealExit) {
       reportToConsole(
-        `Logger exit code ${String(pendingExit.code)} is invalid for a real exit; exiting with code 1`,
+        `Logger exit code ${describeNumberOrType(pendingExit.code)} is invalid for a real exit; exiting with code 1`,
       );
     }
 
@@ -2390,6 +2732,7 @@ export class Logger extends EventEmitter {
         this._hasScheduledProcessExit = false;
       }
       this._isFinishingExit = false;
+      pendingExit.phase = 'completed';
       // Once per exit, on the close-failure path too. A listener that exits from here
       // starts the next exit when this one is simulated - it has settled - and is ignored
       // behind a real one, already committed. `emit` contains a listener's throw; an
@@ -2437,7 +2780,7 @@ export class Logger extends EventEmitter {
 
 // Re-export types and sinks
 export * from './types';
-// Exported so a sink can recognise a value whose redaction failed without hard-coding
+// Exported so a sink can recognize a value whose redaction failed without hard-coding
 // the literal; see the redaction section of the logger docs.
 export { REDACTION_FAILED_MARKER } from './utils/redaction';
 export * from './sinks';
@@ -2459,6 +2802,15 @@ function flushReports(reports: string[]): void {
 }
 
 /**
+ * `Logger`'s own `exit()`, kept as the module loads. The log path compares the instance's
+ * `exit` against it to tell a replaced one - a subclass override, a mock on the instance
+ * or on `Logger.prototype` - from the logger's own, which a mock on the prototype also
+ * replaces there.
+ */
+// eslint-disable-next-line @typescript-eslint/unbound-method -- compared, never called
+const ORIGINAL_EXIT = Logger.prototype.exit;
+
+/**
  * Whether a log entry's `exitCode` requests an exit: any number, `NaN` included.
  *
  * Not the shared `isNumber`, which rejects `NaN`: an entry logged with `exitCode: NaN`
@@ -2472,7 +2824,7 @@ function isExitCodeRequest(value: unknown): value is number {
 }
 
 /**
- * Whether `sink` is a muted `ConsoleSink`, which delivers nothing. Recognised by
+ * Whether `sink` is a muted `ConsoleSink`, which delivers nothing. Recognized by
  * {@link CONSOLE_SINK_BRAND} rather than `instanceof`, so a `ConsoleSink` from another
  * bundled copy of the library counts too; any other sink is a destination, whatever an
  * `isMuted()` of its own answers. Guarded: a sink is caller-supplied, and calling its

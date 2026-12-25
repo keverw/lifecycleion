@@ -1,28 +1,31 @@
-import { errorToString } from '../../error-to-string';
 import { DOUBLE_EOL } from '../../constants';
-import type { ErrorToStringOptions } from '../../error-to-string';
+import type { FormatErrorHandler } from '../../internal/format-reporter';
+import { capToMaxRenderLength } from '../../internal/render-budget';
+import { describeNonStringMessage } from './non-string-message';
 
 /**
- * Prepare an error object for logging with an optional prefix.
- *
- * `options` carries the logger's own `redactFunction` and `onFormatError` through to
- * the render. Without them this rendered the error with the library defaults, so an error
- * logged through `errorObject()` masked differently from the same values logged as params,
- * and a redaction failure here went to `console.error` even when the caller had provided a
- * handler - twice for one log call, since `handleLog` reports separately for the params.
+ * The prefix of an `errorObject()` entry as text, trimmed. Empty for no prefix, which a
+ * JavaScript caller can also mean by `null` or `undefined`.
  */
-export function prepareErrorObjectLog(
-  prefix: string,
-  error: unknown,
-  options?: ErrorToStringOptions,
+export function prepareErrorObjectPrefix(
+  prefix: unknown,
+  onFormatError?: FormatErrorHandler,
 ): string {
-  prefix = prefix.trim();
+  return (
+    typeof prefix === 'string'
+      ? prefix
+      : describeNonStringMessage(prefix ?? '', onFormatError)
+  ).trim();
+}
 
-  let prefixLine = '';
-
-  if (prefix.length > 0) {
-    prefixLine = prefix + ': ' + DOUBLE_EOL;
-  }
-
-  return prefixLine + errorToString(error, undefined, options);
+/**
+ * An `errorObject()` line: the prefix, set apart from the rendered error after it, which
+ * the logger has already held to the render limit. The prefix gets a limit of its own, so
+ * a long one cannot push out the error, and gets it before the two are joined, since
+ * joining strings near the engine's own limit throws.
+ */
+export function joinErrorObject(prefix: string, errorText: string): string {
+  return prefix === ''
+    ? errorText
+    : `${capToMaxRenderLength(prefix)}: ${DOUBLE_EOL}${errorText}`;
 }

@@ -156,7 +156,7 @@ export type RedactMaskConfigMatch =
  *   all. `{}` lands here because every field is optional and a config assembled
  *   conditionally can legitimately come out empty; so do `{ note: 'x' }`, a mixed
  *   `{ percent: 10, note: 'x' }`, an array, a class instance, and a revoked `Proxy`.
- *   Honouring the half of a mixed object we recognize would be the same guess in a
+ *   Honoring the half of a mixed object we recognize would be the same guess in a
  *   smaller costume, and falling back to the default is the answer that neither guesses
  *   nor leaves anything unmasked.
  *
@@ -245,7 +245,7 @@ export function matchRedactMaskConfig(value: unknown): RedactMaskConfigMatch {
     return hasSetting ? { kind: 'settings', config } : { kind: 'defaults' };
   } catch {
     // A revoked `Proxy`, or an `ownKeys`/`getPrototypeOf` trap that throws. Unclassifiable,
-    // so it cannot be honoured as a request - and handing it back as a literal would put a
+    // so it cannot be honored as a request - and handing it back as a literal would put a
     // value nothing can read into the output. The default masking is the safe answer.
     return { kind: 'defaults' };
   }

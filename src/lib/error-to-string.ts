@@ -124,7 +124,7 @@ export interface ErrorToStringOptions {
    * One allowance for the whole table, shared by every row and every level below them, so
    * an error carrying a large `cause` chain costs one cap rather than one per link.
    * `Infinity` renders without a bound; anything else unusable takes the default rather
-   * than being honoured, since this is the bound that makes an error built from untrusted
+   * than being honored, since this is the bound that makes an error built from untrusted
    * data safe to render.
    *
    * @see onTruncate, which is how a caller learns it was reached.
@@ -556,7 +556,7 @@ function redactAddressedValue(
   try {
     // `reportRender` as well as `report`, the same split this file already keeps
     // everywhere else: a leaf renders on its way to the mask, and a `toString` that throws
-    // there is a `'render'` failure. Passing only `report` labelled it `'redaction'` and
+    // there is a `'render'` failure. Passing only `report` labeled it `'redaction'` and
     // spent the one redaction report a broken `redactFunction` still needs.
     if (!isPlainContainer(value)) {
       return redactMatchedPaths(
@@ -885,7 +885,7 @@ export function errorToString(
   // actually *threw*, never for the
   // ordinary degradations - `[Function]`, `[circular]`, `[max depth exceeded]` - which
   // never reach a reporter at all. Silence by default would leave the swallow this channel
-  // exists to end as the behaviour almost everyone gets.
+  // exists to end as the behavior almost everyone gets.
   const reportRender = createFormatReporter('render', options.onFormatError);
 
   // The root goes in `seen` before the walk, the same way `serializeError` registers
@@ -2117,7 +2117,7 @@ function stringifyValueInner(
       // An error-shaped plain object renders as an error, under its own
       // `sensitiveFieldNames`.
       //
-      // `sensitiveFieldNames` names paths into `additionalInfo`, so honouring it means
+      // `sensitiveFieldNames` names paths into `additionalInfo`, so honoring it means
       // rendering through the table that anchors it there; walking the object as ordinary
       // structure gives those names nothing to match. That was only ever reached when
       // such an object was handed straight to `errorToString`, and the reporting paths

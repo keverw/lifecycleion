@@ -362,15 +362,15 @@ describe('RequestInterceptorManager', () => {
 
   test.each([1, 2])(
     'a cancel that lands while interceptor %d of 2 runs ends the chain with a cancel of its own',
-    async (cancellingInterceptor) => {
+    async (cancelingInterceptor) => {
       const mgr = new RequestInterceptorManager();
       const calls: number[] = [];
-      let isCancelled = false;
+      let isCanceled = false;
       for (const interceptor of [1, 2]) {
         mgr.add((req) => {
           calls.push(interceptor);
-          if (interceptor === cancellingInterceptor) {
-            isCancelled = true;
+          if (interceptor === cancelingInterceptor) {
+            isCanceled = true;
           }
           return { ...req, requestURL: 'https://other.example.com/' };
         });
@@ -380,14 +380,14 @@ describe('RequestInterceptorManager', () => {
         makeRequest(),
         { type: 'initial' },
         makeContext(),
-        { isCancelled: () => isCancelled },
+        { isCanceled: () => isCanceled },
       );
 
       // Not the interceptor's request: the cancel says what happened, and carries no
-      // reason of its own, as the caller reads that from whatever cancelled.
+      // reason of its own, as the caller reads that from whatever canceled.
       expect(isInterceptorCancel(result)).toBe(true);
       expect(result).toEqual({ cancel: true });
-      expect(calls).toEqual(cancellingInterceptor === 1 ? [1] : [1, 2]);
+      expect(calls).toEqual(cancelingInterceptor === 1 ? [1] : [1, 2]);
     },
   );
 
@@ -395,10 +395,10 @@ describe('RequestInterceptorManager', () => {
     'a cancel made while an interceptor runs is answered before its result is read (%s)',
     async (ending) => {
       const mgr = new RequestInterceptorManager();
-      let isCancelled = false;
+      let isCanceled = false;
       const failure = new Error('refresh failed');
       mgr.add(() => {
-        isCancelled = true;
+        isCanceled = true;
         if (ending === 'throw') {
           throw failure;
         }
@@ -410,7 +410,7 @@ describe('RequestInterceptorManager', () => {
         makeRequest(),
         { type: 'initial' },
         makeContext(),
-        { isCancelled: () => isCancelled },
+        { isCanceled: () => isCanceled },
       );
 
       expect(isInterceptorCancel(result)).toBe(true);
@@ -419,7 +419,7 @@ describe('RequestInterceptorManager', () => {
       let failed: unknown;
       try {
         await chain(makeRequest(), { type: 'initial' }, makeContext(), {
-          isCancelled: () => false,
+          isCanceled: () => false,
         });
       } catch (error) {
         failed = error;
@@ -432,7 +432,7 @@ describe('RequestInterceptorManager', () => {
     },
   );
 
-  test('a chain that starts cancelled runs no interceptor and answers a cancel', async () => {
+  test('a chain that starts canceled runs no interceptor and answers a cancel', async () => {
     const mgr = new RequestInterceptorManager();
     let calls = 0;
     mgr.add((req) => {
@@ -444,7 +444,7 @@ describe('RequestInterceptorManager', () => {
       makeRequest(),
       { type: 'initial' },
       makeContext(),
-      { isCancelled: () => true },
+      { isCanceled: () => true },
     );
 
     expect(isInterceptorCancel(result)).toBe(true);
@@ -458,7 +458,7 @@ describe('RequestInterceptorManager', () => {
   ] as const)(
     'a cancel made from caller code %s runs ends the chain before the next interceptor',
     async (where) => {
-      let isCancelled = false;
+      let isCanceled = false;
       const mgr = new RequestInterceptorManager();
       const calls: string[] = [];
       mgr.add((req) => {
@@ -469,7 +469,7 @@ describe('RequestInterceptorManager', () => {
           Object.defineProperty(result, 'requestURL', {
             enumerable: true,
             get() {
-              isCancelled = true;
+              isCanceled = true;
               return url;
             },
           });
@@ -477,7 +477,7 @@ describe('RequestInterceptorManager', () => {
         if (where === 'the filter') {
           result.body = {
             get token() {
-              isCancelled = true;
+              isCanceled = true;
               return 'x';
             },
           };
@@ -497,11 +497,11 @@ describe('RequestInterceptorManager', () => {
         { type: 'initial' },
         makeContext(),
         {
-          isCancelled: () => isCancelled,
+          isCanceled: () => isCanceled,
           ...(where === 'the preparation'
             ? {
                 prepareRequest: (req: InterceptedRequest) => {
-                  isCancelled = true;
+                  isCanceled = true;
                   return req;
                 },
               }

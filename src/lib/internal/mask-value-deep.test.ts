@@ -33,7 +33,7 @@ describe('maskValueDeep budget', () => {
     // whose budget was already gone still ran its own `toString` and charged a budget
     // already negative. `stringifyTemplateValue` caps one value at `MAX_RENDER_LENGTH`, so
     // a hostile `toString` on a named, fully-masked leaf bought a megabyte of work and
-    // output past the bound every other surface honours - the same escape
+    // output past the bound every other surface honors - the same escape
     // `normalizeMaskChar` closed for a long `maskChar`.
     let didRender = false;
 

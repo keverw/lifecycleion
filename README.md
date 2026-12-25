@@ -14,7 +14,7 @@ A collection of foundational TypeScript utilities for managing application lifec
   - [Peer Dependency: `tldts`](#peer-dependency-tldts)
 - [Quick Example](#quick-example)
 - [Available Libraries](#available-libraries)
-- [Security Scope](#security-scope)
+- [Design Scope](#design-scope)
 - [Change Log](#change-log)
 - [Contributing](#contributing)
 - [License](#license)
@@ -119,7 +119,11 @@ await manager.stopAllComponents();
 await logger.close();
 ```
 
-Tip: listen for `lifecycle-manager:shutdown-completed` when you want one place to react to shutdown results from manual stops, signals like `SIGINT` / `SIGTERM`, or logger-exit hooks. This is the centralized hook for logging or follow-up policy when `timedOut` is `true` or `stalledComponents` is non-empty. If `timedOut` is `true`, the payload reflects the result when the manager stopped waiting. A stop already in flight remains protected against per-component overlap, while exit handling and later shutdown/escalation attempts may proceed. Use repeated shutdown escalation separately when you want additional shutdown requests to retry or force behavior.
+If a component's `start()` may hang, what it depends on is kept running by default, so the `throw` above ends the process without stopping it. To stop those dependencies cleanly first, call `await manager.stopAllComponents({ keepStuckDependencies: false })` before `logger.close()`. If you handle the failure instead of throwing, end the process with `logger.exit(1)`, since what was kept running can keep it alive.
+
+Lifecycle operations report failures in their results, including unexpected errors. Check `success` and `code` after awaiting them. A completed shutdown attempt can leave components running or stalled, and `logger.close()` can finish at its cleanup deadline with buffered output unflushed. Configure shutdown and logger cleanup budgets for your application and monitor their results/diagnostics.
+
+Tip: listen for `lifecycle-manager:shutdown-completed` when you want one place to react to shutdown results from manual stops, signals like `SIGINT` / `SIGTERM`, or logger-exit hooks. This is the centralized hook for logging or follow-up policy when `success` is `false`, including `code: 'cleanup_incomplete'`, timeouts, and stalled components. A shutdown that keeps components up for startup or stop work still running reports `success: false` (`cleanup_incomplete`, `partial_state` for a stall or a failed stop, or `shutdown_timeout` if its budget ran out), and an automatic follow-up shutdown may run once that work settles, or right away if the budget ran out beside a start the manager gave up on, with its own event marked `isFollowUp: true`, so exiting on the first one can cut that follow-up off. See [Follow-Up Shutdown](docs/lifecycle-manager.md#follow-up-shutdown) for when one runs. If `timedOut` is `true`, the payload reflects the result when the manager stopped waiting. A stop already in flight remains protected against per-component overlap, while exit handling and later shutdown/escalation attempts may proceed. Use repeated shutdown escalation separately when you want additional shutdown requests to retry or force behavior.
 
 ## Available Libraries
 
@@ -164,9 +168,9 @@ Each library has reference documentation in the [docs](./docs) folder. Click a l
 | [to-error](./docs/to-error.md) | `lifecycleion/to-error` | Coerce any thrown or rejected value into an `Error` (`toError`), or describe it as a string that is always safe to read (`describeError`) |
 | [unix-time-helpers](./docs/unix-time-helpers.md) | `lifecycleion/unix-time-helpers` | Unix timestamp utilities for seconds, milliseconds, high-resolution timing, and unit conversion |
 
-## Security Scope
+## Design Scope
 
-Lifecycleion defends against untrusted data reaching it at runtime: server responses, headers, cookies, redirect targets and URLs. Values you hand it in code, such as options, bodies, signals and the objects your subclass overrides return, may be getters, Proxies or thenables, but are expected to behave consistently. One that answers differently each time it is read, or throws on a later read, is outside this promise. A request checks whether its signal was cancelled by reading the signal's `aborted` property, so a tampered or fake signal whose `aborted` reports the wrong value may not cancel the request. A request also listens for the signal's `abort` event, so a listener you add to the signal that calls `stopImmediatePropagation()` can keep a cancel from reaching it. Configuration lists and header values it copies, such as domain and origin allowlists, are read by their own entries, so a writable index added to `Array.prototype` or `Object.prototype` is not read as an entry. A JSON request body is serialized by `JSON.stringify`, which does read such an index through an array's hole. It does not otherwise defend against prototype pollution, so a polluted option name such as `Object.prototype.maxSize` can still be read as a setting. Nor does it defend against code that redefines built-ins, such as an accessor or read-only property on `Array.prototype`, or a replaced `Promise`. A query param that claims to be a buffer through its `constructor.isBuffer` is sent as its text, as `qs` sends a `Buffer`. A hand-made value that also changes how it becomes a string, holds a non-enumerable index (its text includes it, but the copy sent is made of enumerable keys), whose `isBuffer` answer depends on state a copy does not keep, or that comes from another realm (whose entries are not counted toward the query's entry limit) is outside that promise.
+Lifecycleion defends against hostile data arriving at runtime, such as server responses, headers, cookies and redirects. Code you give it, like components, callbacks, listeners and log sinks, is trusted to be consistent but not to be correct: when it throws or rejects, the error is contained instead of crashing your process, and reported as each feature's docs describe, apart from the exceptions Design Scope lists. You can subclass, wrap or mock its classes, as long as an override forwards its own arguments to `super` (or a wrapper to what it wraps) and keeps the method's contract, with a few documented exceptions. JavaScript built-ins, and any polyfills for them, are expected to behave as the language spec defines. See [Design Scope](./docs/design-scope.md) for the full details.
 
 ## Change Log
 

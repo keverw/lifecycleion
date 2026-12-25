@@ -73,7 +73,7 @@ describe('adapter barrels re-export the adapter contract types', () => {
   });
 
   test('the node barrel carries the response-streaming types', () => {
-    // NodeAdapter is the only adapter honouring streamResponse, so these ride
+    // NodeAdapter is the only adapter honoring streamResponse, so these ride
     // on this barrel alone.
     const info: StreamResponseInfo = {
       status: 200,

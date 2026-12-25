@@ -1,0 +1,244 @@
+import { spyOn } from 'bun:test';
+import { Logger } from '../logger';
+import { ArraySink } from '../logger/sinks/array';
+import { BaseComponent } from './base-component';
+import { LifecycleManager } from './lifecycle-manager';
+import type { ManagerCore } from './internal/manager-core';
+import * as readStatus from './internal/read-status';
+import type { LifecycleManagerOptions } from './types';
+
+// Shared by the lifecycle-manager test files. Not a test file itself, so `bun test`
+// never runs it on its own.
+
+export function setup(options: Partial<LifecycleManagerOptions> = {}): {
+  logger: Logger;
+  manager: LifecycleManager;
+} {
+  const logger = new Logger({
+    sinks: [new ArraySink()],
+    callProcessExit: false,
+  });
+
+  return {
+    logger,
+    manager: new LifecycleManager({
+      logger,
+      shutdownWarningTimeoutMS: -1,
+      ...options,
+    }),
+  };
+}
+
+/**
+ * The manager's private core, for a test that reaches into a subsystem - to call a
+ * step directly, or to patch one. Its subsystems' private members still need a cast.
+ */
+export function coreOf(manager: LifecycleManager): ManagerCore {
+  return (manager as unknown as { core: ManagerCore }).core;
+}
+
+/**
+ * Seed `manager` with `components` as a committed registry, every one running unless
+ * `states` and `running` say otherwise - for deep graphs, where registering them one by
+ * one would sort the growing graph on each registration. Writes every field
+ * `publishRegistry()` and registration maintain for a committed component: the entries,
+ * the published snapshot, its by-name index, each instance's recorded name, and the
+ * state and running membership. Registration generations are left unset, as for a
+ * component no operation has read yet. Keep this in step with `manager-state.ts`.
+ */
+export function seedRegistry(
+  manager: LifecycleManager,
+  components: BaseComponent[],
+  options: {
+    states?: Map<string, string>;
+    running?: Set<string>;
+  } = {},
+): void {
+  const names = new Map(
+    components.map((component) => [component.getName(), component]),
+  );
+  const state = (
+    manager as unknown as { state: { componentStates: Map<string, string> } }
+  ).state;
+  Object.assign(state, {
+    componentEntries: components,
+    components,
+    componentsByName: names,
+    registeredNames: new WeakMap(
+      components.map((component) => [component, component.getName()]),
+    ),
+    runningComponents: options.running ?? new Set(names.keys()),
+  });
+  // Refilled rather than replaced: the manager's own map reports each change to an
+  // active shutdown pass.
+  state.componentStates.clear();
+  for (const [name, componentState] of options.states ??
+    [...names.keys()].map((name) => [name, 'running'] as const)) {
+    state.componentStates.set(name, componentState);
+  }
+}
+
+export function deferred<T = void>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+
+  return { promise, resolve, reject };
+}
+
+/**
+ * Makes the manager's status read for a result or an event throw `failure` once, the
+ * first time `when(name)` holds: a way to crash an operation at that exact point, since
+ * a throwing `getComponentStatus()` override is contained. Returns the restore.
+ */
+export function failStatusReadOnce(
+  failure: unknown,
+  when: (name: string) => boolean = () => true,
+): () => void {
+  const read = readStatus.readComponentStatus;
+  let hasThrown = false;
+  const spy = spyOn(readStatus, 'readComponentStatus').mockImplementation(
+    (core, name, context) => {
+      if (!hasThrown && when(name)) {
+        hasThrown = true;
+        throw failure;
+      }
+      return read(core, name, context);
+    },
+  );
+  return () => spy.mockRestore();
+}
+
+// Claims every report on the global `'error'` channel until `release()`: asserts they
+// were made, and keeps the `console.error` fall-through out of the test output.
+export function claimReports(): { reports: unknown[]; release: () => void } {
+  const reports: unknown[] = [];
+  const onError = (event: Event): void => {
+    reports.push((event as ErrorEvent).error);
+    event.preventDefault();
+  };
+
+  globalThis.addEventListener('error', onError);
+
+  return {
+    reports,
+    release: () => {
+      globalThis.removeEventListener('error', onError);
+    },
+  };
+}
+
+export function hasReport(reports: unknown[], text: string): boolean {
+  return reports.some((report) => (report as Error).message.includes(text));
+}
+
+// Stands in for an attached `ProcessSignalManager`, so the auto-detach paths run without
+// touching the real process's signal handlers.
+export function fakeAttachedSignals(manager: LifecycleManager): void {
+  (
+    manager as unknown as {
+      state: {
+        processSignalManager: { getStatus: () => { isAttached: boolean } };
+      };
+    }
+  ).state.processSignalManager = { getStatus: () => ({ isAttached: true }) };
+}
+
+// Replaces `attachSignals()` / `detachSignals()` with fakes that track whether handlers
+// are attached, so a test can assert on it without installing process-wide handlers.
+export function fakeSignals(manager: LifecycleManager): {
+  isAttached: () => boolean;
+  attachCalls: () => number;
+  detachCalls: () => number;
+} {
+  let isAttached = false;
+  let attachCalls = 0;
+  let detachCalls = 0;
+
+  manager.attachSignals = (): void => {
+    attachCalls++;
+    isAttached = true;
+    fakeAttachedSignals(manager);
+  };
+  manager.detachSignals = (): void => {
+    detachCalls++;
+    isAttached = false;
+    (
+      manager as unknown as { state: { processSignalManager: unknown } }
+    ).state.processSignalManager = undefined;
+  };
+
+  return {
+    isAttached: () => isAttached,
+    attachCalls: () => attachCalls,
+    detachCalls: () => detachCalls,
+  };
+}
+
+export class Plain extends BaseComponent {
+  public forceCalls = 0;
+
+  constructor(logger: Logger, name: string, dependencies: string[] = []) {
+    super(logger, { name, dependencies });
+  }
+
+  // The signals are accepted so tests can replace these with versions that use them.
+  public async start(_signal?: AbortSignal): Promise<void> {}
+  public async stop(_signal?: AbortSignal): Promise<void> {}
+  public onShutdownForce(_signal?: AbortSignal): void {
+    this.forceCalls++;
+  }
+}
+
+// Sends a signal down the same private entry point the OS handlers use.
+export function sendSignal(manager: LifecycleManager, method: string): void {
+  (
+    coreOf(manager).shutdownEscalation as unknown as {
+      handleShutdownRequest: (method: string) => void;
+    }
+  ).handleShutdownRequest(method);
+}
+
+// A component whose stop fails and whose force handler fails too, so every stop of it
+// ends stalled.
+export class Stalls extends Plain {
+  public override stop(): Promise<void> {
+    return Promise.reject(new Error('stop failed'));
+  }
+
+  public override onShutdownForce(): void {
+    this.forceCalls++;
+    throw new Error('force failed');
+  }
+}
+
+/**
+ * Makes the next `startAllComponents()` fail with starts of `names` still running, each
+ * within its own timeout, so the rollback keeps up what they depend on. A required
+ * component placed ahead of them starts them on their own, then fails.
+ */
+export async function failStartupBeside(
+  logger: Logger,
+  manager: LifecycleManager,
+  names: string[],
+  options: { forceStalled?: boolean } = {},
+): Promise<void> {
+  const failing = new Plain(logger, 'failing-starter');
+  failing.start = () => {
+    for (const name of names) {
+      void manager.startComponent(name, {
+        ...options,
+        allowDuringBulkStartup: true,
+      });
+    }
+    return Promise.reject(new Error('bad config'));
+  };
+  await manager.insertComponentAt(failing, 'before', names[0]);
+}

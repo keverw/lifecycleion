@@ -77,7 +77,7 @@ function makeResponse(overrides: Partial<HTTPResponse> = {}): HTTPResponse {
     contentType: 'json',
     isJSON: true,
     isText: false,
-    isCancelled: false,
+    isCanceled: false,
     isTimeout: false,
     isNetworkError: false,
     isFailed: false,
@@ -96,7 +96,7 @@ function makeResponse(overrides: Partial<HTTPResponse> = {}): HTTPResponse {
 
   response.isFailed =
     overrides.isFailed ??
-    (response.isCancelled ||
+    (response.isCanceled ||
       response.isTimeout ||
       response.isNetworkError ||
       response.isStreamError);

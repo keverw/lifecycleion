@@ -860,7 +860,7 @@ describe('applyRedaction - non-identifier key names', () => {
     // Given its own deadline: a million-slot wildcard is roughly three seconds of honest
     // work on an idle machine, which sits close enough to the five-second default to fail
     // on load rather than on a regression. The assertions above are what this test is
-    // about; the walk being *bounded* is the neighbouring tests' subject, and they carry
+    // about; the walk being *bounded* is the neighboring tests' subject, and they carry
     // their own explicit bounds.
   }, 30000);
 

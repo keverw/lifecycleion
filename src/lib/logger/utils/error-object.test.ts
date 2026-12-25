@@ -1,55 +1,37 @@
 import { describe, expect, test } from 'bun:test';
-import { prepareErrorObjectLog } from './error-object';
+import { DOUBLE_EOL } from '../../constants';
+import { joinErrorObject, prepareErrorObjectPrefix } from './error-object';
 
-describe('prepareErrorObjectLog', () => {
-  test('should format error with prefix', () => {
-    const error = new Error('Test error');
-    const result = prepareErrorObjectLog('Failed to process', error);
-
-    expect(result).toContain('Failed to process:');
-    expect(result).toContain('Test error');
+describe('prepareErrorObjectPrefix', () => {
+  test('trims the prefix', () => {
+    expect(prepareErrorObjectPrefix('  Failed to process  ')).toBe(
+      'Failed to process',
+    );
   });
 
-  test('should format error without prefix', () => {
-    const error = new Error('Test error');
-    const result = prepareErrorObjectLog('', error);
-
-    expect(result).toContain('Test error');
-    // Should not have a prefix line (no "prefix: " at the start)
-
-    expect(result.startsWith('+')).toBe(true);
+  test.each(['', '   ', undefined, null])('is empty for %p', (prefix) => {
+    expect(prepareErrorObjectPrefix(prefix)).toBe('');
   });
 
-  test('should trim prefix whitespace', () => {
-    const error = new Error('Test error');
-    const result = prepareErrorObjectLog('  Failed to process  ', error);
+  test('does not write the fields of a prefix that is an object', () => {
+    expect(prepareErrorObjectPrefix({ password: 'hunter2' })).toBe(
+      '[message is an object, not a string]',
+    );
+  });
+});
 
-    expect(result).toContain('Failed to process:');
-    expect(result).not.toContain('  Failed to process  :');
+describe('joinErrorObject', () => {
+  test('sets the prefix apart from the error', () => {
+    expect(joinErrorObject('Failed', 'boom')).toBe(`Failed: ${DOUBLE_EOL}boom`);
   });
 
-  test('should handle non-Error objects', () => {
-    const error = { message: 'Custom error' };
-    const result = prepareErrorObjectLog('Error occurred', error);
-
-    expect(result).toContain('Error occurred:');
-    expect(result).toContain('Custom error');
+  test('is the error alone with no prefix', () => {
+    expect(joinErrorObject('', 'boom')).toBe('boom');
   });
 
-  test('should handle string errors', () => {
-    const error = 'Something went wrong';
-    const result = prepareErrorObjectLog('Error', error);
-
-    expect(result).toContain('Error:');
-    // errorToString formats strings as empty tables, so just check prefix exists
-    expect(result.startsWith('Error:')).toBe(true);
-  });
-
-  test('should handle null/undefined errors', () => {
-    const result1 = prepareErrorObjectLog('Error', null);
-    const result2 = prepareErrorObjectLog('Error', undefined);
-
-    expect(result1).toContain('Error:');
-    expect(result2).toContain('Error:');
+  test('holds the prefix to the render limit and keeps the error', () => {
+    const line = joinErrorObject('x'.repeat(2_000_000), 'boom');
+    expect(line.length).toBeLessThan(1_000_100);
+    expect(line).toEndWith(`[max length exceeded]: ${DOUBLE_EOL}boom`);
   });
 });

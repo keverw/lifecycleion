@@ -96,7 +96,7 @@ export class ConsoleReportOnce {
  * `result.catch(...)` on a sink's promise, where it became an unhandled rejection.
  * `Logger`'s global `'error'` listener reached here from the guard whose stated job is to
  * stop a throw terminating the process, and a throw here also skipped the
- * `preventDefault()` below it, leaving the report uncancelled. `NamedPipeSink.handleError`
+ * `preventDefault()` below it, leaving the report uncanceled. `NamedPipeSink.handleError`
  * reached here from a Node stream `'error'` handler, where a throw is an uncaught
  * exception, and from `initializePipe`'s promise, which the constructor starts with no
  * `.catch`.

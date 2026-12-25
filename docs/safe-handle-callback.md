@@ -125,7 +125,7 @@ When a console shim invokes a callback while Lifecycleion is writing a terminal 
 function reportToHost(error: Error, renderForConsole?: () => string): void;
 ```
 
-Publishes an `Error` you already hold on the standard `'error'` channel, with the same dispatch-first fallback chain `reportCallbackError()` uses (see [The Reporting Pattern](#the-reporting-pattern)). Use it when the `Error` is already well-formed - its own `cause` chain, its own details - and listeners should see exactly that. `reportCallbackError()` is the normalizer for the other case: a raw thrown value, which it wraps in an `Error` whose message names the callback. `renderForConsole` is consulted only when the report reaches the console uncancelled.
+Publishes an `Error` you already hold on the standard `'error'` channel, with the same dispatch-first fallback chain `reportCallbackError()` uses (see [The Reporting Pattern](#the-reporting-pattern)). Use it when the `Error` is already well-formed - its own `cause` chain, its own details - and listeners should see exactly that. `reportCallbackError()` is the normalizer for the other case: a raw thrown value, which it wraps in an `Error` whose message names the callback. `renderForConsole` is consulted only when the report reaches the console uncanceled.
 
 ### Keeping `this`
 
@@ -192,7 +192,7 @@ Five details are load-bearing:
 
 **`cancelable: true` is required, not decorative.** `EventInit.cancelable` defaults to `false`, and `preventDefault()` on an uncancelable event is a silent no-op that leaves `dispatchEvent()` returning `true` no matter what a listener does. Without it, a consumer cannot claim the report and the console fall-through fires every time.
 
-**Classify a failed dispatch as unclaimed, not unavailable.** If `dispatchEvent()` itself throws, the event was still handed over and listeners may have run, so fall through to the console rather than on to `reportError()`. Only a failure to _construct_ the event means nothing was dispatched. (A throwing listener is not what reaches this path: per spec a listener's exception does not propagate back into `dispatchEvent`, and browsers, Bun and Node all honour that. An exotic or hostile `dispatchEvent` that rejects the event outright is.)
+**Classify a failed dispatch as unclaimed, not unavailable.** If `dispatchEvent()` itself throws, the event was still handed over and listeners may have run, so fall through to the console rather than on to `reportError()`. Only a failure to _construct_ the event means nothing was dispatched. (A throwing listener is not what reaches this path: per spec a listener's exception does not propagate back into `dispatchEvent`, and browsers, Bun and Node all honor that. An exotic or hostile `dispatchEvent` that rejects the event outright is.)
 
 **A listener that throws still takes the process down.** "Does not propagate" is not the same as "is harmless". A browser reports the exception to the console and carries on, but outside a browser the runtime treats it as uncaught. Measured on Bun 1.3.14 and Node 25.9.0, a listener that throws exits the process with code 1 while `dispatchEvent()` still returns normally to the caller. Anything you register on the `'error'` channel should therefore catch its own failures, including whatever formatting or I/O it does with the error, since rendering a hostile error object can throw on its own. `logger.registerReportErrorListener()` does this for you, falling back to the console if its own logging fails.
 

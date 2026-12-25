@@ -1226,13 +1226,13 @@ describe('MockAdapter via HTTPClient', () => {
 
   // --- cancellation ---
 
-  test('cancelled request resolves with isCancelled: true', async () => {
+  test('canceled request resolves with isCanceled: true', async () => {
     adapter.routes.get('/slow', () => ({ status: 200, delay: 200 }));
     const controller = new AbortController();
     const promise = client.get('/slow').signal(controller.signal).send();
     setTimeout(() => controller.abort(), 30);
     const res = await promise;
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(res.isFailed).toBe(true);
   });
 
@@ -1251,7 +1251,7 @@ describe('MockAdapter via HTTPClient', () => {
     const promise = builder.send();
     setTimeout(() => builder.cancel('user_navigated_away'), 30);
     const res = await promise;
-    expect(res.isCancelled).toBe(true);
+    expect(res.isCanceled).toBe(true);
     expect(builder.error?.cancelReason).toBe('user_navigated_away');
   });
 
@@ -2386,7 +2386,7 @@ describe('MockAdapter streamError', () => {
     expect(res.body).toBeNull();
   });
 
-  test('honours an explicit contentType on a stream error', async () => {
+  test('honors an explicit contentType on a stream error', async () => {
     adapter.routes.get('/truncated', () => ({
       status: 200,
       body: 'plain text',
@@ -3614,7 +3614,7 @@ test('a route body that is a Proxy over an ArrayBuffer or a Uint8Array is refuse
   expect(builder.error?.code).toBe('adapter_error');
 });
 
-test('a body the mock refuses is not labelled JSON on a HEAD route or under a simulated stream error', async () => {
+test('a body the mock refuses is not labeled JSON on a HEAD route or under a simulated stream error', async () => {
   const adapter = new MockAdapter();
   const proxiedBuffer = () => new Proxy(new Uint8Array([1, 2]).buffer, {});
   adapter.routes.head('/buffer', () => ({
@@ -3637,7 +3637,7 @@ test('a body the mock refuses is not labelled JSON on a HEAD route or under a si
   expect(cut.isStreamError).toBe(true);
   expect(cut.headers['content-type']).toBeUndefined();
 
-  // A JSON body is still labelled on a HEAD route.
+  // A JSON body is still labeled on a HEAD route.
   const json = await adapter.send(
     makeAdapterRequest({ requestURL: '/json', method: 'HEAD' }),
   );
@@ -3921,7 +3921,7 @@ describe("MockAdapter - a route's Location is text", () => {
 describe('MockAdapter - headers observers see', () => {
   test.each([
     ['times out while the route runs', 'route'],
-    ['is cancelled during the response delay', 'delay'],
+    ['is canceled during the response delay', 'delay'],
   ])(
     'a request that %s shows its error observer the headers the route received',
     async (_label, phase) => {
@@ -3947,9 +3947,9 @@ describe('MockAdapter - headers observers see', () => {
       }
       const response = await builder.send();
 
-      expect(
-        phase === 'route' ? response.isTimeout : response.isCancelled,
-      ).toBe(true);
+      expect(phase === 'route' ? response.isTimeout : response.isCanceled).toBe(
+        true,
+      );
       expect(observed).toHaveLength(1);
       // The mock's own framing, which the client's record does not hold.
       expect(observed[0]['content-length']).toBe('3');
@@ -3957,7 +3957,7 @@ describe('MockAdapter - headers observers see', () => {
     },
   );
 
-  test('a request cancelled from the 0% upload callback, before the route runs, shows the client headers', async () => {
+  test('a request canceled from the 0% upload callback, before the route runs, shows the client headers', async () => {
     const adapter = new MockAdapter();
     let routeCalls = 0;
     adapter.routes.post('/x', () => {
@@ -3976,7 +3976,7 @@ describe('MockAdapter - headers observers see', () => {
     });
     const response = await builder.send();
 
-    expect(response.isCancelled).toBe(true);
+    expect(response.isCanceled).toBe(true);
     expect(observed).toHaveLength(1);
     expect(Object.hasOwn(observed[0], 'host')).toBe(false);
     expect(Object.hasOwn(observed[0], 'content-length')).toBe(false);
@@ -4263,7 +4263,7 @@ describe('MockAdapter - a path whose percent-encoding does not decode', () => {
 
 describe('MockAdapter - a HEAD route for a status that carries no body', () => {
   test.each([204, 205, 304])(
-    'a %i HEAD answer is not labelled from the route body, as its GET is not',
+    'a %i HEAD answer is not labeled from the route body, as its GET is not',
     async (status) => {
       const adapter = new MockAdapter();
       const route = () => ({ status, body: { a: 1 } });
@@ -4280,7 +4280,7 @@ describe('MockAdapter - a HEAD route for a status that carries no body', () => {
     },
   );
 
-  test('a 200 HEAD answer is still labelled as its GET is', async () => {
+  test('a 200 HEAD answer is still labeled as its GET is', async () => {
     const adapter = new MockAdapter();
     const route = () => ({ status: 200, body: { a: 1 } });
     adapter.routes.get('/x', route);

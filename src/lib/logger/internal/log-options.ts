@@ -1,5 +1,5 @@
 import { snapshotMembers } from '../../internal/read-member';
-import type { HandleLogOptions } from '../internal-types';
+import { ERROR_OBJECT_ENTRY, type HandleLogOptions } from '../internal-types';
 
 /** Every member `handleLog` and its callers read off a caller-supplied options bag. */
 const HANDLE_LOG_OPTION_KEYS = [
@@ -10,6 +10,7 @@ const HANDLE_LOG_OPTION_KEYS = [
   'serviceName',
   'entityName',
   'error',
+  ERROR_OBJECT_ENTRY,
 ] as const satisfies readonly (keyof HandleLogOptions)[];
 
 /**

@@ -1328,7 +1328,7 @@ test('runner options are each read exactly once', async () => {
   };
   const options = {};
   for (const [name, value] of [
-    ['operationLabel', 'labelled'],
+    ['operationLabel', 'labeled'],
     ['onOperationStarted', () => calls.push('operation-started')],
     ['onOperationEnded', () => calls.push('operation-ended')],
     ['onAttemptStarted', () => calls.push('attempt-started')],
@@ -1357,7 +1357,7 @@ test('runner options are each read exactly once', async () => {
     );
 
     expect(await runner.run(true)).toEqual({ status: 'attempt_success' });
-    expect(runner.operationLabel).toBe('labelled');
+    expect(runner.operationLabel).toBe('labeled');
     expect(reads).toEqual({
       operationLabel: 1,
       onOperationStarted: 1,
