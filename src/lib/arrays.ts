@@ -4,6 +4,10 @@ export function isArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
 
+/**
+ * Returns a new array without the empty or whitespace-only strings. The strings that stay
+ * are returned trimmed.
+ */
 export function removeEmptyStringsFromArray(array: string[]): string[] {
   const newArray: string[] = [];
 

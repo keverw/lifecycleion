@@ -1,41 +1,6 @@
 # Plan: fix small defects in older utility modules
 
-Status: not started. These modules were not touched by PR #34; the review rounds on it found the defects while probing the whole library. Do this on a new branch from main (for example `fix-utility-edge-cases`), one commit per item, each with a test that fails without its fix.
-
-## 1. `CurlyBrackets.escape` does not round-trip a lone `{{` or `}}`
-
-- **Where:** `src/lib/curly-brackets.ts`: `escape()` (around line 500) and the renderer's unescape step (around line 333).
-- **Problem:** `escape()` puts a backslash before every unescaped `{{` and `}}`. The renderer removes those backslashes only when they form a whole `\{{...\}}` placeholder, so a lone escaped `}}` or `{{` keeps its backslash. A lone `\}}` written in a template by hand does the same.
-- **Repro:**
-  - `CurlyBrackets(CurlyBrackets.escape('{"a":{"b":1}}'), {})` gives `{"a":{"b":1\}}`.
-  - `CurlyBrackets(CurlyBrackets.escape('only close }} here'), {})` gives `only close \}} here`.
-- **Fix:** the renderer turns every `\{{` into `{{` and every `\}}` into `}}`, paired or not. Test that `render(escape(s), {}) === s` for strings with lone, paired and nested braces.
-
-## 2. `chopBeginningCharacter` / `chopEndingCharacter` always remove one UTF-16 unit
-
-- **Where:** `src/lib/strings.ts`, around lines 270-289. `chopBothBeginningAndEndingCharacters` inherits this.
-- **Problem:** they test `startsWith(char)` / `endsWith(char)` and then always do `slice(1)` / `slice(0, -1)`, whatever `char`'s length.
-- **Repro:**
-  - `chopBeginningCharacter('abc', '')` gives `bc`, because an empty `char` always matches.
-  - `chopBeginningCharacter('😀abc', '😀')` gives a lone surrogate followed by `abc`.
-  - `chopBeginningCharacter('--abc', '--')` gives `-abc`.
-- **Fix:** slice by `char.length`, and return the string unchanged for an empty `char`. Alternatively, refuse a `char` that is not one character, if the name is meant literally. Decide which, and document it in `docs/strings.md`.
-
-## 3. `splitGraphemes` in `strings.ts` mis-splits common emoji
-
-- **Where:** `src/lib/strings.ts`, around line 144. It is used by `src/lib/ascii-tables/ascii-table-utils.ts`, so it reaches the table wrapping and `errorToString`.
-- **Problem:** it is a hand-written splitter that handles ZWJ sequences but not VS16 (U+FE0F), skin-tone modifiers, regional-indicator flags, keycaps or Hangul jamo. The docs say it handles emoji correctly.
-- **Repro:**
-  - `'🇺🇸'` splits into two regional indicators, and `'❤️'` into `❤` and a bare U+FE0F.
-  - `'👍🏽'` splits off its skin tone.
-  - `ASCIITableUtils.wrapText('🇺🇸🇬🇧🇫🇷🇩🇪🇯🇵', 5)` splits the French flag across two lines.
-- **Fix:** have `strings.ts`'s `splitGraphemes` delegate to `src/lib/internal/graphemes.ts`'s `splitGraphemes`. That one uses `Intl.Segmenter`, falls back to code points, and `datamask` already uses it. Keep the public signature. Add the cases above to `strings.test.ts` and an ASCII-table wrapping test.
-
-## 4. `maskEmail` drops everything after a second `@`
-
-- **Where:** `src/lib/datamask.ts`, around line 184: `const [user = '', domain = ''] = value.split('@')`.
-- **Repro:** `maskEmail('a@b@evil.example.com')` gives `a@b`, and `maskEmail('"john@doe"@example.com')` loses the domain.
-- **Fix:** split at the last `@`, since the domain part cannot contain one and a quoted local part can. Check what the original `datamask` package does first, since the docs promise its API. If it truncates too, decide whether to match it or document the difference.
+Status: in progress on `fix-utility-edge-cases`. A finished item is removed, so the numbers have gaps. One commit per item, each with a test that fails without its fix.
 
 ## 5. `MultiColumnASCIITable` renders one column narrower than `tableWidth`
 
@@ -54,42 +19,6 @@ Status: not started. These modules were not touched by PR #34; the review rounds
   - The table example (around lines 187-196) shows column widths the code does not produce.
   - The `createSeparator([10, 20])` example (around line 235) shows 34 characters; the code returns 37.
   - Regenerate these examples from the code after item 5.
-- **`src/lib/strings.ts` `characterAllowedOnly` JSDoc:**
-  - The case-insensitive example (around line 225) claims `"Hello"`; the code returns `"hello"`. `docs/strings.md` already has this right.
-  - The replacement example (around line 230) claims `"Hello---"`; the code returns `"Hello----"`, since four characters are disallowed.
-
-## 7. `generateID('ulid', 0)` ignores the seed
-
-- **Where:** `src/lib/id-helpers.ts`, around line 115: `return ulid(seedTime)`. `IDHelpers('ulid').generateID(0)` goes through the same call.
-- **Problem:** ulid 3.0.2 reads its seed as `!seedTime || isNaN(seedTime) ? Date.now() : seedTime`, so a seed of `0` is replaced by the current time. The JSDoc and docs promise any non-negative finite millisecond seed is embedded, and `uuid7` and `objectID` honor `0`.
-- **Repro:** `decodeTime(generateID('ulid', 0))` gives the current time, not `0`.
-- **Fix:** pass a seed of `0` to ulid in a form it accepts, for example through `monotonicFactory` or by encoding the time with `encodeTime(0, 10)` plus random characters. Test that `decodeTime` returns `0`.
-
-## 8. `generateID` seeds a format cannot hold are handled three ways
-
-- **Where:** `src/lib/id-helpers.ts`, lines 95-117.
-- **Problem:** the validation lets through any non-negative finite seed, but:
-  - a fractional seed (`1500.5`) is floored by `uuid7` and `objectID`, while `ulid` throws `ULIDError: Time must be an integer`, not the documented `TypeError`;
-  - a seed past the field's width wraps silently: `objectID` at 2^32 s gives timestamp field `00000001`, and `uuid7` at 2^48 ms gives `00000000-0000-…`, while `ulid` at 2^48 throws `ULIDError`.
-- **Fix:** decide one rule - floor fractions, and refuse a seed past the format's maximum (2^48 - 1 ms for `uuid7` and `ulid`, 2^32 - 1 s for `objectID`) with a `TypeError`, before any library is called. Document the maximum per format in `docs/id-helpers.md` and test each boundary.
-
-## 9. `LRUCache.set()` docs disagree on an oversized write and on expiry order
-
-- **Where:** `docs/lru-cache.md` around lines 96, 106 and 165; code in `src/lib/lru-cache/index.ts` around lines 256-280.
-- **Problem:** the code sweeps expired entries before it checks the write's size, so a skipped oversized write still removes unrelated expired entries and emits their `expired` events. The docs say the skip happens "without changing cache state" and "leaves the cache unchanged", and line 165 says expired entries are removed "after inserting the new value". The tests (`index.test.ts` around lines 734 and 820) pin the sweep-first behavior.
-- **Fix:** keep the code and reword the docs: the skip leaves the key's entry and the written value untouched, expired entries are swept at the start of every `set()`, skipped or not, and the sweep runs before inserting.
-
-## 10. `formatJSON` returns the text `undefined`
-
-- **Where:** `src/lib/json-helpers.ts`, line 12.
-- **Problem:** for `undefined`, a function or a symbol, `JSON.stringify` returns `undefined`, and the concatenation turns it into the string `"undefined"` (or `"undefined\n"` with `isHuman`), which `JSON.parse` cannot read. The JSDoc promises "The formatted JSON string".
-- **Fix:** decide whether to throw a `TypeError` for a value JSON cannot represent, or to return `undefined` with the return type widened to match. Document it and test all three inputs.
-
-## 11. `removeEmptyStringsFromArray` docs don't say the kept strings are trimmed
-
-- **Where:** `src/lib/arrays.ts` lines 7-17; `docs/arrays.md` line 44.
-- **Problem:** the kept items come back trimmed (`['  hello  ', '', '\tworld\n']` gives `['hello', 'world']`), while the docs say only that each item "is trimmed before checking".
-- **Fix:** reword the docs to say the returned strings are trimmed, and add a JSDoc to match. No code change.
 
 ## 12. `stringifyValue`'s `maxRenderLength` is not held for nested objects
 
@@ -169,12 +98,3 @@ Not reproduced. Confirm each with a failing test first, and drop any that does n
 - **Unguarded callbacks:** a throw from `onWindow` or `readProgress()` in the grace-window timer of `src/lib/http-client/adapters/node-adapter.ts`, or from `onAbandon` in `awaitAdapterSend` in `src/lib/http-client/http-client.ts`, would escape, and in the second case leave `send()` pending. The current callers pass guarded functions.
 - **A `'close'` listener that cannot be removed:** each request on a long-lived writable whose `removeListener()` throws would leave one more listener on it.
 - **Control characters in a multipart part's `Content-Type`:** `sanitizeContentType()` in `src/lib/http-client/internal/multipart-format.ts` strips only line breaks. A strict parser may refuse the others.
-
-## 21. `errorObject()` leftovers from the last PR #35 review
-
-All reproduced, except that the slow test timed out only on reviewers' machines.
-
-- **A slow test, first, since it can fail CI at random:** `an errorObject() entry holds its prefix and its error to the render limit` in `src/lib/logger/exit-completed.test.ts` renders six very large entries. It takes about 2 seconds on CI and ran past the 5 second test timeout for several reviewers. Split the cases into their own tests, or use fewer.
-- **The private marker can still be answered by a `Proxy`:** `handleLog()` finds out that a call came from `errorObject()` by reading the `ERROR_OBJECT_ENTRY` symbol from the options, and expects the symbol itself as the value. An options `Proxy` that returns the key it is asked for passes that check, so `logger.info()` writes out an `error` the options hold, unmasked. Do not patch the check again. Pass the kind of entry to `handleLog()` as an argument of its own, from both `Logger` and `LoggerService`, and never read it from the caller's options. Test with proxies that answer `true` and that echo the key.
-- **JSON output drops the error after a long prefix:** the prefix and the error each get the render limit, but `renderJSONLine()` in `src/lib/logger/sinks/internal/render-json-line.ts` cuts the joined message at one limit from the start. With a prefix over about 1,000,000 characters, such as a request body, `FileSink` and `NamedPipeSink` with `jsonFormat: true` lose the error, while text output keeps it. Consider one limit for the whole line that leaves room for the error first, applied in the logger, so every sink gets a line it does not cut again.
-- **A prefix near the engine's string limit:** filling in a placeholder can push a prefix of about 512 MB past what Node allows. `CurlyBrackets()` then throws after the entry's exit was recorded, so the exit stays pending and never runs. Fall back to a bounded prefix when the render throws, and still run the exit. The same change could stop filling in placeholders past the cut, which is wasted work today.
