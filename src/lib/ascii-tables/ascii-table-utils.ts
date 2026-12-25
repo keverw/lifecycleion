@@ -17,7 +17,11 @@ export class ASCIITableUtils {
     return `+${padRight('', totalWidth, character)}+`;
   }
 
-  /** Wrap `text` to `maxLength` columns. A line break in it always starts a new line. */
+  /**
+   * Wrap `text` to `maxLength` columns. In text with line breaks, each starts a new line. A
+   * line that fits is kept as it is, since its indentation can point at something in the
+   * line above it. One that has to be wrapped loses it.
+   */
   public static wrapText(text: string, maxLength: number): string[] {
     if (!text.includes('\n')) {
       return ASCIITableUtils.wrapLine(text, maxLength);
@@ -26,6 +30,11 @@ export class ASCIITableUtils {
     const lines: string[] = [];
 
     for (const line of text.split(/\r?\n/)) {
+      if (stringWidth(line) <= maxLength) {
+        lines.push(line);
+        continue;
+      }
+
       const wrapped = ASCIITableUtils.wrapLine(line, maxLength);
 
       if (wrapped.length === 0) {

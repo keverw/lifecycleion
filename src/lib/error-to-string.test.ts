@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
+import { KeyValueASCIITable } from './ascii-tables/key-value-ascii-table';
 import { CurlyBrackets } from './curly-brackets';
 import { sleep } from './sleep';
 import stringWidth from 'string-width';
@@ -2961,6 +2970,70 @@ describe('sensitiveFieldNames and nested objects', () => {
     }
   });
 
+  it('print nothing more of an object being printed when a path leads through it', () => {
+    for (const [entry, wrap] of [
+      ['parent.id', (parent: unknown) => ({ parent })],
+      ['x.parent.id', (parent: unknown) => ({ x: { parent } })],
+      ['cause.missing', (parent: unknown) => ({ cause: parent })],
+      ['cause.x.missing', (parent: unknown) => ({ cause: { x: parent } })],
+    ] as const) {
+      const parent: Record<string, unknown> = {
+        message: 'Failed',
+        id: 42,
+        password: 'hunter2secret',
+      };
+      parent.cause = { ...wrap(parent), sensitiveFieldNames: [entry] };
+      const rendered = errorToString(parent);
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('<circular>');
+    }
+  });
+
+  it('mark a cycle and report it, whether or not they match anything', () => {
+    for (const entry of ['id', 'nope', 'self.id']) {
+      const owner: Record<string, unknown> = {
+        id: 1,
+        sensitiveFieldNames: [entry],
+      };
+      owner.self = owner;
+      const reasons: string[] = [];
+      const rendered = errorToString({ cause: owner }, undefined, {
+        onTruncate: ({ reason }) => {
+          reasons.push(reason);
+        },
+      });
+      expect(rendered).toContain('<circular>');
+      expect(rendered).not.toContain(REDACTION_FAILED_MARKER);
+      expect(reasons).toEqual(['circular']);
+    }
+  });
+
+  it('stop at a cause that is the object itself, though they match nothing', () => {
+    const own: Record<string, unknown> = {
+      id: 0,
+      sensitiveFieldNames: ['cause.missing'],
+    };
+    own.cause = own;
+    const rendered = errorToString(own);
+    expect(rendered).toContain('<circular>');
+    expect(rendered.length).toBeLessThan(2000);
+  });
+
+  it('withhold a class value that can read a masked field through its owner', () => {
+    class Summary {
+      constructor(private readonly owner: { password?: string }) {}
+      public toString(): string {
+        return `summary of ${String(this.owner.password)}`;
+      }
+    }
+    const owner: Record<string, unknown> = {
+      password: 'hunter2secret',
+      sensitiveFieldNames: ['password'],
+    };
+    owner.summary = new Summary(owner);
+    expect(causeOf(owner)).not.toContain('hunter2secret');
+  });
+
   it('ignore a list and members added to Object.prototype', () => {
     const prototype = Object.prototype as Record<string, unknown>;
     prototype.sensitiveFieldNames = 'unusable';
@@ -3060,11 +3133,39 @@ describe('a value that is no object', () => {
       }
       expect(rendered).toContain('| second line ');
     }
+  });
 
-    const many = errorToString('\n'.repeat(5000), 80, {
-      maxRenderLength: 10_000,
-    });
-    expect(many).toContain('[max length exceeded]');
-    expect(many.length).toBeLessThanOrEqual(10_000);
+  it('keeps the indentation of a line that fits, which can point into the one above', () => {
+    const rendered = errorToString({ message: 'const a = ;\n          ^' }, 40);
+    expect(rendered).toContain('| const a = ; ');
+    expect(rendered).toContain('|           ^ ');
+  });
+
+  it('charges line breaks where they fall, before the table is built', () => {
+    // Short lines first, which an average over the whole text would undercharge.
+    const text = `${'\n'.repeat(3000)}${'x'.repeat(200_000)}`;
+    const stacked = new Error('m');
+    stacked.stack = text;
+    const build = spyOn(KeyValueASCIITable.prototype, 'toString');
+    try {
+      for (const value of [
+        text,
+        { message: text },
+        { message: `a\n${' '.repeat(62)}${'x'.repeat(200_000)}` },
+        { additionalInfo: { text } },
+        { additionalInfo: { [text]: 1 } },
+        { additionalInfo: { nested: { [text]: text } } },
+        stacked,
+      ]) {
+        build.mockClear();
+        const rendered = errorToString(value, 80, { maxRenderLength: 10_000 });
+        expect(rendered).toContain('[max length exceeded]');
+        for (const { value: table } of build.mock.results) {
+          expect((table as string).length).toBeLessThan(13_000);
+        }
+      }
+    } finally {
+      build.mockRestore();
+    }
   });
 });
