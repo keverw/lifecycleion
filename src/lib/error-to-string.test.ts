@@ -2930,6 +2930,90 @@ describe('sensitiveFieldNames and nested objects', () => {
     ).not.toContain('hunter2secret');
   });
 
+  it('cover an additionalInfo with a list of its own, beside the one of its error', () => {
+    const infoOf = (list: unknown): unknown[] => [
+      { token: 'hunter2secret', id: 'id-7-value', sensitiveFieldNames: list },
+      Object.defineProperty(
+        [{ token: 'hunter2secret', id: 'id-7-value' }],
+        'sensitiveFieldNames',
+        { value: list },
+      ),
+    ];
+    for (const additionalInfo of infoOf(['token', '[0].token'])) {
+      const rendered = causeOf(undefined, { additionalInfo });
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('id-7-value');
+
+      const both = causeOf(undefined, {
+        additionalInfo,
+        sensitiveFieldNames: ['id', '[0].id'],
+      });
+      expect(both).not.toContain('hunter2secret');
+      expect(both).not.toContain('id-7-value');
+    }
+    for (const additionalInfo of infoOf('unusable')) {
+      const rendered = causeOf(undefined, { additionalInfo });
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('sensitiveFieldNames unreadable');
+    }
+  });
+
+  it('cover an additionalInfo that is a class instance or shaped like an error', () => {
+    class Summary {
+      constructor(private readonly owner: Info) {}
+      public toString(): string {
+        return `summary of ${this.owner.token}`;
+      }
+    }
+    class Info {
+      public token = 'hunter2secret';
+      public sensitiveFieldNames = ['token'];
+      public summary = new Summary(this);
+    }
+    expect(causeOf(undefined, { additionalInfo: new Info() })).not.toContain(
+      'hunter2secret',
+    );
+    expect(
+      causeOf(undefined, {
+        additionalInfo: {
+          message: 'thrown',
+          additionalInfo: { token: 'hunter2secret' },
+          sensitiveFieldNames: ['token'],
+        },
+      }),
+    ).not.toContain('hunter2secret');
+  });
+
+  it('keep an error table, and its marker, when its additionalInfo cannot be read', () => {
+    const masked: string[] = [];
+    const child = {
+      message: 'failure',
+      password: 'hunter2secret',
+      get additionalInfo(): unknown {
+        throw new Error('unavailable');
+      },
+      sensitiveFieldNames: ['text'],
+    };
+    for (const entry of ['cause.other', 'cause.additionalInfo.x']) {
+      const rendered = errorToString(
+        { cause: child, sensitiveFieldNames: [entry] },
+        undefined,
+        {
+          onFormatError: () => {},
+          redactFunction: (_key, value) => {
+            masked.push(value);
+            return 'masked';
+          },
+        },
+      );
+      expect(rendered).toContain(
+        `| AdditionalInfo | ${REDACTION_FAILED_MARKER}`,
+      );
+      expect(rendered).not.toContain('hunter2secret');
+    }
+    expect(masked).toEqual([]);
+  });
+
   it('hide the whole object when the list they name is its own', () => {
     const inner = {
       additionalInfo: { token: 'private-value' },

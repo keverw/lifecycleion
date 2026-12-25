@@ -50,6 +50,7 @@ function normalize(
     (error) => {
       failures.push((error as Error).message);
     },
+    undefined,
     maxContainers,
   );
   return { bag, failures };

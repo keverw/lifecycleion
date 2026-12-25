@@ -260,8 +260,17 @@ function readOwnSensitivePaths(
   value: Record<string, unknown>,
   report: ReportFormatFailure,
 ): RedactPath[] | null {
-  const raw = readMemberOrThrew(value, 'sensitiveFieldNames');
+  return parseSensitivePaths(
+    readMemberOrThrew(value, 'sensitiveFieldNames'),
+    report,
+  );
+}
 
+/** {@link readOwnSensitivePaths} for a list already read with {@link readMemberOrThrew}. */
+function parseSensitivePaths(
+  raw: unknown,
+  report: ReportFormatFailure,
+): RedactPath[] | null {
   // `undefined` only. `null` and `undefined` mean different things in JavaScript: a
   // property that was never set reads `undefined`, while `null` is a value somebody
   // assigned - so `sensitiveFieldNames: null` is a caller who asked for masking and did
@@ -614,6 +623,7 @@ function redactAddressedValue(
       rootedPaths,
       aliases,
       unrootedReport(report),
+      WITHHELD,
     );
 
     // asAddressableBag can stand in for a class instance. Preserve that identity
@@ -1260,6 +1270,8 @@ function errorToASCIITable(
       // the masking its own `sensitiveFieldNames` gave them there.
       noteTruncation(budget, 'circular');
       table.addRow('AdditionalInfo', '<circular>');
+    } else if (additionalInfo === WITHHELD) {
+      table.addRow('AdditionalInfo', REDACTION_FAILED_MARKER);
     } else if (hasInfo) {
       if (sensitivePaths === null) {
         table.addRow('AdditionalInfo', '*** (sensitiveFieldNames unreadable)');
@@ -1276,7 +1288,7 @@ function errorToASCIITable(
         // Only an object has keys to address, forward, or walk. Anything else is a single
         // value that renders as one row through the shared exit below - the same exit a
         // failed redaction and an unreadable bag already take.
-        const bag =
+        let bag =
           typeof additionalInfo === 'object'
             ? asAddressableBag(
                 additionalInfo,
@@ -1285,6 +1297,29 @@ function errorToASCIITable(
                 budget,
               )
             : additionalInfo;
+
+        // Under a list of its own first, like any object inside it, then the error's.
+        if (
+          bag !== NOT_ADDRESSABLE &&
+          bag !== null &&
+          typeof bag === 'object' &&
+          typeof additionalInfo === 'object'
+        ) {
+          bag = maskUnderOwnList(
+            bag,
+            readMemberOrThrew(
+              additionalInfo as Record<string, unknown>,
+              'sensitiveFieldNames',
+            ),
+            joinPath(path, 'additionalInfo'),
+            seen,
+            budget,
+            redactFunction,
+            report,
+            reportRender,
+            bag === additionalInfo ? undefined : additionalInfo,
+          );
+        }
 
         // A container with nothing addressable inside it - a `Map`, a `Set`, a `Date`, a
         // `URL` - renders as the one leaf it is, through the same renderer that already
@@ -2044,15 +2079,14 @@ function maskUnderOwnList(
   redactFunction: RedactFieldFunction | undefined,
   report: ReportFormatFailure,
   reportRender: ReportFormatFailure,
+  /** What `value` was copied from, when it is a stand-in for a class instance. */
+  origin?: object,
 ): object | string {
   if (rawList === undefined) {
     return value;
   }
 
-  const ownPaths = readOwnSensitivePaths(
-    value as Record<string, unknown>,
-    report,
-  );
+  const ownPaths = parseSensitivePaths(rawList, report);
 
   if (ownPaths === null) {
     return '*** (sensitiveFieldNames unreadable)';
@@ -2060,12 +2094,20 @@ function maskUnderOwnList(
 
   const masked = redactAddressedValue(
     value,
-    ownPaths,
+    // One shaped like an error names what its `additionalInfo` holds, as an error does.
+    [
+      ...ownPaths,
+      ...ownPaths.map((ownPath) => ({
+        ...ownPath,
+        parts: [ADDITIONAL_INFO_PREFIX, ...ownPath.parts],
+      })),
+    ],
     redactFunction,
     report,
     reportRender,
     budget,
     seen,
+    origin,
   );
 
   return masked === null || typeof masked !== 'object'
