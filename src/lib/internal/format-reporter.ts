@@ -5,12 +5,9 @@ import { reportToConsole } from './report-to-console';
 /**
  * Which stage of formatting a value failed.
  *
- * Redaction and rendering used to be two callbacks, `onRedactionError` and
- * `onRenderError`, and the split did not survive inspection: both were handed
- * `(error, path)`, both built that path the same way - dot-joined segments, array indices
- * included, `<bracketed>` names for whole inputs - and both fired from the same walk over
- * the same value. The only thing that actually differed was *which stage* threw, which is
- * a discriminator rather than a second callback.
+ * One callback with a discriminator, not a callback per kind: every kind is handed the
+ * same `(error, path)`, built the same way - dot-joined segments, array indices included,
+ * `<bracketed>` names for whole inputs - and fires from the same walk over the same value.
  *
  * Not `phase` or `stage`: those imply an order, and these interleave. A walk redacts a
  * container, renders its leaves, and descends to redact again.
@@ -30,9 +27,7 @@ export type FormatFailureKind = 'redaction' | 'render' | 'transform';
  * `[unrenderable: value]`, `<unserializable: text>` - and the work carries on, so one bad
  * value never costs an error its `message`, `name` and `stack`, and a broken
  * `redactFunction` can never hide behind output that looks fine. The marker says *that*
- * something refused and which half of it did, never *why*, and the thrown error used to be
- * discarded - so a payload with one throwing accessor left a marker in one cell and nothing
- * to trace it with.
+ * something refused and which half of it did, never *why*.
  *
  * This is the diagnostic half, and the pairing is deliberate: the markers stay in the
  * output, the causes come here.

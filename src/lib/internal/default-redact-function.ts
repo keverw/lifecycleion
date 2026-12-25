@@ -24,9 +24,9 @@ export const REDACTED_PLACEHOLDER = '***REDACTED***';
 /**
  * How much of a value the default masking hides.
  *
- * High on purpose. Enough survives to correlate the same secret across log lines, but a
- * long value no longer leaves a proportionally long prefix and suffix readable - at the
- * previous 60% an API key showed roughly ten of twenty-two characters.
+ * High on purpose. Enough survives to correlate the same secret across log lines without
+ * leaving a long prefix and suffix readable: at 60% an API key shows roughly ten of its
+ * twenty-two characters.
  */
 export const DEFAULT_MASK_PERCENT = 90;
 

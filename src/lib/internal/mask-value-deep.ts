@@ -42,15 +42,12 @@ export type MaskLeaf = (
 /**
  * Mask every leaf of a value, keeping its shape.
  *
- * Naming a container in `redactedKeys` or `sensitiveFieldNames` used to stringify it and
- * mask the result, which was wrong twice over. `String({ a: 'secret' })` is
- * `'[object Object]'`, so the mask was applied to text that was never the secret and the
- * structure was replaced by a meaningless `[ob*********ct]`. An array fared worse:
- * `['topsecret', 'other']` joined to `'topsecret,other'` and masked proportionally, so
- * the edges of the first and last elements survived into the output.
+ * Not the container's own text, masked: `String({ a: 'secret' })` is `'[object Object]'`,
+ * which holds nothing to mask, and `['topsecret', 'other']` joins to `'topsecret,other'`,
+ * where proportional masking leaves the edges of the first and last elements readable.
  *
- * Masking each leaf and rebuilding the container fixes both, and keeps the shape intact
- * for a structured sink that reads the redacted params.
+ * Masking each leaf and rebuilding the container also keeps the shape intact for a
+ * structured sink that reads the redacted params.
  *
  * @param key   The entry as the caller wrote it. Every leaf under it is masked because of
  *              that one entry, so that is the key each leaf is reported under - a
@@ -124,10 +121,9 @@ export function maskValueDeep(
     const isDerived = typeof value !== 'string';
 
     // Reported under `key`, on the render channel the other `stringifyTemplateValue` call
-    // sites use. Called bare, a leaf that refused to render - a `toString` that throws -
-    // emitted its `[unrenderable: ...]` marker into the masked output and told nobody, so
-    // an installed `onFormatError` never fired for the one surface where a failure to
-    // render is also a failure to redact.
+    // sites use. A leaf that refuses to render - a `toString` that throws - leaves its
+    // `[unrenderable: ...]` marker in the masked output, and a failure to render here is
+    // also a failure to redact.
     //
     // Rendered *against this pass's budget*, not bare. Called without one,
     // `stringifyTemplateValue` falls back to the fixed `MAX_RENDER_LENGTH` and the
@@ -272,11 +268,9 @@ export function maskValueDeep(
       }
 
       // An array's *named* properties, for the same reason `redactPathsInner` carries
-      // them: `describeContainer` reports an array as a length, so this branch rebuilt it
-      // without them - and a rebuilt array is what the caller receives, so anything not
-      // carried over is simply gone. `const a = ['s1', 's2']; a.note = 'request-42';`
-      // masked the two elements and dropped `note` entirely. The comment below the loop
-      // claimed parity with that walk while this was the one place the two disagreed.
+      // them: `describeContainer` reports an array as a length, and the rebuilt array is
+      // what the caller receives, so anything not carried over is gone:
+      // `const a = ['s1', 's2']; a.note = 'request-42';` would lose its `note`.
       //
       // Behind the budget check and after the index loop, exactly as there: `Object.keys`
       // materializes every own index key as a string, which on a large array is the stall

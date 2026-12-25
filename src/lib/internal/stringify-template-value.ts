@@ -9,6 +9,7 @@ import {
   readBinaryByteLength,
 } from './binary-view';
 import { isPlainContainer } from './is-plain-container';
+import { objectToString } from './object-to-string';
 import {
   NOOP_FORMAT_REPORTER,
   type ReportFormatFailure,
@@ -66,10 +67,9 @@ export function hasOwnStringForm(value: object): boolean {
 
     // Callable, and not the inherited one. "Not `Object.prototype.toString`" alone is also
     // true for a value that has *no* `toString` at all - `Object.create(Object.create(null))`
-    // reads `undefined` - so such a value skipped `describeByConstructor`, reached
-    // `String(value)`, and threw `TypeError: No default value`. It then rendered
-    // `[unrenderable: text]` *and* spent the once-per-operation render-failure budget on a
-    // value that is perfectly describable, suppressing the report for whatever failed next.
+    // reads `undefined`. Such a value has no string form at all and belongs to
+    // `describeByConstructor`: converting it throws, which would spend the once-per-operation
+    // render report on a value that is perfectly describable.
     return typeof own === 'function' && own !== Object.prototype.toString;
   } catch {
     // Not reported here, only fallen back from. A `toString` whose *read* throws says
@@ -97,9 +97,8 @@ function describeByConstructor(
   } catch (error) {
     // Reported on the way to the generic form, which is `[object Object]` - the silent
     // collapse this whole function exists to avoid, and indistinguishable from a genuine
-    // empty object. A revoked `Proxy` refuses this read and the `toString` read above, so
-    // it used to render that marker with nothing said anywhere, while `errorToString`
-    // reported the very same value. This is the one place both refusals end up.
+    // empty object. A revoked `Proxy` refuses this read and the `toString` read above, and
+    // this is the one place both refusals end up.
     onRefused(error);
   }
 
@@ -425,6 +424,7 @@ export function renderLeafWithinBudget(
         : Math.max(1, Math.floor(budget.limit / factor)),
     truncations: 0,
     droppedChars: 0,
+    tailMarks: 0,
   };
 
   const text = stringifyTemplateValue(value, path, report, shadow);
@@ -478,6 +478,7 @@ function renderContainer(
   // The shared enumeration, so a container that refuses to be read is the same case here
   // as in the redaction walks rather than a locally-invented empty result.
   const shape = describeContainer(value);
+  const tailMarksBefore = budget.tailMarks;
 
   if (shape.kind === 'unreadable') {
     // A revoked `Proxy`, an `ownKeys` trap that throws, a `length` that refuses: there is
@@ -518,7 +519,11 @@ function renderContainer(
       // each be walked in full before adding to a total already past the cap.
       if (budget.remaining <= 0) {
         noteTruncation(budget, 'length');
-        parts.push(charge(budget, quote(TRUNCATED_LENGTH)));
+        // Once per value: see `tailMarks`.
+        if (budget.tailMarks === tailMarksBefore) {
+          budget.tailMarks++;
+          parts.push(charge(budget, quote(TRUNCATED_LENGTH)));
+        }
 
         break;
       }
@@ -544,10 +549,9 @@ function renderContainer(
   }
 
   // Keys up front, then each value read inside its own guard - never `Object.entries`,
-  // which runs every own getter under one `catch`, so a single throwing accessor collapsed
-  // the whole object to `[unrenderable]` and lost every sibling beside it. The array branch
-  // above degrades one element at a time, and so do `maskValueDeep`, `redactPathsInner`
-  // and `errorToString`'s own walk; this was the one that did not.
+  // which runs every own getter under one `catch`, so a single throwing accessor would
+  // collapse the whole object and lose every sibling beside it. Every walk here degrades
+  // one element at a time.
   const parts: string[] = [];
 
   // The two braces this branch returns, for the reason the array branch charges its
@@ -579,9 +583,8 @@ function renderContainer(
     //
     // The quoting is part of the cut for the reason it is on the value side too: `capKey`
     // cuts the raw key and the escaping happens after, so a key of a million NUL characters
-    // - six characters each once quoted - was cut to the cap and then emitted at six times
-    // it. The identical string as a value had been charged what it emits since
-    // `quoteWithinBudget` went in.
+    // - six characters each once quoted - would otherwise be emitted at six times the cap.
+    //
     // Stops the loop rather than only this entry, for the reason the array branch does:
     // the entries still to come would each be walked in full to no purpose.
     //
@@ -600,12 +603,16 @@ function renderContainer(
     // key also says *where* the render stopped rather than only that it did.
     if (budget.remaining <= 0) {
       noteTruncation(budget, 'length');
-      parts.push(
-        `${charge(budget, `${quoteKeyWithinCap(budget, key)}:`)}${charge(
-          budget,
-          quote(TRUNCATED_LENGTH),
-        )}`,
-      );
+      // Once per value: see `tailMarks`.
+      if (budget.tailMarks === tailMarksBefore) {
+        budget.tailMarks++;
+        parts.push(
+          `${charge(budget, `${quoteKeyWithinCap(budget, key)}:`)}${charge(
+            budget,
+            quote(TRUNCATED_LENGTH),
+          )}`,
+        );
+      }
 
       break;
     }
@@ -854,17 +861,15 @@ export function stringifyTemplateValue(
 
   try {
     // Every object still here has a `toString` of its own - a plain container was walked
-    // above, and one inheriting `Object.prototype`'s was named by its constructor - so
-    // this can no longer produce `[object Object]`. The rule cannot see that, and only
-    // started asking once the `undefined` check above narrowed `unknown` to a type that
-    // admits an object.
+    // above, and one inheriting `Object.prototype`'s was named by its constructor.
     //
-    // Capped for the same reason the root string above is: a `toString` of a caller's own
-    // is as free to return ten megabytes as a string param is to hold them, and nested,
-    // the same instance goes through `quoteWithinBudget` and is cut. Uncapped here, the
-    // bound depended only on whether the value happened to sit inside a container -
-    // `{{body}}` with a bare instance wrote the lot to every sink, `{ wrapper: body }`
-    // wrote a megabyte.
+    // Capped as the root string above is: a `toString` of a caller's own is as free to
+    // return ten megabytes as a string param is to hold them.
+    if (typeof value === 'object' && value !== null) {
+      return emit(objectToString(value));
+    }
+
+    // A symbol: every other primitive has returned, which the rule cannot see.
     // eslint-disable-next-line @typescript-eslint/no-base-to-string
     return emit(String(value));
   } catch (error) {
