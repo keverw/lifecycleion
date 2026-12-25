@@ -2120,9 +2120,10 @@ for (const how of ['error', 'errorObject'] as const) {
 
 test.each([
   ['a plain object', { message: 'custom failure', code: 'E42' }, 'E42'],
-  ['a string', 'custom failure', '+--'],
-  ['null', null, '+--'],
-  ['undefined', undefined, '+--'],
+  ['a string', 'disk full', 'disk full'],
+  ['a number', 42, '42'],
+  ['null', null, 'null'],
+  ['undefined', undefined, 'undefined'],
 ])(
   'errorObject() logs %s passed as the error and runs its exit',
   async (_name, error, expected) => {

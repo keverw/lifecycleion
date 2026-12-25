@@ -2930,3 +2930,28 @@ describe('promises a rendered value answers with', () => {
     }
   });
 });
+
+describe('a value that is no object', () => {
+  it.each([
+    ['disk full', 'disk full'],
+    [42, '42'],
+    [false, 'false'],
+    [0, '0'],
+    [12n, '12'],
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [Symbol('s'), 'Symbol(s)'],
+  ])('renders %p on a row of its own', (value, text) => {
+    expect(errorToString(value)).toContain(`| Value | ${text} `);
+  });
+
+  it('is wrapped to the table and held to the render limit', () => {
+    const wrapped = errorToString('word '.repeat(40), 40);
+    for (const line of wrapped.split('\n')) {
+      expect(line).toHaveLength(40);
+    }
+    const cut = errorToString('x'.repeat(5000), 80, { maxRenderLength: 1000 });
+    expect(cut).toContain('[max length');
+    expect(cut.length).toBeLessThan(2000);
+  });
+});
