@@ -1,6 +1,6 @@
 # Plan: Readable HTTP Client and Lifecycle Manager Docs and the Changelog
 
-Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `docs-readability`), before the next release. One docs pass covers both guides and the changelog, since the changelog merge below touches both.
+Status: not started. Do it on a new branch from main (for example `docs-readability`), before the next release. One docs pass covers both guides and the changelog, since the changelog merge below touches both.
 
 ## Why
 

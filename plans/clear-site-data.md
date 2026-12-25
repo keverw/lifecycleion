@@ -1,6 +1,6 @@
 # Plan: honor `Clear-Site-Data: "cookies"` in the cookie jar
 
-Status: not started. Do it after PR #34 and PR #35 have merged, on a new branch from main (for example `feat-clear-site-data`). It adds behavior on the response path, so it belongs in a minor release while the package is 0.x.
+Status: not started. Do it on a new branch from main (for example `feat-clear-site-data`). It adds behavior on the response path, so it belongs in a minor release while the package is 0.x.
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # Plan: Lifecycle Manager Follow-Ups From the PR #35 Reviews
 
-Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `lifecycle-review-followups`). The first three are easier after the [state machine refactor](lifecycle-state-machine.md). One section, on the exit-hook branches, adds tests only.
+Status: not started. Do it on a new branch from main (for example `lifecycle-review-followups`). The first three are easier after the [state machine refactor](lifecycle-state-machine.md). One section, on the exit-hook branches, adds tests only.
 
 ## Stop Tokens Kept Across Failed Force Retries
 

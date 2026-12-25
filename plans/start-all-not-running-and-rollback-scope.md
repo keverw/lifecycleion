@@ -1,6 +1,6 @@
 # Plan: Let `startAllComponents()` Start What Is Not Running, With a Rollback Scope
 
-Status: not started. Two new options, not fixes. Do it after PR #35 has merged, on a new branch from main (for example `feat-start-all-not-running`). It pairs well with [start-all-wait-for-pending-starts.md](start-all-wait-for-pending-starts.md), and is easier on top of the state machine.
+Status: not started. Two new options, not fixes. Do it on a new branch from main (for example `feat-start-all-not-running`). It pairs well with [start-all-wait-for-pending-starts.md](start-all-wait-for-pending-starts.md), and is easier on top of the state machine.
 
 ## What It Is Now
 

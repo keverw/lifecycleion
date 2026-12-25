@@ -1,6 +1,6 @@
 # Plan: No Uncaught Exceptions or Unhandled Rejections
 
-Status: not started. An audit, not a feature. Do it after PR #35 has merged, on a new branch from main (for example `audit-failure-routing`), and repeat it before each release.
+Status: not started. An audit, not a feature. Do it on a new branch from main (for example `audit-failure-routing`), and repeat it before each release.
 
 ## Goal
 

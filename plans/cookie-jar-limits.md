@@ -1,6 +1,6 @@
 # Plan: limit how many cookies a `CookieJar` holds
 
-Status: optional, not scheduled. Worth doing only if a jar is meant to live a long time and talk to servers the caller does not trust; see "When to do it". Do it on its own branch from main, after PR #34 and PR #35 have merged.
+Status: optional, not scheduled. Worth doing only if a jar is meant to live a long time and talk to servers the caller does not trust; see "When to do it". Do it on its own branch from main.
 
 ## What it is now
 

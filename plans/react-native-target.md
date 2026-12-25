@@ -1,6 +1,6 @@
 # Plan: make React Native a supported target for the HTTP client
 
-Status: not started. Nothing here has been run on a device yet. Do it after PR #34 and PR #35 have merged, on a new branch from main (for example `feat-react-native`).
+Status: not started. Nothing here has been run on a device yet. Do it on a new branch from main (for example `feat-react-native`).
 
 ## Goal
 
