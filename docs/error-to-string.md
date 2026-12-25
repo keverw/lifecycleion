@@ -25,7 +25,7 @@ import { errorToString } from 'lifecycleion/error-to-string';
 
 ### errorToString
 
-Converts an error (or any unknown value) into a formatted ASCII table string.
+Converts an error (or any unknown value) into a formatted ASCII table string. A value that is no object, such as a thrown string, is printed on a single `Value` row.
 
 ```typescript
 function errorToString(
@@ -244,6 +244,5 @@ For a single-line description rather than a table, see [`describeError`](./to-er
 
 ## Notes
 
-- Non-object values passed to `errorToString` return an empty table - a bordered box with no rows, not an empty string.
 - The table auto-adjusts column widths when possible to minimize wasted space.
 - Stack traces are rendered on a separate full-width row for readability.

@@ -1491,6 +1491,18 @@ function errorToASCIITable(
       report,
       reportRender,
     );
+  } else {
+    // A thrown value that is no object has no members to list, so it is the row itself.
+    chargeUnits(budget, rowFrameCost(maxRowLength, depth));
+    table.addRow('Key', 'Value');
+    table.addRow(
+      'Value',
+      chargeNestedText(
+        budget,
+        safeStringify(error, path, reportRender, budget),
+        rowTextLevels(maxRowLength, depth),
+      ),
+    );
   }
 
   return table;

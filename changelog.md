@@ -959,3 +959,4 @@
 - A value whose `toString()` is async, or an error whose `name` or `message` getter returns a promise, no longer leaves an unhandled rejection when it is rendered in a log message, a template or `errorToString()`.
 - `ArraySink`: the console line for a transformer failure no other sink could take leaves out the failure's text, which can quote a value the entry masks. It is on the diagnostic's `error`.
 - HTTP client: every ASCII control character except a tab is stripped from a multipart file part's `Content-Type`, not only line breaks.
+- `errorToString()` prints a value that is no object, such as a thrown string, on a `Value` row. It rendered an empty table, so `logger.errorObject('Upload failed', 'disk full')` lost the text.
