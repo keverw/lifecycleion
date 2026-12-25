@@ -184,12 +184,34 @@ function isReadFailure(value: unknown): value is ReadFailure {
   }
 }
 
+/**
+ * Whether `key` reaches `value` only from `Object.prototype`, where a JSON merge of
+ * untrusted input can put one. Such a member is not the value's own, so it counts as absent.
+ */
+function isObjectPrototypeMember(value: object, key: string): boolean {
+  if (!Object.hasOwn(Object.prototype, key)) {
+    return false;
+  }
+
+  let owner: object | null = value;
+
+  while (owner !== null && owner !== Object.prototype) {
+    if (Object.hasOwn(owner, key)) {
+      return false;
+    }
+
+    owner = Object.getPrototypeOf(owner) as object | null;
+  }
+
+  return owner !== null;
+}
+
 function readMemberOrThrew(
   value: Record<string, unknown>,
   key: string,
 ): unknown {
   try {
-    return value[key];
+    return isObjectPrototypeMember(value, key) ? undefined : value[key];
   } catch (error) {
     return { kind: READ_THREW, error } satisfies ReadFailure;
   }
@@ -513,6 +535,17 @@ function asAddressableBag(
 }
 
 /**
+ * A path naming an object's `sensitiveFieldNames` masks the whole object instead. The list
+ * alone would come out as a mask that names nothing, and what it names would then be
+ * printed, since the object is rendered under its own list after this pass.
+ */
+function withListOwner(path: RedactPath): RedactPath {
+  const index = path.parts.indexOf('sensitiveFieldNames');
+
+  return index > 0 ? { ...path, parts: path.parts.slice(0, index) } : path;
+}
+
+/**
  * Mask everything the paths name, before any of it is rendered.
  *
  * The shared walk from `redact-paths`, which is also what the logger's `redactedKeys`
@@ -552,6 +585,7 @@ function redactAddressedValue(
     return value;
   }
 
+  const maskedPaths = paths.map(withListOwner);
   const maskBudget = createSiblingBudget(budget);
 
   try {
@@ -562,7 +596,7 @@ function redactAddressedValue(
     if (!isPlainContainer(value)) {
       return redactMatchedPaths(
         value,
-        paths,
+        maskedPaths,
         redactFunction,
         report,
         undefined,
@@ -574,7 +608,7 @@ function redactAddressedValue(
     }
 
     const bag: Record<string, unknown> = { [ANONYMOUS_ROOT]: value };
-    const rootedPaths = paths.map((path): RedactPath => ({
+    const rootedPaths = maskedPaths.map((path): RedactPath => ({
       parts: [ANONYMOUS_ROOT, ...path.parts],
       // The entry as the caller wrote it, untouched: it is what a custom
       // `redactFunction` is handed as the key.
@@ -1151,7 +1185,7 @@ function errorToASCIITable(
             ? chargeNestedText(
                 budget,
                 rendered,
-                rowTextLevels(maxRowLength, depth, label.length),
+                cellTextLevels(rendered, maxRowLength, depth, label.length),
               )
             : rendered,
         );
@@ -1223,7 +1257,16 @@ function errorToASCIITable(
       table.addRow('AdditionalInfo', UNRENDERABLE_VALUE);
     }
 
-    if (hasInfo) {
+    if (
+      hasInfo &&
+      typeof additionalInfo === 'object' &&
+      seen.has(additionalInfo)
+    ) {
+      // An object already being rendered, whose keys would be printed here again without
+      // the masking its own `sensitiveFieldNames` gave them there.
+      noteTruncation(budget, 'circular');
+      table.addRow('AdditionalInfo', '<circular>');
+    } else if (hasInfo) {
       if (sensitivePaths === null) {
         table.addRow('AdditionalInfo', '*** (sensitiveFieldNames unreadable)');
       } else {
@@ -1495,12 +1538,13 @@ function errorToASCIITable(
     // A thrown value that is no object has no members to list, so it is the row itself.
     chargeUnits(budget, rowFrameCost(maxRowLength, depth));
     table.addRow('Key', 'Value');
+    const text = safeStringify(error, path, reportRender, budget);
     table.addRow(
       'Value',
       chargeNestedText(
         budget,
-        safeStringify(error, path, reportRender, budget),
-        rowTextLevels(maxRowLength, depth),
+        text,
+        cellTextLevels(text, maxRowLength, depth, 'Value'.length),
       ),
     );
   }
@@ -1830,6 +1874,25 @@ function ownRowTextLevels(
   return rowTextLevels(maxRowLength, depth) + (depth + 1) * perLinePadding;
 }
 
+/**
+ * {@link rowTextLevels} for a value in a table cell, where every line break starts another
+ * row padded out to the table width. The first line's row is charged as the row's framing.
+ */
+function cellTextLevels(
+  text: string,
+  maxRowLength: number,
+  depth: number,
+  keyWidth = 0,
+): number {
+  const width = Math.max(MIN_ROW_COST, maxRowLength);
+  const perLinePadding =
+    (width * (countLines(text) - 1)) / Math.max(1, text.length);
+
+  return (
+    rowTextLevels(maxRowLength, depth, keyWidth) + (depth + 1) * perLinePadding
+  );
+}
+
 function stringifyValue(
   value: unknown,
   path: string,
@@ -1859,7 +1922,11 @@ function stringifyValue(
     // does not know the row it will sit in, so it is billed as though the whole width were
     // available to it. That under-bills a long key - which leaves less of the row for the
     // value and so wraps it harder - and the cap holds approximately rather than exactly.
-    return chargeNestedText(budget, value, rowTextLevels(maxRowLength, depth));
+    return chargeNestedText(
+      budget,
+      value,
+      cellTextLevels(value, maxRowLength, depth),
+    );
   }
 
   // A payload that points back at itself would otherwise recurse until the stack runs
@@ -2121,7 +2188,11 @@ function stringifyValueInner(
         levels,
       );
       const truncationsBeforeCharge = budget.truncations;
-      const charged = chargeNestedText(budget, leaf.text, levels);
+      const charged = chargeNestedText(
+        budget,
+        leaf.text,
+        cellTextLevels(leaf.text, maxRowLength, depth),
+      );
 
       // Counted here only if the charge above did not cut the same leaf again. See
       // `noteLeafCut`.
@@ -2169,9 +2240,12 @@ function stringifyValueInner(
         reportRender(ownCause.error, joinPath(path, 'cause'));
       }
 
+      // So does one that a redaction pass withheld, such as a reference back to an object
+      // being rendered: the table never prints the object's other keys, and the walk would.
       const isErrorShaped =
         isReadFailure(ownInfo) ||
         isReadFailure(ownCause) ||
+        ownInfo === REDACTION_FAILED_MARKER ||
         (Boolean(ownInfo) && typeof ownInfo === 'object') ||
         (ownCause !== undefined && ownCause !== null);
 
@@ -2215,12 +2289,17 @@ function stringifyValueInner(
       // plain object has nowhere else to say so, since the error holding it as its `cause`
       // is one the library made.
       let walked: unknown = value;
+      const maskedKeys = new Set<string>();
 
       if (rawOwnList !== undefined) {
         const ownPaths = readOwnSensitivePaths(asRecord, report);
 
         if (ownPaths === null) {
           return '*** (sensitiveFieldNames unreadable)';
+        }
+
+        for (const ownPath of ownPaths) {
+          maskedKeys.add(ownPath.parts[0]);
         }
 
         walked = redactAddressedValue(
@@ -2298,7 +2377,12 @@ function stringifyValueInner(
         let val: unknown;
 
         try {
-          val = (walked as Record<string, unknown>)[key];
+          // A key no path starts at is read from the value itself. The masked copy also
+          // copies what such a key refers back to, and `seen` knows only the originals, so
+          // an object already being rendered would be printed again instead of `<circular>`.
+          val = (
+            (maskedKeys.has(key) ? walked : value) as Record<string, unknown>
+          )[key];
         } catch (error) {
           reportRender(error, joinPath(path, key));
           entries.push({ key: renderedKey, value: UNRENDERABLE_VALUE });

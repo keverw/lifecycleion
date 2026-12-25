@@ -148,7 +148,7 @@ const err = new Error('auth failed');
 
 A bare name does **not** match at depth. `sensitiveFieldNames: ['password']` masks `additionalInfo.password` and leaves `additionalInfo.user.password` rendered, exactly as `redactedKeys: ['password']` does in the logger. Name the path to reach it.
 
-An error nested in `cause` or `additionalInfo` starts a fresh path root. Its own `sensitiveFieldNames` covers its contents. So does that of a plain object printed inside an error, such as one that was thrown and became the `cause`: with no `additionalInfo` or `cause` of its own, its paths name its own keys. An outer path naming that error, or pointing inside it (such as `cause.additionalInfo.token`), masks the entire nested error. To retain its message and stack while masking a field, put the field's path in the nested error's own `sensitiveFieldNames`.
+An error nested in `cause` or `additionalInfo` starts a fresh path root. Its own `sensitiveFieldNames` covers its contents. So does that of a plain object printed inside an error, such as one that was thrown and became the `cause`: with no `additionalInfo` or `cause` of its own, its paths name its own keys. A path that names a nested object's `sensitiveFieldNames` itself, such as `inner.sensitiveFieldNames`, masks that whole object, since a masked list could no longer say what to hide. An outer path naming that error, or pointing inside it (such as `cause.additionalInfo.token`), masks the entire nested error. To retain its message and stack while masking a field, put the field's path in the nested error's own `sensitiveFieldNames`.
 
 A bare name is taken literally, so `sensitiveFieldNames: ['password-hash']` masks `additionalInfo['password-hash']`.
 
