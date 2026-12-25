@@ -1320,6 +1320,16 @@ function isCutForRenderer(value: object, state: RedactState): boolean {
   );
 }
 
+/** What `maskValueDeep` is to cut, for a renderer. Any other caller gets no markers. */
+function rendererCut(
+  seen: WeakSet<object>,
+  state: RedactState,
+): ((value: object) => boolean) | undefined {
+  return state.isBeingRendered === undefined
+    ? undefined
+    : (value) => isCutForRenderer(value, state) || seen.has(value);
+}
+
 /**
  * Give a masked copy the `sensitiveFieldNames` of what it was made from, where a list that is
  * hidden from enumeration or inherited was not copied with the rest. Neither the original
@@ -1433,9 +1443,7 @@ function redactPathsInner(
         // The pass's own budget, not a fresh one. See {@link RedactState.maskBudget}.
         state.maskBudget,
         state.reportRender,
-        (object) =>
-          isCutForRenderer(object, state) ||
-          (state.isBeingRendered !== undefined && seen.has(object)),
+        rendererCut(seen, state),
       );
     } catch (error) {
       // Never fall back to the original: a failed redaction says so instead.
@@ -1593,9 +1601,7 @@ function redactPathsInner(
         // The pass's own budget, not a fresh one. See {@link RedactState.maskBudget}.
         state.maskBudget,
         state.reportRender,
-        (object) =>
-          isCutForRenderer(object, state) ||
-          (state.isBeingRendered !== undefined && seen.has(object)),
+        rendererCut(seen, state),
       );
     } catch (error) {
       report(error, inside);

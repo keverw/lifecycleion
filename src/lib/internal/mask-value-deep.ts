@@ -94,6 +94,10 @@ export function maskValueDeep(
     return value === WITHHELD ? WITHHELD : CIRCULAR;
   }
 
+  // For a renderer, a marker that a later pass over the same copy does not mask again.
+  const failedMarker: unknown =
+    isCut === undefined ? REDACTION_FAILED_MARKER : WITHHELD;
+
   // Only a plain object or an array is walked. Anything else - an `Error`, a `Date`, a
   // `URL`, a class instance - has no shape worth rebuilding, so it is replaced outright
   // by the caller's mask rather than partially masked. Rendering it and masking a
@@ -208,7 +212,7 @@ export function maskValueDeep(
       // `redactPathsInner`.
       report(shape.error, key);
 
-      return REDACTION_FAILED_MARKER;
+      return failedMarker;
     }
 
     if (shape.kind === 'array') {
@@ -272,7 +276,7 @@ export function maskValueDeep(
           );
         } catch (error) {
           report(error, key);
-          masked.push(REDACTION_FAILED_MARKER);
+          masked.push(failedMarker);
         }
       }
 
@@ -310,7 +314,7 @@ export function maskValueDeep(
           // properties, and treating it as one is the difference between "there was
           // nothing here" and "what was here could not be read".
           report(error, key);
-          masked.push(REDACTION_FAILED_MARKER);
+          masked.push(failedMarker);
         }
       } else if (!didMarkArrayTail) {
         noteTruncation(budget, 'length');
@@ -352,7 +356,7 @@ export function maskValueDeep(
           defineEntry(
             masked as unknown as Record<string, unknown>,
             namedKey,
-            REDACTION_FAILED_MARKER,
+            failedMarker,
           );
         }
       }
@@ -410,7 +414,7 @@ export function maskValueDeep(
         );
       } catch (error) {
         report(error, key);
-        entryResult = REDACTION_FAILED_MARKER;
+        entryResult = failedMarker;
       }
 
       // Defined rather than assigned: a plain assignment to `__proto__` is a no-op for a

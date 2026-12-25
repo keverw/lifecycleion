@@ -30,6 +30,7 @@ import {
   snapshotMembers,
 } from './internal/read-member';
 import {
+  hasOwnStringForm,
   noteLeafCut,
   renderLeafWithinBudget,
 } from './internal/stringify-template-value';
@@ -2081,7 +2082,16 @@ function maskUnderOwnList(
   reportRender: ReportFormatFailure,
   /** What `value` was copied from, when it is a stand-in for a class instance. */
   origin?: object,
+  /** The key of `value` that the list belongs to, when that is not `value` itself. */
+  holder?: string,
 ): object | string {
+  const under =
+    (key: string) =>
+    (ownPath: RedactPath): RedactPath => ({
+      ...ownPath,
+      parts: [key, ...ownPath.parts],
+    });
+
   if (rawList === undefined) {
     return value;
   }
@@ -2092,16 +2102,15 @@ function maskUnderOwnList(
     return '*** (sensitiveFieldNames unreadable)';
   }
 
+  const paths =
+    holder === undefined
+      ? // One shaped like an error names what its `additionalInfo` holds, as an error does.
+        [...ownPaths, ...ownPaths.map(under(ADDITIONAL_INFO_PREFIX))]
+      : ownPaths.map(under(holder));
+
   const masked = redactAddressedValue(
     value,
-    // One shaped like an error names what its `additionalInfo` holds, as an error does.
-    [
-      ...ownPaths,
-      ...ownPaths.map((ownPath) => ({
-        ...ownPath,
-        parts: [ADDITIONAL_INFO_PREFIX, ...ownPath.parts],
-      })),
-    ],
+    paths,
     redactFunction,
     report,
     reportRender,
@@ -2300,6 +2309,44 @@ function stringifyValueInner(
           report,
           reportRender,
         );
+      }
+
+      // A value with text of its own can put what its list names in that text, so it is
+      // masked whole, as it is when an outer path points inside it.
+      if (hasOwnStringForm(value)) {
+        const masked = maskUnderOwnList(
+          { value },
+          readMemberOrThrew(value, 'sensitiveFieldNames'),
+          path,
+          // Not `seen`, which holds this value already.
+          new WeakSet(),
+          budget,
+          redactFunction,
+          report,
+          reportRender,
+          undefined,
+          'value',
+        );
+
+        if (typeof masked === 'string') {
+          return masked;
+        }
+
+        const text = (masked as { value: unknown }).value;
+
+        if (text !== value) {
+          return stringifyValue(
+            text,
+            path,
+            maxRowLength,
+            seen,
+            depth,
+            budget,
+            redactFunction,
+            report,
+            reportRender,
+          );
+        }
       }
 
       // `reportRender`, not the default no-op. It is in scope and threaded into every
