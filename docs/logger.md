@@ -572,6 +572,8 @@ To render a literal null, return the string `'null'`. Returning **nothing** defe
 
 The same function and the same deferral rule work with [`errorToString`](./error-to-string.md#choosing-how-values-are-masked), which shares this default and passes the same key and stringified value.
 
+Keep it a pure function that takes a key and a value and returns the replacement. It runs in the middle of a log call, so it should not log, exit or close the logger.
+
 #### Redaction Fails Closed
 
 Your `redactFunction` is your code, and the values it is handed are your callers' - either can fail. Redaction runs inside `handleLog`, which must not throw out of a `logger.info()`, so a failure is contained. What it must never do is leave the original value in place: the rendered message is built from the redacted params, so falling through would print the very value redaction was asked to hide, to every sink.
