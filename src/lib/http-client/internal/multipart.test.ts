@@ -737,6 +737,9 @@ describe('serializeMultipartFormData', () => {
     expect(sanitizeContentType('text/plain\rX-Injected: yes')).toBe(
       'text/plainX-Injected: yes',
     );
+    expect(sanitizeContentType('text/\u0000pl\u001fain\u007f;\tq=1')).toBe(
+      'text/plain;\tq=1',
+    );
     expect(sanitizeContentType('text/plain')).toBe('text/plain');
 
     // Whatever it returns must never carry a header separator.
