@@ -128,8 +128,11 @@ export class MultiColumnASCIITable {
       numColumns,
       tableWidth - numColumns * 3 - 1,
     );
-    // In `flex` mode a column starts at the width of its header, when they all fit.
-    const headerWidths = this.headers.map((header) => stringWidth(header));
+    // In `flex` mode a column starts at the width of its header, when they all fit. A blank
+    // header still gets one character, which its cells need.
+    const headerWidths = this.headers.map((header) =>
+      Math.max(1, stringWidth(header)),
+    );
     const totalHeaderWidth = headerWidths.reduce(
       (sum, width) => sum + width,
       0,

@@ -2886,6 +2886,97 @@ describe("a thrown plain object's own sensitiveFieldNames", () => {
   });
 });
 
+describe('sensitiveFieldNames and nested objects', () => {
+  const causeOf = (cause: unknown, extra: object = {}): string =>
+    errorToString(
+      Object.assign(new Error('wrapper', { cause }), extra),
+      undefined,
+      { onFormatError: () => {} },
+    );
+
+  it('hide the whole object when the list they name is its own', () => {
+    const inner = {
+      additionalInfo: { token: 'private-value' },
+      sensitiveFieldNames: ['token'],
+    };
+    expect(causeOf({ inner })).not.toContain('private-value');
+    for (const entry of [
+      'inner.sensitiveFieldNames',
+      'inner.sensitiveFieldNames[0]',
+    ]) {
+      expect(causeOf({ inner, sensitiveFieldNames: [entry] })).not.toContain(
+        'private-value',
+      );
+    }
+    expect(
+      causeOf(
+        { inner },
+        { sensitiveFieldNames: ['cause.inner.sensitiveFieldNames'] },
+      ),
+    ).not.toContain('private-value');
+    expect(
+      causeOf(undefined, {
+        additionalInfo: { inner },
+        sensitiveFieldNames: ['inner.sensitiveFieldNames'],
+      }),
+    ).not.toContain('private-value');
+  });
+
+  it('print an object that refers back to its parent once', () => {
+    const parent: Record<string, unknown> = { name: 'parent-name' };
+    parent.child = {
+      token: 'hunter2secret',
+      parent,
+      sensitiveFieldNames: ['token'],
+    };
+    const rendered = causeOf(parent);
+    expect(rendered).not.toContain('hunter2secret');
+    expect(rendered.split('parent-name')).toHaveLength(2);
+    expect(rendered).toContain('<circular>');
+  });
+
+  it('leave out the keys an error table leaves out, whatever refers back', () => {
+    for (const sensitiveFieldNames of [['other'], ['child.list[0].x']]) {
+      const parent: Record<string, unknown> = { sensitiveFieldNames };
+      parent.child = {
+        password: 'hunter2secret',
+        list: [parent],
+        additionalInfo: parent,
+        sensitiveFieldNames: [],
+      };
+      expect(causeOf(parent)).not.toContain('hunter2secret');
+    }
+  });
+
+  it('still cover an object that a child holds as its additionalInfo', () => {
+    for (const sensitiveFieldNames of [[], ['other']]) {
+      const parent: Record<string, unknown> = {
+        token: 'hunter2secret',
+        sensitiveFieldNames: ['token'],
+      };
+      parent.child = { additionalInfo: parent, sensitiveFieldNames };
+      const rendered = causeOf(parent);
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('<circular>');
+    }
+  });
+
+  it('ignore a list and members added to Object.prototype', () => {
+    const prototype = Object.prototype as Record<string, unknown>;
+    prototype.sensitiveFieldNames = 'unusable';
+    prototype.additionalInfo = { stray: 'stray-value' };
+    try {
+      const rendered = causeOf({ detail: 'kept' });
+      expect(rendered).toContain('kept');
+      expect(rendered).not.toContain('unreadable');
+      expect(rendered).not.toContain('stray-value');
+    } finally {
+      delete prototype.sensitiveFieldNames;
+      delete prototype.additionalInfo;
+    }
+  });
+});
+
 describe('promises a rendered value answers with', () => {
   it('are observed, so rendering cannot end the process', async () => {
     const unhandled: unknown[] = [];
@@ -2953,5 +3044,27 @@ describe('a value that is no object', () => {
     const cut = errorToString('x'.repeat(5000), 80, { maxRenderLength: 1000 });
     expect(cut).toContain('[max length');
     expect(cut.length).toBeLessThan(2000);
+  });
+
+  it('keeps the table borders around line breaks, within the render limit', () => {
+    const text = 'first line\n\nsecond line\r\nthird';
+    const error = new Error(text);
+    error.stack = 'stack';
+    for (const rendered of [
+      errorToString(text, 40),
+      errorToString(error, 40),
+      errorToString({ additionalInfo: { text } }, 40),
+    ]) {
+      for (const line of rendered.split('\n')) {
+        expect(line).toHaveLength(40);
+      }
+      expect(rendered).toContain('| second line ');
+    }
+
+    const many = errorToString('\n'.repeat(5000), 80, {
+      maxRenderLength: 10_000,
+    });
+    expect(many).toContain('[max length exceeded]');
+    expect(many.length).toBeLessThanOrEqual(10_000);
   });
 });
