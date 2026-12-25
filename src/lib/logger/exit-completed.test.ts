@@ -1691,3 +1691,100 @@ test("a mock of exit() on Logger.prototype decides a log entry's exit request", 
     exitSpy.mockRestore();
   }
 });
+
+for (const isWithParams of [false, true]) {
+  test(`an object passed as the message is logged without its fields${isWithParams ? ', with params' : ''}`, async () => {
+    const sink = new ArraySink();
+    const logger = new Logger({ sinks: [sink], callProcessExit: false });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (error: unknown): void => {
+      unhandled.push(error);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      class AsyncText {
+        public password = 'hunter2';
+
+        public toString(): string {
+          return Promise.reject(new Error('hunter2')) as unknown as string;
+        }
+      }
+      class AsyncTextError extends Error {
+        public password = 'hunter2';
+
+        public override toString(): string {
+          return Promise.reject(new Error('hunter2')) as unknown as string;
+        }
+      }
+      class AsyncMessageError extends Error {
+        public override get message(): string {
+          return Promise.reject(new Error('hunter2')) as unknown as string;
+        }
+      }
+      for (const message of [
+        { password: 'hunter2' },
+        ['hunter2'],
+        new AsyncText(),
+        () => 'hunter2',
+        new AsyncTextError('boom'),
+        new AsyncMessageError(),
+      ]) {
+        logger.error(message as unknown as string, {
+          redactedKeys: ['password'],
+          params: isWithParams ? { id: 1 } : undefined,
+        });
+      }
+      await sleep(10);
+      expect(sink.logs.map((entry) => entry.message)).toEqual([
+        '[message is an object, not a string]',
+        '[message is an object, not a string]',
+        '[message is an object, not a string]',
+        '[message is a function, not a string]',
+        'Error: boom',
+        'Error',
+      ]);
+      expect(JSON.stringify(sink.logs)).not.toContain('hunter2');
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      await logger.close();
+    }
+  });
+}
+
+for (const isWithParams of [false, true]) {
+  test(`errorObject() logs the error's own text as it is${isWithParams ? ', filling params into the prefix alone' : ''}`, async () => {
+    const sink = new ArraySink();
+    const logger = new Logger({ sinks: [sink], callProcessExit: false });
+    const text = String.raw`bad {{id}} \{{id}} {{id\}} {"a":{"b":{}}}`;
+    const error = new Error(text);
+    error.stack = undefined;
+    for (const target of [
+      logger,
+      logger.service('billing'),
+      logger.service('billing').entity('job'),
+    ]) {
+      target.errorObject('job {{id}}', error, {
+        params: isWithParams ? { id: 7 } : undefined,
+      });
+      const message = sink.logs.at(-1)?.message ?? '';
+      expect(message).toStartWith(isWithParams ? 'job 7: ' : 'job {{id}}: ');
+      expect(message).toContain(text);
+    }
+    await logger.close();
+  });
+}
+
+test.each([undefined, null])(
+  'errorObject() with the prefix %s logs the error and runs its exit',
+  async (prefix) => {
+    const sink = new ArraySink();
+    const logger = new Logger({ sinks: [sink], callProcessExit: false });
+    logger.errorObject(prefix as unknown as string, new Error('boom'), {
+      exitCode: 3,
+    });
+    expect(sink.logs[0].message).toContain('boom');
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    expect(logger.exitCode).toBe(3);
+  },
+);

@@ -22,7 +22,11 @@ export class LoggerService {
    * with the library defaults - masking differently from the same logger's `errorObject`
    * and from its params, and writing failures to the console the caller had replaced.
    */
-  private renderErrorObject: (prefix: string, error: unknown) => string;
+  private renderErrorObject: (
+    prefix: string,
+    error: unknown,
+    willRender: boolean,
+  ) => string;
   private serviceName: string;
   private entityName?: string;
 
@@ -32,7 +36,11 @@ export class LoggerService {
       template: string,
       options?: SnapshotLogOptions,
     ) => void,
-    renderErrorObject: (prefix: string, error: unknown) => string,
+    renderErrorObject: (
+      prefix: string,
+      error: unknown,
+      willRender: boolean,
+    ) => string,
     serviceName: string,
     entityName?: string,
   ) {
@@ -73,10 +81,15 @@ export class LoggerService {
     error: unknown,
     options?: LogOptions,
   ): void {
-    const message = this.renderErrorObject(prefix, error);
+    const logOptions = snapshotLogOptions(options);
+    const message = this.renderErrorObject(
+      prefix,
+      error,
+      Boolean(logOptions.params),
+    );
 
     this.handleLog('error', message, {
-      ...snapshotLogOptions(options),
+      ...logOptions,
       serviceName: this.serviceName,
       entityName: this.entityName,
       error,

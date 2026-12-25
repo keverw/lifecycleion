@@ -10,6 +10,7 @@ Status: not started. These modules were not touched by PR #34; the review rounds
   - `CurlyBrackets(CurlyBrackets.escape('{"a":{"b":1}}'), {})` gives `{"a":{"b":1\}}`.
   - `CurlyBrackets(CurlyBrackets.escape('only close }} here'), {})` gives `only close \}} here`.
 - **Fix:** the renderer turns every `\{{` into `{{` and every `\}}` into `}}`, paired or not. Test that `render(escape(s), {}) === s` for strings with lone, paired and nested braces.
+- **Then:** `escapePlaceholders()` in `src/lib/logger/utils/error-object.ts` works around this, so replace it with `CurlyBrackets.escape()` if that now gives any text back exactly, backslashes included.
 
 ## 2. `chopBeginningCharacter` / `chopEndingCharacter` always remove one UTF-16 unit
 
@@ -126,3 +127,24 @@ Status: not started. These modules were not touched by PR #34; the review rounds
   - The review also named `is-plain-container.ts` and `report-to-console.ts`; read them for the same wording.
 - **Problem:** these comments describe an earlier version of the code and what it got wrong. The project's rule is that comments describe current behavior and the reason for it, and history goes in the changelog.
 - **Fix:** rewrite each to state the current rule and why it holds, keeping any example input that explains the rule. No code change and no test.
+
+## 15. `toError()` writes out the text of a thrown value that is not an `Error`
+
+- **Where:** `src/lib/to-error.ts`, `toError()`. `describeError()` inherits it.
+- **Problem:** the message is built with `String(value)`, which runs the value's own `toString()`. A plain object gives `[object Object]`, but an array, a `URL` or a class with a `toString()` has its contents written to the log, and nothing masks them. The logger never does that for a message that is not a string (`src/lib/logger/utils/non-string-message.ts`). An async `toString()` that rejects also leaves an unhandled rejection.
+- **Repro:** `toError(['secret']).message` gives `Non-error value thrown: secret`, and `toError(new URL('https://u:pw@h/')).message` includes the password. A sink, a `'logger'` event handler or a component that throws such a value logs the same text.
+- **Fix:** keep the text of strings and other primitives, and use fixed text for any object or function without calling its `toString()`. The value stays on `cause`. This changes what a public function returns, so it needs a changelog entry and an update to `docs/to-error.md`.
+
+## 16. A thrown plain object is printed as `Cause` with its own `sensitiveFieldNames` ignored
+
+- **Where:** the Cause row and the error-shape check in `src/lib/error-to-string.ts`. The wrapper errors come from `reportCallbackError()` in `src/lib/safe-handle-callback.ts` and the listener in `registerReportErrorListener()`.
+- **Problem:** printing a `cause` that is not an error is documented, but a plain object's own `sensitiveFieldNames` applies only when the object is error-shaped. The library creates the wrapper, so the caller has nowhere else to name the fields.
+- **Repro:** `errorToString(new Error('w', { cause: { password: 'secret', sensitiveFieldNames: ['password'] } }))` prints the password. So does a callback under `safeHandleCallback()` that throws that object.
+- **Fix:** apply a plain-object cause's own `sensitiveFieldNames` to its own keys, and withhold the cause when the list is unusable. Check item 15 first: its fix leaves the value on `cause`, which is what this prints.
+
+## 17. A failing `ArraySink` transformer prints its error text on the console
+
+- **Where:** `terminalLine` in `src/lib/logger/sinks/array.ts`, around line 568, and `consoleFormatHandler()` in `src/lib/internal/format-reporter.ts`.
+- **Problem:** when no other sink can take the report, the console line includes the thrown error's message, which can quote a value the entry masks. The logger's own failures and the file and pipe sinks print generic text there.
+- **Repro:** log with `redactedKeys: ['password']` to a lone `ArraySink` whose transformer throws `new Error('cannot read ' + entry.params.password)`. The console shows the password.
+- **Fix:** print the same generic line as the other sinks. The cause is already on `diagnostic.error`. A comment calls the text console-only, so check first whether it is deliberate.

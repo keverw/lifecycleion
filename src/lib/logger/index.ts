@@ -21,7 +21,6 @@ import {
 } from '../global-event-target';
 import { CurlyBrackets } from '../curly-brackets';
 import { MAX_RENDER_LENGTH } from '../internal/render-budget';
-import { stringifyValue } from '../stringify-value';
 import {
   adoptResult,
   containDeferredResult,
@@ -63,6 +62,7 @@ import { ArraySink } from './sinks/array';
 import { CONSOLE_SINK_BRAND, ConsoleSink } from './sinks/console';
 import { applyRedaction, markAllRedactionFailed } from './utils/redaction';
 import { snapshotList } from '../internal/redact-paths';
+import { describeNonStringMessage } from './utils/non-string-message';
 import { prepareErrorObjectLog } from './utils/error-object';
 import { LoggerService } from './logger-service';
 import { diagnosticEntry } from './internal/diagnostic-entry';
@@ -669,9 +669,14 @@ export class Logger extends EventEmitter {
     error: unknown,
     options?: LogOptions,
   ): void {
-    const message = this.renderErrorObject(prefix, error);
+    const logOptions = snapshotLogOptions(options);
+    const message = this.renderErrorObject(
+      prefix,
+      error,
+      Boolean(logOptions.params),
+    );
 
-    this.handleLog('error', message, { ...snapshotLogOptions(options), error });
+    this.handleLog('error', message, { ...logOptions, error });
   }
 
   /**
@@ -724,7 +729,8 @@ export class Logger extends EventEmitter {
       this.handleLog.bind(this),
       // Bound rather than passing the settings themselves, so a service logger renders an
       // error exactly as `this.errorObject` does, reading them when it is called.
-      (prefix, error) => this.renderErrorObject(prefix, error),
+      (prefix, error, willRender) =>
+        this.renderErrorObject(prefix, error, willRender),
       serviceName,
     );
   }
@@ -1570,7 +1576,7 @@ export class Logger extends EventEmitter {
     const isTemplate = typeof template === 'string';
     const messageTemplate = isTemplate
       ? template
-      : stringifyValue(template, { onFormatError: this.formatErrorHandler() });
+      : describeNonStringMessage(template);
 
     // The logger's own handler, carried into the render. Without it this was the widest
     // silent surface in the library: every `{{...}}` in every log line goes through here,
@@ -1835,7 +1841,11 @@ export class Logger extends EventEmitter {
    *
    * One place, so a service or entity logger cannot drift from the logger that made it.
    */
-  private renderErrorObject(prefix: string, error: unknown): string {
+  private renderErrorObject(
+    prefix: string,
+    error: unknown,
+    willRender: boolean,
+  ): string {
     // A closed logger writes nothing - `handleLog` only honors the entry's `exitCode` -
     // so the render would be thrown away. Skipped rather than run, since it is not free:
     // it walks caller-owned values and can fail into a 'Render failed' console report for
@@ -1844,18 +1854,23 @@ export class Logger extends EventEmitter {
     if (this._closed) {
       return '';
     }
-    return prepareErrorObjectLog(prefix, error, {
-      // The logger's own masking and its failure handler, so an error rendered here masks
-      // the way params do and a failure reaches diagnostics rather than the console.
-      redactFunction: this.redactFunction,
-      // Never left to the default: see `formatErrorHandler`.
-      onFormatError: this.formatErrorHandler(),
-      // Pinned, exactly as the message render is: `maxRenderLength` exists for callers
-      // rendering for something other than a log line, and this bounds what every sink is
-      // handed per line. No truncation handler, for the reason the message render sets
-      // none - the marker lands in the output a reader already sees.
-      maxRenderLength: MAX_RENDER_LENGTH,
-    });
+    return prepareErrorObjectLog(
+      prefix,
+      error,
+      {
+        // The logger's own masking and its failure handler, so an error rendered here masks
+        // the way params do and a failure reaches diagnostics rather than the console.
+        redactFunction: this.redactFunction,
+        // Never left to the default: see `formatErrorHandler`.
+        onFormatError: this.formatErrorHandler(),
+        // Pinned, exactly as the message render is: `maxRenderLength` exists for callers
+        // rendering for something other than a log line, and this bounds what every sink is
+        // handed per line. No truncation handler, for the reason the message render sets
+        // none - the marker lands in the output a reader already sees.
+        maxRenderLength: MAX_RENDER_LENGTH,
+      },
+      willRender,
+    );
   }
 
   private async closeOwnedSinks(): Promise<void> {

@@ -1245,11 +1245,9 @@ export class StartupOrchestration {
       // found. Its stop leaves what this failure would have left instead.
       const cleanupOutcome = this.core.state.lateStartCleanupOutcomes.get(name);
       if (cleanupOutcome?.state === 'starting-timed-out') {
-        this.core.state.lateStartCleanupOutcomes.set(name, {
-          ...cleanupOutcome,
-          state: 'failed',
-          error: result.error ?? cleanupOutcome.error,
-        });
+        // Changed in place: a stop put off for a dependent holds this same record.
+        cleanupOutcome.state = 'failed';
+        cleanupOutcome.error = result.error ?? cleanupOutcome.error;
       }
     }
 

@@ -291,7 +291,7 @@ logger.error('Non-fatal error'); // Process continues
 - The exit code is included in the `LogEntry` that sinks receive, so custom sinks can see when a log will trigger an exit
 - The `exitCode` must be a number. Non-numeric values (including numeric strings) are ignored and won't trigger exit. `NaN` is a number, so it is not ignored: the entry exits exactly as `logger.exit(NaN)` does - code 1 for a real exit (recorded as `entry.exitCode: 1`, with one exception described in [Exit Behavior](#exit-behavior)), or a simulated exit that keeps `NaN` as a failure code
 - When several exits overlap, the last non-zero code wins until the exit is committed, as described in [Exit Behavior](#exit-behavior)
-- A message is typed as a string, but one that is not, such as a caught `Error` passed from JavaScript, is logged as its text (`Error: boom`) without filling in `params`, and its `exitCode` counts as usual
+- A message is typed as a string. One that is not, such as a value passed from JavaScript, is still logged, without filling in `params`, and its `exitCode` counts as usual. An `Error` is logged as its name and message (`Error: boom`), and a number, `null` or another primitive as its text. Any other object is logged as `[message is an object, not a string]`, and a function likewise, since nothing would mask a secret in it. Pass an object in `params`, where `redactedKeys` applies
 - An `exitCode` still counts after the logger has closed. That includes an exit that is committing, which closes the logger. The entry itself is not written, but the request reaches `exit()` exactly as a direct call would. So it can replace a pending code, be reported as ignored behind a committed real exit, or start the next simulated exit
 
 ### Template Strings With Parameters
@@ -1076,6 +1076,8 @@ new ConsoleSink({
 `debug` is filtered at the default `INFO` level. `raw` bypasses level filtering, but like every other type it is still suppressed while the sink is muted or closed.
 
 A console method that throws synchronously during a write is contained by the logger and reported as a sink failure, and the library's own last-resort `console.error` reports are guarded the same way. On Node, a write to a stdout or stderr pipe whose reader has gone (`| head`, a supervisor that exited first) does not throw: the `EPIPE` arrives later as an `'error'` event on `process.stdout` / `process.stderr`, exactly as it does for a plain `console.log`, and with no listener Node treats it as an uncaught exception. The library installs no listener on the standard streams. An application that runs with piped output decides what a broken pipe means for it, for example with `process.stdout.on('error', ...)`.
+
+Writes to a stdout or stderr pipe can also be asynchronous on Node. When the reader is slow and output is still queued, a real exit can lose the last lines, a fatal entry included, as `console.error()` followed by `process.exit()` does. Where the last lines must not be lost, add a [`FileSink`](#filesink), which an exit waits for within the close timeout.
 
 #### Log Level Control
 

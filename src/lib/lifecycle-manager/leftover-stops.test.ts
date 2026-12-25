@@ -1708,3 +1708,69 @@ for (const source of ['shutdown', 'shutdown it stalled after'] as const) {
     }
   });
 }
+
+for (const turns of [0, 1, 2, 3, 5, 10]) {
+  test(`an optional component left up for a stalled dependent ends as failed when its start() settles ${turns} turns after its timeout`, async () => {
+    const { logger, manager } = setup();
+    const late = new Plain(logger, 'late');
+    Object.defineProperty(late, 'optional', { value: true });
+    setTimeoutOf(late, 'startupTimeoutMS', 10);
+    late.start = (signal: AbortSignal) =>
+      new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => {
+          let left = turns;
+          const step = (): void => {
+            if (left-- === 0) {
+              resolve();
+            } else {
+              queueMicrotask(step);
+            }
+          };
+          step();
+        });
+      });
+    const dependent = new Plain(logger, 'dependent', ['late']);
+    let isBroken = true;
+    const stop = () =>
+      isBroken ? Promise.reject(new Error('stop failed')) : Promise.resolve();
+    dependent.stop = stop;
+    Object.assign(dependent, { onShutdownForce: stop });
+    await manager.registerComponent(late);
+    await manager.registerComponent(dependent);
+    try {
+      await manager.startComponent('dependent', {
+        allowNonRunningDependencies: true,
+      });
+      await manager.stopComponent('dependent');
+      const startup = await manager.startAllComponents({
+        ignoreStalledComponents: true,
+      });
+      expect(startup.failedOptionalComponents.map(({ name }) => name)).toEqual([
+        'late',
+      ]);
+      await waitFor(() => manager.isComponentRunning('late'));
+      expect(manager.isComponentRunning('late')).toBe(true);
+      const stoppedStates: unknown[] = [];
+      manager.on('component:stopped', (event) => {
+        const { name, status } = event as {
+          name: string;
+          status?: { state: string };
+        };
+        if (name === 'late') {
+          stoppedStates.push(status?.state);
+        }
+      });
+      isBroken = false;
+      expect((await manager.stopAllComponents()).success).toBe(true);
+      expect(stoppedStates).toEqual(['failed']);
+      const status = manager.getComponentStatus('late');
+      expect(status?.state).toBe('failed');
+      expect(status?.lastError).toBe(startup.failedOptionalComponents[0].error);
+      expect(manager.getStartTimedOutComponentNames()).toEqual([]);
+    } finally {
+      isBroken = false;
+      await manager.stopAllComponents();
+      await logger.close();
+    }
+  });
+}
