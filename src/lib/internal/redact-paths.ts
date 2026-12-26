@@ -1331,9 +1331,9 @@ function rendererCut(
 }
 
 /**
- * For a renderer, the entry that names the `sensitiveFieldNames` `value` carries, or something
- * inside it. It masks the whole of `value`: a masked list could no longer say what to hide, and
- * the renderer would then print it. A value with no list has nothing for the entry to name.
+ * For a renderer, the entry that names the `sensitiveFieldNames` `value` carries, or a name in
+ * it. It masks the whole of `value`: a masked list could no longer say what to hide, and the
+ * renderer would then print it. An entry that names nothing `value` has masks nothing.
  */
 function entryNamingOwnList(
   value: unknown,
@@ -1350,32 +1350,68 @@ function entryNamingOwnList(
     return undefined;
   }
 
-  const entry = firstEntryOver(nodes, (node) => {
-    const list = node.children.get('sensitiveFieldNames');
+  const listNodes = nodes.flatMap(
+    (node) => node.children.get('sensitiveFieldNames') ?? [],
+  );
 
-    return list?.exact ?? list?.below;
-  });
+  if (listNodes.length === 0) {
+    return undefined;
+  }
 
-  return entry !== undefined &&
-    // A copy need not have a list that is hidden from enumeration, so its source is asked too.
-    (hasOwnList(value) || hasOwnList(state.aliases?.get(value)))
-    ? entry
-    : undefined;
+  // A copy need not have a list that is hidden from enumeration, so its source is asked too.
+  const list = readOwnList(value) ?? readOwnList(state.aliases?.get(value));
+
+  return list === undefined
+    ? undefined
+    : firstEntryOver(
+        listNodes,
+        (node) => node.exact ?? entryNamingItem(node, list.names),
+      );
 }
 
-/** Whether `value` carries a `sensitiveFieldNames`, counting one that cannot be read. */
-function hasOwnList(value: object | undefined): boolean {
+/** The entry below `node` that names an item `names` has, or any entry when it is no list. */
+function entryNamingItem(
+  node: RedactPathNode,
+  names: unknown,
+): string | undefined {
+  try {
+    if (!Array.isArray(names)) {
+      return node.below;
+    }
+
+    for (const [key, item] of node.children) {
+      if (
+        item.exact !== undefined &&
+        (key === WILDCARD_PATH_SEGMENT
+          ? names.length > 0
+          : Object.hasOwn(names, key))
+      ) {
+        return item.exact;
+      }
+    }
+
+    return undefined;
+  } catch {
+    return node.below;
+  }
+}
+
+/** The `sensitiveFieldNames` of `value`, when it has one. One that cannot be read is `null`. */
+function readOwnList(
+  value: object | undefined,
+): { names: unknown } | undefined {
   if (value === undefined) {
-    return false;
+    return undefined;
   }
 
   try {
-    return (
-      !isObjectPrototypeMember(value, 'sensitiveFieldNames') &&
-      Reflect.get(value, 'sensitiveFieldNames') !== undefined
-    );
+    const names: unknown = isObjectPrototypeMember(value, 'sensitiveFieldNames')
+      ? undefined
+      : Reflect.get(value, 'sensitiveFieldNames');
+
+    return names === undefined ? undefined : { names };
   } catch {
-    return true;
+    return { names: null };
   }
 }
 
