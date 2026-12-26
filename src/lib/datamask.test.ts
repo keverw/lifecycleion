@@ -231,6 +231,46 @@ describe('maskEmail', () => {
     expect(maskEmail('a@b@c.com', null, 0, 0)).toBe('a@b@c.com');
   });
 
+  test('hides text after the hostname instead of reading it as part of the TLD', () => {
+    for (const [value, masked] of [
+      ['sue@corp.example (Sue Jones)', 's*e@c**p.example (*** *****)'],
+      ['sue@corp.example (Sue J. Jones)', 's*e@c**p.example (*** *. *****)'],
+      ['sue@corp.example, Sue Jones', 's*e@c**p.example, *** *****'],
+      ['sue@corp.example:Jones', 's*e@c**p.example:*****'],
+      ['sue@corp.example\nJones', 's*e@c**p.example\n*****'],
+      [
+        'bob@corp.example, sue@corp.example (Sue Jones)',
+        '*********************@c**p.example (*** *****)',
+      ],
+      ['Sue Jones <sue@corp.example>', 'Sue*******<sue@c**p.example>'],
+    ] as const) {
+      expect(maskEmail(value)).toBe(masked);
+    }
+
+    expect(maskEmail('sue@corp.example (Sue)', '#')).toBe(
+      's#e@c##p.example (###)',
+    );
+    expect(maskEmail('sue@corp.example (Sue)', null, 0, 0)).toBe(
+      'sue@corp.example (Sue)',
+    );
+  });
+
+  test('keeps masking a whole hostname as maskDomain does', () => {
+    for (const host of [
+      'corp.example.',
+      'mail.my-corp.co.uk',
+      '_dmarc.corp.example',
+      'münchen.example',
+      'mu\u0308nchen.example',
+      'i❤️corp.example',
+      'c**p.example',
+      '[192.168.1.20]',
+      '[IPv6:2001:db8::1]',
+    ]) {
+      expect(maskEmail(`@${host}`)).toBe(`@${maskDomain(host)}`);
+    }
+  });
+
   test('masks an empty local part or an empty domain as empty', () => {
     expect(maskEmail('@example.com')).toBe('@e****le.com');
     expect(maskEmail('user@')).toBe('u**r@');

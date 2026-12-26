@@ -144,3 +144,27 @@ test('lone surrogate mask characters fall back to a well-formed mask', () => {
     maskWithConfig('secret-value', { maskChar: '\udc00', percent: 100 }),
   ).toBe('*'.repeat(12));
 });
+
+describe('maskWithConfig - email', () => {
+  test('replaces a value whose address a low percent leaves unchanged', () => {
+    for (const [value, userPercent] of [
+      ['sue@corp.example', undefined],
+      ['sue@corp.example (Sue Jones)', undefined],
+      ['sue@corp.example, Sue', 0],
+      ['a@b@corp.example (Sue)', 0],
+    ] as const) {
+      expect(
+        maskWithConfig(value, { strategy: 'email', percent: 20, userPercent }),
+      ).toBe(REDACTED_PLACEHOLDER);
+    }
+  });
+
+  test('masks an address and the text after it', () => {
+    expect(
+      maskWithConfig('sue@corp.example (Sue)', {
+        strategy: 'email',
+        percent: 60,
+      }),
+    ).toBe('s*e@c**p.example (***)');
+  });
+});
