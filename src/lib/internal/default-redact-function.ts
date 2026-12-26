@@ -5,6 +5,7 @@ import {
   splitCharacters,
 } from '../datamask';
 import { isPlainContainer } from './is-plain-container';
+import { splitEmail } from './split-email';
 
 /**
  * Substituted for a value whose redaction failed.
@@ -348,6 +349,19 @@ export function maskWithConfig(
         normalizePercent(config.userPercent, percent),
         normalizePercent(config.domainPercent, percent),
       );
+
+      // Text after the hostname is hidden whole, so a percent too low to change the address
+      // would otherwise pass as a mask and show it.
+      if (value.includes('@')) {
+        const address = value.slice(
+          0,
+          value.length - splitEmail(value).rest.length,
+        );
+
+        if (masked.startsWith(address)) {
+          return REDACTED_PLACEHOLDER;
+        }
+      }
     } else if (config.strategy === 'domain') {
       masked = maskDomain(value, maskChar, percent);
     } else {

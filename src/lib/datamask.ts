@@ -27,6 +27,7 @@
  */
 
 import { splitGraphemes } from './internal/graphemes';
+import { splitEmail } from './internal/split-email';
 
 /**
  * Split a string into the characters the masks count in.
@@ -153,19 +154,25 @@ export function maskDomain(
     .join('.');
 }
 
+/** A run of text to hide after the hostname, leaving the spaces and punctuation around it. */
+const TEXT_AFTER_HOST = /[^\s\p{P}\p{Sm}]+/gu;
+
 /**
  * Mask an email address as a local part and a domain, keeping the `@`.
  *
  * The local part is masked with {@link maskString} at `userPercent`, the domain with
  * {@link maskDomain} at `domainPercent`. The domain starts after the last `@`. With more
  * than one, everything before the last is hidden, since a value like that can hold more than
- * one address and the ends of it would show one. A `userPercent` of 0 still hides nothing. A
- * value with no `@` at all is masked as one string at `userPercent`.
+ * one address and the ends of it would show one. A `userPercent` of 0 still hides nothing. The
+ * domain ends where its hostname does, and any text after that, such as a display name, is
+ * hidden unless `domainPercent` is 0. A value with no `@` at all is masked as one string at
+ * `userPercent`.
  *
  * @example
  * ```typescript
  * maskEmail('test@example.com');               // 't**t@e****le.com'
  * maskEmail('test@example.com', '#', 45, 80);  // 't#st@e#####e.com'
+ * maskEmail('test@example.com (Sue Jones)');   // 't**t@e****le.com (*** *****)'
  * ```
  */
 export function maskEmail(
@@ -175,21 +182,26 @@ export function maskEmail(
   domainPercent: number | null = DEFAULT_MASK_PERCENT,
 ): string {
   userPercent ??= DEFAULT_EMAIL_USER_PERCENT;
+  domainPercent ??= DEFAULT_MASK_PERCENT;
   validatePercent(userPercent);
   validatePercent(domainPercent);
   if (!value.includes('@')) {
     return maskString(value, maskChar, userPercent);
   }
 
-  const at = value.lastIndexOf('@');
-  const user = value.slice(0, at);
-  const domain = value.slice(at + 1);
+  const { user, host, rest } = splitEmail(value);
 
   if (user.includes('@') && userPercent > 0) {
     userPercent = 100;
   }
 
-  return `${maskString(user, maskChar, userPercent)}@${maskDomain(domain, maskChar, domainPercent)}`;
+  // Masked apart from the hostname, whose last label stays readable and would take this with it.
+  const after =
+    domainPercent > 0
+      ? rest.replace(TEXT_AFTER_HOST, (run) => maskString(run, maskChar, 100))
+      : rest;
+
+  return `${maskString(user, maskChar, userPercent)}@${maskDomain(host, maskChar, domainPercent)}${after}`;
 }
 
 /**
