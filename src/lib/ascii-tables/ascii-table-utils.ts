@@ -23,13 +23,13 @@ export class ASCIITableUtils {
    * line above it. One that has to be wrapped loses it.
    */
   public static wrapText(text: string, maxLength: number): string[] {
-    if (!text.includes('\n')) {
+    if (!/[\r\n]/.test(text)) {
       return ASCIITableUtils.wrapLine(text, maxLength);
     }
 
     const lines: string[] = [];
 
-    for (const line of text.split(/\r?\n/)) {
+    for (const line of text.split(/\r\n?|\n/)) {
       if (stringWidth(line) <= maxLength) {
         lines.push(line);
         continue;

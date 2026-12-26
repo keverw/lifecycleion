@@ -5,6 +5,8 @@ import { ASCIITableUtils } from './ascii-table-utils';
 import stringWidth from 'string-width';
 import { clamp } from '../clamp';
 
+const LINE_BREAK = /\r\n?|\n/;
+
 /**
  * Width of the widest line in a multi-line value.
  *
@@ -19,7 +21,7 @@ import { clamp } from '../clamp';
  * budget, so nothing above here bounded it.
  */
 function widestLineWidth(value: string): number {
-  const lines = value.split('\n');
+  const lines = value.split(LINE_BREAK);
 
   let widest = 0;
 
@@ -244,6 +246,8 @@ export class KeyValueASCIITable {
 
         tableString += rowSeparator + '\n';
 
+        const canRewrap =
+          Array.isArray(value) && !KeyValueASCIITable.holdsNestedTable(value);
         let valueString = '';
 
         if (value instanceof KeyValueASCIITable) {
@@ -266,6 +270,7 @@ export class KeyValueASCIITable {
             tableWidth - 4,
             canAutoAdjustWidthWhenPossible,
             '',
+            canRewrap ? undefined : tableWidth - 4,
           );
         } else if (row.kind === 'own') {
           valueString = this.formatTableRowOnOwnRow(
@@ -293,11 +298,9 @@ export class KeyValueASCIITable {
         // unreadable rather than merely wide. That trade is the one the snapshots record.
         // Asked of the row's whole entry tree rather than of the row's own value, because
         // a table reached through nested entries reaches this the same way and its borders
-        // fold just as badly; a row that mixes one with plain text keeps the overhang it
-        // has always had rather than having its table broken up.
-        const rawValueLines = valueString.split('\n');
-        const canRewrap =
-          Array.isArray(value) && !KeyValueASCIITable.holdsNestedTable(value);
+        // fold just as badly. In a row that mixes one with plain text, `formatValue` has
+        // wrapped the text alone.
+        const rawValueLines = valueString.split(LINE_BREAK);
         const valueLines = canRewrap
           ? rawValueLines.flatMap((line) =>
               stringWidth(line) > availableWidth
@@ -534,6 +537,27 @@ export class KeyValueASCIITable {
   }
 
   /**
+   * The lines of `text`, wrapped to `width` columns where one is given. Never to fewer than a
+   * table needs, though deep nesting leaves less: each character would get a line of its own,
+   * and the tables around that text already overhang there.
+   */
+  private static wrapLines(text: string, width: number | undefined): string[] {
+    const lines = text.split(LINE_BREAK);
+
+    if (width === undefined) {
+      return lines;
+    }
+
+    const columns = Math.max(KEY_VALUE_TABLE_MIN_WIDTH, width);
+
+    return lines.flatMap((line) =>
+      stringWidth(line) > columns
+        ? KeyValueASCIITable.wrapIndentedLine(line, columns)
+        : [line],
+    );
+  }
+
+  /**
    * Whether a nested-entry tree holds an ASCII table anywhere inside it.
    *
    * Asked before the banner block re-wraps a row's value: a nested table's border lines
@@ -562,6 +586,8 @@ export class KeyValueASCIITable {
     cellWidth: number,
     canAutoAdjustWidthWhenPossible: boolean,
     indent = '',
+    /** The columns a line has, for entries whose text is to be wrapped here and not by the caller. */
+    lineWidth?: number,
   ): string {
     if (typeof value === 'string') {
       return value;
@@ -618,15 +644,23 @@ export class KeyValueASCIITable {
           cellWidth - indent.length - stringWidth(key) - 2,
           canAutoAdjustWidthWhenPossible,
           `${indent}`,
+          lineWidth === undefined ? undefined : lineWidth - 4,
         );
 
         const wrappedSpacer = padRight('', 4, ' ');
+        const isText = typeof nestedValue === 'string';
 
-        const wrappedValue = formattedValue
-          .split('\n')
-          .map((line) => `${indent}${wrappedSpacer}${line}`);
+        const wrappedValue = KeyValueASCIITable.wrapLines(
+          formattedValue,
+          lineWidth === undefined || !isText ? undefined : lineWidth - 4,
+        ).map((line) => `${indent}${wrappedSpacer}${line}`);
 
-        nestedValueLines.push(formattedKey);
+        for (const line of KeyValueASCIITable.wrapLines(
+          formattedKey,
+          lineWidth,
+        )) {
+          nestedValueLines.push(line);
+        }
 
         // A loop, not `push(...wrappedValue)`: spreading passes one argument per line, and
         // an engine's argument limit is a hard cliff well below any sane output size. A
