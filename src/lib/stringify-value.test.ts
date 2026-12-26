@@ -454,7 +454,7 @@ describe('stringifyValue / redactValue - fail-closed branches', () => {
     }) as Record<string, unknown>;
 
     expect(masked['password']).not.toBe(SECRET);
-    expect(masked['self']).toBe('***REDACTION FAILED***');
+    expect(masked['self']).toBe('[circular]');
   });
 });
 
@@ -909,7 +909,7 @@ describe('redactValue - a subtree no path addresses', () => {
     }) as Record<string, unknown>;
     const payload = result['payload'] as Record<string, unknown>;
 
-    expect(payload['self']).toBe('***REDACTION FAILED***');
+    expect(payload['self']).toBe('[circular]');
     expect(result['password']).not.toBe(SECRET);
   });
 
@@ -1304,8 +1304,8 @@ describe('redactValue - a cycle nobody named is left alone', () => {
     expect(rendered).toContain('"password":"h***********t"');
   });
 
-  test('a back-edge into an ancestor being rebuilt still fails closed', () => {
-    // The case the marker exists for: `inner` points back up at `root`, which *is* being
+  test('a back-edge into an ancestor being rebuilt is cut, not handed back', () => {
+    // The case the walk has to cut: `inner` points back up at `root`, which *is* being
     // rebuilt because `root.password` matched. Handing the original through here would
     // put the unmasked `root` inside the copy.
     const root: Record<string, unknown> = { password: SECRET };
@@ -1314,7 +1314,7 @@ describe('redactValue - a cycle nobody named is left alone', () => {
 
     const rendered = stringifyValue(root, { redactedKeys: ['password'] });
 
-    expect(rendered).toContain('***REDACTION FAILED***');
+    expect(rendered).toContain('"up":"[circular]"');
     expect(rendered).not.toContain(SECRET);
   });
 
@@ -3252,4 +3252,73 @@ describe('a value cut deep inside is marked where it was cut', () => {
     expect(text).toContain('"b":"[max length exceeded]"');
     expect(text).toEndWith('[max length exceeded]');
   });
+});
+
+describe('an object inside itself reads the same with and without redaction', () => {
+  const cyclic = (): Record<string, unknown> => {
+    const value: Record<string, unknown> = { name: 'Sue', password: SECRET };
+    value['self'] = value;
+    value['list'] = [value];
+
+    return value;
+  };
+
+  test('is marked as circular, with no failure reported', () => {
+    for (const redactedKeys of [
+      undefined,
+      ['password'],
+      ['missing'],
+      ['self.password', 'password'],
+    ]) {
+      const cuts: unknown[] = [];
+      const failures: unknown[] = [];
+      const rendered = stringifyValue(cyclic(), {
+        redactedKeys,
+        onTruncate: (info) => cuts.push(info.reason),
+        onFormatError: (error) => failures.push(error),
+      });
+
+      expect(rendered).toContain('"self":"[circular]","list":["[circular]"]');
+      expect(cuts).toEqual(['circular']);
+      expect(failures).toEqual([]);
+    }
+  });
+
+  test('still says so when masking what is around it fails', () => {
+    const rendered = stringifyValue(cyclic(), {
+      redactedKeys: ['password'],
+      redactFunction: () => {
+        throw new Error('mask failed');
+      },
+      onFormatError: () => {},
+    });
+
+    expect(rendered).toContain('"password":"***REDACTION FAILED***"');
+    expect(rendered).toContain('"self":"[circular]"');
+  });
+});
+
+test('a path to the sensitiveFieldNames of an object masks the whole object', () => {
+  const inner = { status: 'ready', sensitiveFieldNames: ['token'] };
+
+  for (const entry of [
+    'inner.sensitiveFieldNames',
+    'inner.sensitiveFieldNames[0]',
+    'inner.sensitiveFieldNames[*]',
+  ]) {
+    expect(stringifyValue({ inner }, { redactedKeys: [entry] })).not.toContain(
+      'ready',
+    );
+    expect(
+      applyRedaction({ inner }, [entry])['inner'] as Record<string, unknown>,
+    ).toHaveProperty('status', '***REDACTED***');
+  }
+
+  for (const [value, entry] of [
+    [{ inner }, 'inner.sensitiveFieldNames[9]'],
+    [{ inner: { status: 'ready' } }, 'inner.sensitiveFieldNames'],
+    [inner, 'sensitiveFieldNames'],
+  ] as const) {
+    expect(stringifyValue(value, { redactedKeys: [entry] })).toContain('ready');
+  }
 });

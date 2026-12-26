@@ -1904,7 +1904,7 @@ describe('a forwarding copy still answers to the walk as the container it stands
     expect(redacted.password).not.toBe(SECRET);
 
     // And the back-edge is the cycle it is, rather than a second route to the original.
-    expect(redacted.self).toBe(REDACTION_FAILED_MARKER);
+    expect(redacted.self).toBe('[circular]');
     expect(JSON.stringify(redacted)).not.toContain(SECRET);
   });
 
@@ -1917,7 +1917,7 @@ describe('a forwarding copy still answers to the walk as the container it stands
     const p = redacted.p as Record<string, unknown>;
 
     expect(p.password).not.toBe(SECRET);
-    expect(p.up).toBe(REDACTION_FAILED_MARKER);
+    expect(p.up).toBe('[circular]');
     expect(JSON.stringify(redacted)).not.toContain(SECRET);
   });
 });
