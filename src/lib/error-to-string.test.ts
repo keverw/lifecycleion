@@ -3365,4 +3365,33 @@ describe('a value that is no object', () => {
       build.mockRestore();
     }
   });
+
+  it('charges the marker of a failed mask, before the table is built', () => {
+    const build = spyOn(KeyValueASCIITable.prototype, 'toString');
+    try {
+      const rendered = errorToString(
+        {
+          additionalInfo: { ids: Array.from({ length: 1000 }, () => '12345') },
+          sensitiveFieldNames: ['ids'],
+        },
+        80,
+        {
+          maxRenderLength: 10_000,
+          redactFunction: () => {
+            throw new Error('mask failed');
+          },
+          onFormatError: () => {},
+        },
+      );
+      expect(rendered).toContain('***REDACTION FAILED***');
+      expect(rendered).toMatch(/\[max[\s|]+length exceeded\]/);
+      expect(rendered).toMatch(/\+=+\+$/);
+      expect(rendered).not.toContain('12345');
+      for (const { value: table } of build.mock.results) {
+        expect((table as string).length).toBeLessThan(13_000);
+      }
+    } finally {
+      build.mockRestore();
+    }
+  });
 });
