@@ -1338,147 +1338,87 @@ function rendererCut(
 }
 
 /**
- * The entry that names the `sensitiveFieldNames` `value` carries, or a name in it. It masks the
- * whole of `value`: a masked list could no longer say what to hide, and `errorToString` would
- * then print it. The same for every caller, so that one path masks the same thing everywhere.
- * An entry that names nothing `value` has masks nothing.
+ * The `sensitiveFieldNames` that copies masked for a renderer had before they were masked.
+ *
+ * `errorToString` renders each object under the list it carries, after an outer list has been
+ * applied to it. The outer list can name the inner one, and a masked list no longer says what
+ * to hide. Kept beside the copy, since on it the names would be printed.
  */
-function entryNamingOwnList(
-  value: unknown,
-  nodes: readonly RedactPathNode[],
-  depth: number,
-  state: RedactState,
-): string | undefined {
-  // Not asked of the value the pass was handed, which no path names.
-  if (depth <= state.depthOffset || !isObjectLike(value)) {
-    return undefined;
-  }
+const ownLists = new WeakMap<object, { names: unknown }>();
 
-  const listNodes = nodes.flatMap(
-    (node) => node.children.get('sensitiveFieldNames') ?? [],
-  );
-
-  if (listNodes.length === 0) {
-    return undefined;
-  }
-
-  // A copy need not have a list that is hidden from enumeration, so its source is asked too.
-  const list = readOwnList(value) ?? readOwnList(state.aliases?.get(value));
-
-  return list === undefined
-    ? undefined
-    : firstEntryOver(
-        listNodes,
-        (node) => node.exact ?? entryNamingItem(node, list.names),
-      );
+/** The list `copy` had before it was masked, or `undefined` when nothing was kept for it. */
+export function keptOwnList(copy: object): { names: unknown } | undefined {
+  return ownLists.get(copy);
 }
 
-/**
- * The entry below `node` that names an item `names` has, or any entry when it is no list. Goes
- * through the shorter of the two, since this is asked again for every element of an array.
- */
-function entryNamingItem(
-  node: RedactPathNode,
-  names: unknown,
-): string | undefined {
-  try {
-    if (!Array.isArray(names)) {
-      return node.below;
-    }
+/** Keep for `copy` what is kept for `source`, which it stands in for. */
+export function carryOwnList(copy: object, source: object): void {
+  const list = ownLists.get(source);
 
-    if (names.length === 0) {
-      return undefined;
-    }
-
-    const wildcard = node.children.get(WILDCARD_PATH_SEGMENT)?.exact;
-
-    if (wildcard !== undefined) {
-      return wildcard;
-    }
-
-    if (names.length < node.children.size) {
-      for (let index = 0; index < names.length; index++) {
-        const entry = node.children.get(String(index))?.exact;
-
-        if (entry !== undefined) {
-          return entry;
-        }
-      }
-
-      return undefined;
-    }
-
-    for (const [key, item] of node.children) {
-      if (
-        item.exact !== undefined &&
-        isArrayIndexKey(key) &&
-        Number(key) < names.length
-      ) {
-        return item.exact;
-      }
-    }
-
-    return undefined;
-  } catch {
-    return node.below;
-  }
-}
-
-/** The `sensitiveFieldNames` of `value`, when it has one. One that cannot be read is `null`. */
-function readOwnList(
-  value: object | undefined,
-): { names: unknown } | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-
-  try {
-    const names: unknown = isObjectPrototypeMember(value, 'sensitiveFieldNames')
-      ? undefined
-      : Reflect.get(value, 'sensitiveFieldNames');
-
-    return names === undefined ? undefined : { names };
-  } catch {
-    return { names: null };
+  if (list !== undefined) {
+    ownLists.set(copy, list);
   }
 }
 
 /**
- * Give a masked copy the `sensitiveFieldNames` of what it was made from, where a list that is
- * hidden from enumeration or inherited was not copied with the rest. Neither the original
- * nor a live getter is kept. An unreadable list becomes `null`, which fails closed.
+ * Keep the `sensitiveFieldNames` of `value` for the masked `copy` made from it: beside the copy
+ * for a renderer, and on it where a list that is hidden from enumeration or inherited was not
+ * copied with the rest. Neither the original nor a live getter is kept.
  */
-function keepOwnList(copy: object, source: object): void {
-  if (Object.hasOwn(copy, 'sensitiveFieldNames')) {
+function keepOwnList(copy: object, value: object, state: RedactState): void {
+  const isListed = Object.hasOwn(copy, 'sensitiveFieldNames');
+
+  if (isListed && state.isBeingRendered === undefined) {
     return;
   }
 
-  let names: unknown = null;
+  // What `value` is a copy of has any list that is hidden from enumeration.
+  const origin = state.aliases?.get(value);
+  const list = ownLists.get(value) ??
+    readOwnList(value) ??
+    (origin === undefined ? undefined : readOwnList(origin)) ?? {
+      names: undefined,
+    };
 
-  try {
-    const raw: unknown = isObjectPrototypeMember(source, 'sensitiveFieldNames')
-      ? undefined
-      : Reflect.get(source, 'sensitiveFieldNames');
-
-    if (raw === undefined) {
-      return;
-    }
-
-    const list = snapshotList(raw);
-
-    if (list?.every((name) => typeof name === 'string') === true) {
-      names = list;
-    }
-  } catch {
-    // Left at `null`.
+  if (state.isBeingRendered !== undefined) {
+    ownLists.set(copy, list);
   }
 
-  Object.defineProperty(copy, 'sensitiveFieldNames', {
-    value: names,
-    writable: true,
-    configurable: true,
-    enumerable: false,
-  });
+  if (!isListed && list.names !== undefined) {
+    Object.defineProperty(copy, 'sensitiveFieldNames', {
+      value: list.names,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  }
+}
+
+/**
+ * A copy of the `sensitiveFieldNames` of `value`, when it has one. One that cannot be read or
+ * is no list of names is `null`, which fails closed.
+ */
+function readOwnList(value: object): { names: unknown } | undefined {
+  try {
+    const raw: unknown = isObjectPrototypeMember(value, 'sensitiveFieldNames')
+      ? undefined
+      : Reflect.get(value, 'sensitiveFieldNames');
+
+    if (raw === undefined) {
+      return undefined;
+    }
+
+    const names = snapshotList(raw);
+
+    return {
+      names:
+        names?.every((name) => typeof name === 'string') === true
+          ? names
+          : null,
+    };
+  } catch {
+    return { names: null };
+  }
 }
 
 /**
@@ -1522,15 +1462,6 @@ function redactPathsInner(
     return value === WITHHELD ? WITHHELD : CIRCULAR;
   }
 
-  // An `undefined` list counts as none. A mask in its place would read as an unusable one.
-  if (
-    value === undefined &&
-    state.isBeingRendered !== undefined &&
-    path.at(-1)?.key === 'sensitiveFieldNames'
-  ) {
-    return UNCHANGED;
-  }
-
   // The index nodes this route is standing on, resolved once. Every question the walk asks
   // of the path list - does this node match, does anything point below it, and which
   // position the memo keys on - is answered off this set and off nothing else about the
@@ -1538,9 +1469,7 @@ function redactPathsInner(
   // also stops each level re-descending the index from the root, which was `O(depth)` per
   // node walked.
   const nodes = findRedactPathNodes(paths, path);
-  const matched =
-    firstEntryOver(nodes, (node) => node.exact) ??
-    entryNamingOwnList(value, nodes, path.length, state);
+  const matched = firstEntryOver(nodes, (node) => node.exact);
 
   if (matched !== undefined) {
     // Marked before the attempt, not after: a mask that throws still yields the failure
@@ -2113,7 +2042,8 @@ function redactPathsInner(
       }
 
       if (didMask) {
-        keepOwnList(copy, origin ?? value);
+        keepOwnList(copy, value, state);
+
         recordWalkResult(value, memoKey, state, copy, routeDependentBefore);
 
         return copy;
@@ -2300,7 +2230,8 @@ function redactPathsInner(
     // renderer prints, so a path naming one it does not have reaches nothing - exactly as
     // a typo does, and masking over that would blank a payload for a misspelling.
     if (didMask) {
-      keepOwnList(copy, origin ?? value);
+      keepOwnList(copy, value, state);
+
       recordWalkResult(value, memoKey, state, copy, routeDependentBefore);
 
       return copy;

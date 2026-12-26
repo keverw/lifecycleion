@@ -3063,116 +3063,90 @@ describe('sensitiveFieldNames and nested objects', () => {
     expect(masked).toEqual([]);
   });
 
-  it('hide the whole object when the list they name is its own', () => {
-    const inner = {
-      additionalInfo: { token: 'private-value' },
+  it('still apply the list of a nested object that an outer list masks', () => {
+    const plain = {
+      token: 'private-value',
+      status: 'ready',
       sensitiveFieldNames: ['token'],
     };
-    expect(causeOf({ inner })).not.toContain('private-value');
-    for (const entry of [
-      'inner.sensitiveFieldNames',
-      'inner.sensitiveFieldNames[0]',
-      'inner.sensitiveFieldNames[*]',
-    ]) {
-      expect(causeOf({ inner, sensitiveFieldNames: [entry] })).not.toContain(
-        'private-value',
-      );
+    const hidden = Object.defineProperty(
+      { token: 'private-value', status: 'ready' },
+      'sensitiveFieldNames',
+      { value: ['token'] },
+    );
+    const list = Object.assign(['private-value', 'ready'], {
+      sensitiveFieldNames: ['[0]'],
+    });
+    const shaped = {
+      additionalInfo: { token: 'private-value', status: 'ready' },
+      sensitiveFieldNames: ['token'],
+    };
+    for (const inner of [plain, hidden, list, shaped]) {
+      for (const suffix of ['', '[0]', '[*]', '[9]', '.length']) {
+        const entry = `inner.sensitiveFieldNames${suffix}`;
+        for (const rendered of [
+          causeOf(undefined, {
+            additionalInfo: { inner },
+            sensitiveFieldNames: [entry],
+          }),
+          // Masked by a list of the object around it, and then by the error's.
+          causeOf(undefined, {
+            additionalInfo: { inner, sensitiveFieldNames: [entry] },
+            sensitiveFieldNames: [entry, 'inner.other'],
+          }),
+          causeOf({ inner, sensitiveFieldNames: [entry] }),
+          causeOf(
+            { inner, sensitiveFieldNames: [entry] },
+            { sensitiveFieldNames: [`cause.${entry}`, 'cause.inner.other'] },
+          ),
+          causeOf({
+            items: [inner],
+            sensitiveFieldNames: [`items[*]${entry.slice(5)}`],
+          }),
+        ]) {
+          expect(rendered).not.toContain('private-value');
+          expect(rendered).toContain('ready');
+        }
+      }
     }
-    expect(
-      causeOf(
-        { inner },
-        { sensitiveFieldNames: ['cause.inner.sensitiveFieldNames'] },
-      ),
-    ).not.toContain('private-value');
-    expect(
-      causeOf(undefined, {
-        additionalInfo: { inner },
-        sensitiveFieldNames: ['inner.sensitiveFieldNames'],
-      }),
-    ).not.toContain('private-value');
   });
 
-  it('leave an object alone when the list or item they name does not exist', () => {
+  it('mask a nested list and nothing else when it names nothing the object has', () => {
     const rendered = causeOf(undefined, {
       additionalInfo: {
         inner: { status: 'ready' },
         unset: { state: 'pending', sensitiveFieldNames: undefined },
-        short: { stage: 'queued', sensitiveFieldNames: ['other'] },
-        empty: { step: 'done', sensitiveFieldNames: [] },
-        items: [
-          { id: 'visible' },
-          { token: 'private-value', sensitiveFieldNames: ['token'] },
-        ],
+        short: { stage: 'queued', sensitiveFieldNames: ['private-name'] },
       },
       sensitiveFieldNames: [
         'inner.sensitiveFieldNames',
         'unset.sensitiveFieldNames',
-        'short.sensitiveFieldNames[99]',
-        'short.sensitiveFieldNames.length',
-        'empty.sensitiveFieldNames[*]',
-        'items[*].sensitiveFieldNames',
+        'short.sensitiveFieldNames',
       ],
     });
     expect(rendered).toContain('ready');
     expect(rendered).toContain('pending');
     expect(rendered).toContain('queued');
-    expect(rendered).toContain('done');
-    expect(rendered).toContain('visible');
-    expect(rendered).not.toContain('private-value');
+    expect(rendered).not.toContain('private-name');
   });
 
-  it('look up a few items, not every path, each time an object with a short list is met', () => {
-    const count = 300;
-    const item = { id: 'visible', sensitiveFieldNames: ['other'] };
-    const steps = spyOn(
-      Object.getPrototypeOf(new Map().entries()) as Iterator<unknown>,
-      'next',
-    );
-    let taken: number;
-    try {
-      causeOf(undefined, {
-        additionalInfo: {
-          items: Array.from({ length: count }, () => item),
+  it('withhold a nested object when the list they name cannot be read', () => {
+    const inner = Object.defineProperty(
+      { id: 'private-id' },
+      'sensitiveFieldNames',
+      {
+        get(): unknown {
+          throw new Error('unavailable');
         },
-        sensitiveFieldNames: Array.from(
-          { length: count },
-          (_, index) => `items[*].sensitiveFieldNames[${index + 1}]`,
-        ),
-      });
-      taken = steps.mock.calls.length;
-    } finally {
-      steps.mockRestore();
-    }
-    // One step per path for each object would be 90,000.
-    expect(taken).toBeLessThan(count * 30);
-  });
-
-  it('hide the whole object when its list is hidden from enumeration or unreadable', () => {
-    const list = { value: ['token'], enumerable: false };
-    const refuse = {
-      get(): unknown {
-        throw new Error('unavailable');
       },
-    };
-    for (const inner of [
-      Object.defineProperty({ id: 'private-id' }, 'sensitiveFieldNames', list),
-      Object.defineProperty(
-        { id: 'private-id' },
-        'sensitiveFieldNames',
-        refuse,
-      ),
-    ]) {
-      for (const entry of [
-        'inner.sensitiveFieldNames',
-        'inner.sensitiveFieldNames[0]',
-      ]) {
-        expect(
-          causeOf(undefined, {
-            additionalInfo: { inner },
-            sensitiveFieldNames: [entry],
-          }),
-        ).not.toContain('private-id');
-      }
+    );
+    for (const suffix of ['', '[0]']) {
+      expect(
+        causeOf(undefined, {
+          additionalInfo: { inner },
+          sensitiveFieldNames: [`inner.sensitiveFieldNames${suffix}`],
+        }),
+      ).not.toContain('private-id');
     }
   });
 

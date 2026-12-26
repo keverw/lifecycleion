@@ -4,6 +4,7 @@ import {
   KeyValueASCIITable,
 } from './ascii-tables/key-value-ascii-table';
 import {
+  keptOwnList,
   parseRedactPaths,
   redactMatchedPaths,
   type ForwardingAliases,
@@ -261,13 +262,19 @@ function readOwnSensitivePaths(
   value: Record<string, unknown>,
   report: ReportFormatFailure,
 ): RedactPath[] | null {
-  return parseSensitivePaths(
-    readMemberOrThrew(value, 'sensitiveFieldNames'),
-    report,
-  );
+  return parseSensitivePaths(readOwnList(value), report);
 }
 
-/** {@link readOwnSensitivePaths} for a list already read with {@link readMemberOrThrew}. */
+/** The `sensitiveFieldNames` of `value`, or of what it is a masked copy of. */
+function readOwnList(value: object): unknown {
+  const kept = keptOwnList(value);
+
+  return kept === undefined
+    ? readMemberOrThrew(value as Record<string, unknown>, 'sensitiveFieldNames')
+    : kept.names;
+}
+
+/** {@link readOwnSensitivePaths} for a list already read with {@link readOwnList}. */
 function parseSensitivePaths(
   raw: unknown,
   report: ReportFormatFailure,
@@ -1310,10 +1317,7 @@ function errorToASCIITable(
         ) {
           bag = maskUnderOwnList(
             bag,
-            readMemberOrThrew(
-              additionalInfo as Record<string, unknown>,
-              'sensitiveFieldNames',
-            ),
+            readOwnList(additionalInfo),
             joinPath(path, 'additionalInfo'),
             seen,
             budget,
@@ -2185,10 +2189,7 @@ function stringifyValueInner(
     // error's message, name, and stack over a single bad value.
     const masked = maskUnderOwnList(
       arrayValue,
-      readMemberOrThrew(
-        arrayValue as unknown as Record<string, unknown>,
-        'sensitiveFieldNames',
-      ),
+      readOwnList(arrayValue),
       path,
       seen,
       budget,
@@ -2343,7 +2344,7 @@ function stringifyValueInner(
       if (hasOwnStringForm(value)) {
         const masked = maskUnderOwnList(
           { value },
-          readMemberOrThrew(value, 'sensitiveFieldNames'),
+          readOwnList(value),
           path,
           // Not `seen`, which holds this value already.
           new WeakSet(),
@@ -2468,7 +2469,7 @@ function stringifyValueInner(
       // that did not route here was walked as ordinary structure and printed its fields
       // in the clear - the same leak that function's `null` handling exists to stop, one
       // level lower down, so the two have to draw the line in the same place.
-      const rawOwnList = readMemberOrThrew(asRecord, 'sensitiveFieldNames');
+      const rawOwnList = readOwnList(asRecord);
 
       if (isErrorShaped && rawOwnList !== undefined) {
         return errorToASCIITable(

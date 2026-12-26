@@ -23,6 +23,7 @@ import type { ReportFormatFailure } from './format-reporter';
 import { isPlainContainer } from './is-plain-container';
 import { WILDCARD_PATH_SEGMENT } from './path-utils';
 import {
+  carryOwnList,
   MAX_REDACTION_ENTRIES,
   redactPathPrefixes,
   type ForwardingAliases,
@@ -165,6 +166,7 @@ function forwardingContainerCopy(
       copies.set(source, arrayCopy);
       copies.set(arrayCopy, arrayCopy);
       aliases.set(arrayCopy, source);
+      carryOwnList(arrayCopy, source);
 
       for (let index = 0; index < length; index++) {
         Object.defineProperty(arrayCopy, index, {
@@ -230,6 +232,7 @@ function forwardingContainerCopy(
     copies.set(source, recordCopy);
     copies.set(recordCopy, recordCopy);
     aliases.set(recordCopy, source);
+    carryOwnList(recordCopy, source);
 
     // `for...in`, matching the bag's own copy: a key on a custom prototype is resolvable
     // by the renderer, so the walk has to see it too. Terminal Object.prototype pollution
