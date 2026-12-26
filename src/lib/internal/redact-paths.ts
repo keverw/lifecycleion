@@ -1361,14 +1361,17 @@ export function carryOwnList(copy: object, source: object): void {
 }
 
 /**
- * Keep the `sensitiveFieldNames` of `value` for the masked `copy` made from it: beside the copy
- * for a renderer, and on it where a list that is hidden from enumeration or inherited was not
- * copied with the rest. Neither the original nor a live getter is kept.
+ * Keep the `sensitiveFieldNames` of `value` for the masked `copy` made from it.
+ *
+ * For a renderer, beside the copy and by reference: any number of objects can share one long
+ * list, and the renderer copies a list when it reads it. For any other caller, on the copy where
+ * a list that is hidden from enumeration or inherited was not copied with the rest, and as a
+ * snapshot, so that neither the original nor a live getter is handed out.
  */
 function keepOwnList(copy: object, value: object, state: RedactState): void {
-  const isListed = Object.hasOwn(copy, 'sensitiveFieldNames');
+  const isForRenderer = state.isBeingRendered !== undefined;
 
-  if (isListed && state.isBeingRendered === undefined) {
+  if (!isForRenderer && Object.hasOwn(copy, 'sensitiveFieldNames')) {
     return;
   }
 
@@ -1380,13 +1383,17 @@ function keepOwnList(copy: object, value: object, state: RedactState): void {
       names: undefined,
     };
 
-  if (state.isBeingRendered !== undefined) {
+  if (isForRenderer) {
     ownLists.set(copy, list);
-  }
+  } else if (list.names !== undefined) {
+    const names = snapshotList(list.names);
 
-  if (!isListed && list.names !== undefined) {
     Object.defineProperty(copy, 'sensitiveFieldNames', {
-      value: list.names,
+      // One that is no list of names becomes `null`, which fails closed.
+      value:
+        names?.every((name) => typeof name === 'string') === true
+          ? names
+          : null,
       writable: true,
       configurable: true,
       enumerable: false,
@@ -1394,28 +1401,14 @@ function keepOwnList(copy: object, value: object, state: RedactState): void {
   }
 }
 
-/**
- * A copy of the `sensitiveFieldNames` of `value`, when it has one. One that cannot be read or
- * is no list of names is `null`, which fails closed.
- */
+/** The `sensitiveFieldNames` of `value`, when it has one. One that cannot be read is `null`. */
 function readOwnList(value: object): { names: unknown } | undefined {
   try {
-    const raw: unknown = isObjectPrototypeMember(value, 'sensitiveFieldNames')
+    const names: unknown = isObjectPrototypeMember(value, 'sensitiveFieldNames')
       ? undefined
       : Reflect.get(value, 'sensitiveFieldNames');
 
-    if (raw === undefined) {
-      return undefined;
-    }
-
-    const names = snapshotList(raw);
-
-    return {
-      names:
-        names?.every((name) => typeof name === 'string') === true
-          ? names
-          : null,
-    };
+    return names === undefined ? undefined : { names };
   } catch {
     return { names: null };
   }
