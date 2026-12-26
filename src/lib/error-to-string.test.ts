@@ -3072,6 +3072,7 @@ describe('sensitiveFieldNames and nested objects', () => {
     for (const entry of [
       'inner.sensitiveFieldNames',
       'inner.sensitiveFieldNames[0]',
+      'inner.sensitiveFieldNames[*]',
     ]) {
       expect(causeOf({ inner, sensitiveFieldNames: [entry] })).not.toContain(
         'private-value',
@@ -3091,11 +3092,13 @@ describe('sensitiveFieldNames and nested objects', () => {
     ).not.toContain('private-value');
   });
 
-  it('leave an object alone when the list they name does not exist', () => {
+  it('leave an object alone when the list or item they name does not exist', () => {
     const rendered = causeOf(undefined, {
       additionalInfo: {
         inner: { status: 'ready' },
         unset: { state: 'pending', sensitiveFieldNames: undefined },
+        short: { stage: 'queued', sensitiveFieldNames: ['other'] },
+        empty: { step: 'done', sensitiveFieldNames: [] },
         items: [
           { id: 'visible' },
           { token: 'private-value', sensitiveFieldNames: ['token'] },
@@ -3104,11 +3107,15 @@ describe('sensitiveFieldNames and nested objects', () => {
       sensitiveFieldNames: [
         'inner.sensitiveFieldNames',
         'unset.sensitiveFieldNames',
+        'short.sensitiveFieldNames[99]',
+        'empty.sensitiveFieldNames[*]',
         'items[*].sensitiveFieldNames',
       ],
     });
     expect(rendered).toContain('ready');
     expect(rendered).toContain('pending');
+    expect(rendered).toContain('queued');
+    expect(rendered).toContain('done');
     expect(rendered).toContain('visible');
     expect(rendered).not.toContain('private-value');
   });
@@ -3128,12 +3135,17 @@ describe('sensitiveFieldNames and nested objects', () => {
         refuse,
       ),
     ]) {
-      expect(
-        causeOf(undefined, {
-          additionalInfo: { inner },
-          sensitiveFieldNames: ['inner.sensitiveFieldNames'],
-        }),
-      ).not.toContain('private-id');
+      for (const entry of [
+        'inner.sensitiveFieldNames',
+        'inner.sensitiveFieldNames[0]',
+      ]) {
+        expect(
+          causeOf(undefined, {
+            additionalInfo: { inner },
+            sensitiveFieldNames: [entry],
+          }),
+        ).not.toContain('private-id');
+      }
     }
   });
 
@@ -3468,6 +3480,7 @@ describe('a value that is no object', () => {
     try {
       for (const cause of [
         many({ sensitiveFieldNames: null }),
+        many({ additionalInfo: {}, sensitiveFieldNames: [] }),
         many({ cause: 1, sensitiveFieldNames: null }),
         many({ cause: 1, sensitiveFieldNames: [] }),
         many(refusing('additionalInfo')),
@@ -3482,7 +3495,7 @@ describe('a value that is no object', () => {
           onFormatError: () => {},
         });
         for (const { value: table } of build.mock.results) {
-          // Each small table inside has borders and a header the allowance does not count.
+          // A nested table's borders wrap in the cell around it, which the charge does not count.
           expect((table as string).length).toBeLessThan(20_000);
         }
       }

@@ -1086,6 +1086,15 @@ function errorToASCIITable(
 
   if (error && typeof error === 'object') {
     const err = error as Record<string, unknown>;
+
+    // The header and borders, as many lines as two rows. Only for a table inside another, which
+    // a payload can hold any number of, so a small allowance still goes to the error itself.
+    // Not once per enclosing level, as a row's text is: that cut a list of several hundred
+    // errors at little more than half the allowance.
+    if (depth > 0) {
+      chargeUnits(budget, 2 * rowFrameCost(maxRowLength, 0));
+    }
+
     table.addRow('Key', 'Value');
     let ownPaths: RedactPath[] | null | undefined;
 
