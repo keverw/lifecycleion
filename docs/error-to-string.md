@@ -25,7 +25,7 @@ import { errorToString } from 'lifecycleion/error-to-string';
 
 ### errorToString
 
-Converts an error (or any unknown value) into a formatted ASCII table string. A value that is no object, such as a thrown string, is printed on a single `Value` row.
+Converts an error (or any unknown value) into a formatted ASCII table string. A value that is no object, such as a thrown string, is printed on a single `Value` row. So is an object that has none of the [recognized fields](#recognized-fields), such as `{ reason: 'quota exceeded' }`, with its own `sensitiveFieldNames` applied.
 
 ```typescript
 function errorToString(
@@ -112,7 +112,7 @@ A value that is not a plain object or an array - a `Date`, a `Map`, a `URL`, a c
 
 ## Additional Info & Sensitive Fields
 
-If the error has an `additionalInfo` object, each key is rendered as an `AdditionalInfo.<key>` row. Nested objects and arrays are handled recursively, and nested `Error` instances produce sub-tables.
+If the error has an `additionalInfo` object, each key is rendered as an `AdditionalInfo.<key>` row. Nested objects and arrays are handled recursively, and nested `Error` instances produce sub-tables. An array that holds an error gets an indexed row for each one, and one for each run of other elements between them, such as `[0-3]`.
 
 Fields listed in `sensitiveFieldNames` (a string array on the error) are masked:
 

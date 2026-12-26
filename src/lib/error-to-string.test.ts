@@ -3141,6 +3141,31 @@ describe('sensitiveFieldNames and nested objects', () => {
     expect(reads).toBeLessThan(count * 30);
   });
 
+  it('still apply a nested list that a redactFunction empties', () => {
+    const names = ['token'];
+    const rendered = errorToString(
+      {
+        additionalInfo: {
+          inner: { token: 'private-value', sensitiveFieldNames: names },
+          later: 'text',
+        },
+        sensitiveFieldNames: ['inner.sensitiveFieldNames', 'later'],
+      },
+      undefined,
+      {
+        redactFunction: (key) => {
+          if (key === 'later') {
+            names.length = 0;
+          }
+
+          return null;
+        },
+      },
+    );
+    expect(names).toEqual([]);
+    expect(rendered).not.toContain('private-value');
+  });
+
   it('mask a nested list and nothing else when it names nothing the object has', () => {
     const rendered = causeOf(undefined, {
       additionalInfo: {
@@ -3394,6 +3419,35 @@ describe('a value that is no object', () => {
     expect(errorToString(value)).toContain(`| Value | ${text} `);
   });
 
+  it('is not needed for a thrown object to be printed on one as well', () => {
+    const thrown = {
+      reason: 'quota exceeded',
+      token: 'private-value',
+      sensitiveFieldNames: ['token'],
+    };
+    const rendered = errorToString(thrown);
+    expect(rendered).toContain('quota exceeded');
+    expect(rendered).not.toContain('private-value');
+    expect(rendered).not.toContain('<circular>');
+
+    expect(errorToString(['a', 'b'])).toContain('| Value | a, b ');
+    expect(errorToString({})).toContain('| Value | {} ');
+    expect(errorToString({ reason: 'quota', cause: null })).toContain('quota');
+    expect(errorToString([])).toContain('| Value | [] ');
+    expect(errorToString(new Map())).toContain('| Value | [Map] ');
+    expect(
+      errorToString({ reason: 'x', sensitiveFieldNames: null }, 80, {
+        onFormatError: () => {},
+      }),
+    ).not.toContain('reason');
+
+    // One with something an error has is printed as an error.
+    expect(errorToString({ code: 'E', reason: 'x' })).not.toContain(
+      'Value |  ',
+    );
+    expect(errorToString({ code: 'E', reason: 'x' })).toContain('| Code | E');
+  });
+
   it('is wrapped to the table and held to the render limit', () => {
     const wrapped = errorToString('word '.repeat(40), 40);
     for (const line of wrapped.split('\n')) {
@@ -3533,5 +3587,99 @@ describe('a value that is no object', () => {
     } finally {
       build.mockRestore();
     }
+  });
+
+  it('gives each error in an array a row of its own, with its table whole', () => {
+    const failure = (message: string): Error =>
+      Object.assign(new Error(message), { stack: undefined });
+    for (const value of [
+      { additionalInfo: { errors: [failure('one'), 'plain', failure('two')] } },
+      { cause: [[failure('one')], { inner: failure('two') }] },
+    ]) {
+      const rendered = errorToString(value);
+      expect(rendered).toContain('| [0]:');
+      expect(rendered).toMatch(/\| Message \| one +\|/);
+      expect(rendered).toMatch(/\| Message \| two +\|/);
+      for (const line of rendered.split('\n')) {
+        expect(line).toHaveLength(80);
+        // A border that was wrapped in a cell would end early.
+        expect(line).toMatch(/[|+]$/);
+        expect(line).not.toMatch(/[-=]{5} \|$/);
+      }
+    }
+  });
+
+  it('wraps text beside an error, in one row for each run of it', () => {
+    const url = `https://api.example.com/${'path/'.repeat(30)}`;
+    const failed = Object.assign(new Error('m'), { stack: undefined });
+    for (const width of [40, 80, 120]) {
+      const rendered = errorToString(
+        {
+          additionalInfo: {
+            list: [failed, `timeout after 3000ms at ${url}`],
+            object: { failed, reason: `timeout at ${url}`, [url]: 1 },
+          },
+        },
+        width,
+      );
+      expect(rendered.replaceAll(/[\s|]/g, '')).toContain(url);
+      for (const line of rendered.split('\n')) {
+        expect(line).toHaveLength(width);
+      }
+    }
+
+    expect(
+      errorToString({ additionalInfo: { list: ['a', 'b', failed, 'c'] } }),
+    ).toMatch(/\[0-1\]: [^a]+a, b [^]+\[2\]: [^]+\[3\]: [^c]+c /);
+
+    const build = spyOn(KeyValueASCIITable.prototype, 'toString');
+    try {
+      for (const list of [
+        [failed, ...Array.from({ length: 100_000 }, () => 'x')],
+        [...Array.from({ length: 100_000 }, () => 'x'), failed],
+      ]) {
+        build.mockClear();
+        expect(errorToString({ additionalInfo: { list } })).toContain('| m ');
+        for (const { value: table } of build.mock.results) {
+          expect((table as string).length).toBeLessThan(1_000_000);
+        }
+      }
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it('does not wrap text beside a deeply nested error to a character a line', () => {
+    const failed = Object.assign(new Error('m'), { stack: undefined });
+    let list: unknown[] = [failed, 'x'.repeat(20_000)];
+    for (let level = 0; level < 18; level++) {
+      list = [list];
+    }
+    expect(errorToString({ additionalInfo: { list } }).length).toBeLessThan(
+      400_000,
+    );
+  });
+
+  it('prints a list of hundreds of errors in full', () => {
+    const errors = Array.from({ length: 1000 }, (_, index) =>
+      Object.assign(new Error(`failure ${index}`), { stack: undefined }),
+    );
+    const rendered = errorToString({ additionalInfo: { errors } });
+    expect(rendered).toContain('failure 999');
+    expect(rendered).not.toContain('max length');
+  });
+
+  it('starts a row at a lone carriage return, as at any line break', () => {
+    const rendered = errorToString(
+      { message: '50%\r100%', additionalInfo: { 'a\rb': 'c\r\nd' } },
+      40,
+    );
+    expect(rendered).not.toContain('\r');
+    for (const line of rendered.split('\n')) {
+      expect(line).toHaveLength(40);
+    }
+    expect(
+      errorToString('\r'.repeat(5000), 80, { maxRenderLength: 1000 }),
+    ).toContain('[max length');
   });
 });

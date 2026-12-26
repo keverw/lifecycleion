@@ -1279,6 +1279,8 @@ interface RedactState {
    * renderer. Told to the budget only when the result holding it is what the caller gets.
    */
   didMarkCycle: boolean;
+  /** The snapshot this pass took of each `sensitiveFieldNames`, by the list it was taken of. */
+  listSnapshots: WeakMap<object, { names: unknown }>;
   /**
    * Whether the renderer this pass is for is already printing an object, which holds the
    * value being walked. It prints such an object as {@link CIRCULAR}, and could not tell a
@@ -1363,10 +1365,10 @@ export function carryOwnList(copy: object, source: object): void {
 /**
  * Keep the `sensitiveFieldNames` of `value` for the masked `copy` made from it.
  *
- * For a renderer, beside the copy and by reference: any number of objects can share one long
- * list, and the renderer copies a list when it reads it. For any other caller, on the copy where
- * a list that is hidden from enumeration or inherited was not copied with the rest, and as a
- * snapshot, so that neither the original nor a live getter is handed out.
+ * For a renderer, beside the copy. For any other caller, on the copy, where a list that is
+ * hidden from enumeration or inherited was not copied with the rest. A snapshot either way, since
+ * a `redactFunction` that runs later can change the original. Taken once for each list, since any
+ * number of objects can share a long one.
  */
 function keepOwnList(copy: object, value: object, state: RedactState): void {
   const isForRenderer = state.isBeingRendered !== undefined;
@@ -1378,22 +1380,16 @@ function keepOwnList(copy: object, value: object, state: RedactState): void {
   // What `value` is a copy of has any list that is hidden from enumeration.
   const origin = state.aliases?.get(value);
   const list = ownLists.get(value) ??
-    readOwnList(value) ??
-    (origin === undefined ? undefined : readOwnList(origin)) ?? {
+    readOwnList(value, state) ??
+    (origin === undefined ? undefined : readOwnList(origin, state)) ?? {
       names: undefined,
     };
 
   if (isForRenderer) {
     ownLists.set(copy, list);
   } else if (list.names !== undefined) {
-    const names = snapshotList(list.names);
-
     Object.defineProperty(copy, 'sensitiveFieldNames', {
-      // One that is no list of names becomes `null`, which fails closed.
-      value:
-        names?.every((name) => typeof name === 'string') === true
-          ? names
-          : null,
+      value: Array.isArray(list.names) ? [...(list.names as unknown[])] : null,
       writable: true,
       configurable: true,
       enumerable: false,
@@ -1401,14 +1397,42 @@ function keepOwnList(copy: object, value: object, state: RedactState): void {
   }
 }
 
-/** The `sensitiveFieldNames` of `value`, when it has one. One that cannot be read is `null`. */
-function readOwnList(value: object): { names: unknown } | undefined {
+/**
+ * A snapshot of the `sensitiveFieldNames` of `value`, when it has one. One that cannot be read or
+ * is no list of names is `null`, which fails closed.
+ */
+function readOwnList(
+  value: object,
+  state: RedactState,
+): { names: unknown } | undefined {
   try {
-    const names: unknown = isObjectPrototypeMember(value, 'sensitiveFieldNames')
+    const raw: unknown = isObjectPrototypeMember(value, 'sensitiveFieldNames')
       ? undefined
       : Reflect.get(value, 'sensitiveFieldNames');
 
-    return names === undefined ? undefined : { names };
+    if (raw === undefined) {
+      return undefined;
+    }
+
+    const known = isObjectLike(raw) ? state.listSnapshots.get(raw) : undefined;
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const names = snapshotList(raw);
+    const list = {
+      names:
+        names?.every((name) => typeof name === 'string') === true
+          ? names
+          : null,
+    };
+
+    if (isObjectLike(raw)) {
+      state.listSnapshots.set(raw, list);
+    }
+
+    return list;
   } catch {
     return { names: null };
   }
@@ -2322,6 +2346,7 @@ export function redactMatchedPaths(
     didCutCycle: false,
     didMarkCycle: false,
     walkResults: new WeakMap(),
+    listSnapshots: new WeakMap(),
     routeDependentResults: 0,
     entriesLeft: MAX_REDACTION_ENTRIES,
     scanLeft: MAX_REDACTION_ENTRIES,

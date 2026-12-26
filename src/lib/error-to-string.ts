@@ -694,6 +694,54 @@ function entriesToText(
   return `{${parts.join(',')}}`;
 }
 
+/**
+ * The rows of an array that holds a table: one for each element that does, and one for each run
+ * of elements between them, joined as they are in an array of text alone.
+ */
+function elementsToEntries(
+  parts: (string | KeyValueASCIITable | NestedKeyValueEntry[])[],
+): NestedKeyValueEntry[] {
+  const entries: NestedKeyValueEntry[] = [];
+  let run: string[] = [];
+
+  const endRun = (end: number): void => {
+    if (run.length > 0) {
+      const start = end - run.length;
+
+      entries.push({
+        key: run.length === 1 ? `[${start}]` : `[${start}-${end - 1}]`,
+        value: run.join(', '),
+      });
+      run = [];
+    }
+  };
+
+  for (const [index, part] of parts.entries()) {
+    if (typeof part === 'string') {
+      run.push(part);
+
+      continue;
+    }
+
+    endRun(index);
+    entries.push({ key: `[${index}]`, value: part });
+  }
+
+  endRun(parts.length);
+
+  return entries;
+}
+
+/** Whether a rendered value is, or has below it, a table. */
+function holdsTable(
+  value: string | KeyValueASCIITable | NestedKeyValueEntry[],
+): value is KeyValueASCIITable | NestedKeyValueEntry[] {
+  return (
+    value instanceof KeyValueASCIITable ||
+    (Array.isArray(value) && value.some((entry) => holdsTable(entry.value)))
+  );
+}
+
 function renderedValueToText(
   value: string | KeyValueASCIITable | NestedKeyValueEntry[],
   path: string,
@@ -1093,14 +1141,7 @@ function errorToASCIITable(
 
   if (error && typeof error === 'object') {
     const err = error as Record<string, unknown>;
-
-    // The header and borders, as many lines as two rows. Only for a table inside another, which
-    // a payload can hold any number of, so a small allowance still goes to the error itself.
-    // Not once per enclosing level, as a row's text is: that cut a list of several hundred
-    // errors at little more than half the allowance.
-    if (depth > 0) {
-      chargeUnits(budget, 2 * rowFrameCost(maxRowLength, 0));
-    }
+    let hasMember = false;
 
     table.addRow('Key', 'Value');
     let ownPaths: RedactPath[] | null | undefined;
@@ -1127,6 +1168,7 @@ function errorToASCIITable(
       const read = readMemberOrThrew(err, key);
 
       if (isReadFailure(read)) {
+        hasMember = true;
         reportRender(read.error, joinPath(path, key));
         chargeUnits(budget, rowFrameCost(maxRowLength, depth));
         table.addRow(label, UNRENDERABLE_VALUE);
@@ -1166,6 +1208,8 @@ function errorToASCIITable(
       // went the same way. A read that threw has already been marked above, so the only
       // thing this drops is a member that is genuinely absent.
       if (value !== undefined && value !== null) {
+        hasMember = true;
+
         // The row's framing, exactly as the `additionalInfo` and nested walks charge it:
         // every row is padded out to the table width and re-indented once per enclosing
         // level, and none of that is any string this walk produces.
@@ -1259,6 +1303,45 @@ function errorToASCIITable(
     // addressed by the parent's entries as a whole or not at all - the parent's walk has
     // already run by the time this is reached - and its own list covers its own contents.
     const sensitivePaths = ownPaths === undefined ? [] : ownPaths;
+
+    // Something thrown that has none of what an error has, such as `{ reason: 'quota' }`, is a
+    // value to print and not an error without content. Under its own list, as it is anywhere else.
+    if (
+      depth === 0 &&
+      !hasMember &&
+      !isInfoUnreadable &&
+      !hasInfo &&
+      !hasCause &&
+      !isReadFailure(cause) &&
+      !stack &&
+      !isErrorValue(err)
+    ) {
+      // It is on the path already, as the error this table is for.
+      seen.delete(err);
+      chargeUnits(budget, rowFrameCost(maxRowLength, depth));
+
+      const rendered = stringifyValue(
+        err,
+        path,
+        maxRowLength,
+        seen,
+        depth + 1,
+        budget,
+        redactFunction,
+        report,
+        reportRender,
+      );
+
+      const isEmpty =
+        rendered === '' || (Array.isArray(rendered) && rendered.length === 0);
+
+      table.addRow(
+        'Value',
+        isEmpty ? (Array.isArray(err) ? '[]' : '{}') : rendered,
+      );
+
+      return table;
+    }
 
     // Marked, not dropped. `hasInfo` is false for a read that refused, so this is the row
     // that keeps an unreadable `additionalInfo` from rendering as an absent one. The
@@ -1847,6 +1930,8 @@ function chargeKeyRow(
   levels: number,
   breakCost: number,
 ): string {
+  key = normalizeLineBreaks(key);
+
   // Each line break in a key starts a row, so what is left has to pay for those as well.
   let lines = Math.max(1, Math.floor(budget.remaining / breakCost));
   let end = key.indexOf('\n');
@@ -1903,6 +1988,11 @@ function lineCost(maxRowLength: number, depth: number): number {
   return Math.max(MIN_ROW_COST, maxRowLength) * (depth + 1);
 }
 
+/** One form for every line break, so that a lone `\r` starts a row and is charged for it. */
+function normalizeLineBreaks(text: string): string {
+  return text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
+}
+
 /**
  * Charge text written into a table, cutting it where the budget runs out.
  *
@@ -1917,6 +2007,8 @@ function chargeLines(
   levels: number,
   breakCost: number,
 ): string {
+  text = normalizeLineBreaks(text);
+
   let cost = 0;
   let start = 0;
 
@@ -2153,6 +2245,47 @@ function maskUnderOwnList(
     : masked;
 }
 
+/**
+ * The table of an error inside another value, `maxRowLength` wide with the frame around it.
+ *
+ * Charged for at least its header, its borders and one row. Each row already pays once per
+ * enclosing level, which covers them in a table that has a few, but one with none is not free,
+ * and a payload can hold any number of those.
+ */
+function nestedErrorTable(
+  error: object,
+  path: string,
+  maxRowLength: number,
+  seen: WeakSet<object>,
+  depth: number,
+  budget: RenderBudget,
+  redactFunction: RedactFieldFunction | undefined,
+  report: ReportFormatFailure,
+  reportRender: ReportFormatFailure,
+): KeyValueASCIITable {
+  const width = Math.max(KEY_VALUE_TABLE_MIN_WIDTH, maxRowLength - 4);
+  const remainingBefore = budget.remaining;
+  const table = errorToASCIITable(
+    error,
+    path,
+    width,
+    seen,
+    depth,
+    budget,
+    redactFunction,
+    report,
+    reportRender,
+  );
+  const shortfall =
+    4 * rowFrameCost(width, 0) - (remainingBefore - budget.remaining);
+
+  if (shortfall > 0) {
+    chargeUnits(budget, shortfall);
+  }
+
+  return table;
+}
+
 function stringifyValueInner(
   value: unknown,
   path: string,
@@ -2203,7 +2336,8 @@ function stringifyValueInner(
     }
 
     const source = masked as unknown[];
-    const parts: string[] = [];
+    const parts: (string | KeyValueASCIITable | NestedKeyValueEntry[])[] = [];
+    let hasTable = false;
 
     // The shared enumeration. Called inside the branch rather than once at the top: the
     // top-level `Array.isArray` above selects between two paths that enumerate different
@@ -2238,6 +2372,12 @@ function stringifyValueInner(
       CONTAINER_FRAME_COST * rowTextLevels(maxRowLength, depth),
     );
 
+    // What is left inside the indent of a row, where an element that is a table goes.
+    const elementRowLength = Math.max(
+      KEY_VALUE_TABLE_MIN_WIDTH,
+      maxRowLength - 4,
+    );
+
     for (let index = 0; index < shape.length; index++) {
       // The separator is charged, not the parts: a part was charged by the call that
       // produced it, and charging it again here would bill a leaf once per level above
@@ -2262,7 +2402,7 @@ function stringifyValueInner(
         const result = stringifyValue(
           item,
           joinPath(path, String(index)),
-          maxRowLength,
+          elementRowLength,
           seen,
           depth + 1,
           budget,
@@ -2276,8 +2416,10 @@ function stringifyValueInner(
         // value containing a comma from reading as two entries.
         if (typeof result === 'string') {
           parts.push(result);
-        } else if (result instanceof KeyValueASCIITable) {
-          parts.push(result.toString());
+        } else if (holdsTable(result)) {
+          // A row of its own, below: joined into one cell, its borders would be wrapped.
+          hasTable = true;
+          parts.push(result);
         } else {
           let text = entriesToText(result, path, reportRender);
           const levels = rowTextLevels(maxRowLength, depth);
@@ -2295,9 +2437,18 @@ function stringifyValueInner(
           chargeMarker(budget, UNRENDERABLE_VALUE, maxRowLength, depth),
         );
       }
+
+      // Text after a table starts a row of its own.
+      if (
+        typeof parts[index] === 'string' &&
+        index > 0 &&
+        typeof parts[index - 1] !== 'string'
+      ) {
+        chargeUnits(budget, rowFrameCost(elementRowLength, depth));
+      }
     }
 
-    return parts.join(', ');
+    return hasTable ? elementsToEntries(parts) : (parts as string[]).join(', ');
   } else if (typeof value === 'object' && value !== null) {
     // The shared brand check rather than a local `instanceof`, for the reason `toError`
     // documents: an error from a `vm` context, an iframe, or a jsdom window fails this
@@ -2326,10 +2477,10 @@ function stringifyValueInner(
         // Nothing above addresses it, so it starts a fresh path root: the parent's list
         // addresses it as a whole or not at all, and its own `sensitiveFieldNames` covers
         // its own contents.
-        return errorToASCIITable(
+        return nestedErrorTable(
           value,
           path,
-          Math.max(KEY_VALUE_TABLE_MIN_WIDTH, maxRowLength - 4),
+          maxRowLength,
           seen,
           depth,
           budget,
@@ -2472,10 +2623,10 @@ function stringifyValueInner(
       const rawOwnList = readOwnList(asRecord);
 
       if (isErrorShaped && rawOwnList !== undefined) {
-        return errorToASCIITable(
+        return nestedErrorTable(
           value,
           path,
-          Math.max(KEY_VALUE_TABLE_MIN_WIDTH, maxRowLength - 4),
+          maxRowLength,
           seen,
           depth,
           budget,
@@ -2601,7 +2752,7 @@ function stringifyValueInner(
     const text = safeStringify(value, path, reportRender, budget);
 
     // A symbol's description can hold line breaks, each of which starts a padded row.
-    return text.includes('\n')
+    return /[\r\n]/.test(text)
       ? chargeCellText(budget, text, maxRowLength, depth)
       : chargeText(budget, text);
   }
