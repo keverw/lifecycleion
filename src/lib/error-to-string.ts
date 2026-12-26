@@ -2012,7 +2012,8 @@ function stringifyValue(
   const isTracked = typeof value === 'object' && value !== null;
 
   if (value === WITHHELD) {
-    return REDACTION_FAILED_MARKER;
+    // Charged like any other text: a mask that fails for every entry prints one of these each.
+    return chargeCellText(budget, REDACTION_FAILED_MARKER, maxRowLength, depth);
   }
 
   if (isTracked) {
