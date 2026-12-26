@@ -1331,6 +1331,55 @@ function rendererCut(
 }
 
 /**
+ * For a renderer, the entry that names the `sensitiveFieldNames` `value` carries, or something
+ * inside it. It masks the whole of `value`: a masked list could no longer say what to hide, and
+ * the renderer would then print it. A value with no list has nothing for the entry to name.
+ */
+function entryNamingOwnList(
+  value: unknown,
+  nodes: readonly RedactPathNode[],
+  depth: number,
+  state: RedactState,
+): string | undefined {
+  // Not asked of the value the pass was handed, whose list has been read already.
+  if (
+    state.isBeingRendered === undefined ||
+    depth <= state.depthOffset ||
+    !isObjectLike(value)
+  ) {
+    return undefined;
+  }
+
+  const entry = firstEntryOver(nodes, (node) => {
+    const list = node.children.get('sensitiveFieldNames');
+
+    return list?.exact ?? list?.below;
+  });
+
+  return entry !== undefined &&
+    // A copy need not have a list that is hidden from enumeration, so its source is asked too.
+    (hasOwnList(value) || hasOwnList(state.aliases?.get(value)))
+    ? entry
+    : undefined;
+}
+
+/** Whether `value` carries a `sensitiveFieldNames`, counting one that cannot be read. */
+function hasOwnList(value: object | undefined): boolean {
+  if (value === undefined) {
+    return false;
+  }
+
+  try {
+    return (
+      !isObjectPrototypeMember(value, 'sensitiveFieldNames') &&
+      Reflect.get(value, 'sensitiveFieldNames') !== undefined
+    );
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Give a masked copy the `sensitiveFieldNames` of what it was made from, where a list that is
  * hidden from enumeration or inherited was not copied with the rest. Neither the original
  * nor a live getter is kept. An unreadable list becomes `null`, which fails closed.
@@ -1409,6 +1458,15 @@ function redactPathsInner(
     return value === WITHHELD ? WITHHELD : CIRCULAR;
   }
 
+  // An `undefined` list counts as none. A mask in its place would read as an unusable one.
+  if (
+    value === undefined &&
+    state.isBeingRendered !== undefined &&
+    path.at(-1)?.key === 'sensitiveFieldNames'
+  ) {
+    return UNCHANGED;
+  }
+
   // The index nodes this route is standing on, resolved once. Every question the walk asks
   // of the path list - does this node match, does anything point below it, and which
   // position the memo keys on - is answered off this set and off nothing else about the
@@ -1416,7 +1474,9 @@ function redactPathsInner(
   // also stops each level re-descending the index from the root, which was `O(depth)` per
   // node walked.
   const nodes = findRedactPathNodes(paths, path);
-  const matched = firstEntryOver(nodes, (node) => node.exact);
+  const matched =
+    firstEntryOver(nodes, (node) => node.exact) ??
+    entryNamingOwnList(value, nodes, path.length, state);
 
   if (matched !== undefined) {
     // Marked before the attempt, not after: a mask that throws still yields the failure

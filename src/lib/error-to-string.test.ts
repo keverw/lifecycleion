@@ -3091,6 +3091,52 @@ describe('sensitiveFieldNames and nested objects', () => {
     ).not.toContain('private-value');
   });
 
+  it('leave an object alone when the list they name does not exist', () => {
+    const rendered = causeOf(undefined, {
+      additionalInfo: {
+        inner: { status: 'ready' },
+        unset: { state: 'pending', sensitiveFieldNames: undefined },
+        items: [
+          { id: 'visible' },
+          { token: 'private-value', sensitiveFieldNames: ['token'] },
+        ],
+      },
+      sensitiveFieldNames: [
+        'inner.sensitiveFieldNames',
+        'unset.sensitiveFieldNames',
+        'items[*].sensitiveFieldNames',
+      ],
+    });
+    expect(rendered).toContain('ready');
+    expect(rendered).toContain('pending');
+    expect(rendered).toContain('visible');
+    expect(rendered).not.toContain('private-value');
+  });
+
+  it('hide the whole object when its list is hidden from enumeration or unreadable', () => {
+    const list = { value: ['token'], enumerable: false };
+    const refuse = {
+      get(): unknown {
+        throw new Error('unavailable');
+      },
+    };
+    for (const inner of [
+      Object.defineProperty({ id: 'private-id' }, 'sensitiveFieldNames', list),
+      Object.defineProperty(
+        { id: 'private-id' },
+        'sensitiveFieldNames',
+        refuse,
+      ),
+    ]) {
+      expect(
+        causeOf(undefined, {
+          additionalInfo: { inner },
+          sensitiveFieldNames: ['inner.sensitiveFieldNames'],
+        }),
+      ).not.toContain('private-id');
+    }
+  });
+
   it('print an object that refers back to its parent once', () => {
     const parent: Record<string, unknown> = { name: 'parent-name' };
     parent.child = {
@@ -3389,6 +3435,56 @@ describe('a value that is no object', () => {
       expect(rendered).not.toContain('12345');
       for (const { value: table } of build.mock.results) {
         expect((table as string).length).toBeLessThan(13_000);
+      }
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it('prints a long list of numbers in full when the output fits', () => {
+    const rendered = errorToString({
+      additionalInfo: { ids: Array.from({ length: 90_000 }, () => 12_345) },
+    });
+    expect(rendered.length).toBeLessThan(1_000_000);
+    expect(rendered).not.toContain('max length');
+    expect(rendered.split('12345')).toHaveLength(90_001);
+  });
+
+  it('charges the rows and markers of what it cannot print, before the table is built', () => {
+    const refusing = (key: string): object =>
+      Object.defineProperty({ sensitiveFieldNames: [] }, key, {
+        enumerable: true,
+        get() {
+          throw new Error('unavailable');
+        },
+      });
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const many = (value: unknown): unknown[] =>
+      Array.from({ length: 5000 }, () => value);
+    const circular: { list?: unknown[] } = {};
+    circular.list = many(circular);
+    const build = spyOn(KeyValueASCIITable.prototype, 'toString');
+    try {
+      for (const cause of [
+        many({ sensitiveFieldNames: null }),
+        many({ cause: 1, sensitiveFieldNames: null }),
+        many({ cause: 1, sensitiveFieldNames: [] }),
+        many(refusing('additionalInfo')),
+        many(refusing('cause')),
+        many(revoked.proxy),
+        circular,
+        Symbol('x\n'.repeat(4000)),
+      ]) {
+        build.mockClear();
+        errorToString({ cause }, 80, {
+          maxRenderLength: 10_000,
+          onFormatError: () => {},
+        });
+        for (const { value: table } of build.mock.results) {
+          // Each small table inside has borders and a header the allowance does not count.
+          expect((table as string).length).toBeLessThan(20_000);
+        }
       }
     } finally {
       build.mockRestore();
