@@ -270,6 +270,23 @@ describe('maskEmail', () => {
     }
   });
 
+  test('hides text that the mask character itself separates from the hostname', () => {
+    for (const [value, maskChar, masked] of [
+      ['sue@corp.example#Jones', '#', 's#e@c##p.example######'],
+      ['sue@corp.example#J. Jones', '#', 's#e@c##p.example##. #####'],
+      ['sue@corp.example+Jones', '+', 's+e@c++p.example++++++'],
+      ['sue@corp.example*Jones', '*', 's*e@c**p.example******'],
+      ['a@b, sue@corp.example#Jones', '#', '########@c##p.example######'],
+      [
+        'sue@corp.example(Jones)',
+        '(-)',
+        's(-)e@c(-)(-)p.example((-)(-)(-)(-)(-))',
+      ],
+    ] as const) {
+      expect(maskEmail(value, maskChar)).toBe(masked);
+    }
+  });
+
   test('keeps masking a whole hostname as maskDomain does', () => {
     for (const host of [
       'corp.example.',
