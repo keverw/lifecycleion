@@ -6,203 +6,163 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "default": "./dist/index.js"
+      "import": "./dist/index.js"
     },
     "./arrays": {
       "types": "./dist/lib/arrays.d.ts",
-      "import": "./dist/lib/arrays.js",
-      "default": "./dist/lib/arrays.js"
+      "import": "./dist/lib/arrays.js"
     },
     "./ascii-tables": {
       "types": "./dist/lib/ascii-tables/index.d.ts",
-      "import": "./dist/lib/ascii-tables/index.js",
-      "default": "./dist/lib/ascii-tables/index.js"
+      "import": "./dist/lib/ascii-tables/index.js"
     },
     "./clamp": {
       "types": "./dist/lib/clamp.d.ts",
-      "import": "./dist/lib/clamp.js",
-      "default": "./dist/lib/clamp.js"
+      "import": "./dist/lib/clamp.js"
     },
     "./constants": {
       "types": "./dist/lib/constants.d.ts",
-      "import": "./dist/lib/constants.js",
-      "default": "./dist/lib/constants.js"
+      "import": "./dist/lib/constants.js"
     },
     "./curly-brackets": {
       "types": "./dist/lib/curly-brackets.d.ts",
-      "import": "./dist/lib/curly-brackets.js",
-      "default": "./dist/lib/curly-brackets.js"
+      "import": "./dist/lib/curly-brackets.js"
     },
     "./datamask": {
       "types": "./dist/lib/datamask.d.ts",
-      "import": "./dist/lib/datamask.js",
-      "default": "./dist/lib/datamask.js"
+      "import": "./dist/lib/datamask.js"
     },
     "./deep-clone": {
       "types": "./dist/lib/deep-clone.d.ts",
-      "import": "./dist/lib/deep-clone.js",
-      "default": "./dist/lib/deep-clone.js"
+      "import": "./dist/lib/deep-clone.js"
     },
     "./dev-mode": {
       "types": "./dist/lib/dev-mode.d.ts",
-      "import": "./dist/lib/dev-mode.js",
-      "default": "./dist/lib/dev-mode.js"
+      "import": "./dist/lib/dev-mode.js"
     },
     "./domain-utils": {
       "types": "./dist/lib/domain-utils/domain-utils.d.ts",
-      "import": "./dist/lib/domain-utils/domain-utils.js",
-      "default": "./dist/lib/domain-utils/domain-utils.js"
+      "import": "./dist/lib/domain-utils/domain-utils.js"
     },
     "./error-to-string": {
       "types": "./dist/lib/error-to-string.d.ts",
-      "import": "./dist/lib/error-to-string.js",
-      "default": "./dist/lib/error-to-string.js"
+      "import": "./dist/lib/error-to-string.js"
     },
     "./global-event-target": {
       "types": "./dist/lib/global-event-target.d.ts",
-      "import": "./dist/lib/global-event-target.js",
-      "default": "./dist/lib/global-event-target.js"
+      "import": "./dist/lib/global-event-target.js"
     },
     "./event-emitter": {
       "types": "./dist/lib/event-emitter.d.ts",
-      "import": "./dist/lib/event-emitter.js",
-      "default": "./dist/lib/event-emitter.js"
+      "import": "./dist/lib/event-emitter.js"
     },
     "./id-helpers": {
       "types": "./dist/lib/id-helpers.d.ts",
-      "import": "./dist/lib/id-helpers.js",
-      "default": "./dist/lib/id-helpers.js"
+      "import": "./dist/lib/id-helpers.js"
     },
     "./is-function": {
       "types": "./dist/lib/is-function.d.ts",
-      "import": "./dist/lib/is-function.js",
-      "default": "./dist/lib/is-function.js"
+      "import": "./dist/lib/is-function.js"
     },
     "./is-number": {
       "types": "./dist/lib/is-number.d.ts",
-      "import": "./dist/lib/is-number.js",
-      "default": "./dist/lib/is-number.js"
+      "import": "./dist/lib/is-number.js"
     },
     "./is-promise": {
       "types": "./dist/lib/is-promise.d.ts",
-      "import": "./dist/lib/is-promise.js",
-      "default": "./dist/lib/is-promise.js"
+      "import": "./dist/lib/is-promise.js"
     },
     "./json-helpers": {
       "types": "./dist/lib/json-helpers.d.ts",
-      "import": "./dist/lib/json-helpers.js",
-      "default": "./dist/lib/json-helpers.js"
+      "import": "./dist/lib/json-helpers.js"
     },
     "./is-boolean": {
       "types": "./dist/lib/is-boolean.d.ts",
-      "import": "./dist/lib/is-boolean.js",
-      "default": "./dist/lib/is-boolean.js"
+      "import": "./dist/lib/is-boolean.js"
     },
     "./is-plain-object": {
       "types": "./dist/lib/is-plain-object.d.ts",
-      "import": "./dist/lib/is-plain-object.js",
-      "default": "./dist/lib/is-plain-object.js"
+      "import": "./dist/lib/is-plain-object.js"
     },
     "./lru-cache": {
       "types": "./dist/lib/lru-cache/index.d.ts",
-      "import": "./dist/lib/lru-cache/index.js",
-      "default": "./dist/lib/lru-cache/index.js"
+      "import": "./dist/lib/lru-cache/index.js"
     },
     "./lifecycle-manager": {
       "types": "./dist/lib/lifecycle-manager/index.d.ts",
-      "import": "./dist/lib/lifecycle-manager/index.js",
-      "default": "./dist/lib/lifecycle-manager/index.js"
+      "import": "./dist/lib/lifecycle-manager/index.js"
     },
     "./logger": {
       "types": "./dist/lib/logger/index.d.ts",
-      "import": "./dist/lib/logger/index.js",
-      "default": "./dist/lib/logger/index.js"
+      "import": "./dist/lib/logger/index.js"
     },
     "./padding-utils": {
       "types": "./dist/lib/padding-utils.d.ts",
-      "import": "./dist/lib/padding-utils.js",
-      "default": "./dist/lib/padding-utils.js"
+      "import": "./dist/lib/padding-utils.js"
     },
     "./process-signal-manager": {
       "types": "./dist/lib/process-signal-manager.d.ts",
-      "import": "./dist/lib/process-signal-manager.js",
-      "default": "./dist/lib/process-signal-manager.js"
+      "import": "./dist/lib/process-signal-manager.js"
     },
     "./promise-protected-resolver": {
       "types": "./dist/lib/promise-protected-resolver.d.ts",
-      "import": "./dist/lib/promise-protected-resolver.js",
-      "default": "./dist/lib/promise-protected-resolver.js"
+      "import": "./dist/lib/promise-protected-resolver.js"
     },
     "./retry-utils": {
       "types": "./dist/lib/retry-utils/index.d.ts",
-      "import": "./dist/lib/retry-utils/index.js",
-      "default": "./dist/lib/retry-utils/index.js"
+      "import": "./dist/lib/retry-utils/index.js"
     },
     "./safe-handle-callback": {
       "types": "./dist/lib/safe-handle-callback.d.ts",
-      "import": "./dist/lib/safe-handle-callback.js",
-      "default": "./dist/lib/safe-handle-callback.js"
+      "import": "./dist/lib/safe-handle-callback.js"
     },
     "./single-event-observer": {
       "types": "./dist/lib/single-event-observer.d.ts",
-      "import": "./dist/lib/single-event-observer.js",
-      "default": "./dist/lib/single-event-observer.js"
+      "import": "./dist/lib/single-event-observer.js"
     },
     "./sleep": {
       "types": "./dist/lib/sleep.d.ts",
-      "import": "./dist/lib/sleep.js",
-      "default": "./dist/lib/sleep.js"
+      "import": "./dist/lib/sleep.js"
     },
     "./strings": {
       "types": "./dist/lib/strings.d.ts",
-      "import": "./dist/lib/strings.js",
-      "default": "./dist/lib/strings.js"
+      "import": "./dist/lib/strings.js"
     },
     "./tmp-dir": {
       "types": "./dist/lib/tmp-dir.d.ts",
-      "import": "./dist/lib/tmp-dir.js",
-      "default": "./dist/lib/tmp-dir.js"
+      "import": "./dist/lib/tmp-dir.js"
     },
     "./stringify-value": {
       "types": "./dist/lib/stringify-value.d.ts",
-      "import": "./dist/lib/stringify-value.js",
-      "default": "./dist/lib/stringify-value.js"
+      "import": "./dist/lib/stringify-value.js"
     },
     "./to-error": {
       "types": "./dist/lib/to-error.d.ts",
-      "import": "./dist/lib/to-error.js",
-      "default": "./dist/lib/to-error.js"
+      "import": "./dist/lib/to-error.js"
     },
     "./serialize-error": {
       "types": "./dist/lib/serialize-error/index.d.ts",
-      "import": "./dist/lib/serialize-error/index.js",
-      "default": "./dist/lib/serialize-error/index.js"
+      "import": "./dist/lib/serialize-error/index.js"
     },
     "./unix-time-helpers": {
       "types": "./dist/lib/unix-time-helpers.d.ts",
-      "import": "./dist/lib/unix-time-helpers.js",
-      "default": "./dist/lib/unix-time-helpers.js"
+      "import": "./dist/lib/unix-time-helpers.js"
     },
     "./http-client": {
       "types": "./dist/lib/http-client/index.d.ts",
-      "import": "./dist/lib/http-client/index.js",
-      "default": "./dist/lib/http-client/index.js"
+      "import": "./dist/lib/http-client/index.js"
     },
     "./http-client-xhr": {
       "types": "./dist/lib/http-client-xhr/index.d.ts",
-      "import": "./dist/lib/http-client-xhr/index.js",
-      "default": "./dist/lib/http-client-xhr/index.js"
+      "import": "./dist/lib/http-client-xhr/index.js"
     },
     "./http-client-node": {
       "types": "./dist/lib/http-client-node/index.d.ts",
-      "import": "./dist/lib/http-client-node/index.js",
-      "default": "./dist/lib/http-client-node/index.js"
+      "import": "./dist/lib/http-client-node/index.js"
     },
     "./http-client-mock": {
       "types": "./dist/lib/http-client-mock/index.d.ts",
-      "import": "./dist/lib/http-client-mock/index.js",
-      "default": "./dist/lib/http-client-mock/index.js"
+      "import": "./dist/lib/http-client-mock/index.js"
     }
   },
   "main": "./dist/index.js",

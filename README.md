@@ -47,7 +47,7 @@ yarn add lifecycleion
 bun add lifecycleion
 ```
 
-Lifecycleion ships ES modules only. A CommonJS file can still load any entry point with `require()`, which Node.js supports for ES modules.
+Lifecycleion ships ES modules only, so load it with `import`. `require()` is not supported. A CommonJS file can use `await import()`.
 
 ### Peer Dependency: `tldts`
 
