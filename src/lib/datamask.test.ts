@@ -262,18 +262,23 @@ describe('maskEmail', () => {
     );
   });
 
-  test('keeps the shape of an address masked before with the same character', () => {
-    for (const maskChar of ['*', '#', '•', '+', '–', 'x', '(-)']) {
-      const once = maskEmail('test@mail.example.com', maskChar);
+  test('hides more of an address that is masked again, never less', () => {
+    const once = maskEmail('test@example.com');
 
-      expect(maskEmail(once, maskChar)).toEndWith('.com');
-    }
+    expect(once).toBe('t**t@e****le.com');
+    expect(maskEmail(once)).toBe('t**t@e******.***');
   });
 
   test('hides text that the mask character itself separates from the hostname', () => {
     for (const [value, maskChar, masked] of [
       ['sue@corp.example#Jones', '#', 's#e@c##p.example######'],
       ['sue@corp.example#J. Jones', '#', 's#e@c##p.example##. #####'],
+      ['sue@corp.example#Jane.Doe', '#', 's#e@c##p.example#####.###'],
+      [
+        'sue@corp.example# Jane.Doe',
+        '# ',
+        's# e@c# # p.example# # # # # .# # # ',
+      ],
       ['sue@corp.example+Jones', '+', 's+e@c++p.example++++++'],
       ['sue@corp.example*Jones', '*', 's*e@c**p.example******'],
       ['a@b, sue@corp.example#Jones', '#', '########@c##p.example######'],
@@ -295,8 +300,6 @@ describe('maskEmail', () => {
       'münchen.example',
       'mu\u0308nchen.example',
       'i❤️corp.example',
-      'c**p.example',
-      'c••p.example',
       'xn--mnchen-3ya.example',
       'mail‑server.example',
       'a﹣b.example',
