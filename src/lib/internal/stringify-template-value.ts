@@ -30,6 +30,7 @@ import {
   TRUNCATED_LENGTH,
   type RenderBudget,
   type TruncationReason,
+  CIRCULAR_REFERENCE,
 } from './render-budget';
 
 /**
@@ -327,7 +328,7 @@ function renderNested(
       // A cycle is cut where it closes, rather than collapsing everything above it.
       noteTruncation(budget, 'circular');
 
-      return charge(budget, quote('[circular]'));
+      return charge(budget, quote(CIRCULAR_REFERENCE));
     }
 
     if (depth >= MAX_RENDER_DEPTH) {

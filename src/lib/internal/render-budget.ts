@@ -24,6 +24,9 @@ export const MAX_RENDER_DEPTH = 100;
 /** Emitted where the walk stopped, so a truncated render never looks complete. */
 export const TRUNCATED = '[max depth exceeded]';
 
+/** Written in place of an object that is inside itself, where rendered text or a masked copy meets it again. */
+export const CIRCULAR_REFERENCE = '[circular]';
+
 /**
  * How much text one render may produce before it stops.
  *

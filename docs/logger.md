@@ -556,6 +556,8 @@ logger.info('API call', {
 
 Naming a plain object or an array in `redactedKeys` masks **each value inside it** and keeps the shape, so a structured sink still receives an object or an array rather than one masked string.
 
+Naming the `sensitiveFieldNames` of a plain object or array inside `params`, such as `inner.sensitiveFieldNames`, or an item in that list, masks everything in `inner`, as it does in [`errorToString()`](./error-to-string.md#additional-info--sensitive-fields). The logger does not apply such a list by itself.
+
 Any **other** value whose string form is produced rather than being the value itself - an `Error`, a `Date`, a `URL`, a `Map`, a class instance, a function, a symbol, and `null` or `undefined` - has no shape worth rebuilding and is replaced outright with `***REDACTED***`. It is deliberately not stringified and partially masked: the default keeps a value's first and last characters, and for a `URL` or a custom `toString` that is exactly where a secret tends to sit. A string shorter than 8 characters is replaced the same way, since a proportional mask of something that short hides almost nothing.
 
 Return `null` to defer to the default masking for that value, so you can special-case a few keys without reproducing the default for the rest:
@@ -600,7 +602,7 @@ Large graphs can also exhaust the bounded inspection budget and produce this mar
 
 The marker is deliberately distinct from an ordinary `***` mask. An operator seeing `***` concludes redaction worked, so a broken `redactFunction` would otherwise hide itself behind output that looks successful.
 
-Note that a cyclic `params` object is **not** a failure - it is walked and redacted normally.
+A `params` object that contains itself is **not** a failure. It is walked and redacted normally, and the message reads `[circular]` where it repeats, as it does with no redaction. So does `entry.redactedParams` where the loop runs through something that was masked. Any other loop stays a real one there, so a sink that serializes `redactedParams` itself has to handle it.
 
 `entry.params` is unaffected by any of this and still carries the raw values, exactly as it does on the success path. Only `entry.redactedParams` and the rendered `message` are substituted. A sink that wants to detect the condition should compare against the exported constant rather than hard-coding the literal.
 

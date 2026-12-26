@@ -212,7 +212,7 @@ stringifyValue(
 // '{"user":{"password":"h***********t"}}'
 ```
 
-A bare name addresses a top-level key. `user.password` and `items[0].token` address one location, while `items[*].token` and `items.*.token` address every element of an array. Naming a plain object or array masks each value inside it and keeps the shape. See [Wildcards Over Arrays](./logger.md#wildcards-over-arrays) for what a wildcard does and does not expand over.
+A bare name addresses a top-level key. `user.password` and `items[0].token` address one location, while `items[*].token` and `items.*.token` address every element of an array. Naming a plain object or array masks each value inside it and keeps the shape. So does naming the `sensitiveFieldNames` inside one, or an item in that list, as it does in [`errorToString()`](./error-to-string.md#additional-info--sensitive-fields). See [Wildcards Over Arrays](./logger.md#wildcards-over-arrays) for what a wildcard does and does not expand over.
 
 A path names a **location, not a value**, so one object reachable by two paths is masked only where it was named: `redactValue({ a, b: { ref: a } }, { redactedKeys: ['a.secret'] })` masks `a.secret` and hands `b.ref.secret` back as it came in. Name both to mask both. See [A Path Names a Location, Not a Value](./logger.md#a-path-names-a-location-not-a-value) for why, which covers this surface too.
 
@@ -233,7 +233,7 @@ A `toJSON` method is **not** called. `JSON.stringify` honors it, but this does n
 
 Masking a value the renderer prints whole replaces it with a **string** - nothing is rebuilt for it. That is what keeps the shape stable: `"[Map]"` before, `"***REDACTED***"` after. Only plain objects and arrays are ever rebuilt, because they are the only things either walk enters.
 
-Unreadable keys and cycles can force changes to values nobody named: a container whose keys cannot be read, and a container that holds itself once a mask has landed elsewhere in the payload. Redaction can copy around neither, and handing back the original would risk returning it unmasked. A cycle in a payload where nothing matched at all is left exactly as it came in.
+Unreadable keys and cycles can force changes to values nobody named: a container whose keys cannot be read becomes `***REDACTION FAILED***`, and a container that holds itself becomes `[circular]` where it repeats, when the loop runs through something that was masked or through the value you passed in. Redaction can copy around neither, and handing back the original would risk returning it unmasked. Any other cycle is left as it came in by `redactValue()`, and `stringifyValue()` renders it as `[circular]`.
 
 Opaque values such as errors and class instances also require inspection because template lookups can reach their properties. Each opaque graph has a 16,384-entry inspection allowance and a separate depth limit. If inspection cannot establish that a value is safe, redaction uses `***REDACTION FAILED***` and reports the failure. It does not return an unchecked reference.
 
