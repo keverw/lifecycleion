@@ -236,12 +236,12 @@ describe('maskEmail', () => {
       ['sue@corp.example (Sue Jones)', 's*e@c**p.example (*** *****)'],
       ['sue@corp.example (Sue J. Jones)', 's*e@c**p.example (*** *. *****)'],
       ['sue@corp.example, Sue Jones', 's*e@c**p.example, *** *****'],
-      ['sue@corp.example:Jones', 's*e@c**p.example:*****'],
-      ...['–', '—', '…', '+', '~', '|', '#', '/', '、', '（', '’'].map(
+      ['sue@corp.example:Jones', 's*e@c**p.e****le:*****'],
+      ...['–', '—', '…', '+', '~', '|', '/', '、', '（', '’'].map(
         (separator) =>
           [
             `sue@corp.example${separator}Jones`,
-            `s*e@c**p.example${separator}*****`,
+            `s*e@c**p.e****le${separator}*****`,
           ] as const,
       ),
       ['sue@corp.example\nJones', 's*e@c**p.example\n*****'],
@@ -250,8 +250,17 @@ describe('maskEmail', () => {
         '*********************@c**p.example (*** *****)',
       ],
       ['Sue Jones <sue@corp.example>', 'Sue*******<sue@c**p.example>'],
+      ['<sue@corp.example>, Sue', '<**e@c**p.example>, ***'],
+      ['sue@mail.acmecorp+west.com', 's*e@m**l.ac****rp+****.***'],
     ] as const) {
       expect(maskEmail(value)).toBe(masked);
+    }
+
+    // An invisible character is hidden with the text it separates.
+    for (const separator of ['\u200b', '\u200e', '\u00ad', '\u0085', '\0']) {
+      expect(maskEmail(`sue@corp.example${separator}Jones`)).toBe(
+        's*e@c**p.e****le******',
+      );
     }
 
     expect(maskEmail('sue@corp.example (Sue)', '#')).toBe(
@@ -263,33 +272,43 @@ describe('maskEmail', () => {
   });
 
   test('hides more of an address that is masked again, never less', () => {
-    const once = maskEmail('test@example.com');
+    const once = maskEmail('alice@m.acmeindustries.com');
 
-    expect(once).toBe('t**t@e****le.com');
-    expect(maskEmail(once)).toBe('t**t@e******.***');
+    expect(once).toBe('a**ce@m.acm********ies.com');
+    expect(maskEmail(once)).toBe('a**ce@m.a*m***********.***');
+    expect(maskEmail(once, '*', 100, 100)).toBe('*****@*.**************.***');
+    expect(maskEmail(once, null, 0, 0)).toBe(once);
+
+    // Masked with another character first.
+    expect(
+      maskEmail(maskEmail('alice@m.acmeindustries.com', '+'), '*', 0, 100),
+    ).toBe('a++ce@*.***++++++++***.***');
   });
 
   test('hides text that the mask character itself separates from the hostname', () => {
     for (const [value, maskChar, masked] of [
-      ['sue@corp.example#Jones', '#', 's#e@c##p.example######'],
-      ['sue@corp.example#J. Jones', '#', 's#e@c##p.example##. #####'],
-      ['sue@corp.example#Jane.Doe', '#', 's#e@c##p.example#####.###'],
+      ['sue@corp.example#Jones', '#', 's#e@c##p.e####le######'],
+      ['sue@corp.example#J. Jones', '#', 's#e@c##p.e####le##. #####'],
+      ['sue@corp.example#Jane.Doe', '#', 's#e@c##p.e####le#####.###'],
       [
         'sue@corp.example# Jane.Doe',
         '# ',
         's# e@c# # p.example# # # # # .# # # ',
       ],
-      ['sue@corp.example+Jones', '+', 's+e@c++p.example++++++'],
-      ['sue@corp.example*Jones', '*', 's*e@c**p.example******'],
-      ['a@b, sue@corp.example#Jones', '#', '########@c##p.example######'],
+      ['sue@corp.example+Jones', '+', 's+e@c++p.e++++le++++++'],
+      ['sue@corp.example*Jones', '*', 's*e@c**p.e****le******'],
+      ['a@b, sue@corp.example#Jones', '#', '########@c##p.e####le######'],
       [
         'sue@corp.example(Jones)',
         '(-)',
-        's(-)e@c(-)(-)p.example((-)(-)(-)(-)(-))',
+        's(-)e@c(-)(-)p.e(-)(-)(-)(-)le((-)(-)(-)(-)(-))',
       ],
     ] as const) {
       expect(maskEmail(value, maskChar)).toBe(masked);
     }
+
+    // No mask character at all is not one that the text after the hostname starts with.
+    expect(maskEmail('sue@corp.example (Sue)', '')).toBe('se@cp.example ()');
   });
 
   test('keeps masking a whole hostname as maskDomain does', () => {
@@ -305,6 +324,7 @@ describe('maskEmail', () => {
       'a﹣b.example',
       'l\u0387l.cat',
       'ｱ･ｲ.jp',
+      'نامه\u200cای.example',
       'mail.excel·lent.cat',
       'mail.example．co.jp',
       'mail.example。co。jp',
