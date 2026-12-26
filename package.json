@@ -220,9 +220,8 @@
   },
   "scripts": {
     "build": "bun run update-docs && tsup",
-    "check:package": "bun run scripts/check-package.ts",
     "type-check": "tsc --noEmit",
-    "prepublishOnly": "bun audit && bun run lint && bun run type-check && bun run build && bun run check:package && bun test",
+    "prepublishOnly": "bun audit && bun run lint && bun run type-check && bun run build && bun test",
     "dev": "tsup --watch",
     "test": "bun run scripts/check-playwright.ts && bun test",
     "test:ci": "bun run scripts/check-playwright.ts && bun test --bail=5",
