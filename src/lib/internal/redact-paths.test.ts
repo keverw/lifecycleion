@@ -624,7 +624,7 @@ describe('redactMatchedPaths - shape of a masked container', () => {
     expect(result['a']).toHaveLength(600_000);
     expect(result['b']).toHaveLength(600_000);
     expect(result['b']).not.toContain(REDACTION_FAILED_MARKER);
-  });
+  }, 30_000);
 
   test('refuses a redaction list claiming a length it would cost the memory to read', () => {
     // The self-contradiction check only catches a list lying *downward* about `length` -

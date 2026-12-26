@@ -41,7 +41,7 @@ isArray('hello'); // false
 
 ### removeEmptyStringsFromArray
 
-Returns a new array with empty or whitespace-only strings removed. Each item is trimmed before checking.
+Returns a new array with empty or whitespace-only strings removed. The strings that stay are returned trimmed.
 
 ```typescript
 removeEmptyStringsFromArray(['hello', '', '  ', 'world']);

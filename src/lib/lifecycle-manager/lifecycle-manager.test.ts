@@ -23,7 +23,7 @@ import {
 } from './errors';
 import type { LifecycleManagerEventMap } from './events';
 import { sleep } from '../sleep';
-import { coreOf } from './test-helpers';
+import { coreOf, deferred } from './test-helpers';
 import {
   TestComponent,
   SlowStartComponent,
@@ -2079,12 +2079,13 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
 
     test('original stop() finishing late still clears the stall after a retryStalled force retry stalled again', async () => {
       // Timeouts are clamped to minimums (1000ms graceful, 500ms force).
-      // stop() takes 2200ms — it floats through both the graceful and force phase
-      // timeouts and resolves ~200ms after retryStalled's force phase also stalls.
-      // onShutdownForce() takes 5000ms so it never resolves within the test window.
+      // stop() floats through both the graceful and force phase timeouts, and finishes
+      // after retryStalled's force phase also stalls. onShutdownForce() never does.
       // The only late resolution that fires is the original stop(). The retry issued a
       // newer stop token, but it continues the same stop, so that stop finishing clears
       // the stall.
+      const stopWork = deferred();
+
       class DualSlowComponent extends BaseComponent {
         constructor() {
           super(logger, {
@@ -2097,11 +2098,11 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
         public start(): void {}
 
         public async stop(): Promise<void> {
-          await sleep(2200); // outlasts graceful (1000ms) + force (500ms) + retry force (500ms)
+          await stopWork.promise;
         }
 
         public async onShutdownForce(): Promise<void> {
-          await sleep(5000); // intentionally never resolves within test window
+          await new Promise(() => {});
         }
       }
 
@@ -2131,9 +2132,8 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       expect(retryResult.stalledComponents).toHaveLength(1);
       expect(lifecycle.getComponentStatus('dual-slow')?.state).toBe('stalled');
 
-      // Wait for original stop() to resolve (~200ms after retryStalled returned) then
-      // a bit more. onShutdownForce() won't resolve for ~3000ms more.
-      await sleep(400);
+      stopWork.resolve();
+      await sleep(20);
 
       // The original stop finished, so the stall the force retry left is cleared
       expect(stalledResolvedEvents).toHaveLength(1);
@@ -2257,6 +2257,8 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
     }, 2500);
 
     test('graceful late resolution after force stall should not emit force completed', async () => {
+      const stopWork = deferred();
+
       class GracefulOutlastsForceComponent extends BaseComponent {
         constructor() {
           super(logger, {
@@ -2269,11 +2271,11 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
         public start(): void {}
 
         public async stop(): Promise<void> {
-          await sleep(1800);
+          await stopWork.promise;
         }
 
         public async onShutdownForce(): Promise<void> {
-          await sleep(5000);
+          await new Promise(() => {});
         }
       }
 
@@ -2304,7 +2306,8 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
         lifecycle.getComponentStatus('graceful-outlasts-force')?.state,
       ).toBe('stalled');
 
-      await sleep(400);
+      stopWork.resolve();
+      await sleep(20);
 
       expect(stalledResolvedEvents).toHaveLength(1);
       expect(forceCompletedEvents).toHaveLength(0);
@@ -4754,6 +4757,7 @@ describe('LifecycleManager - Bulk Operations', () => {
 
     test('forceStalled start should fail when component rejects start during active stop', async () => {
       const lifecycle = new LifecycleManager({ logger });
+      const stopWork = deferred();
 
       class RejectStartWhileStoppingComponent extends BaseComponent {
         private stopPromise: Promise<void> | null = null;
@@ -4778,7 +4782,7 @@ describe('LifecycleManager - Bulk Operations', () => {
 
           this.stopPromise = (async () => {
             try {
-              await sleep(1500);
+              await stopWork.promise;
             } finally {
               this.stopPromise = null;
             }
@@ -4793,10 +4797,9 @@ describe('LifecycleManager - Bulk Operations', () => {
       );
       await lifecycle.startComponent('reject-start-while-stopping');
 
-      const stopPromise = lifecycle.stopComponent(
+      const stopResult = await lifecycle.stopComponent(
         'reject-start-while-stopping',
       );
-      await sleep(1100);
 
       expect(
         lifecycle.getComponentStatus('reject-start-while-stopping')?.state,
@@ -4806,7 +4809,6 @@ describe('LifecycleManager - Bulk Operations', () => {
         'reject-start-while-stopping',
         { forceStalled: true },
       );
-      const stopResult = await stopPromise;
 
       expect(startResult.success).toBe(false);
       expect(startResult.code).toBe('error');
@@ -4822,13 +4824,15 @@ describe('LifecycleManager - Bulk Operations', () => {
       ).toBe('stalled');
       expect(lifecycle.getStalledComponentCount()).toBe(1);
 
-      await sleep(500);
+      stopWork.resolve();
+      await sleep(20);
 
       expect(lifecycle.getStalledComponentCount()).toBe(0);
     }, 4000);
 
     test('failed forceStalled start should still clear the old stall once stop resolves', async () => {
       const lifecycle = new LifecycleManager({ logger });
+      const stopWork = deferred();
 
       class FailingRestartSlowStopComponent extends BaseComponent {
         private startCount = 0;
@@ -4847,20 +4851,20 @@ describe('LifecycleManager - Bulk Operations', () => {
             return;
           }
 
-          await sleep(700);
+          stopWork.resolve();
+          await sleep(20);
           throw new Error('restart failed');
         }
 
         public async stop(): Promise<void> {
-          await sleep(1500);
+          await stopWork.promise;
         }
       }
 
       await lifecycle.registerComponent(new FailingRestartSlowStopComponent());
       await lifecycle.startComponent('failing-restart');
 
-      const stopPromise = lifecycle.stopComponent('failing-restart');
-      await sleep(1100);
+      const stopResult = await lifecycle.stopComponent('failing-restart');
 
       expect(lifecycle.getComponentStatus('failing-restart')?.state).toBe(
         'stalled',
@@ -4869,7 +4873,6 @@ describe('LifecycleManager - Bulk Operations', () => {
       const startResult = await lifecycle.startComponent('failing-restart', {
         forceStalled: true,
       });
-      const stopResult = await stopPromise;
 
       expect(startResult.success).toBe(false);
       expect(startResult.code).toBe('error');
@@ -4941,7 +4944,7 @@ describe('LifecycleManager - Bulk Operations', () => {
       const lifecycle = new LifecycleManager({ logger });
 
       class SlowStopComponent extends BaseComponent {
-        constructor(private readonly stopDelayMS: number) {
+        constructor(private readonly stopWork: Promise<void>) {
           super(logger, {
             name: 'duplicate-name',
             shutdownGracefulTimeoutMS: 1000,
@@ -4951,16 +4954,16 @@ describe('LifecycleManager - Bulk Operations', () => {
         public start(): void {}
 
         public async stop(): Promise<void> {
-          await sleep(this.stopDelayMS);
+          await this.stopWork;
         }
       }
 
-      const firstComponent = new SlowStopComponent(2500);
+      const firstStopWork = deferred();
+      const firstComponent = new SlowStopComponent(firstStopWork.promise);
       await lifecycle.registerComponent(firstComponent);
       await lifecycle.startComponent('duplicate-name');
 
-      const firstStopPromise = lifecycle.stopComponent('duplicate-name');
-      await sleep(1100);
+      await lifecycle.stopComponent('duplicate-name');
 
       expect(lifecycle.getComponentStatus('duplicate-name')?.state).toBe(
         'stalled',
@@ -4972,28 +4975,25 @@ describe('LifecycleManager - Bulk Operations', () => {
       );
       expect(unregisterResult.success).toBe(true);
 
-      const replacementComponent = new SlowStopComponent(5000);
+      const replacementComponent = new SlowStopComponent(new Promise(() => {}));
       await lifecycle.registerComponent(replacementComponent);
       await lifecycle.startComponent('duplicate-name');
 
-      const replacementStopPromise = lifecycle.stopComponent('duplicate-name');
-      await sleep(1100);
+      await lifecycle.stopComponent('duplicate-name');
 
       expect(lifecycle.getComponentStatus('duplicate-name')?.state).toBe(
         'stalled',
       );
 
-      // The original stop() resolves at ~2500ms from its start. That late
-      // resolution must not clear the replacement component's stalled state.
-      await sleep(500);
+      // The original stop() finishing now must not clear the replacement component's
+      // stalled state.
+      firstStopWork.resolve();
+      await sleep(20);
 
       expect(lifecycle.getComponentStatus('duplicate-name')?.state).toBe(
         'stalled',
       );
       expect(lifecycle.getStalledComponentCount()).toBe(1);
-
-      await firstStopPromise;
-      await replacementStopPromise;
     }, 8000);
 
     test('should emit lifecycle-manager:started event on success', async () => {
@@ -5191,10 +5191,13 @@ describe('LifecycleManager - Bulk Operations', () => {
     test('should clear stale stalledComponents entries when late resolution finishes during shutdown', async () => {
       const lifecycle = new LifecycleManager({ logger });
 
+      // Finishes only once `first` begins to stop, after `slow` was given up on.
+      const slowWork = deferred();
+
       class SlowThenStopsComponent extends BaseComponent {
         constructor(
           name: string,
-          private readonly stopDelayMS: number,
+          private readonly stopWork: () => Promise<void>,
         ) {
           super(logger, {
             name,
@@ -5205,21 +5208,24 @@ describe('LifecycleManager - Bulk Operations', () => {
         public start(): void {}
 
         public async stop(): Promise<void> {
-          await sleep(this.stopDelayMS);
+          await this.stopWork();
         }
       }
 
       await lifecycle.registerComponent(
-        new SlowThenStopsComponent('first', 400),
+        new SlowThenStopsComponent('first', async () => {
+          slowWork.resolve();
+          await sleep(20);
+        }),
       );
       await lifecycle.registerComponent(
-        new SlowThenStopsComponent('slow', 1100),
+        new SlowThenStopsComponent('slow', () => slowWork.promise),
       );
       await lifecycle.registerComponent(
-        new SlowThenStopsComponent('last', 400),
+        new SlowThenStopsComponent('last', () => Promise.resolve()),
       );
       await lifecycle.registerComponent(
-        new SlowThenStopsComponent('tail', 400),
+        new SlowThenStopsComponent('tail', () => Promise.resolve()),
       );
 
       await lifecycle.startAllComponents();
@@ -5242,33 +5248,37 @@ describe('LifecycleManager - Bulk Operations', () => {
       expect(lifecycle.getComponentStatus('first')?.state).toBe('stopped');
       expect(lifecycle.getComponentStatus('last')?.state).toBe('stopped');
       expect(lifecycle.getComponentStatus('tail')?.state).toBe('stopped');
-    }, 3000);
+    }, 10_000);
 
     test('should not hit the global shutdown timeout after graceful completion wins during force phase', async () => {
+      const stopWork = deferred();
+
       class GracefulWinsDuringHungForceComponent extends BaseComponent {
         constructor() {
           super(logger, {
             name: 'graceful-wins-during-hung-force',
             shutdownGracefulTimeoutMS: 1000,
-            shutdownForceTimeoutMS: 500,
+            shutdownForceTimeoutMS: 6000,
           });
         }
 
         public start(): void {}
 
         public async stop(): Promise<void> {
-          await sleep(1100);
+          await stopWork.promise;
         }
 
         public async onShutdownForce(): Promise<void> {
-          await sleep(5000);
+          stopWork.resolve();
+          await new Promise(() => {});
         }
       }
 
       const lifecycle = new LifecycleManager({
         logger,
         shutdownOptions: {
-          timeoutMS: 1200,
+          // Spent if the pass waited for the hung force hook.
+          timeoutMS: 4000,
         },
       });
 
@@ -5289,7 +5299,7 @@ describe('LifecycleManager - Bulk Operations', () => {
       expect(
         lifecycle.getComponentStatus('graceful-wins-during-hung-force')?.state,
       ).toBe('stopped');
-    }, 3000);
+    }, 10_000);
 
     test('should count warning-phase unexpected stops as stopped in shutdown results', async () => {
       const lifecycle = new LifecycleManager({

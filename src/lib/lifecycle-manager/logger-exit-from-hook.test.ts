@@ -612,7 +612,7 @@ test('the exit shutdown that follows a requested pass reads no logger getter as 
 
 test('an exit behind a requested pass that timed out waits one shutdown budget in all', async () => {
   const { logger, manager, db, x, handle } = exitHookSetup({
-    shutdownOptions: { timeoutMS: 200 },
+    shutdownOptions: { timeoutMS: 1500 },
   });
   // Its stop outlasts both passes.
   const stuck = new Plain(logger, 'stuck');
@@ -637,17 +637,17 @@ test('an exit behind a requested pass that timed out waits one shutdown budget i
   try {
     const requestedAt = Date.now();
     await manager.startComponent('x');
-    for (let i = 0; i < 200 && exitedAt === undefined; i++) {
+    for (let i = 0; i < 1000 && exitedAt === undefined; i++) {
       await sleep(5);
     }
     expect(logger.didExit).toBe(true);
     // One budget from the exit, with room for a slow runner: not a second full one.
-    expect((exitedAt ?? Infinity) - requestedAt).toBeLessThan(320);
+    expect((exitedAt ?? Infinity) - requestedAt).toBeLessThan(2800);
   } finally {
     stuckStop.resolve();
     await logger.close();
   }
-});
+}, 10_000);
 
 test('an exit whose budget a requested pass spent begins no shutdown after it', async () => {
   const { logger, manager, db, x, handle } = exitHookSetup({

@@ -165,7 +165,7 @@ const table = new MultiColumnASCIITable(
 );
 ```
 
-- **`flex`** mode distributes extra width proportionally based on header lengths.
+- **`flex`** mode starts each column at the width of its header and splits the width left over evenly. When the headers do not all fit, it divides the width as `fixed` does.
 - **`fixed`** mode divides available width equally across all columns.
 
 #### getMinimumWidth
@@ -187,13 +187,13 @@ table.addRow(['Alice', 'Engineer', 'Active']);
 table.addRow(['Bob', 'Designer', 'On Leave']);
 
 console.log(table.toString());
-// +============================================================================+
-// | Name   | Role       | Status                                               |
-// +----------------------------------------------------------------------------+
-// | Alice  | Engineer   | Active                                               |
-// +----------------------------------------------------------------------------+
-// | Bob    | Designer   | On Leave                                             |
-// +============================================================================+
+// +==============================================================================+
+// | Name                    | Role                    | Status                   |
+// +------------------------------------------------------------------------------+
+// | Alice                   | Engineer                | Active                   |
+// +------------------------------------------------------------------------------+
+// | Bob                     | Designer                | On Leave                 |
+// +==============================================================================+
 ```
 
 #### calculateColumnWidths
@@ -202,7 +202,7 @@ Returns the computed column width array for the current headers and options. Use
 
 ```typescript
 const table = new MultiColumnASCIITable(['Name', 'Status'], { tableWidth: 30 });
-table.calculateColumnWidths(); // e.g. [10, 12]
+table.calculateColumnWidths(); // [11, 12]
 ```
 
 #### toString
@@ -232,8 +232,8 @@ ASCIITableUtils.centerText('hello', 11); // '   hello   '
 Creates a horizontal separator line for the given column widths.
 
 ```typescript
-ASCIITableUtils.createSeparator([10, 20]); // '+================================+'
-ASCIITableUtils.createSeparator([10, 20], '-'); // '+--------------------------------+'
+ASCIITableUtils.createSeparator([10, 20]); // '+===================================+'
+ASCIITableUtils.createSeparator([10, 20], '-'); // '+-----------------------------------+'
 ```
 
 #### wrapText

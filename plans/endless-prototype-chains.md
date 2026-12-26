@@ -1,6 +1,6 @@
 # Plan: bound the prototype walks a caller's value can make endless
 
-Status: optional, not scheduled. Do it on its own branch from main, after PR #34 and PR #35 have merged.
+Status: optional, not scheduled. Do it on its own branch from main.
 
 ## What it is now
 

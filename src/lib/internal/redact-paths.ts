@@ -8,6 +8,9 @@ import {
   namedArrayKeys,
 } from './container-entries';
 import { isPlainContainer } from './is-plain-container';
+import { isObjectPrototypeMember } from './read-member';
+import { CIRCULAR, WITHHELD } from './render-marker';
+import { isObjectLike } from './is-object-like';
 import { maskValueDeep } from './mask-value-deep';
 import { resolveRedaction } from './resolve-redaction';
 import {
@@ -22,6 +25,8 @@ import {
   createRenderBudget,
   MAX_RENDER_DEPTH,
   type RenderBudget,
+  CIRCULAR_REFERENCE,
+  noteTruncation,
   TRUNCATED,
   TRUNCATED_LENGTH,
   cutAt,
@@ -35,11 +40,11 @@ export type RedactLeafFunction = RedactValueFunction;
  *
  * `normalizeParamsBag` and `forwardingContainerCopy` hand the walk a *copy* whose keys
  * forward to the caller's container, and install that copy in place of the original. The
- * walk's cycle guard keys on object identity, so a back-edge elsewhere in the payload -
- * still pointing at the original - was no longer recognized as the node being walked. The
- * guard never fired, the original subtree was handed back by reference, and a key named in
- * `redactedKeys` reached every sink in clear text: `const c = { password: 's' }; c.self =
- * c;` rendered the secret through `self`.
+ * walk's cycle guard keys on object identity, so without this a back-edge elsewhere in the
+ * payload - still pointing at the original - is not recognized as the node being walked. The
+ * original subtree would then be handed back by reference, and a key named in
+ * `redactedKeys` would reach every sink in clear text: `const c = { password: 's' };
+ * c.self = c;` renders the secret through `self`.
  *
  * **Passed in, not marked on the object, and that is deliberate.** The obvious
  * implementation is a symbol property on the copy, and it is wrong three ways here:
@@ -87,10 +92,8 @@ function isSeen(
  * for 1.3 seconds *synchronously inside `logger.info()`*, and `2 ** 32 - 1` is about twenty
  * minutes of it. A real `new Array(20_000_000)` costs the same, for the same reason.
  *
- * Every other walk over caller data in this library is bounded - `renderContainer` breaks
- * on `budget.remaining <= 0`, `maskValueDeep` charges per element - and this was the one
- * that was not. A million entries is far past any payload worth logging and leaves the cap
- * invisible to every pass that is not running away.
+ * A million entries is far past any payload worth logging and leaves the cap invisible to
+ * every pass that is not running away.
  */
 export const MAX_REDACTION_ENTRIES = 1_000_000;
 // Bound each opaque graph independently so one large record cannot spend the
@@ -453,14 +456,12 @@ interface RedactPathNode {
 /**
  * Built once per list, then reused for every node the walk visits.
  *
- * Both lookups below used to be a linear scan of the whole list, run once per visited
- * node, so the cost of a pass was `paths x nodes`. Each factor is capped on its own -
- * {@link MAX_REDACT_LIST_ENTRIES} and {@link MAX_REDACTION_ENTRIES} - and nothing capped
- * the product: 5,000 entries over a 6,000-node payload measured 349 ms, and the permitted
- * maxima extrapolate to roughly twenty minutes synchronously inside `logger.info()`, which
- * is the exact stall `MAX_REDACTION_ENTRIES` exists to close. A prefix tree answers both
- * questions in the length of the path being asked about, which is bounded by the payload's
- * depth rather than by the size of the list.
+ * A prefix tree, so both lookups below take the length of the path being asked about, which
+ * is bounded by the payload's depth rather than by the size of the list. A scan of the list
+ * at every visited node costs `paths x nodes`, and capping each on its own -
+ * {@link MAX_REDACT_LIST_ENTRIES} and {@link MAX_REDACTION_ENTRIES} - does not cap the
+ * product: the permitted maxima come to roughly twenty minutes synchronously inside
+ * `logger.info()`.
  *
  * Keyed on the array so callers keep handing round a plain `RedactPath[]`. The lists are
  * built by `parseRedactPaths` and never mutated afterwards; a caller that did mutate one
@@ -885,7 +886,7 @@ function isUnstableEntry(value: object, key: string): boolean {
  * - **A back-edge into an ancestor.** Handing back the original is safe for a value
  *   nothing points out of, but a subtree holding a reference *up* to an ancestor that is
  *   being rebuilt would carry the unmasked original into the result, where a structured
- *   sink reads it. That is the one case {@link REDACTION_FAILED_MARKER} exists for here.
+ *   sink reads it. That is the one case {@link CIRCULAR_REFERENCE} exists for here.
  * - **A read that throws.** The walk marks a container whose keys or elements cannot be
  *   read, and degrades per entry rather than per payload. Rather than reproduce any of
  *   that, a failed read here just says "walk it properly".
@@ -915,7 +916,7 @@ function isUnstableEntry(value: object, key: string): boolean {
  *        the whole scan out at once and there is no second route to take. A node still on
  *        the scan stack is a cycle contained entirely within this subtree, which nothing
  *        needs to mask: the subtree is handed back by reference, so the loop stays inside
- *        a value that was never rebuilt, and the back-edge hazard the failure marker
+ *        a value that was never rebuilt, and the back-edge hazard the cycle marker
  *        exists for - a reference *up* into an ancestor mid-rebuild - is what `seen`
  *        answers, separately and unchanged.
  */
@@ -1120,10 +1121,10 @@ const UNCHANGED = Symbol('redact-paths-unchanged');
 /**
  * Records whether any genuine mask landed during one walk.
  *
- * A cycle and an unreadable set of keys both yield {@link REDACTION_FAILED_MARKER}, which
- * counts as a change so the container around them is rebuilt - necessary, because handing
- * back an original that points at a half-rebuilt ancestor would put unmasked values inside
- * the copy. But when *nothing* matched anywhere, there is no ancestor being rebuilt and
+ * A cycle yields {@link CIRCULAR_REFERENCE} and an unreadable set of keys
+ * {@link REDACTION_FAILED_MARKER}. Each counts as a change so the container around them is
+ * rebuilt - necessary, because handing back an original that points at a half-rebuilt
+ * ancestor would put unmasked values inside the copy. But when *nothing* matched anywhere, there is no ancestor being rebuilt and
  * nothing to protect: the walk should hand back what it was given, exactly as it does when
  * it finds no match at all.
  *
@@ -1161,11 +1162,9 @@ interface RedactState {
    *
    * Beside {@link RedactState.didSnapshotUnstable} and for the same reason: the copy the
    * walk built is the only value that carries what the cap did. The cap replaces the tail
-   * it refused to walk with {@link TRUNCATED}, and a pass that masked nothing elsewhere
-   * used to hand the caller their own value back instead - which is the *untruncated*
-   * payload, with every key the walk never reached still on it. A list naming one key past
-   * the cap therefore masked it at the last level before the cut and printed it in the
-   * clear at the first level after, with nothing reported.
+   * it refused to walk with {@link TRUNCATED}. Handing back the caller's own value, as a pass
+   * that masked nothing elsewhere does, would return the *untruncated* payload, with every
+   * key the walk never reached still on it and in the clear.
    *
    * So a cut a path pointed past is a change like any other: it forces the rebuilt copy
    * out, and what the caller gets is the value the walk actually vetted. A cut with no path
@@ -1196,7 +1195,7 @@ interface RedactState {
    *   route by route: 20 shared objects under `order.items[*]...card` spent 2.5 seconds
    *   inside one `logger.info()` and then blanked an unrelated sibling with
    *   {@link REDACTION_FAILED_MARKER}, having exhausted the entry budget on rewalks.
-   * - **Only a result that is not route-dependent.** A cycle yields the failure marker,
+   * - **Only a result that is not route-dependent.** A cycle yields a marker,
    *   and whether a back-edge closes depends on the route, not on the node - so a marker
    *   must never be replayed onto a route where the same node is not in a cycle. The same
    *   goes for the entry budget, which stops at whatever the walk order reached first.
@@ -1271,6 +1270,26 @@ interface RedactState {
    */
   aliases: ForwardingAliases | undefined;
   /**
+   * Whether {@link CIRCULAR} stands in for an object somewhere in the result. The value the
+   * pass was handed can hold a copy of that object instead, which the renderer would print.
+   */
+  didCutCycle: boolean;
+  /**
+   * Whether {@link CIRCULAR_REFERENCE} stands in for an object, for a caller that is no
+   * renderer. Told to the budget only when the result holding it is what the caller gets.
+   */
+  didMarkCycle: boolean;
+  /** The snapshot this pass took of each `sensitiveFieldNames`, by the list it was taken of. */
+  listSnapshots: WeakMap<object, { names: unknown }>;
+  /**
+   * Whether the renderer this pass is for is already printing an object, which holds the
+   * value being walked. It prints such an object as {@link CIRCULAR}, and could not tell a
+   * masked copy of one from an object it has not met.
+   */
+  isBeingRendered?: (value: object) => boolean;
+  /** What stands for a value that could not be masked: {@link WITHHELD} for a renderer. */
+  failedMarker: unknown;
+  /**
    * The `'render'`-kind channel, for a leaf whose `toString` throws while it is being
    * masked.
    *
@@ -1299,6 +1318,124 @@ interface RedactState {
    * over-masks, and never under-masks.
    */
   maskBudget: RenderBudget;
+}
+
+/** Whether `value` is, or is a copy of, an object the renderer is printing already. */
+function isCutForRenderer(value: object, state: RedactState): boolean {
+  return (
+    value === CIRCULAR ||
+    value === WITHHELD ||
+    state.isBeingRendered?.(state.aliases?.get(value) ?? value) === true
+  );
+}
+
+/** What `maskValueDeep` is to cut, for a renderer. Any other caller gets no markers. */
+function rendererCut(
+  seen: WeakSet<object>,
+  state: RedactState,
+): ((value: object) => boolean) | undefined {
+  return state.isBeingRendered === undefined
+    ? undefined
+    : (value) => isCutForRenderer(value, state) || seen.has(value);
+}
+
+/**
+ * The `sensitiveFieldNames` that copies masked for a renderer had before they were masked.
+ *
+ * `errorToString` renders each object under the list it carries, after an outer list has been
+ * applied to it. The outer list can name the inner one, and a masked list no longer says what
+ * to hide. Kept beside the copy, since on it the names would be printed.
+ */
+const ownLists = new WeakMap<object, { names: unknown }>();
+
+/** The list `copy` had before it was masked, or `undefined` when nothing was kept for it. */
+export function keptOwnList(copy: object): { names: unknown } | undefined {
+  return ownLists.get(copy);
+}
+
+/** Keep for `copy` what is kept for `source`, which it stands in for. */
+export function carryOwnList(copy: object, source: object): void {
+  const list = ownLists.get(source);
+
+  if (list !== undefined) {
+    ownLists.set(copy, list);
+  }
+}
+
+/**
+ * Keep the `sensitiveFieldNames` of `value` for the masked `copy` made from it.
+ *
+ * For a renderer, beside the copy. For any other caller, on the copy, where a list that is
+ * hidden from enumeration or inherited was not copied with the rest. A snapshot either way, since
+ * a `redactFunction` that runs later can change the original. Taken once for each list, since any
+ * number of objects can share a long one.
+ */
+function keepOwnList(copy: object, value: object, state: RedactState): void {
+  const isForRenderer = state.isBeingRendered !== undefined;
+
+  if (!isForRenderer && Object.hasOwn(copy, 'sensitiveFieldNames')) {
+    return;
+  }
+
+  // What `value` is a copy of has any list that is hidden from enumeration.
+  const origin = state.aliases?.get(value);
+  const list = ownLists.get(value) ??
+    readOwnList(value, state) ??
+    (origin === undefined ? undefined : readOwnList(origin, state)) ?? {
+      names: undefined,
+    };
+
+  if (isForRenderer) {
+    ownLists.set(copy, list);
+  } else if (list.names !== undefined) {
+    Object.defineProperty(copy, 'sensitiveFieldNames', {
+      value: Array.isArray(list.names) ? [...(list.names as unknown[])] : null,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  }
+}
+
+/**
+ * A snapshot of the `sensitiveFieldNames` of `value`, when it has one. One that cannot be read or
+ * is no list of names is `null`, which fails closed.
+ */
+function readOwnList(
+  value: object,
+  state: RedactState,
+): { names: unknown } | undefined {
+  try {
+    const raw: unknown = isObjectPrototypeMember(value, 'sensitiveFieldNames')
+      ? undefined
+      : Reflect.get(value, 'sensitiveFieldNames');
+
+    if (raw === undefined) {
+      return undefined;
+    }
+
+    const known = isObjectLike(raw) ? state.listSnapshots.get(raw) : undefined;
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const names = snapshotList(raw);
+    const list = {
+      names:
+        names?.every((name) => typeof name === 'string') === true
+          ? names
+          : null,
+    };
+
+    if (isObjectLike(raw)) {
+      state.listSnapshots.set(raw, list);
+    }
+
+    return list;
+  } catch {
+    return { names: null };
+  }
 }
 
 /**
@@ -1330,6 +1467,18 @@ function redactPathsInner(
   report: ReportFormatFailure,
   shouldSkipCandidateScan = false,
 ): unknown {
+  // Before anything is matched, since a mask keeps the keys of what it masks. Not asked of
+  // the value this pass was handed, which is itself being rendered.
+  if (
+    path.length > state.depthOffset &&
+    isObjectLike(value) &&
+    isCutForRenderer(value, state)
+  ) {
+    state.didCutCycle = true;
+
+    return value === WITHHELD ? WITHHELD : CIRCULAR;
+  }
+
   // The index nodes this route is standing on, resolved once. Every question the walk asks
   // of the path list - does this node match, does anything point below it, and which
   // position the memo keys on - is answered off this set and off nothing else about the
@@ -1364,12 +1513,13 @@ function redactPathsInner(
         // The pass's own budget, not a fresh one. See {@link RedactState.maskBudget}.
         state.maskBudget,
         state.reportRender,
+        rendererCut(seen, state),
       );
     } catch (error) {
       // Never fall back to the original: a failed redaction says so instead.
       report(error, matched);
 
-      return REDACTION_FAILED_MARKER;
+      return state.failedMarker;
     }
   }
 
@@ -1431,7 +1581,7 @@ function redactPathsInner(
             pathText(path) || '<root>',
           );
           state.routeDependentResults++;
-          return REDACTION_FAILED_MARKER;
+          return state.failedMarker;
         }
         return cached.snapshot === value ? UNCHANGED : cached.snapshot;
       }
@@ -1476,7 +1626,7 @@ function redactPathsInner(
           pathText(path) || '<root>',
         );
         state.routeDependentResults++;
-        return REDACTION_FAILED_MARKER;
+        return state.failedMarker;
       }
       // Cache only a complete successful inspection. A later occurrence may have
       // different ancestors, so keep its reachable identities rather than a bare
@@ -1521,11 +1671,12 @@ function redactPathsInner(
         // The pass's own budget, not a fresh one. See {@link RedactState.maskBudget}.
         state.maskBudget,
         state.reportRender,
+        rendererCut(seen, state),
       );
     } catch (error) {
       report(error, inside);
 
-      return REDACTION_FAILED_MARKER;
+      return state.failedMarker;
     }
   }
 
@@ -1618,7 +1769,16 @@ function redactPathsInner(
     // way back up may be memoized. See {@link RedactState.routeDependentResults}.
     state.routeDependentResults++;
 
-    return REDACTION_FAILED_MARKER;
+    if (state.isBeingRendered !== undefined) {
+      state.didCutCycle = true;
+
+      return CIRCULAR;
+    }
+
+    // Nothing failed here, so it reads as it does with no redaction.
+    state.didMarkCycle = true;
+
+    return CIRCULAR_REFERENCE;
   }
 
   // Consult the cache only after checking the current route for a cycle.
@@ -1660,7 +1820,7 @@ function redactPathsInner(
       report(shape.error, pathText(path) || '<root>');
       state.didFailToRead = true;
 
-      return REDACTION_FAILED_MARKER;
+      return state.failedMarker;
     }
 
     if (shape.kind === 'array') {
@@ -1699,7 +1859,7 @@ function redactPathsInner(
           state.didFailToRead = true;
           state.routeDependentResults++;
           didMask = true;
-          copy.push(REDACTION_FAILED_MARKER);
+          copy.push(state.failedMarker);
 
           break;
         }
@@ -1737,7 +1897,7 @@ function redactPathsInner(
           report(error, pathText(elementPath));
           state.didFailToRead = true;
           didMask = true;
-          copy.push(REDACTION_FAILED_MARKER);
+          copy.push(state.failedMarker);
 
           continue;
         }
@@ -1757,7 +1917,7 @@ function redactPathsInner(
           report(error, pathText(elementPath));
           state.didFailToRead = true;
           didMask = true;
-          copy.push(REDACTION_FAILED_MARKER);
+          copy.push(state.failedMarker);
 
           continue;
         }
@@ -1833,7 +1993,7 @@ function redactPathsInner(
           defineEntry(
             copy as unknown as Record<string, unknown>,
             namedKey,
-            REDACTION_FAILED_MARKER,
+            state.failedMarker,
           );
 
           break;
@@ -1864,7 +2024,7 @@ function redactPathsInner(
           defineEntry(
             copy as unknown as Record<string, unknown>,
             namedKey,
-            REDACTION_FAILED_MARKER,
+            state.failedMarker,
           );
 
           continue;
@@ -1884,7 +2044,7 @@ function redactPathsInner(
         } catch (error) {
           report(error, pathText(namedPath));
           state.didFailToRead = true;
-          namedResult = REDACTION_FAILED_MARKER;
+          namedResult = state.failedMarker;
         }
 
         if (namedResult !== UNCHANGED) {
@@ -1899,6 +2059,8 @@ function redactPathsInner(
       }
 
       if (didMask) {
+        keepOwnList(copy, value, state);
+
         recordWalkResult(value, memoKey, state, copy, routeDependentBefore);
 
         return copy;
@@ -1977,7 +2139,7 @@ function redactPathsInner(
         report(error, pathText(entryPath));
         state.didFailToRead = true;
         didMask = true;
-        results.set(key, REDACTION_FAILED_MARKER);
+        results.set(key, state.failedMarker);
 
         return true;
       }
@@ -1998,7 +2160,7 @@ function redactPathsInner(
         // The walk never saw what was below, so it cannot conclude nothing matched there.
         report(error, pathText(entryPath));
         state.didFailToRead = true;
-        result = REDACTION_FAILED_MARKER;
+        result = state.failedMarker;
       }
 
       if (result !== UNCHANGED) {
@@ -2069,7 +2231,7 @@ function redactPathsInner(
       state.didFailToRead = true;
       state.routeDependentResults++;
       didMask = true;
-      defineEntry(copy, key, REDACTION_FAILED_MARKER);
+      defineEntry(copy, key, state.failedMarker);
     }
 
     // Only a container something was actually masked inside is rebuilt. Anything else is
@@ -2085,34 +2247,8 @@ function redactPathsInner(
     // renderer prints, so a path naming one it does not have reaches nothing - exactly as
     // a typo does, and masking over that would blank a payload for a misspelling.
     if (didMask) {
-      // Keep hidden masking metadata without retaining the original container or
-      // exposing a live getter. Null preserves fail-closed behavior for unreadable lists.
-      if (!Object.hasOwn(copy, 'sensitiveFieldNames')) {
-        let sensitiveNames: unknown;
-        try {
-          const raw: unknown = Reflect.get(
-            origin ?? value,
-            'sensitiveFieldNames',
-          );
-          if (raw !== undefined) {
-            const names = snapshotList(raw);
-            sensitiveNames =
-              names !== null && names.every((name) => typeof name === 'string')
-                ? names
-                : null;
-          }
-        } catch {
-          sensitiveNames = null;
-        }
-        if (sensitiveNames !== undefined) {
-          Object.defineProperty(copy, 'sensitiveFieldNames', {
-            value: sensitiveNames,
-            writable: true,
-            configurable: true,
-            enumerable: false,
-          });
-        }
-      }
+      keepOwnList(copy, value, state);
+
       recordWalkResult(value, memoKey, state, copy, routeDependentBefore);
 
       return copy;
@@ -2199,6 +2335,7 @@ export function redactMatchedPaths(
   reportRender: ReportFormatFailure = NOOP_FORMAT_REPORTER,
   maskBudget: RenderBudget = createRenderBudget(),
   depthOffset = 0,
+  isBeingRendered?: (value: object) => boolean,
 ): unknown {
   const state: RedactState = {
     depthOffset,
@@ -2206,7 +2343,10 @@ export function redactMatchedPaths(
     didFailToRead: false,
     didSnapshotUnstable: false,
     didTruncate: false,
+    didCutCycle: false,
+    didMarkCycle: false,
     walkResults: new WeakMap(),
+    listSnapshots: new WeakMap(),
     routeDependentResults: 0,
     entriesLeft: MAX_REDACTION_ENTRIES,
     scanLeft: MAX_REDACTION_ENTRIES,
@@ -2214,6 +2354,9 @@ export function redactMatchedPaths(
     ancestors: [],
     opaqueScan: { scanLeft: MAX_REDACTION_ENTRIES, aliases },
     aliases,
+    isBeingRendered,
+    failedMarker:
+      isBeingRendered === undefined ? REDACTION_FAILED_MARKER : WITHHELD,
     reportRender,
     maskBudget,
   };
@@ -2231,7 +2374,7 @@ export function redactMatchedPaths(
   // Nothing matched anywhere, so there is nothing to copy: the caller's own value is the
   // correct answer, unchanged and un-flattened.
   //
-  // `state` covers what the sentinel alone cannot. A cycle yields the failure marker and
+  // `state` covers what the sentinel alone cannot. A cycle yields a marker of its own and
   // so reads as a change - which it has to, to keep an unmasked original out of a copy
   // being rebuilt around it. With no real mask anywhere there is no such copy, so a
   // payload that merely contains a cycle is handed back as it came in rather than
@@ -2242,15 +2385,25 @@ export function redactMatchedPaths(
   // redacted key sits there, and handing back the original would return it in the clear.
   // The depth cap is excluded for exactly that reason - it is the walk declining to look -
   // and a snapshot is excluded because handing the original back undoes it. See
-  // {@link RedactState.didTruncate}.
+  // {@link RedactState.didTruncate}. So is a cycle cut for the renderer, for the reason
+  // {@link RedactState.didCutCycle} gives.
   if (result === UNCHANGED) {
     return value;
   }
 
-  return state.didMaskAnything ||
-    state.didFailToRead ||
-    state.didSnapshotUnstable ||
-    state.didTruncate
-    ? result
-    : value;
+  if (
+    !state.didMaskAnything &&
+    !state.didFailToRead &&
+    !state.didSnapshotUnstable &&
+    !state.didTruncate &&
+    !state.didCutCycle
+  ) {
+    return value;
+  }
+
+  if (state.didMarkCycle) {
+    noteTruncation(maskBudget, 'circular');
+  }
+
+  return result;
 }

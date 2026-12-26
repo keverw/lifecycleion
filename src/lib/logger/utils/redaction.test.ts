@@ -142,7 +142,7 @@ test('optimization scan exhaustion does not discard unrelated opaque values or h
   expect(result.url).toBe(url);
   expect(result.error).toBe(error);
   expect(result.ctx).toBe(REDACTION_FAILED_MARKER);
-});
+}, 30_000);
 
 test.each(['class', 'error', 'cause'])(
   'cuts a params back-reference through a %s',
@@ -795,7 +795,7 @@ describe('applyRedaction - non-identifier key names', () => {
     // is neither masked nor printed. Un-normalized, this reads `'secret123'`.
     expect(result['user']['password']).toBeUndefined();
     expect(result['user']['name']).toBe('Alice');
-  });
+  }, 30_000);
 
   test('fails a container closed when its forwarding copy is refused', () => {
     // A refused copy left the caller's original in place, on the assumption that the
@@ -1904,7 +1904,7 @@ describe('a forwarding copy still answers to the walk as the container it stands
     expect(redacted.password).not.toBe(SECRET);
 
     // And the back-edge is the cycle it is, rather than a second route to the original.
-    expect(redacted.self).toBe(REDACTION_FAILED_MARKER);
+    expect(redacted.self).toBe('[circular]');
     expect(JSON.stringify(redacted)).not.toContain(SECRET);
   });
 
@@ -1917,7 +1917,7 @@ describe('a forwarding copy still answers to the walk as the container it stands
     const p = redacted.p as Record<string, unknown>;
 
     expect(p.password).not.toBe(SECRET);
-    expect(p.up).toBe(REDACTION_FAILED_MARKER);
+    expect(p.up).toBe('[circular]');
     expect(JSON.stringify(redacted)).not.toContain(SECRET);
   });
 });

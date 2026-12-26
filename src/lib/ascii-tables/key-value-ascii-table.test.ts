@@ -411,4 +411,18 @@ describe('KeyValueASCIITable', () => {
       table.toString();
     }).toThrow('Invalid value type provided');
   });
+
+  it('keeps a multi-column table in nested entries whole', () => {
+    const inner = new MultiColumnASCIITable(['h1', 'h2'], { tableWidth: 36 });
+    inner.addRow(['q', '']);
+    const table = new KeyValueASCIITable({
+      tableWidth: 33,
+      autoAdjustWidthWhenPossible: false,
+    });
+    table.addRow('r', [{ key: 'key0', value: inner as never }]);
+    const rendered = table.toString();
+    for (const line of rendered.split('\n').filter((line) => /=/.test(line))) {
+      expect(line).toMatch(/\+=+\+/);
+    }
+  });
 });

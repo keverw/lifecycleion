@@ -43,6 +43,12 @@ describe('Logger', () => {
     });
   });
 
+  // A listener left on `globalThis` claims every later report in the process, other test
+  // files' included.
+  afterEach(() => {
+    logger.unregisterReportErrorListener();
+  });
+
   describe('Basic Logging', () => {
     test.each(
       [null, 0, false, {}, [], Symbol('scope')].map((name) => ({ name })),
@@ -1517,7 +1523,7 @@ describe('Logger', () => {
 
       expect(seen).toHaveLength(1);
       expect(seen[0]?.error.message).toContain(
-        'Non-error value thrown: unknown value',
+        'Non-error value thrown: [object Object]',
       );
     });
 

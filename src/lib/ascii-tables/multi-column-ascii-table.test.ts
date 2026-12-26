@@ -170,6 +170,53 @@ describe('MultiColumnASCIITable', () => {
 
     const columnWidths = table.calculateColumnWidths();
 
-    expect(columnWidths).toEqual([2, 2, 1, 1]);
+    expect(columnWidths).toEqual([2, 2, 2, 1]);
+  });
+
+  it('is exactly as wide as asked, from its minimum up, in both modes', () => {
+    const headers = ['A', '', 'Details', 'x', 'Longer header', 'B'];
+    for (let columns = 1; columns <= headers.length; columns++) {
+      const minimum = columns * 4 + 1;
+      for (let tableWidth = minimum; tableWidth <= 100; tableWidth++) {
+        for (const widthMode of ['flex', 'fixed'] as const) {
+          const table = new MultiColumnASCIITable(headers.slice(0, columns), {
+            tableWidth,
+            widthMode,
+          });
+          table.addRow(headers.slice(0, columns).map(() => 'some words'));
+          const widths = new Set(
+            table
+              .toString()
+              .split('\n')
+              .map((line) => line.length),
+          );
+          expect([...widths]).toEqual([tableWidth]);
+        }
+      }
+    }
+  });
+
+  it('gives a blank header a column its cells fit in', () => {
+    for (const headers of [
+      ['', 'ABC'],
+      ['ABC', ''],
+    ]) {
+      const table = new MultiColumnASCIITable(headers, {
+        tableWidth: 10,
+        widthMode: 'flex',
+      });
+      table.addRow(['x', 'y']);
+      for (const line of table.toString().split('\n')) {
+        expect(line).toHaveLength(10);
+      }
+    }
+  });
+
+  it('keeps the borders of a cell with line breaks', () => {
+    const table = new MultiColumnASCIITable(['A', 'B'], { tableWidth: 30 });
+    table.addRow(['first line\nsecond\n\nlast', 'x']);
+    for (const line of table.toString().split('\n')) {
+      expect(line).toHaveLength(30);
+    }
   });
 });

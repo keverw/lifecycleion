@@ -1,4 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
+import { KeyValueASCIITable } from './ascii-tables/key-value-ascii-table';
+import { CurlyBrackets } from './curly-brackets';
+import { sleep } from './sleep';
 import stringWidth from 'string-width';
 import {
   muteConsoleError,
@@ -2852,4 +2863,823 @@ it.each([
   expect(keys.length).toBeGreaterThan(0);
   expect(keys.every((key) => key === entry)).toBe(true);
   expect(result).toContain('CUSTOM_MASK');
+});
+
+describe("a thrown plain object's own sensitiveFieldNames", () => {
+  it('mask its own keys when it is printed as a cause', () => {
+    const rendered = errorToString(
+      new Error('wrapper', {
+        cause: {
+          password: 'hunter2secret',
+          user: { token: 'hunter2secret', name: 'ann' },
+          sensitiveFieldNames: ['password', 'user.token'],
+        },
+      }),
+    );
+    expect(rendered).not.toContain('hunter2secret');
+    expect(rendered).toContain('ann');
+  });
+
+  it('withhold it when they are not a usable list', () => {
+    for (const sensitiveFieldNames of ['password', null, [1]]) {
+      const rendered = errorToString(
+        new Error('wrapper', {
+          cause: { password: 'hunter2secret', sensitiveFieldNames },
+        }),
+        undefined,
+        { onFormatError: () => {} },
+      );
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('sensitiveFieldNames unreadable');
+    }
+  });
+});
+
+describe('sensitiveFieldNames and nested objects', () => {
+  const causeOf = (cause: unknown, extra: object = {}): string =>
+    errorToString(
+      Object.assign(new Error('wrapper', { cause }), extra),
+      undefined,
+      { onFormatError: () => {} },
+    );
+
+  it('mask what an array with a list of its own holds', () => {
+    const withList = (sensitiveFieldNames: unknown): unknown =>
+      Object.assign([{ token: 'hunter2secret', name: 'ann' }], {
+        sensitiveFieldNames,
+      });
+    for (const entry of ['[0].token', '[*].token']) {
+      for (const rendered of [
+        causeOf(withList([entry])),
+        causeOf(undefined, { additionalInfo: { list: withList([entry]) } }),
+      ]) {
+        expect(rendered).not.toContain('hunter2secret');
+        expect(rendered).toContain('ann');
+      }
+    }
+    expect(causeOf(withList('unusable'))).not.toContain('ann');
+
+    // A list hidden from enumeration survives the copy an outer list makes.
+    const hidden = Object.defineProperty(
+      [{ token: 'hunter2secret' }, { id: 1 }],
+      'sensitiveFieldNames',
+      { value: ['[0].token'], enumerable: false },
+    );
+    expect(
+      causeOf({ hidden, sensitiveFieldNames: ['hidden[1].id'] }),
+    ).not.toContain('hunter2secret');
+  });
+
+  it('cover an additionalInfo with a list of its own, beside the one of its error', () => {
+    const infoOf = (list: unknown): unknown[] => [
+      { token: 'hunter2secret', id: 'id-7-value', sensitiveFieldNames: list },
+      Object.defineProperty(
+        [{ token: 'hunter2secret', id: 'id-7-value' }],
+        'sensitiveFieldNames',
+        { value: list },
+      ),
+    ];
+    for (const additionalInfo of infoOf(['token', '[0].token'])) {
+      const rendered = causeOf(undefined, { additionalInfo });
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('id-7-value');
+
+      const both = causeOf(undefined, {
+        additionalInfo,
+        sensitiveFieldNames: ['id', '[0].id'],
+      });
+      expect(both).not.toContain('hunter2secret');
+      expect(both).not.toContain('id-7-value');
+    }
+    for (const additionalInfo of infoOf('unusable')) {
+      const rendered = causeOf(undefined, { additionalInfo });
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('sensitiveFieldNames unreadable');
+    }
+  });
+
+  it('cover an additionalInfo that is a class instance or shaped like an error', () => {
+    class Summary {
+      constructor(private readonly owner: Info) {}
+      public toString(): string {
+        return `summary of ${this.owner.token}`;
+      }
+    }
+    class Info {
+      public token = 'hunter2secret';
+      public sensitiveFieldNames = ['token'];
+      public summary = new Summary(this);
+    }
+    expect(causeOf(undefined, { additionalInfo: new Info() })).not.toContain(
+      'hunter2secret',
+    );
+    expect(
+      causeOf(undefined, {
+        additionalInfo: {
+          message: 'thrown',
+          additionalInfo: { token: 'hunter2secret' },
+          sensitiveFieldNames: ['token'],
+        },
+      }),
+    ).not.toContain('hunter2secret');
+  });
+
+  it('mask a class instance whose text can hold what its own list names', () => {
+    class Details {
+      readonly #names: unknown;
+      constructor(names: unknown) {
+        this.#names = names;
+      }
+      public get sensitiveFieldNames(): unknown {
+        return this.#names;
+      }
+      public toString(): string {
+        return 'text with hunter2secret';
+      }
+    }
+    for (const place of [
+      (value: unknown) => causeOf(value),
+      (value: unknown) => causeOf({ value }),
+      (value: unknown) => causeOf(undefined, { additionalInfo: value }),
+      (value: unknown) => causeOf(undefined, { additionalInfo: { value } }),
+    ]) {
+      expect(place(new Details(['token']))).not.toContain('hunter2secret');
+      expect(place(new Details('unusable'))).not.toContain('hunter2secret');
+      expect(place(new Details([]))).toContain('hunter2secret');
+      expect(place(new Details(undefined))).toContain('hunter2secret');
+    }
+  });
+
+  it('keep the marker of a mask that failed when a second list names the same field', () => {
+    let calls = 0;
+    const rendered = errorToString(
+      {
+        additionalInfo: {
+          auth: { token: 'hunter2secret' },
+          sensitiveFieldNames: ['auth'],
+        },
+        sensitiveFieldNames: ['auth.token'],
+      },
+      undefined,
+      {
+        onFormatError: () => {},
+        redactFunction: () => {
+          calls++;
+          throw new Error('mask failed');
+        },
+      },
+    );
+    expect(rendered).toContain(REDACTION_FAILED_MARKER);
+    expect(calls).toBe(1);
+  });
+
+  it('keep an error table, and its marker, when its additionalInfo cannot be read', () => {
+    const masked: string[] = [];
+    const child = {
+      message: 'failure',
+      password: 'hunter2secret',
+      get additionalInfo(): unknown {
+        throw new Error('unavailable');
+      },
+      sensitiveFieldNames: ['text'],
+    };
+    for (const entry of ['cause.other', 'cause.additionalInfo.x']) {
+      const rendered = errorToString(
+        { cause: child, sensitiveFieldNames: [entry] },
+        undefined,
+        {
+          onFormatError: () => {},
+          redactFunction: (_key, value) => {
+            masked.push(value);
+            return 'masked';
+          },
+        },
+      );
+      expect(rendered).toContain(
+        `| AdditionalInfo | ${REDACTION_FAILED_MARKER}`,
+      );
+      expect(rendered).not.toContain('hunter2secret');
+    }
+    expect(masked).toEqual([]);
+  });
+
+  it('still apply the list of a nested object that an outer list masks', () => {
+    const plain = {
+      token: 'private-value',
+      status: 'ready',
+      sensitiveFieldNames: ['token'],
+    };
+    const hidden = Object.defineProperty(
+      { token: 'private-value', status: 'ready' },
+      'sensitiveFieldNames',
+      { value: ['token'] },
+    );
+    const list = Object.assign(['private-value', 'ready'], {
+      sensitiveFieldNames: ['[0]'],
+    });
+    const shaped = {
+      additionalInfo: { token: 'private-value', status: 'ready' },
+      sensitiveFieldNames: ['token'],
+    };
+    for (const inner of [plain, hidden, list, shaped]) {
+      for (const suffix of ['', '[0]', '[*]', '[9]', '.length']) {
+        const entry = `inner.sensitiveFieldNames${suffix}`;
+        for (const rendered of [
+          causeOf(undefined, {
+            additionalInfo: { inner },
+            sensitiveFieldNames: [entry],
+          }),
+          // Masked by a list of the object around it, and then by the error's.
+          causeOf(undefined, {
+            additionalInfo: { inner, sensitiveFieldNames: [entry] },
+            sensitiveFieldNames: [entry, 'inner.other'],
+          }),
+          causeOf({ inner, sensitiveFieldNames: [entry] }),
+          causeOf(
+            { inner, sensitiveFieldNames: [entry] },
+            { sensitiveFieldNames: [`cause.${entry}`, 'cause.inner.other'] },
+          ),
+          causeOf({
+            items: [inner],
+            sensitiveFieldNames: [`items[*]${entry.slice(5)}`],
+          }),
+        ]) {
+          expect(rendered).not.toContain('private-value');
+          expect(rendered).toContain('ready');
+        }
+      }
+    }
+  });
+
+  it('do not copy a long list for each object that shares it', () => {
+    const count = 300;
+    let reads = 0;
+    const names = new Proxy(
+      Array.from({ length: count }, (_, index) => `name${index}`),
+      {
+        get(target, key, receiver): unknown {
+          reads++;
+
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    errorToString(
+      {
+        additionalInfo: {
+          items: Array.from({ length: count }, (_, id) => ({
+            id,
+            sensitiveFieldNames: names,
+          })),
+        },
+        sensitiveFieldNames: ['items[*].sensitiveFieldNames'],
+      },
+      80,
+      { maxRenderLength: 500 },
+    );
+    // A copy for each object would be 90,000.
+    expect(reads).toBeLessThan(count * 30);
+  });
+
+  it('still apply a nested list that a redactFunction empties', () => {
+    const names = ['token'];
+    const rendered = errorToString(
+      {
+        additionalInfo: {
+          inner: { token: 'private-value', sensitiveFieldNames: names },
+          later: 'text',
+        },
+        sensitiveFieldNames: ['inner.sensitiveFieldNames', 'later'],
+      },
+      undefined,
+      {
+        redactFunction: (key) => {
+          if (key === 'later') {
+            names.length = 0;
+          }
+
+          return null;
+        },
+      },
+    );
+    expect(names).toEqual([]);
+    expect(rendered).not.toContain('private-value');
+  });
+
+  it('mask a nested list and nothing else when it names nothing the object has', () => {
+    const rendered = causeOf(undefined, {
+      additionalInfo: {
+        inner: { status: 'ready' },
+        unset: { state: 'pending', sensitiveFieldNames: undefined },
+        short: { stage: 'queued', sensitiveFieldNames: ['private-name'] },
+      },
+      sensitiveFieldNames: [
+        'inner.sensitiveFieldNames',
+        'unset.sensitiveFieldNames',
+        'short.sensitiveFieldNames',
+      ],
+    });
+    expect(rendered).toContain('ready');
+    expect(rendered).toContain('pending');
+    expect(rendered).toContain('queued');
+    expect(rendered).not.toContain('private-name');
+  });
+
+  it('withhold a nested object when the list they name cannot be read', () => {
+    const inner = Object.defineProperty(
+      { id: 'private-id' },
+      'sensitiveFieldNames',
+      {
+        get(): unknown {
+          throw new Error('unavailable');
+        },
+      },
+    );
+    for (const suffix of ['', '[0]']) {
+      expect(
+        causeOf(undefined, {
+          additionalInfo: { inner },
+          sensitiveFieldNames: [`inner.sensitiveFieldNames${suffix}`],
+        }),
+      ).not.toContain('private-id');
+    }
+  });
+
+  it('print an object that refers back to its parent once', () => {
+    const parent: Record<string, unknown> = { name: 'parent-name' };
+    parent.child = {
+      token: 'hunter2secret',
+      parent,
+      sensitiveFieldNames: ['token'],
+    };
+    const rendered = causeOf(parent);
+    expect(rendered).not.toContain('hunter2secret');
+    expect(rendered.split('parent-name')).toHaveLength(2);
+    expect(rendered).toContain('<circular>');
+  });
+
+  it('leave out the keys an error table leaves out, whatever refers back', () => {
+    for (const sensitiveFieldNames of [['other'], ['child.list[0].x']]) {
+      const parent: Record<string, unknown> = { sensitiveFieldNames };
+      parent.child = {
+        password: 'hunter2secret',
+        list: [parent],
+        additionalInfo: parent,
+        sensitiveFieldNames: [],
+      };
+      expect(causeOf(parent)).not.toContain('hunter2secret');
+    }
+  });
+
+  it('still cover an object that a child holds as its additionalInfo', () => {
+    for (const sensitiveFieldNames of [[], ['other']]) {
+      const parent: Record<string, unknown> = {
+        token: 'hunter2secret',
+        sensitiveFieldNames: ['token'],
+      };
+      parent.child = { additionalInfo: parent, sensitiveFieldNames };
+      const rendered = causeOf(parent);
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).toContain('<circular>');
+    }
+  });
+
+  it('print nothing more of an object being printed when a path leads through it', () => {
+    for (const [entry, wrap] of [
+      ['parent.id', (parent: unknown) => ({ parent })],
+      ['x.parent.id', (parent: unknown) => ({ x: { parent } })],
+      ['cause.missing', (parent: unknown) => ({ cause: parent })],
+      ['cause.x.missing', (parent: unknown) => ({ cause: { x: parent } })],
+      ['parent', (parent: unknown) => ({ parent })],
+      ['ctx', (parent: unknown) => ({ ctx: { parent } })],
+      ['ctx', (parent: unknown) => ({ ctx: [{ parent }] })],
+    ] as const) {
+      const parent: Record<string, unknown> = {
+        message: 'Failed',
+        id: 42,
+        password: 'hunter2secret',
+        // A mask keeps keys, so a parent that is masked instead of cut would show this one.
+        recipients: { 'alice@example.com': true },
+      };
+      parent.cause = { ...wrap(parent), sensitiveFieldNames: [entry] };
+      const rendered = errorToString(parent);
+      expect(rendered).not.toContain('hunter2secret');
+      expect(rendered).not.toContain('alice@example.com');
+      expect(rendered).toContain('<circular>');
+    }
+  });
+
+  it('mark a cycle and report it, whether or not they match anything', () => {
+    for (const entry of ['id', 'nope', 'self.id']) {
+      const owner: Record<string, unknown> = {
+        id: 1,
+        sensitiveFieldNames: [entry],
+      };
+      owner.self = owner;
+      const reasons: string[] = [];
+      const rendered = errorToString({ cause: owner }, undefined, {
+        onTruncate: ({ reason }) => {
+          reasons.push(reason);
+        },
+      });
+      expect(rendered).toContain('<circular>');
+      expect(rendered).not.toContain(REDACTION_FAILED_MARKER);
+      expect(reasons).toEqual(['circular']);
+    }
+  });
+
+  it('stop at a cause that is the object itself, though they match nothing', () => {
+    const own: Record<string, unknown> = {
+      id: 0,
+      sensitiveFieldNames: ['cause.missing'],
+    };
+    own.cause = own;
+    const rendered = errorToString(own);
+    expect(rendered).toContain('<circular>');
+    expect(rendered.length).toBeLessThan(2000);
+  });
+
+  it('are not misled by data that spells one of the markers', () => {
+    for (const additionalInfo of ['<circular>', REDACTION_FAILED_MARKER]) {
+      expect(
+        causeOf({
+          additionalInfo,
+          message: 'hunter2secret',
+          sensitiveFieldNames: ['message'],
+        }),
+      ).not.toContain('hunter2secret');
+    }
+  });
+
+  it('leave out the keys an error table leaves out when its additionalInfo is withheld', () => {
+    const owner: Record<string, unknown> = {
+      sensitiveFieldNames: ['id'],
+      id: 1,
+    };
+    owner.child = {
+      password: 'hunter2secret',
+      additionalInfo: Object.assign(new Error('inner'), { owner }),
+      sensitiveFieldNames: [],
+    };
+    const rendered = causeOf(owner);
+    expect(rendered).toContain(REDACTION_FAILED_MARKER);
+    expect(rendered).not.toContain('hunter2secret');
+  });
+
+  it('withhold a class value that can read a masked field through its owner', () => {
+    class Summary {
+      constructor(private readonly owner: { password?: string }) {}
+      public toString(): string {
+        return `summary of ${String(this.owner.password)}`;
+      }
+    }
+    const owner: Record<string, unknown> = {
+      password: 'hunter2secret',
+      sensitiveFieldNames: ['password'],
+    };
+    owner.summary = new Summary(owner);
+    expect(causeOf(owner)).not.toContain('hunter2secret');
+  });
+
+  it('ignore a list and members added to Object.prototype', () => {
+    const prototype = Object.prototype as Record<string, unknown>;
+    prototype.sensitiveFieldNames = 'unusable';
+    prototype.additionalInfo = { stray: 'stray-value' };
+    try {
+      const rendered = causeOf(
+        { detail: 'kept', other: 1 },
+        { sensitiveFieldNames: ['cause.other'] },
+      );
+      expect(rendered).toContain('kept');
+      expect(rendered).not.toContain('unreadable');
+      expect(rendered).not.toContain('stray-value');
+    } finally {
+      delete prototype.sensitiveFieldNames;
+      delete prototype.additionalInfo;
+    }
+  });
+});
+
+describe('promises a rendered value answers with', () => {
+  it('are observed, so rendering cannot end the process', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (error: unknown): void => {
+      unhandled.push(error);
+    };
+    const reject = (): Promise<never> =>
+      Promise.reject(new Error('unobserved'));
+    class AsyncText {
+      public toString(): string {
+        return reject() as unknown as string;
+      }
+    }
+    class AsyncPrimitive extends AsyncText {
+      public [Symbol.toPrimitive](): unknown {
+        return reject();
+      }
+    }
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const options = { onFormatError: () => {} };
+      for (const cause of [new AsyncText(), new AsyncPrimitive()]) {
+        errorToString(new Error('x', { cause }), undefined, options);
+        CurlyBrackets('{{cause}}', { cause }, undefined, options);
+      }
+      errorToString(
+        {
+          get name() {
+            return reject();
+          },
+          get message() {
+            return reject();
+          },
+        },
+        undefined,
+        options,
+      );
+      await sleep(10);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});
+
+describe('a value that is no object', () => {
+  it.each([
+    ['disk full', 'disk full'],
+    [42, '42'],
+    [false, 'false'],
+    [0, '0'],
+    [12n, '12'],
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [Symbol('s'), 'Symbol(s)'],
+  ])('renders %p on a row of its own', (value, text) => {
+    expect(errorToString(value)).toContain(`| Value | ${text} `);
+  });
+
+  it('is not needed for a thrown object to be printed on one as well', () => {
+    const thrown = {
+      reason: 'quota exceeded',
+      token: 'private-value',
+      sensitiveFieldNames: ['token'],
+    };
+    const rendered = errorToString(thrown);
+    expect(rendered).toContain('quota exceeded');
+    expect(rendered).not.toContain('private-value');
+    expect(rendered).not.toContain('<circular>');
+
+    expect(errorToString(['a', 'b'])).toContain('| Value | a, b ');
+    expect(errorToString({})).toContain('| Value | {} ');
+    expect(errorToString({ reason: 'quota', cause: null })).toContain('quota');
+    expect(errorToString([])).toContain('| Value | [] ');
+    expect(errorToString(new Map())).toContain('| Value | [Map] ');
+    expect(
+      errorToString({ reason: 'x', sensitiveFieldNames: null }, 80, {
+        onFormatError: () => {},
+      }),
+    ).not.toContain('reason');
+
+    // One with something an error has is printed as an error.
+    expect(errorToString({ code: 'E', reason: 'x' })).not.toContain(
+      'Value |  ',
+    );
+    expect(errorToString({ code: 'E', reason: 'x' })).toContain('| Code | E');
+  });
+
+  it('is wrapped to the table and held to the render limit', () => {
+    const wrapped = errorToString('word '.repeat(40), 40);
+    for (const line of wrapped.split('\n')) {
+      expect(line).toHaveLength(40);
+    }
+    const cut = errorToString('x'.repeat(5000), 80, { maxRenderLength: 1000 });
+    expect(cut).toContain('[max length');
+    expect(cut.length).toBeLessThan(2000);
+  });
+
+  it('keeps the table borders around line breaks, within the render limit', () => {
+    const text = 'first line\n\nsecond line\r\nthird';
+    const error = new Error(text);
+    error.stack = 'stack';
+    for (const rendered of [
+      errorToString(text, 40),
+      errorToString(error, 40),
+      errorToString({ additionalInfo: { text } }, 40),
+    ]) {
+      for (const line of rendered.split('\n')) {
+        expect(line).toHaveLength(40);
+      }
+      expect(rendered).toContain('| second line ');
+    }
+  });
+
+  it('keeps the indentation of a line that fits, which can point into the one above', () => {
+    const rendered = errorToString({ message: 'const a = ;\n          ^' }, 40);
+    expect(rendered).toContain('| const a = ; ');
+    expect(rendered).toContain('|           ^ ');
+  });
+
+  it('charges line breaks where they fall, before the table is built', () => {
+    // Short lines first, which an average over the whole text would undercharge.
+    const text = `${'\n'.repeat(3000)}${'x'.repeat(200_000)}`;
+    const stacked = new Error('m');
+    stacked.stack = text;
+    const build = spyOn(KeyValueASCIITable.prototype, 'toString');
+    try {
+      for (const value of [
+        text,
+        { message: text },
+        { message: `a\n${' '.repeat(62)}${'x'.repeat(200_000)}` },
+        { additionalInfo: text },
+        { additionalInfo: { text } },
+        { additionalInfo: { [text]: 1 } },
+        { additionalInfo: { nested: { [text]: text } } },
+        stacked,
+      ]) {
+        build.mockClear();
+        const rendered = errorToString(value, 80, { maxRenderLength: 10_000 });
+        expect(rendered).toContain('[max length exceeded]');
+        for (const { value: table } of build.mock.results) {
+          expect((table as string).length).toBeLessThan(13_000);
+        }
+      }
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it('charges the marker of a failed mask, before the table is built', () => {
+    const build = spyOn(KeyValueASCIITable.prototype, 'toString');
+    try {
+      const rendered = errorToString(
+        {
+          additionalInfo: { ids: Array.from({ length: 1000 }, () => '12345') },
+          sensitiveFieldNames: ['ids'],
+        },
+        80,
+        {
+          maxRenderLength: 10_000,
+          redactFunction: () => {
+            throw new Error('mask failed');
+          },
+          onFormatError: () => {},
+        },
+      );
+      expect(rendered).toContain('***REDACTION FAILED***');
+      expect(rendered).toMatch(/\[max[\s|]+length exceeded\]/);
+      expect(rendered).toMatch(/\+=+\+$/);
+      expect(rendered).not.toContain('12345');
+      for (const { value: table } of build.mock.results) {
+        expect((table as string).length).toBeLessThan(13_000);
+      }
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it('prints a long list of numbers in full when the output fits', () => {
+    const rendered = errorToString({
+      additionalInfo: { ids: Array.from({ length: 90_000 }, () => 12_345) },
+    });
+    expect(rendered.length).toBeLessThan(1_000_000);
+    expect(rendered).not.toContain('max length');
+    expect(rendered.split('12345')).toHaveLength(90_001);
+  });
+
+  it('charges the rows and markers of what it cannot print, before the table is built', () => {
+    const refusing = (key: string): object =>
+      Object.defineProperty({ sensitiveFieldNames: [] }, key, {
+        enumerable: true,
+        get() {
+          throw new Error('unavailable');
+        },
+      });
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const many = (value: unknown): unknown[] =>
+      Array.from({ length: 5000 }, () => value);
+    const circular: { list?: unknown[] } = {};
+    circular.list = many(circular);
+    const build = spyOn(KeyValueASCIITable.prototype, 'toString');
+    try {
+      for (const cause of [
+        many({ sensitiveFieldNames: null }),
+        many({ additionalInfo: {}, sensitiveFieldNames: [] }),
+        many({ cause: 1, sensitiveFieldNames: null }),
+        many({ cause: 1, sensitiveFieldNames: [] }),
+        many(refusing('additionalInfo')),
+        many(refusing('cause')),
+        many(revoked.proxy),
+        circular,
+        Symbol('x\n'.repeat(4000)),
+      ]) {
+        build.mockClear();
+        errorToString({ cause }, 80, {
+          maxRenderLength: 10_000,
+          onFormatError: () => {},
+        });
+        for (const { value: table } of build.mock.results) {
+          // A nested table's borders wrap in the cell around it, which the charge does not count.
+          expect((table as string).length).toBeLessThan(20_000);
+        }
+      }
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it('gives each error in an array a row of its own, with its table whole', () => {
+    const failure = (message: string): Error =>
+      Object.assign(new Error(message), { stack: undefined });
+    for (const value of [
+      { additionalInfo: { errors: [failure('one'), 'plain', failure('two')] } },
+      { cause: [[failure('one')], { inner: failure('two') }] },
+    ]) {
+      const rendered = errorToString(value);
+      expect(rendered).toContain('| [0]:');
+      expect(rendered).toMatch(/\| Message \| one +\|/);
+      expect(rendered).toMatch(/\| Message \| two +\|/);
+      for (const line of rendered.split('\n')) {
+        expect(line).toHaveLength(80);
+        // A border that was wrapped in a cell would end early.
+        expect(line).toMatch(/[|+]$/);
+        expect(line).not.toMatch(/[-=]{5} \|$/);
+      }
+    }
+  });
+
+  it('wraps text beside an error, in one row for each run of it', () => {
+    const url = `https://api.example.com/${'path/'.repeat(30)}`;
+    const failed = Object.assign(new Error('m'), { stack: undefined });
+    for (const width of [40, 80, 120]) {
+      const rendered = errorToString(
+        {
+          additionalInfo: {
+            list: [failed, `timeout after 3000ms at ${url}`],
+            object: { failed, reason: `timeout at ${url}`, [url]: 1 },
+          },
+        },
+        width,
+      );
+      expect(rendered.replaceAll(/[\s|]/g, '')).toContain(url);
+      for (const line of rendered.split('\n')) {
+        expect(line).toHaveLength(width);
+      }
+    }
+
+    expect(
+      errorToString({ additionalInfo: { list: ['a', 'b', failed, 'c'] } }),
+    ).toMatch(/\[0-1\]: [^a]+a, b [^]+\[2\]: [^]+\[3\]: [^c]+c /);
+
+    const build = spyOn(KeyValueASCIITable.prototype, 'toString');
+    try {
+      for (const list of [
+        [failed, ...Array.from({ length: 100_000 }, () => 'x')],
+        [...Array.from({ length: 100_000 }, () => 'x'), failed],
+      ]) {
+        build.mockClear();
+        expect(errorToString({ additionalInfo: { list } })).toContain('| m ');
+        for (const { value: table } of build.mock.results) {
+          expect((table as string).length).toBeLessThan(1_000_000);
+        }
+      }
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it('does not wrap text beside a deeply nested error to a character a line', () => {
+    const failed = Object.assign(new Error('m'), { stack: undefined });
+    let list: unknown[] = [failed, 'x'.repeat(20_000)];
+    for (let level = 0; level < 18; level++) {
+      list = [list];
+    }
+    expect(errorToString({ additionalInfo: { list } }).length).toBeLessThan(
+      400_000,
+    );
+  });
+
+  it('prints a list of hundreds of errors in full', () => {
+    const errors = Array.from({ length: 1000 }, (_, index) =>
+      Object.assign(new Error(`failure ${index}`), { stack: undefined }),
+    );
+    const rendered = errorToString({ additionalInfo: { errors } });
+    expect(rendered).toContain('failure 999');
+    expect(rendered).not.toContain('max length');
+  });
+
+  it('starts a row at a lone carriage return, as at any line break', () => {
+    const rendered = errorToString(
+      { message: '50%\r100%', additionalInfo: { 'a\rb': 'c\r\nd' } },
+      40,
+    );
+    expect(rendered).not.toContain('\r');
+    for (const line of rendered.split('\n')) {
+      expect(line).toHaveLength(40);
+    }
+    expect(
+      errorToString('\r'.repeat(5000), 80, { maxRenderLength: 1000 }),
+    ).toContain('[max length');
+  });
 });

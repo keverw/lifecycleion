@@ -1,6 +1,6 @@
 # Plan: build NodeAdapter's decoded response body on a real `Readable`
 
-Status: optional, not scheduled. Worth doing only if `DecodedResponseBody` needs more fixes; see "When to do it". Do it on its own branch from main, after PR #35 has merged.
+Status: optional, not scheduled. Worth doing only if `DecodedResponseBody` needs more fixes; see "When to do it". Do it on its own branch from main.
 
 ## What it is now
 

@@ -282,8 +282,8 @@ test('a muted ConsoleSink does not swallow an owned sink failure', async () => {
     await sleep(0);
     // The muted sink is no destination, so the guarded console rung still reports it.
     expect(consoleReport).toHaveBeenCalledTimes(1);
-    expect(String(consoleReport.mock.calls[0][0])).toContain(
-      'transform failed',
+    expect(String(consoleReport.mock.calls[0][0])).toBe(
+      'Transform failed for <transformer>',
     );
 
     // A sink that accepts the diagnostic is a destination, so the console stays quiet.
@@ -327,8 +327,8 @@ test('a muted ConsoleSink from another copy of the library does not swallow an o
     await sleep(0);
     expect(writeDiagnostic).not.toHaveBeenCalled();
     expect(consoleReport).toHaveBeenCalledTimes(1);
-    expect(String(consoleReport.mock.calls[0][0])).toContain(
-      'transform failed',
+    expect(String(consoleReport.mock.calls[0][0])).toBe(
+      'Transform failed for <transformer>',
     );
   } finally {
     await logger.close();

@@ -1,6 +1,6 @@
 # Plan: Lifecycle Manager Follow-Ups From the PR #35 Reviews
 
-Status: not started. Do it after PR #35 has merged, on a new branch from main (for example `lifecycle-review-followups`). The first three are easier after the [state machine refactor](lifecycle-state-machine.md). One section, on the exit-hook branches, adds tests only.
+Status: not started. Do it on a new branch from main (for example `lifecycle-review-followups`). The first three are easier after the [state machine refactor](lifecycle-state-machine.md). One section, on the exit-hook branches, adds tests only.
 
 ## Stop Tokens Kept Across Failed Force Retries
 
@@ -60,4 +60,4 @@ Reported by reviews and not reproduced by us yet. Confirm each with a failing te
 - **Escalation callback outside a retry's budget:** a manual shutdown's time in `onForceShutdown()` is spent before the pass starts its clock, so neither its `timeoutMS` nor its `durationMS` counts it.
 - **Dependency reads in a stop:** both dependent checks of one stop read every list. Reuse the first check's reads when the registry has not changed.
 - **A warning hook that never settles keeps its shutdown pass:** the callback given to the warning phase captures the pass, so an `onShutdownWarning()` promise still pending after the warning deadline keeps the finished pass in memory. A review kept 12 passes alive after 12 start and stop cycles. Fix it with the other retained passes above.
-- **Dependents behind a registry that keeps changing:** `checkIndividualStopDependents()` in `internal/component-stop.ts` does not check whether `readRegistry()` settled. If dependency getters keep registering components through both of a stop's checks (32 rounds), an unread component that is down could hide a running dependent behind it. Startup, `getStartupOrder()` and registration refuse in that case.
+- **Dependents behind a registry that keeps changing:** `checkIndividualStopDependents()` in `internal/component-stop.ts` does not check whether `readRegistry()` settled. If dependency getters keep registering components through both of a stop's checks (32 rounds), an unread component that is down could hide a running dependent behind it. Startup, `getStartupOrder()` and registration refuse in that case. A later review reproduced it with two components that are down and keep registering each other again.

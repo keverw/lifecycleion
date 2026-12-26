@@ -1,6 +1,6 @@
 # Plan: Let `startAllComponents()` Wait for Starts Already Running
 
-Status: not started. A new option, not a fix. Do it after PR #35 has merged, on a new branch from main (for example `feat-start-all-wait`).
+Status: not started. A new option, not a fix. Do it on a new branch from main (for example `feat-start-all-wait`).
 
 ## What It Is Now
 

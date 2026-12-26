@@ -847,3 +847,39 @@ describe('CurlyBrackets options are read once, at compile time', () => {
     expect(truncations[0]?.reason).toBe('length');
   });
 });
+
+describe('escaped text renders back exactly', () => {
+  test.each([
+    '{"a":{"b":1}}',
+    'only close }} here',
+    'only open {{ here',
+    '{{id}} and {{ id }}',
+    '{{{id}}} {{{{id}}}} }}{{',
+  ])('%s', (text) => {
+    expect(CurlyBrackets(CurlyBrackets.escape(text), { id: 7 })).toBe(text);
+  });
+
+  test('any mix of braces and other text', () => {
+    const pieces = ['{', '}', '{{', '}}', '{{id}}', 'a', ' ', '\n'];
+    let seed = 1;
+    const next = (limit: number): number => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % limit;
+    };
+    for (let run = 0; run < 5000; run++) {
+      const text = Array.from(
+        { length: 1 + next(6) },
+        () => pieces[next(pieces.length)],
+      ).join('');
+      expect(CurlyBrackets(CurlyBrackets.escape(text), { id: 7 })).toBe(text);
+    }
+  });
+
+  test('beside placeholders that are filled in', () => {
+    expect(
+      CurlyBrackets(`{{id}}: ${CurlyBrackets.escape('{"a":{"b":1}}')}`, {
+        id: 7,
+      }),
+    ).toBe('7: {"a":{"b":1}}');
+  });
+});

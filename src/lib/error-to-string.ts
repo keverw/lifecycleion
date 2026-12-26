@@ -4,6 +4,7 @@ import {
   KeyValueASCIITable,
 } from './ascii-tables/key-value-ascii-table';
 import {
+  keptOwnList,
   parseRedactPaths,
   redactMatchedPaths,
   type ForwardingAliases,
@@ -20,10 +21,17 @@ import {
   REDACTION_FAILED_MARKER,
   type RedactValueFunction,
 } from './internal/default-redact-function';
+import { CIRCULAR, WITHHELD } from './internal/render-marker';
+import { containDeferredResult } from './internal/adopt-promise';
 import { describeContainer } from './internal/container-entries';
 import { isPlainContainer } from './internal/is-plain-container';
-import { readMember, snapshotMembers } from './internal/read-member';
 import {
+  isObjectPrototypeMember,
+  readMember,
+  snapshotMembers,
+} from './internal/read-member';
+import {
+  hasOwnStringForm,
   noteLeafCut,
   renderLeafWithinBudget,
 } from './internal/stringify-template-value';
@@ -188,7 +196,7 @@ function readMemberOrThrew(
   key: string,
 ): unknown {
   try {
-    return value[key];
+    return isObjectPrototypeMember(value, key) ? undefined : value[key];
   } catch (error) {
     return { kind: READ_THREW, error } satisfies ReadFailure;
   }
@@ -254,8 +262,23 @@ function readOwnSensitivePaths(
   value: Record<string, unknown>,
   report: ReportFormatFailure,
 ): RedactPath[] | null {
-  const raw = readMemberOrThrew(value, 'sensitiveFieldNames');
+  return parseSensitivePaths(readOwnList(value), report);
+}
 
+/** The `sensitiveFieldNames` of `value`, or of what it is a masked copy of. */
+function readOwnList(value: object): unknown {
+  const kept = keptOwnList(value);
+
+  return kept === undefined
+    ? readMemberOrThrew(value as Record<string, unknown>, 'sensitiveFieldNames')
+    : kept.names;
+}
+
+/** {@link readOwnSensitivePaths} for a list already read with {@link readOwnList}. */
+function parseSensitivePaths(
+  raw: unknown,
+  report: ReportFormatFailure,
+): RedactPath[] | null {
   // `undefined` only. `null` and `undefined` mean different things in JavaScript: a
   // property that was never set reads `undefined`, while `null` is a value somebody
   // assigned - so `sensitiveFieldNames: null` is a caller who asked for masking and did
@@ -545,6 +568,7 @@ function redactAddressedValue(
   report: ReportFormatFailure,
   reportRender: ReportFormatFailure,
   budget: RenderBudget,
+  seen: WeakSet<object>,
   origin?: object,
 ): unknown {
   if (paths.length === 0) {
@@ -552,6 +576,7 @@ function redactAddressedValue(
   }
 
   const maskBudget = createSiblingBudget(budget);
+  const isBeingRendered = (object: object): boolean => seen.has(object);
 
   try {
     // `reportRender` as well as `report`, the same split this file already keeps
@@ -569,6 +594,8 @@ function redactAddressedValue(
         // This render's own allowance, so masking and the table that follows spend one
         // budget between them. See `StringifyValueOptions.maxRenderLength`.
         maskBudget,
+        0,
+        isBeingRendered,
       );
     }
 
@@ -592,6 +619,7 @@ function redactAddressedValue(
       rootedPaths,
       aliases,
       unrootedReport(report),
+      WITHHELD,
     );
 
     // asAddressableBag can stand in for a class instance. Preserve that identity
@@ -606,7 +634,7 @@ function redactAddressedValue(
       aliases.set(normalized, origin);
     }
 
-    return unwrapRedactionRoot(
+    const masked = unwrapRedactionRoot(
       redactMatchedPaths(
         bag,
         rootedPaths,
@@ -616,8 +644,12 @@ function redactAddressedValue(
         unrootedReport(reportRender),
         maskBudget,
         1,
+        isBeingRendered,
       ),
     );
+
+    // The callers here read a whole value that failed as text.
+    return masked === WITHHELD ? REDACTION_FAILED_MARKER : masked;
   } catch (error) {
     report(error, '<sensitiveFieldNames>');
 
@@ -660,6 +692,54 @@ function entriesToText(
   }
 
   return `{${parts.join(',')}}`;
+}
+
+/**
+ * The rows of an array that holds a table: one for each element that does, and one for each run
+ * of elements between them, joined as they are in an array of text alone.
+ */
+function elementsToEntries(
+  parts: (string | KeyValueASCIITable | NestedKeyValueEntry[])[],
+): NestedKeyValueEntry[] {
+  const entries: NestedKeyValueEntry[] = [];
+  let run: string[] = [];
+
+  const endRun = (end: number): void => {
+    if (run.length > 0) {
+      const start = end - run.length;
+
+      entries.push({
+        key: run.length === 1 ? `[${start}]` : `[${start}-${end - 1}]`,
+        value: run.join(', '),
+      });
+      run = [];
+    }
+  };
+
+  for (const [index, part] of parts.entries()) {
+    if (typeof part === 'string') {
+      run.push(part);
+
+      continue;
+    }
+
+    endRun(index);
+    entries.push({ key: `[${index}]`, value: part });
+  }
+
+  endRun(parts.length);
+
+  return entries;
+}
+
+/** Whether a rendered value is, or has below it, a table. */
+function holdsTable(
+  value: string | KeyValueASCIITable | NestedKeyValueEntry[],
+): value is KeyValueASCIITable | NestedKeyValueEntry[] {
+  return (
+    value instanceof KeyValueASCIITable ||
+    (Array.isArray(value) && value.some((entry) => holdsTable(entry.value)))
+  );
 }
 
 function renderedValueToText(
@@ -1061,6 +1141,8 @@ function errorToASCIITable(
 
   if (error && typeof error === 'object') {
     const err = error as Record<string, unknown>;
+    let hasMember = false;
+
     table.addRow('Key', 'Value');
     let ownPaths: RedactPath[] | null | undefined;
 
@@ -1086,7 +1168,9 @@ function errorToASCIITable(
       const read = readMemberOrThrew(err, key);
 
       if (isReadFailure(read)) {
+        hasMember = true;
         reportRender(read.error, joinPath(path, key));
+        chargeUnits(budget, rowFrameCost(maxRowLength, depth));
         table.addRow(label, UNRENDERABLE_VALUE);
 
         continue;
@@ -1094,6 +1178,8 @@ function errorToASCIITable(
 
       let value = read;
       if (value !== null && typeof value === 'object') {
+        // A getter can answer with a promise, whose rejection nothing else would observe.
+        containDeferredResult(value);
         if (ownPaths === undefined) {
           ownPaths = readOwnSensitivePaths(err, report);
         }
@@ -1107,6 +1193,7 @@ function errorToASCIITable(
             report,
             reportRender,
             budget,
+            seen,
           );
           value =
             masked !== null && typeof masked === 'object'
@@ -1121,6 +1208,8 @@ function errorToASCIITable(
       // went the same way. A read that threw has already been marked above, so the only
       // thing this drops is a member that is genuinely absent.
       if (value !== undefined && value !== null) {
+        hasMember = true;
+
         // The row's framing, exactly as the `additionalInfo` and nested walks charge it:
         // every row is padded out to the table width and re-indented once per enclosing
         // level, and none of that is any string this walk produces.
@@ -1145,10 +1234,12 @@ function errorToASCIITable(
             (typeof value !== 'object' ||
               value === null ||
               ArrayBuffer.isView(value))
-            ? chargeNestedText(
+            ? chargeCellText(
                 budget,
                 rendered,
-                rowTextLevels(maxRowLength, depth, label.length),
+                maxRowLength,
+                depth,
+                label.length,
               )
             : rendered,
         );
@@ -1213,15 +1304,69 @@ function errorToASCIITable(
     // already run by the time this is reached - and its own list covers its own contents.
     const sensitivePaths = ownPaths === undefined ? [] : ownPaths;
 
+    // Something thrown that has none of what an error has, such as `{ reason: 'quota' }`, is a
+    // value to print and not an error without content. Under its own list, as it is anywhere else.
+    if (
+      depth === 0 &&
+      !hasMember &&
+      !isInfoUnreadable &&
+      !hasInfo &&
+      !hasCause &&
+      !isReadFailure(cause) &&
+      !stack &&
+      !isErrorValue(err)
+    ) {
+      // It is on the path already, as the error this table is for.
+      seen.delete(err);
+      chargeUnits(budget, rowFrameCost(maxRowLength, depth));
+
+      const rendered = stringifyValue(
+        err,
+        path,
+        maxRowLength,
+        seen,
+        depth + 1,
+        budget,
+        redactFunction,
+        report,
+        reportRender,
+      );
+
+      const isEmpty =
+        rendered === '' || (Array.isArray(rendered) && rendered.length === 0);
+
+      table.addRow(
+        'Value',
+        isEmpty ? (Array.isArray(err) ? '[]' : '{}') : rendered,
+      );
+
+      return table;
+    }
+
     // Marked, not dropped. `hasInfo` is false for a read that refused, so this is the row
     // that keeps an unreadable `additionalInfo` from rendering as an absent one. The
     // report has already gone out at the read.
     if (isInfoUnreadable) {
+      chargeUnits(budget, rowFrameCost(maxRowLength, depth));
       table.addRow('AdditionalInfo', UNRENDERABLE_VALUE);
     }
 
-    if (hasInfo) {
+    if (
+      hasInfo &&
+      typeof additionalInfo === 'object' &&
+      (additionalInfo === CIRCULAR || seen.has(additionalInfo))
+    ) {
+      // An object already being rendered, whose keys would be printed here again without
+      // the masking its own `sensitiveFieldNames` gave them there.
+      noteTruncation(budget, 'circular');
+      chargeUnits(budget, rowFrameCost(maxRowLength, depth));
+      table.addRow('AdditionalInfo', '<circular>');
+    } else if (additionalInfo === WITHHELD) {
+      chargeUnits(budget, rowFrameCost(maxRowLength, depth));
+      table.addRow('AdditionalInfo', REDACTION_FAILED_MARKER);
+    } else if (hasInfo) {
       if (sensitivePaths === null) {
+        chargeUnits(budget, rowFrameCost(maxRowLength, depth));
         table.addRow('AdditionalInfo', '*** (sensitiveFieldNames unreadable)');
       } else {
         // Redacted once, here, then rendered as ordinary data.
@@ -1236,7 +1381,7 @@ function errorToASCIITable(
         // Only an object has keys to address, forward, or walk. Anything else is a single
         // value that renders as one row through the shared exit below - the same exit a
         // failed redaction and an unreadable bag already take.
-        const bag =
+        let bag =
           typeof additionalInfo === 'object'
             ? asAddressableBag(
                 additionalInfo,
@@ -1245,6 +1390,26 @@ function errorToASCIITable(
                 budget,
               )
             : additionalInfo;
+
+        // Under a list of its own first, like any object inside it, then the error's.
+        if (
+          bag !== NOT_ADDRESSABLE &&
+          bag !== null &&
+          typeof bag === 'object' &&
+          typeof additionalInfo === 'object'
+        ) {
+          bag = maskUnderOwnList(
+            bag,
+            readOwnList(additionalInfo),
+            joinPath(path, 'additionalInfo'),
+            seen,
+            budget,
+            redactFunction,
+            report,
+            reportRender,
+            bag === additionalInfo ? undefined : additionalInfo,
+          );
+        }
 
         // A container with nothing addressable inside it - a `Map`, a `Set`, a `Date`, a
         // `URL` - renders as the one leaf it is, through the same renderer that already
@@ -1269,12 +1434,14 @@ function errorToASCIITable(
             report,
             reportRender,
             budget,
+            seen,
           );
           const maskedInfo =
             maskedBag !== null && typeof maskedBag === 'object'
               ? (maskedBag as Record<string, unknown>)[ADDITIONAL_INFO_PREFIX]
               : maskedBag;
 
+          chargeUnits(budget, rowFrameCost(maxRowLength, depth));
           table.addRow(
             'AdditionalInfo',
             stringifyValue(
@@ -1324,6 +1491,7 @@ function errorToASCIITable(
                 report,
                 reportRender,
                 budget,
+                seen,
                 typeof additionalInfo === 'object' &&
                   additionalInfo !== null &&
                   bag !== additionalInfo
@@ -1336,9 +1504,10 @@ function errorToASCIITable(
         // so a failed redaction rendered as twenty-two rows of `AdditionalInfo.0`,
         // `AdditionalInfo.1` - one per character of `***REDACTION FAILED***`.
         if (masked === null || typeof masked !== 'object') {
+          chargeUnits(budget, rowFrameCost(maxRowLength, depth));
           table.addRow(
             'AdditionalInfo',
-            chargeNestedText(
+            chargeCellText(
               budget,
               safeStringify(
                 masked,
@@ -1346,7 +1515,9 @@ function errorToASCIITable(
                 reportRender,
                 budget,
               ),
-              rowTextLevels(maxRowLength, depth, 'AdditionalInfo'.length),
+              maxRowLength,
+              depth,
+              'AdditionalInfo'.length,
             ),
           );
 
@@ -1387,6 +1558,7 @@ function errorToASCIITable(
           // `redactPathsInner` the redaction marker, `snapshotValue` its own. This was
           // the one that degraded silently.
           reportRender(error, joinPath(path, 'additionalInfo'));
+          chargeUnits(budget, rowFrameCost(maxRowLength, depth));
           table.addRow('AdditionalInfo', UNRENDERABLE_KEYS);
 
           addErrorTail(
@@ -1438,6 +1610,7 @@ function errorToASCIITable(
             budget,
             key,
             keyTextLevels(maxRowLength, depth),
+            lineCost(maxRowLength, depth),
           );
 
           chargeUnits(budget, rowFrameCost(maxRowLength, depth));
@@ -1488,6 +1661,15 @@ function errorToASCIITable(
       report,
       reportRender,
     );
+  } else {
+    // A thrown value that is no object has no members to list, so it is the row itself.
+    chargeUnits(budget, rowFrameCost(maxRowLength, depth));
+    table.addRow('Key', 'Value');
+    const text = safeStringify(error, path, reportRender, budget);
+    table.addRow(
+      'Value',
+      chargeCellText(budget, text, maxRowLength, depth, 'Value'.length),
+    );
   }
 
   return table;
@@ -1522,12 +1704,14 @@ function addErrorTail(
   if (isReadFailure(cause)) {
     // Already reported by the caller that did the read. Rendered rather than skipped,
     // because a `cause` accessor that threw is not an error without a cause.
+    chargeUnits(budget, rowFrameCost(maxRowLength, depth));
     table.addRow('Cause', UNRENDERABLE_VALUE);
   } else if (cause !== undefined && cause !== null) {
     if (sensitive === null) {
       // The same fail-closed answer `additionalInfo` gets. Rendering the cause here while
       // refusing to render `additionalInfo` two rows above would disclose exactly what
       // the refusal was protecting.
+      chargeUnits(budget, rowFrameCost(maxRowLength, depth));
       table.addRow('Cause', '*** (sensitiveFieldNames unreadable)');
     } else {
       // Rooted at `cause`, so the caller can address it: `sensitiveFieldNames: ['cause']`
@@ -1545,6 +1729,7 @@ function addErrorTail(
         report,
         reportRender,
         budget,
+        seen,
       );
 
       // The same guard the `additionalInfo` branch carries. A walk that fails the whole
@@ -1556,6 +1741,7 @@ function addErrorTail(
           ? maskedWrapper
           : readMember(maskedWrapper, 'cause');
 
+      chargeUnits(budget, rowFrameCost(maxRowLength, depth));
       table.addRow(
         'Cause',
         stringifyValue(
@@ -1579,6 +1765,7 @@ function addErrorTail(
   // with nothing said about it.
   if (isReadFailure(stack)) {
     reportRender(stack.error, joinPath(path, 'stack'));
+    chargeUnits(budget, rowFrameCost(maxRowLength, depth));
     table.addValueOnSeparateRow('Stack', UNRENDERABLE_VALUE);
   } else if (stack) {
     chargeUnits(budget, rowFrameCost(maxRowLength, depth));
@@ -1595,6 +1782,7 @@ function addErrorTail(
           report,
           reportRender,
           budget,
+          seen,
         );
         renderedStack =
           masked !== null && typeof masked === 'object'
@@ -1621,11 +1809,12 @@ function addErrorTail(
           renderedStack !== null &&
           !ArrayBuffer.isView(renderedStack)
           ? stackText
-          : chargeNestedText(
+          : chargeLines(
               budget,
               stackText,
               // Text stacks occupy full-width rows rather than a key/value cell.
-              ownRowTextLevels(stackText, maxRowLength, depth),
+              rowTextLevels(maxRowLength, depth),
+              lineCost(maxRowLength, depth),
             ),
       );
     } else {
@@ -1652,7 +1841,7 @@ const MIN_ROW_COST = 8;
  * 400,000 one-character `additionalInfo` values rendered 1.88 MB against the 1 MB cap.
  *
  * This is the *framing* of one row, which is constant. A row whose value is written on its
- * own lines pays per line of that value too, and {@link ownRowTextLevels} is where that is
+ * own lines pays per line of that value too, and {@link chargeLines} is where that is
  * charged.
  */
 const LINES_PER_ROW = 2;
@@ -1739,10 +1928,34 @@ function chargeKeyRow(
   budget: RenderBudget,
   key: string,
   levels: number,
+  breakCost: number,
 ): string {
-  const rendered = capNestedKey(budget, key, levels);
+  key = normalizeLineBreaks(key);
 
-  chargeUnits(budget, rendered.length * Math.max(1, levels));
+  // Each line break in a key starts a row, so what is left has to pay for those as well.
+  let lines = Math.max(1, Math.floor(budget.remaining / breakCost));
+  let end = key.indexOf('\n');
+  let breaks = 0;
+
+  while (end !== -1 && --lines > 0) {
+    breaks++;
+    end = key.indexOf('\n', end + 1);
+  }
+
+  if (end !== -1) {
+    noteTruncation(budget, 'length', key.length - end);
+  }
+
+  const rendered = capNestedKey(
+    budget,
+    end === -1 ? key : `${key.slice(0, end)}${TRUNCATED_LENGTH}`,
+    levels,
+  );
+
+  chargeUnits(
+    budget,
+    rendered.length * Math.max(1, levels) + breaks * breakCost,
+  );
 
   return rendered;
 }
@@ -1770,49 +1983,109 @@ function keyTextLevels(maxRowLength: number, depth: number): number {
   return ((depth + 1) * width) / keyColumn;
 }
 
-/**
- * How many lines `text` is written over before any wrapping.
- *
- * Counted rather than split: the value is caller data - a `stack` is as long as the engine
- * made it - and `split('\n')` on it allocates an array of every line to learn one number.
- */
-function countLines(text: string): number {
-  let lines = 1;
-  let index = text.indexOf('\n');
+/** What one more line of a row costs: the table pads each to its width, at every level. */
+function lineCost(maxRowLength: number, depth: number): number {
+  return Math.max(MIN_ROW_COST, maxRowLength) * (depth + 1);
+}
 
-  while (index !== -1) {
-    lines++;
-    index = text.indexOf('\n', index + 1);
-  }
-
-  return lines;
+/** One form for every line break, so that a lone `\r` starts a row and is charged for it. */
+function normalizeLineBreaks(text: string): string {
+  return text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
 }
 
 /**
- * {@link rowTextLevels} for a value written on its own row, which pays per *line*.
+ * Charge text written into a table, cutting it where the budget runs out.
  *
- * An own row - the `Stack` row, and the nested tables - is emitted line by line, and
- * `KeyValueASCIITable` pads every one of those lines out to the full table width. For a
- * value whose lines are long, wrapping dominates and {@link rowTextLevels} already charges
- * it; for a value with many *short* lines nothing did, and a stack is precisely that shape:
- * `'a\n'.repeat(400_000)` rendered 32,400,890 characters against the one-megabyte cap,
- * because 400,000 one-character lines were billed as 800,000 characters and emitted as
- * 400,000 padded rows of eighty.
- *
- * So a character costs the wrapping it provokes *plus* its share of the padding every line
- * it ends carries. Measured on the text as handed over: a cut made against this factor
- * keeps a prefix, whose line count is never higher, so the estimate can only overshoot -
- * the safe direction for a cap.
+ * Every line break starts a row padded out to the table width, whose cost no count of
+ * characters sees: `'a\n'.repeat(400_000)` rendered 32,400,890 characters against the
+ * one-megabyte cap. The breaks are charged where they fall, since an average over the whole
+ * text undercharges one that has its short lines first and is cut among them.
  */
-function ownRowTextLevels(
+function chargeLines(
+  budget: RenderBudget,
+  text: string,
+  levels: number,
+  breakCost: number,
+): string {
+  text = normalizeLineBreaks(text);
+
+  let cost = 0;
+  let start = 0;
+
+  for (;;) {
+    const next = text.indexOf('\n', start);
+    const end = next === -1 ? text.length : next;
+    const left = budget.remaining - cost;
+
+    if ((end - start) * levels > left) {
+      return cutText(budget, text, start + Math.max(0, left / levels), levels);
+    }
+
+    cost += (end - start) * levels;
+
+    if (next === -1) {
+      chargeUnits(budget, cost);
+
+      return text;
+    }
+
+    cost += levels + breakCost;
+
+    if (cost > budget.remaining) {
+      return cutText(budget, text, end, levels);
+    }
+
+    start = end + 1;
+  }
+}
+
+/** Cut `text` at `length`, where it has used up the budget, and mark the cut. */
+function cutText(
+  budget: RenderBudget,
+  text: string,
+  length: number,
+  levels: number,
+): string {
+  const kept = cutAt(text, Math.floor(length));
+
+  noteTruncation(budget, 'length', text.length - kept.length);
+  chargeUnits(
+    budget,
+    Math.max(0, budget.remaining) + TRUNCATED_LENGTH.length * levels,
+  );
+
+  return `${kept}${TRUNCATED_LENGTH}`;
+}
+
+/**
+ * Charge one of the fixed texts that stand for a value. It is short, so it is never cut, but a
+ * payload can hold any number of values that print one.
+ */
+function chargeMarker(
+  budget: RenderBudget,
+  marker: string,
+  maxRowLength: number,
+  depth: number,
+): string {
+  chargeUnits(budget, marker.length * rowTextLevels(maxRowLength, depth));
+
+  return marker;
+}
+
+/** {@link chargeLines} for a value in a table cell, whose first row is already charged. */
+function chargeCellText(
+  budget: RenderBudget,
   text: string,
   maxRowLength: number,
   depth: number,
-): number {
-  const width = Math.max(MIN_ROW_COST, maxRowLength);
-  const perLinePadding = (width * countLines(text)) / Math.max(1, text.length);
-
-  return rowTextLevels(maxRowLength, depth) + (depth + 1) * perLinePadding;
+  keyWidth = 0,
+): string {
+  return chargeLines(
+    budget,
+    text,
+    rowTextLevels(maxRowLength, depth, keyWidth),
+    lineCost(maxRowLength, depth),
+  );
 }
 
 function stringifyValue(
@@ -1844,7 +2117,7 @@ function stringifyValue(
     // does not know the row it will sit in, so it is billed as though the whole width were
     // available to it. That under-bills a long key - which leaves less of the row for the
     // value and so wraps it harder - and the cap holds approximately rather than exactly.
-    return chargeNestedText(budget, value, rowTextLevels(maxRowLength, depth));
+    return chargeCellText(budget, value, maxRowLength, depth);
   }
 
   // A payload that points back at itself would otherwise recurse until the stack runs
@@ -1858,11 +2131,15 @@ function stringifyValue(
   // reuses one object, which is not circular and would read as a bug in the caller's data.
   const isTracked = typeof value === 'object' && value !== null;
 
+  if (value === WITHHELD) {
+    return chargeMarker(budget, REDACTION_FAILED_MARKER, maxRowLength, depth);
+  }
+
   if (isTracked) {
-    if (seen.has(value)) {
+    if (value === CIRCULAR || seen.has(value)) {
       noteTruncation(budget, 'circular');
 
-      return '<circular>';
+      return chargeMarker(budget, '<circular>', maxRowLength, depth);
     }
 
     // Releasing `seen` on the way out is what makes a shared subtree render once per
@@ -1876,7 +2153,7 @@ function stringifyValue(
     if (depth >= MAX_RENDER_DEPTH) {
       noteTruncation(budget, 'depth');
 
-      return charge(budget, TRUNCATED);
+      return chargeMarker(budget, TRUNCATED, maxRowLength, depth);
     }
 
     if (budget.remaining <= 0) {
@@ -1907,6 +2184,108 @@ function stringifyValue(
   }
 }
 
+/**
+ * A plain object or array under its own `sensitiveFieldNames`, which name what it holds.
+ * Whoever threw one has nowhere else to say so, since the error holding it as its `cause` is
+ * one the library made.
+ *
+ * @returns The value to print, itself when it has no list, or the text to print instead, which
+ * the caller charges.
+ */
+function maskUnderOwnList(
+  value: object,
+  rawList: unknown,
+  path: string,
+  seen: WeakSet<object>,
+  budget: RenderBudget,
+  redactFunction: RedactFieldFunction | undefined,
+  report: ReportFormatFailure,
+  reportRender: ReportFormatFailure,
+  /** What `value` was copied from, when it is a stand-in for a class instance. */
+  origin?: object,
+  /** The key of `value` that the list belongs to, when that is not `value` itself. */
+  holder?: string,
+): object | string {
+  const under =
+    (key: string) =>
+    (ownPath: RedactPath): RedactPath => ({
+      ...ownPath,
+      parts: [key, ...ownPath.parts],
+    });
+
+  if (rawList === undefined) {
+    return value;
+  }
+
+  const ownPaths = parseSensitivePaths(rawList, report);
+
+  if (ownPaths === null) {
+    return '*** (sensitiveFieldNames unreadable)';
+  }
+
+  const paths =
+    holder === undefined
+      ? // One shaped like an error names what its `additionalInfo` holds, as an error does.
+        [...ownPaths, ...ownPaths.map(under(ADDITIONAL_INFO_PREFIX))]
+      : ownPaths.map(under(holder));
+
+  const masked = redactAddressedValue(
+    value,
+    paths,
+    redactFunction,
+    report,
+    reportRender,
+    budget,
+    seen,
+    origin,
+  );
+
+  return masked === null || typeof masked !== 'object'
+    ? safeStringify(masked, path, reportRender, budget)
+    : masked;
+}
+
+/**
+ * The table of an error inside another value, `maxRowLength` wide with the frame around it.
+ *
+ * Charged for at least its header, its borders and one row. Each row already pays once per
+ * enclosing level, which covers them in a table that has a few, but one with none is not free,
+ * and a payload can hold any number of those.
+ */
+function nestedErrorTable(
+  error: object,
+  path: string,
+  maxRowLength: number,
+  seen: WeakSet<object>,
+  depth: number,
+  budget: RenderBudget,
+  redactFunction: RedactFieldFunction | undefined,
+  report: ReportFormatFailure,
+  reportRender: ReportFormatFailure,
+): KeyValueASCIITable {
+  const width = Math.max(KEY_VALUE_TABLE_MIN_WIDTH, maxRowLength - 4);
+  const remainingBefore = budget.remaining;
+  const table = errorToASCIITable(
+    error,
+    path,
+    width,
+    seen,
+    depth,
+    budget,
+    redactFunction,
+    report,
+    reportRender,
+  );
+  const shortfall =
+    4 * rowFrameCost(width, 0) - (remainingBefore - budget.remaining);
+
+  if (shortfall > 0) {
+    chargeUnits(budget, shortfall);
+  }
+
+  return table;
+}
+
 function stringifyValueInner(
   value: unknown,
   path: string,
@@ -1928,7 +2307,7 @@ function stringifyValueInner(
     // message, name, and stack over a single bad value.
     reportRender(error, path);
 
-    return UNRENDERABLE_VALUE;
+    return chargeMarker(budget, UNRENDERABLE_VALUE, maxRowLength, depth);
   }
 
   if (arrayValue !== null) {
@@ -1941,8 +2320,24 @@ function stringifyValueInner(
     // `join` would then be resolved off that subclass too. Either throw escapes every
     // per-value guard here and reaches only the top-level backstop, which discards the
     // error's message, name, and stack over a single bad value.
-    const source = arrayValue;
-    const parts: string[] = [];
+    const masked = maskUnderOwnList(
+      arrayValue,
+      readOwnList(arrayValue),
+      path,
+      seen,
+      budget,
+      redactFunction,
+      report,
+      reportRender,
+    );
+
+    if (typeof masked === 'string') {
+      return chargeCellText(budget, masked, maxRowLength, depth);
+    }
+
+    const source = masked as unknown[];
+    const parts: (string | KeyValueASCIITable | NestedKeyValueEntry[])[] = [];
+    let hasTable = false;
 
     // The shared enumeration. Called inside the branch rather than once at the top: the
     // top-level `Array.isArray` above selects between two paths that enumerate different
@@ -1960,7 +2355,7 @@ function stringifyValueInner(
         path,
       );
 
-      return UNRENDERABLE_KEYS;
+      return chargeMarker(budget, UNRENDERABLE_KEYS, maxRowLength, depth);
     }
 
     // This container's own framing, charged as `renderContainer` charges its brackets and
@@ -1975,6 +2370,12 @@ function stringifyValueInner(
     chargeUnits(
       budget,
       CONTAINER_FRAME_COST * rowTextLevels(maxRowLength, depth),
+    );
+
+    // What is left inside the indent of a row, where an element that is a table goes.
+    const elementRowLength = Math.max(
+      KEY_VALUE_TABLE_MIN_WIDTH,
+      maxRowLength - 4,
     );
 
     for (let index = 0; index < shape.length; index++) {
@@ -2001,7 +2402,7 @@ function stringifyValueInner(
         const result = stringifyValue(
           item,
           joinPath(path, String(index)),
-          maxRowLength,
+          elementRowLength,
           seen,
           depth + 1,
           budget,
@@ -2015,8 +2416,10 @@ function stringifyValueInner(
         // value containing a comma from reading as two entries.
         if (typeof result === 'string') {
           parts.push(result);
-        } else if (result instanceof KeyValueASCIITable) {
-          parts.push(result.toString());
+        } else if (holdsTable(result)) {
+          // A row of its own, below: joined into one cell, its borders would be wrapped.
+          hasTable = true;
+          parts.push(result);
         } else {
           let text = entriesToText(result, path, reportRender);
           const levels = rowTextLevels(maxRowLength, depth);
@@ -2030,11 +2433,22 @@ function stringifyValueInner(
         }
       } catch (error) {
         reportRender(error, joinPath(path, String(index)));
-        parts.push(UNRENDERABLE_VALUE);
+        parts.push(
+          chargeMarker(budget, UNRENDERABLE_VALUE, maxRowLength, depth),
+        );
+      }
+
+      // Text after a table starts a row of its own.
+      if (
+        typeof parts[index] === 'string' &&
+        index > 0 &&
+        typeof parts[index - 1] !== 'string'
+      ) {
+        chargeUnits(budget, rowFrameCost(elementRowLength, depth));
       }
     }
 
-    return parts.join(', ');
+    return hasTable ? elementsToEntries(parts) : (parts as string[]).join(', ');
   } else if (typeof value === 'object' && value !== null) {
     // The shared brand check rather than a local `instanceof`, for the reason `toError`
     // documents: an error from a `vm` context, an iframe, or a jsdom window fails this
@@ -2063,10 +2477,10 @@ function stringifyValueInner(
         // Nothing above addresses it, so it starts a fresh path root: the parent's list
         // addresses it as a whole or not at all, and its own `sensitiveFieldNames` covers
         // its own contents.
-        return errorToASCIITable(
+        return nestedErrorTable(
           value,
           path,
-          Math.max(KEY_VALUE_TABLE_MIN_WIDTH, maxRowLength - 4),
+          maxRowLength,
           seen,
           depth,
           budget,
@@ -2074,6 +2488,44 @@ function stringifyValueInner(
           report,
           reportRender,
         );
+      }
+
+      // A value with text of its own can put what its list names in that text, so it is
+      // masked whole, as it is when an outer path points inside it.
+      if (hasOwnStringForm(value)) {
+        const masked = maskUnderOwnList(
+          { value },
+          readOwnList(value),
+          path,
+          // Not `seen`, which holds this value already.
+          new WeakSet(),
+          budget,
+          redactFunction,
+          report,
+          reportRender,
+          undefined,
+          'value',
+        );
+
+        if (typeof masked === 'string') {
+          return chargeCellText(budget, masked, maxRowLength, depth);
+        }
+
+        const text = (masked as { value: unknown }).value;
+
+        if (text !== value) {
+          return stringifyValue(
+            text,
+            path,
+            maxRowLength,
+            seen,
+            depth,
+            budget,
+            redactFunction,
+            report,
+            reportRender,
+          );
+        }
       }
 
       // `reportRender`, not the default no-op. It is in scope and threaded into every
@@ -2089,7 +2541,7 @@ function stringifyValueInner(
       // disagree with itself.
       //
       // Charged at what a character of a row costs, like the string leaf above and unlike
-      // the flat `chargeText` this used to make: this value is written into a row that is
+      // a flat character count: this value is written into a row that is
       // wrapped, padded and re-indented once per enclosing level, none of which a flat
       // character count sees.
       //
@@ -2106,7 +2558,7 @@ function stringifyValueInner(
         levels,
       );
       const truncationsBeforeCharge = budget.truncations;
-      const charged = chargeNestedText(budget, leaf.text, levels);
+      const charged = chargeCellText(budget, leaf.text, maxRowLength, depth);
 
       // Counted here only if the charge above did not cut the same leaf again. See
       // `noteLeafCut`.
@@ -2134,13 +2586,7 @@ function stringifyValueInner(
       // table, dropping every key it had. An object this cannot address stays on the walk
       // below, where its keys still render.
       //
-      // The cost of staying on the walk is that such an object's *sibling* keys are printed
-      // rather than dropped, and `sensitiveFieldNames` cannot mask them: the list names
-      // paths into `additionalInfo`, so it never addressed them on the table path either -
-      // they were merely invisible there, because the table prints four rows and not the
-      // object's own keys. Keeping them is the deliberate trade this release made, and it
-      // is why this gate does *not* simply track the widened `hasInfo` at the top of the
-      // table.
+      // On that walk its `sensitiveFieldNames` name its own keys instead.
       const asRecord = value as Record<string, unknown>;
       const ownInfo = readMemberOrThrew(asRecord, 'additionalInfo');
       const ownCause = readMemberOrThrew(asRecord, 'cause');
@@ -2174,13 +2620,13 @@ function stringifyValueInner(
       // that did not route here was walked as ordinary structure and printed its fields
       // in the clear - the same leak that function's `null` handling exists to stop, one
       // level lower down, so the two have to draw the line in the same place.
-      const rawOwnList = readMemberOrThrew(asRecord, 'sensitiveFieldNames');
+      const rawOwnList = readOwnList(asRecord);
 
       if (isErrorShaped && rawOwnList !== undefined) {
-        return errorToASCIITable(
+        return nestedErrorTable(
           value,
           path,
-          Math.max(KEY_VALUE_TABLE_MIN_WIDTH, maxRowLength - 4),
+          maxRowLength,
           seen,
           depth,
           budget,
@@ -2202,12 +2648,27 @@ function stringifyValueInner(
       // one that genuinely held nothing, which is the silent collapse the comment above
       // rules out for a throwing accessor and then allowed one line lower for a refused
       // enumeration.
-      const shape = describeContainer(value);
+      const walked = maskUnderOwnList(
+        value,
+        rawOwnList,
+        path,
+        seen,
+        budget,
+        redactFunction,
+        report,
+        reportRender,
+      );
+
+      if (typeof walked === 'string') {
+        return chargeCellText(budget, walked, maxRowLength, depth);
+      }
+
+      const shape = describeContainer(walked);
 
       if (shape.kind === 'unreadable') {
         reportRender(shape.error, path);
 
-        return UNRENDERABLE_KEYS;
+        return chargeMarker(budget, UNRENDERABLE_KEYS, maxRowLength, depth);
       }
 
       const keys = shape.kind === 'object' ? shape.keys : [];
@@ -2253,6 +2714,7 @@ function stringifyValueInner(
           budget,
           key,
           keyTextLevels(maxRowLength, depth),
+          lineCost(maxRowLength, depth),
         );
 
         chargeUnits(budget, rowFrameCost(maxRowLength, depth));
@@ -2260,7 +2722,7 @@ function stringifyValueInner(
         let val: unknown;
 
         try {
-          val = (value as Record<string, unknown>)[key];
+          val = (walked as Record<string, unknown>)[key];
         } catch (error) {
           reportRender(error, joinPath(path, key));
           entries.push({ key: renderedKey, value: UNRENDERABLE_VALUE });
@@ -2287,6 +2749,11 @@ function stringifyValueInner(
       return entries;
     }
   } else {
-    return chargeText(budget, safeStringify(value, path, reportRender, budget));
+    const text = safeStringify(value, path, reportRender, budget);
+
+    // A symbol's description can hold line breaks, each of which starts a padded row.
+    return /[\r\n]/.test(text)
+      ? chargeCellText(budget, text, maxRowLength, depth)
+      : chargeText(budget, text);
   }
 }

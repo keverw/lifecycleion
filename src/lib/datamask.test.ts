@@ -222,9 +222,148 @@ describe('maskEmail', () => {
     expect(maskEmail('not-an-email', '*', 50)).toBe('not******ail');
   });
 
-  test('uses only the text up to the second @', () => {
-    // The same lossy reading the package had, and a safe direction to err in.
-    expect(maskEmail('a@b@c.com')).toBe('a@b');
+  test('takes the domain after the last @, and hides all before it when there are more', () => {
+    expect(maskEmail('a@b@c.com')).toBe('***@c.com');
+    expect(maskEmail('"a@b"@example.com')).toBe('*****@e****le.com');
+    expect(maskEmail('bob@corp.com, sue@corp.com')).toBe(
+      `${'*'.repeat(17)}@${maskDomain('corp.com')}`,
+    );
+    expect(maskEmail('a@b@c.com', null, 0, 0)).toBe('a@b@c.com');
+  });
+
+  test('hides text after the hostname instead of reading it as part of the TLD', () => {
+    for (const [value, masked] of [
+      ['sue@corp.example (Sue Jones)', 's*e@c**p.example (*** *****)'],
+      ['sue@corp.example (Sue J. Jones)', 's*e@c**p.example (*** *. *****)'],
+      ['sue@corp.example, Sue Jones', 's*e@c**p.example, *** *****'],
+      ['sue@corp.example:Jones', 's*e@c**p.e****le:*****'],
+      ...[
+        '–',
+        '—',
+        '…',
+        '+',
+        '~',
+        '|',
+        '/',
+        '、',
+        '（',
+        '’',
+        '。',
+        '·',
+        '・',
+      ].map(
+        (separator) =>
+          [
+            `sue@corp.example${separator}Jones`,
+            `s*e@c**p.e****le${separator}*****`,
+          ] as const,
+      ),
+      ['sue@corp.example\nJones', 's*e@c**p.example\n*****'],
+      [
+        'bob@corp.example, sue@corp.example (Sue Jones)',
+        '*********************@c**p.example (*** *****)',
+      ],
+      ['Sue Jones <sue@corp.example>', '*** ***** <s*e@c**p.example>'],
+      [
+        '"Sue J. Jones" <sue@corp.example>',
+        '"*** *. *****" <s*e@c**p.example>',
+      ],
+      ['<sue@corp.example>, Sue', '<s*e@c**p.example>, ***'],
+      ['contact:sue@corp.example', '*******:s*e@c**p.example'],
+      ['@corp.example', '@c**p.example'],
+      ['sue@mail.acmecorp+west.com', 's*e@m**l.ac****rp+****.***'],
+    ] as const) {
+      expect(maskEmail(value)).toBe(masked);
+    }
+
+    // A character that is neither punctuation nor a space is hidden with the text after it.
+    for (const separator of ['\u200b', '\u200d', '\u00ad', '\0', '©']) {
+      expect(maskEmail(`sue@corp.example${separator}Jones`)).toBe(
+        's*e@c**p.e****le******',
+      );
+    }
+
+    expect(maskEmail('sue@corp.example (Sue)', '#')).toBe(
+      's#e@c##p.example (###)',
+    );
+    expect(maskEmail('S <sue@corp.example> (Sue)', null, 0, 0)).toBe(
+      'S <sue@corp.example> (Sue)',
+    );
+  });
+
+  test('hides more of an address that is masked again, never less', () => {
+    const once = maskEmail('alice@m.acmeindustries.com');
+
+    expect(once).toBe('a**ce@m.acm********ies.com');
+    expect(maskEmail(once)).toBe('a**ce@m.a*m***********.***');
+    expect(maskEmail(once, '*', 100, 100)).toBe('*****@*.**************.***');
+    expect(maskEmail(once, null, 0, 0)).toBe(once);
+
+    // Masked with another character first.
+    expect(
+      maskEmail(maskEmail('alice@m.acmeindustries.com', '+'), '*', 0, 100),
+    ).toBe('a++ce@*.***++++++++***.***');
+  });
+
+  test('hides text that the mask character itself separates from the hostname', () => {
+    for (const [value, maskChar, masked] of [
+      ['sue@corp.example#Jones', '#', 's#e@c##p.e####le######'],
+      ['sue@corp.example#J. Jones', '#', 's#e@c##p.e####le##. #####'],
+      ['sue@corp.example#Jane.Doe', '#', 's#e@c##p.e####le#####.###'],
+      [
+        'sue@corp.example# Jane.Doe',
+        '# ',
+        's# e@c# # p.example# # # # # .# # # ',
+      ],
+      ['sue@corp.example+Jones', '+', 's+e@c++p.e++++le++++++'],
+      ['sue@corp.example*Jones', '*', 's*e@c**p.e****le******'],
+      ['a@b, sue@corp.example#Jones', '#', '########@c##p.e####le######'],
+      [
+        'sue@corp.example(Jones)',
+        '(-)',
+        's(-)e@c(-)(-)p.e(-)(-)(-)(-)le((-)(-)(-)(-)(-))',
+      ],
+    ] as const) {
+      expect(maskEmail(value, maskChar)).toBe(masked);
+    }
+
+    // No mask character at all is not one that the text after the hostname starts with.
+    expect(maskEmail('sue@corp.example (Sue)', '')).toBe('se@cp.example ()');
+  });
+
+  test('keeps masking a whole hostname as maskDomain does', () => {
+    for (const host of [
+      'corp.example.',
+      'mail.my-corp.co.uk',
+      '_dmarc.corp.example',
+      'münchen.example',
+      'mu\u0308nchen.example',
+      'xn--mnchen-3ya.example',
+      '[192.168.1.20]',
+      '[IPv6:2001:db8::1]',
+    ]) {
+      expect(maskEmail(`@${host}`)).toBe(`@${maskDomain(host)}`);
+      expect(maskEmail(`@${host}`, '*', 100, 100)).toBe(
+        `@${maskDomain(host, '*', 100)}`,
+      );
+    }
+  });
+
+  test('hides more, not less, of a hostname with a character it takes for the end of one', () => {
+    for (const host of [
+      'i❤️corp.example',
+      'mail‑server.example',
+      'نامه\u200cای.example',
+      'mail.excel·lent.cat',
+      'mail.example．co.jp',
+      'mail.example。co。jp',
+    ]) {
+      expect(maskEmail(`@${host}`, '*', 100, 100)).not.toMatch(/[\p{L}\p{N}]/u);
+    }
+
+    expect(maskEmail('sue@mail.excel·lent.cat')).toBe(
+      's*e@m**l.e***l·****.***',
+    );
   });
 
   test('masks an empty local part or an empty domain as empty', () => {

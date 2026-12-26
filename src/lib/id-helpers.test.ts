@@ -6,6 +6,7 @@ import {
   validateID,
 } from './id-helpers';
 import { describe, expect, it, test } from 'bun:test';
+import { decodeTime } from 'ulid';
 import { ms } from './unix-time-helpers';
 
 describe('Identifier Helpers', () => {
@@ -637,5 +638,45 @@ describe('an identifier type that cannot be templated', () => {
       `Invalid ID type given: "${rendered}". Expected one of: objectID, uuid4, uuid7, ulid`,
     );
     expect(() => generateID(type as unknown as 'ulid')).toThrow(TypeError);
+  });
+});
+
+describe('the times an identifier can hold', () => {
+  const timeOf = {
+    objectID: (id: string) => parseInt(id.slice(0, 8), 16) * 1000,
+    uuid7: (id: string) => parseInt(id.replace('-', '').slice(0, 12), 16),
+    ulid: (id: string) => decodeTime(id),
+  };
+  const last = {
+    objectID: (2 ** 32 - 1) * 1000 - 1,
+    uuid7: 2 ** 48 - 1,
+    ulid: 2 ** 48 - 1,
+  };
+
+  for (const type of ['objectID', 'uuid7', 'ulid'] as const) {
+    test(`${type} embeds a seed of 0`, () => {
+      const id = generateID(type, 0);
+      expect(timeOf[type](id)).toBe(0);
+      expect(validateID(type, id)).toBe(true);
+      expect(generateID(type, 0)).not.toBe(id);
+    });
+
+    test(`${type} drops a fraction of a millisecond`, () => {
+      expect(timeOf[type](generateID(type, 5000.75))).toBe(5000);
+      expect(timeOf[type](generateID(type, 0.5))).toBe(0);
+    });
+
+    test(`${type} takes the last time it can hold and refuses the next`, () => {
+      const expected = type === 'objectID' ? (2 ** 32 - 2) * 1000 : last[type];
+      expect(timeOf[type](generateID(type, last[type]))).toBe(expected);
+      expect(() => generateID(type, last[type] + 1)).toThrow(TypeError);
+      expect(() => generateID(type, Number.MAX_VALUE)).toThrow(TypeError);
+    });
+  }
+
+  test('uuid4 ignores any time, however late', () => {
+    expect(validateID('uuid4', generateID('uuid4', Number.MAX_VALUE))).toBe(
+      true,
+    );
   });
 });

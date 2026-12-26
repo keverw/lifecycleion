@@ -600,7 +600,7 @@ Large graphs can also exhaust the bounded inspection budget and produce this mar
 
 The marker is deliberately distinct from an ordinary `***` mask. An operator seeing `***` concludes redaction worked, so a broken `redactFunction` would otherwise hide itself behind output that looks successful.
 
-Note that a cyclic `params` object is **not** a failure - it is walked and redacted normally.
+A `params` object that contains itself is **not** a failure. It is walked and redacted normally, and the message reads `[circular]` where it repeats, as it does with no redaction. So does `entry.redactedParams` where the loop runs through something that was masked. Any other loop stays a real one there, so a sink that serializes `redactedParams` itself has to handle it. A loop inside a value that is itself named in `redactedKeys` is masked like the rest of that value.
 
 `entry.params` is unaffected by any of this and still carries the raw values, exactly as it does on the success path. Only `entry.redactedParams` and the rendered `message` are substituted. A sink that wants to detect the condition should compare against the exported constant rather than hard-coding the literal.
 
@@ -633,7 +633,7 @@ A standalone `stringifyValue()`, `errorToString()`, `serializeError()`, or `Curl
 
 The cause is not put into the ordinary log line. It came from caller-owned code such as a getter, `toString`, or `redactFunction`, and may itself contain the value. It is available on `LoggerDiagnostic.error`. Treat it like exception telemetry when forwarding it.
 
-`errorObject()` formats the error and its params separately, so each operation can emit one diagnostic per kind. A value that fails both redaction and rendering emits both kinds.
+`errorObject()` formats the error and its params separately, so each operation can emit one diagnostic per kind. The lengths are separate too: the rendered error is held to 1,000,000 characters and the prefix to 100,000, so a long prefix cannot push the error off the line. A value that fails both redaction and rendering emits both kinds.
 
 The guarantee is about redaction _failing_: a key that this attempts to redact never keeps its original value. It is not a guarantee that every sensitive value is found. A valid `redactedKeys` entry that matches nothing redacts nothing and is skipped. Invalid syntax is reported as a redaction diagnostic, and an ambiguous dotted entry covers both its nested and literal readings.
 
@@ -668,7 +668,7 @@ interface RedactMaskConfig {
 }
 ```
 
-`'email'` keeps the `@` and the dots so an address stays recognizable as one, and `'domain'` does the same for a hostname. The default `'string'` masks a proportion of the whole value, which mangles both.
+`'email'` keeps the `@` and the dots so an address stays recognizable as one, and `'domain'` does the same for a hostname. The default `'string'` masks a proportion of the whole value, which mangles both. `'email'` expects an email address. Other text that holds an `@`, such as `@ the office`, may come back as `***REDACTED***`.
 
 ```typescript
 redactFunction: (key) => {
@@ -1184,6 +1184,8 @@ service.error('Login failed');
 
 The transformer is called synchronously. One that throws, returns a promise (an `async` transformer), or returns anything that is neither an entry object nor `false` (`undefined` from a missing `return`, `null`, a string) leaves the untransformed entry stored, and the failure is reported to `onFormatError` under `kind: 'transform'`. A rejection of that promise is observed and reported there too when it arrives. If an `async` `onFormatError` is still handling the first report, the rejection is held and handed to it once it settles, so the handler never runs twice at once. A promise returned while a format failure is being reported - by a write the handler made, logging back into this sink - has its rejection sent to the console instead, and one returned while the console itself is reporting has it dropped, so a handler that logs each failure it is handed cannot feed itself the next one.
 
+The lines the sink itself writes to the console name what failed and leave out the error's text, which can quote a value the entry masks. Set `onFormatError` on a sink used without a logger to receive the error.
+
 ### FileSink
 
 Writes logs to files with automatic rotation based on size and date, and log level filtering.
@@ -1663,7 +1665,7 @@ interface LoggerExitState {
 
 #### Sink Error Handling
 
-Logger copies `sinks` and `diagnosticSinks` at construction. The typed options accept arrays or `undefined`. For runtime compatibility, JavaScript callers passing `null` also get an empty list. Other non-array values are rejected with a `TypeError`. The test and frontend logger factories follow the same array-only contract. Later changes to those input arrays do not change the logger. Use `addSink`/`removeSink` and `addDiagnosticSink`/`removeDiagnosticSink` instead. Each log entry uses the destinations configured when delivery began. If a sink adds or removes destinations while handling that entry, the change affects subsequent entries. The current entry is delivered once to each destination in its original snapshot.
+Logger copies `sinks` and `diagnosticSinks` at construction. The typed options accept arrays or `undefined`. For runtime compatibility, JavaScript callers passing `null` also get an empty list. Other non-array values are rejected with a `TypeError`. The test and frontend logger factories follow the same array-only contract. Later changes to those input arrays do not change the logger. Use `addSink`/`removeSink` and `addDiagnosticSink`/`removeDiagnosticSink` instead. Each log entry uses the destinations configured when delivery began. If a sink adds or removes destinations while handling that entry, the change affects subsequent entries. The current entry is delivered once to each destination in its original snapshot. The exception is a destination that closes the logger from its `write()`, or makes an exit that commits at once: the destinations after it are closed before they are handed the entry.
 
 A sink's throwing `then` getter is a return-contract failure, distinguished from a throw during invocation. Ordinary `write()` and `close()` return-contract failures use the same logger diagnostic channel as thrown or rejected failures. Their error retains the getter's thrown value as `cause`, and their message identifies the sink by its one-based position in the applicable list. Close reports use the original log or diagnostic list, preferring the log list for a sink present in both.
 

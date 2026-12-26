@@ -17,6 +17,7 @@ import {
   type StringifyValueOptions,
   type TruncationInfo,
 } from './stringify-value';
+import { CurlyBrackets } from './curly-brackets';
 import { cutAt, TRUNCATED_LENGTH } from './internal/render-budget';
 import { applyRedaction } from './logger/utils/redaction';
 import * as redactPaths from './internal/redact-paths';
@@ -453,7 +454,7 @@ describe('stringifyValue / redactValue - fail-closed branches', () => {
     }) as Record<string, unknown>;
 
     expect(masked['password']).not.toBe(SECRET);
-    expect(masked['self']).toBe('***REDACTION FAILED***');
+    expect(masked['self']).toBe('[circular]');
   });
 });
 
@@ -908,7 +909,7 @@ describe('redactValue - a subtree no path addresses', () => {
     }) as Record<string, unknown>;
     const payload = result['payload'] as Record<string, unknown>;
 
-    expect(payload['self']).toBe('***REDACTION FAILED***');
+    expect(payload['self']).toBe('[circular]');
     expect(result['password']).not.toBe(SECRET);
   });
 
@@ -1303,8 +1304,8 @@ describe('redactValue - a cycle nobody named is left alone', () => {
     expect(rendered).toContain('"password":"h***********t"');
   });
 
-  test('a back-edge into an ancestor being rebuilt still fails closed', () => {
-    // The case the marker exists for: `inner` points back up at `root`, which *is* being
+  test('a back-edge into an ancestor being rebuilt is cut, not handed back', () => {
+    // The case the walk has to cut: `inner` points back up at `root`, which *is* being
     // rebuilt because `root.password` matched. Handing the original through here would
     // put the unmasked `root` inside the copy.
     const root: Record<string, unknown> = { password: SECRET };
@@ -1313,7 +1314,7 @@ describe('redactValue - a cycle nobody named is left alone', () => {
 
     const rendered = stringifyValue(root, { redactedKeys: ['password'] });
 
-    expect(rendered).toContain('***REDACTION FAILED***');
+    expect(rendered).toContain('"up":"[circular]"');
     expect(rendered).not.toContain(SECRET);
   });
 
@@ -3196,4 +3197,122 @@ test('a synthetic redaction root does not consume rendered depth', () => {
     redactFunction: () => 's',
   });
   expect(redacted).toBe(stringifyValue(input));
+});
+
+describe('a value cut deep inside is marked where it was cut', () => {
+  const nest = (depth: number, keyLength: number): unknown => {
+    let value: unknown = 'x'.repeat(100_000);
+    for (let level = 0; level < depth; level++) {
+      value = { a: value, ['k'.repeat(keyLength)]: 1 };
+    }
+    return value;
+  };
+
+  test.each([
+    [1, 1000],
+    [50, 3],
+    [50, 1000],
+    [200, 300],
+  ])(
+    'objects %i deep with %i-character keys stay near the cap',
+    (depth, keyLength) => {
+      const text = stringifyValue(nest(depth, keyLength), {
+        maxRenderLength: 1000,
+      });
+      // The cap, one cut key and its marker, and the braces already opened.
+      expect(text.length).toBeLessThan(1000 + 500);
+      expect(text.split('[max length exceeded]').length - 1).toBeLessThan(4);
+      expect(() => JSON.parse(text) as unknown).not.toThrow();
+    },
+  );
+
+  test('the innermost cut names its key, and arrays follow the same rule', () => {
+    expect(
+      stringifyValue(
+        { a: { b: 'x'.repeat(50), c: 1, d: 2 }, e: 3 },
+        { maxRenderLength: 20 },
+      ),
+    ).toEndWith('"c":"[max length exceeded]"}}');
+    expect(
+      stringifyValue([[['x'.repeat(50), 1], 2], 3], { maxRenderLength: 20 }),
+    ).toEndWith('"[max length exceeded]"]]]');
+  });
+
+  test('each value of one template is marked on its own', () => {
+    const cut = { a: 'x'.repeat(50), b: 1 };
+    const text = CurlyBrackets(
+      '{{first}} {{second}}',
+      {
+        first: cut,
+        second: cut,
+      },
+      '(null)',
+      { maxRenderLength: 30 },
+    );
+    expect(text).toContain('"b":"[max length exceeded]"');
+    expect(text).toEndWith('[max length exceeded]');
+  });
+});
+
+describe('an object inside itself reads the same with and without redaction', () => {
+  const cyclic = (): Record<string, unknown> => {
+    const value: Record<string, unknown> = { name: 'Sue', password: SECRET };
+    value['self'] = value;
+    value['list'] = [value];
+
+    return value;
+  };
+
+  test('is marked as circular, with no failure reported', () => {
+    for (const redactedKeys of [
+      undefined,
+      ['password'],
+      ['missing'],
+      ['self.password', 'password'],
+    ]) {
+      const cuts: unknown[] = [];
+      const failures: unknown[] = [];
+      const rendered = stringifyValue(cyclic(), {
+        redactedKeys,
+        onTruncate: (info) => cuts.push(info.reason),
+        onFormatError: (error) => failures.push(error),
+      });
+
+      expect(rendered).toContain('"self":"[circular]","list":["[circular]"]');
+      expect(cuts).toEqual(['circular']);
+      expect(failures).toEqual([]);
+    }
+  });
+
+  test('still says so when masking what is around it fails', () => {
+    const rendered = stringifyValue(cyclic(), {
+      redactedKeys: ['password'],
+      redactFunction: () => {
+        throw new Error('mask failed');
+      },
+      onFormatError: () => {},
+    });
+
+    expect(rendered).toContain('"password":"***REDACTION FAILED***"');
+    expect(rendered).toContain('"self":"[circular]"');
+  });
+});
+
+test('a path to the sensitiveFieldNames of an object masks the list alone', () => {
+  const inner = { password: SECRET, sensitiveFieldNames: ['password'] };
+
+  expect(
+    redactValue(
+      { inner },
+      {
+        redactedKeys: ['inner.password', 'inner.sensitiveFieldNames'],
+        redactFunction: (key) => `[${key}]`,
+      },
+    ),
+  ).toEqual({
+    inner: {
+      password: '[inner.password]',
+      sensitiveFieldNames: ['[inner.sensitiveFieldNames]'],
+    },
+  });
 });

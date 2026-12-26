@@ -10,6 +10,7 @@ import {
 import { promises as fsPromises } from 'fs';
 import { FileSink } from './file';
 import type { SinkFailure, SinkFailureKind } from './internal/sink-failure';
+import { Logger } from '../index';
 import type { LogEntry } from '../types';
 import { LogLevel } from '../types';
 import { markDiagnosticEntry } from '../internal/sink-failure-routing';
@@ -175,6 +176,36 @@ describe('FileSink', () => {
 
     // Clean up
     await sink.close();
+  });
+
+  test('an errorObject() line in JSON keeps its error after a prefix of any length', async () => {
+    const sink = new FileSink({
+      logDir: tmpDir.path,
+      basename: 'json-long-prefix',
+      jsonFormat: true,
+    });
+    const logger = new Logger({ sinks: [sink], callProcessExit: false });
+    const error = new Error('database unavailable');
+    // The second is the worst case: every character takes six once encoded.
+    for (const character of ['x', '\u0001']) {
+      logger.errorObject('Request {{body}}', error, {
+        params: { body: character.repeat(1_100_000) },
+      });
+    }
+    await logger.close();
+
+    const [fileName] = await fsPromises.readdir(tmpDir.path);
+    const lines = (
+      await fsPromises.readFile(`${tmpDir.path}/${fileName}`, 'utf8')
+    )
+      .trim()
+      .split('\n');
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      const { message } = JSON.parse(line) as { message: string };
+      expect(message).toStartWith('Request ');
+      expect(message).toContain('database unavailable');
+    }
   });
 
   test('should format logs as JSON when jsonFormat is true', async () => {

@@ -9,7 +9,7 @@
  * Shared rather than copied because three walks depend on it agreeing with itself:
  * `maskValueDeep` decides what to rebuild, `stringifyTemplateValue` decides what to render
  * as JSON, and a disagreement between them would mean a value masked one way and rendered
- * another. It had drifted into two identical private copies already.
+ * another.
  *
  * Tested by prototype rather than with `is-plain-object`, which accepts an `Error` and a
  * `Date` too. Guarded because reading the prototype of a revoked `Proxy` throws.

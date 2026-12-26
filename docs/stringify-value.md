@@ -95,7 +95,7 @@ stringifyValue(value, { maxRenderLength: 20_000_000 });
 stringifyValue(value, { maxRenderLength: Infinity }); // no bound
 ```
 
-The cap bounds the _content_. Every cut leaves a short `[max length exceeded]` marker where it stopped, and the markers are not charged against it, so the output can run past `maxRenderLength` by a marker or two - never by more than a small, fixed amount, since a container that has spent its allowance drops its tail rather than marking every entry. `maxRenderLength: 1` renders a few dozen characters, not one. Set the cap for the size you can carry and read `onTruncate` for whether it held.
+The cap bounds the _content_. Every cut leaves a short `[max length exceeded]` marker where it stopped, and the markers are not charged against it, so the output can run past `maxRenderLength` by a few markers and one short key - never by more than a small, fixed amount, however deep the value is. A container that has spent its allowance drops its tail, and only the innermost one marks it. `maxRenderLength: 1` renders a few dozen characters, not one. Set the cap for the size you can carry and read `onTruncate` for whether it held.
 
 `Infinity` is the only way to render unbounded. Anything else unusable - a negative, zero, `NaN`, a non-number - takes the default rather than being honored, because this is the bound that makes an untrusted payload safe to render and a typo must not be what switches it off.
 
@@ -233,7 +233,7 @@ A `toJSON` method is **not** called. `JSON.stringify` honors it, but this does n
 
 Masking a value the renderer prints whole replaces it with a **string** - nothing is rebuilt for it. That is what keeps the shape stable: `"[Map]"` before, `"***REDACTED***"` after. Only plain objects and arrays are ever rebuilt, because they are the only things either walk enters.
 
-Unreadable keys and cycles can force changes to values nobody named: a container whose keys cannot be read, and a container that holds itself once a mask has landed elsewhere in the payload. Redaction can copy around neither, and handing back the original would risk returning it unmasked. A cycle in a payload where nothing matched at all is left exactly as it came in.
+Unreadable keys and cycles can force changes to values nobody named: a container whose keys cannot be read becomes `***REDACTION FAILED***`, and a container that holds itself becomes `[circular]` where it repeats, when the loop runs through something that was masked or through the value you passed in. Redaction can copy around neither, and handing back the original would risk returning it unmasked. Any other cycle is left as it came in by `redactValue()`, and `stringifyValue()` renders it as `[circular]`. A cycle inside a container that is itself named is masked like the rest of it.
 
 Opaque values such as errors and class instances also require inspection because template lookups can reach their properties. Each opaque graph has a 16,384-entry inspection allowance and a separate depth limit. If inspection cannot establish that a value is safe, redaction uses `***REDACTION FAILED***` and reports the failure. It does not return an unchecked reference.
 
