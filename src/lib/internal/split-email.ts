@@ -1,13 +1,14 @@
 /**
- * What ends a hostname: a space, punctuation or a math symbol. All of them but the few a
- * hostname can hold, which are the ASCII `.`, `-` and `_`, the forms of a dot and hyphen that
- * an internationalized name may be typed with, and the marks some scripts write inside a word,
- * such as the Catalan `·`.
+ * What ends a hostname: a space, punctuation, a math symbol, or a control or other invisible
+ * character. All of them but the few a hostname can hold, which are the ASCII `.`, `-` and `_`,
+ * the forms of a dot and hyphen that an internationalized name may be typed with, the marks
+ * some scripts write inside a word, such as the Catalan `·`, and the zero-width joiners.
  *
  * A mask character ends one too, so masking an address again hides more of it. Text after the
  * hostname can follow the same character, and telling the two apart would leave some readable.
  */
-const HOST_END = /(?![._\-．。｡－﹣＿‐‑·\u0387・･׳״་])[\s\p{P}\p{Sm}`^$]/u;
+const HOST_END =
+  /(?![._\-．。｡－﹣＿‐‑·\u0387・･׳״་\u200c\u200d])[\s\p{P}\p{Sm}\p{Cc}\p{Cf}`^$]/u;
 
 /**
  * Split a value holding an `@` into the text before the last one, the hostname after it and

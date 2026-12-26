@@ -165,8 +165,9 @@ const TEXT_AFTER_HOST = /[^\s\p{P}\p{Sm}]+/gu;
  * than one, everything before the last is hidden, since a value like that can hold more than
  * one address and the ends of it would show one. A `userPercent` of 0 still hides nothing. The
  * domain ends where its hostname does, and any text after that, such as a display name, is
- * hidden unless `domainPercent` is 0. A value with no `@` at all is masked as one string at
- * `userPercent`.
+ * hidden unless `domainPercent` is 0. Text joined to the hostname with no space, as in
+ * `test@example.com#Sue`, gets the last label masked too. A value with no `@` at all is masked
+ * as one string at `userPercent`.
  *
  * @example
  * ```typescript
@@ -201,7 +202,19 @@ export function maskEmail(
       ? rest.replace(TEXT_AFTER_HOST, (run) => maskString(run, maskChar, 100))
       : rest;
 
-  return `${maskString(user, maskChar, userPercent)}@${maskDomain(host, maskChar, domainPercent)}${after}`;
+  // The last label is only sure to be a TLD where a space or nothing but punctuation follows.
+  // With text joined to it, it can be the first piece of a longer label: one with a character no
+  // hostname holds, or one that was masked before.
+  const next = rest.search(/[\s\p{L}\p{N}]/u);
+  const isJoined = next !== -1 && !/\s/.test(rest.charAt(next));
+  const maskedHost = isJoined
+    ? host
+        .split('.')
+        .map((label) => maskString(label, maskChar, domainPercent))
+        .join('.')
+    : maskDomain(host, maskChar, domainPercent);
+
+  return `${maskString(user, maskChar, userPercent)}@${maskedHost}${after}`;
 }
 
 /**
