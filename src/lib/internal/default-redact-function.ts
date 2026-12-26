@@ -350,15 +350,12 @@ export function maskWithConfig(
         normalizePercent(config.domainPercent, percent),
       );
 
-      // Text after the hostname is hidden whole, so a percent too low to change the address
+      // Text around the address is hidden whole, so a percent too low to change the address
       // would otherwise pass as a mask and show it.
       if (value.includes('@')) {
-        const address = value.slice(
-          0,
-          value.length - splitEmail(value).rest.length,
-        );
+        const { user, host } = splitEmail(value);
 
-        if (masked.startsWith(address)) {
+        if (masked.includes(`${user}@${host}`)) {
           return REDACTED_PLACEHOLDER;
         }
       }
