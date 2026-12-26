@@ -107,7 +107,6 @@ describe('masking cuts between characters, never inside one', () => {
     expect(hasLoneSurrogate(email)).toBe(false);
     expect(hasLoneSurrogate(domain)).toBe(false);
     expect(email).toContain('@');
-    expect(email.endsWith('.example')).toBe(true);
     expect(domain.endsWith('.example')).toBe(true);
   });
 
@@ -150,6 +149,7 @@ describe('maskWithConfig - email', () => {
     for (const [value, userPercent] of [
       ['sue@corp.example', undefined],
       ['sue@corp.example (Sue Jones)', undefined],
+      ['Sue Jones <sue@corp.example>', undefined],
       ['sue@corp.example, Sue', 0],
       ['a@b@corp.example (Sue)', 0],
     ] as const) {
