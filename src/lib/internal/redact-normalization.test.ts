@@ -8,7 +8,7 @@ test('many paths into one shared array keep nothing for each slot they revisit',
   const shared = new Array<object>(20_000).fill({ x: { y: 1 } });
   const bag: Record<string, unknown> = {};
   const entries = ['probe.last.x'];
-  let objectsAtEnd = 0;
+  let objectsAtEnd = Number.NaN;
   // Reached after the arrays, since the walk takes the containers of the bag last to first.
   bag.probe = {
     get last() {
@@ -31,7 +31,6 @@ test('many paths into one shared array keep nothing for each slot they revisit',
   );
   // The one copy of the array has a getter for each of its 20,000 slots. The other 380,000
   // visits must not leave anything behind.
-  expect(objectsAtEnd).toBeGreaterThan(0);
   expect(objectsAtEnd - before).toBeLessThan(200_000);
 });
 
