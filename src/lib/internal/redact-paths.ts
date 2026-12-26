@@ -1369,7 +1369,10 @@ function entryNamingOwnList(
       );
 }
 
-/** The entry below `node` that names an item `names` has, or any entry when it is no list. */
+/**
+ * The entry below `node` that names an item `names` has, or any entry when it is no list. Goes
+ * through the shorter of the two, since this is asked again for every element of an array.
+ */
 function entryNamingItem(
   node: RedactPathNode,
   names: unknown,
@@ -1379,12 +1382,33 @@ function entryNamingItem(
       return node.below;
     }
 
+    if (names.length === 0) {
+      return undefined;
+    }
+
+    const wildcard = node.children.get(WILDCARD_PATH_SEGMENT)?.exact;
+
+    if (wildcard !== undefined) {
+      return wildcard;
+    }
+
+    if (names.length < node.children.size) {
+      for (let index = 0; index < names.length; index++) {
+        const entry = node.children.get(String(index))?.exact;
+
+        if (entry !== undefined) {
+          return entry;
+        }
+      }
+
+      return undefined;
+    }
+
     for (const [key, item] of node.children) {
       if (
         item.exact !== undefined &&
-        (key === WILDCARD_PATH_SEGMENT
-          ? names.length > 0
-          : Object.hasOwn(names, key))
+        isArrayIndexKey(key) &&
+        Number(key) < names.length
       ) {
         return item.exact;
       }
