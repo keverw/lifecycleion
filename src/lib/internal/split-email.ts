@@ -1,13 +1,16 @@
-/** The first space or punctuation a hostname does not hold. */
-const HOST_END = /(?![._*-])[\s\p{P}\p{Sm}]/u;
+/**
+ * The first separator that ends a hostname. Listed rather than all punctuation, since an
+ * internationalized name can hold some of its own, such as `·` or the full stop `．`, and an
+ * address that is already masked holds its mask character.
+ */
+const HOST_END = /[\s,;:!?&=()<>[\]{}"'`/\\|，、；：（）【】＜＞“”„‘’«»‹›،—]/;
 
 /**
  * Split a value holding an `@` into the text before the last one, the hostname after it and
  * whatever follows the hostname, such as a display name.
  *
- * The hostname is a bracketed address literal, or everything up to {@link HOST_END}. `*`
- * counts as part of it, so an address that is already masked keeps its shape. Found by where
- * it ends, since matching all of it runs a regex engine out of stack on a very long one.
+ * The hostname is a bracketed address literal, or everything up to {@link HOST_END}. Found by
+ * where it ends, since matching all of it runs a regex engine out of stack on a very long one.
  */
 export function splitEmail(value: string): {
   user: string;

@@ -237,6 +237,7 @@ describe('maskEmail', () => {
       ['sue@corp.example (Sue J. Jones)', 's*e@c**p.example (*** *. *****)'],
       ['sue@corp.example, Sue Jones', 's*e@c**p.example, *** *****'],
       ['sue@corp.example:Jones', 's*e@c**p.example:*****'],
+      ['sue@corp.example—Jones', 's*e@c**p.example—*****'],
       ['sue@corp.example\nJones', 's*e@c**p.example\n*****'],
       [
         'bob@corp.example, sue@corp.example (Sue Jones)',
@@ -264,10 +265,17 @@ describe('maskEmail', () => {
       'mu\u0308nchen.example',
       'i❤️corp.example',
       'c**p.example',
+      'c##p.example',
+      'mail.excel·lent.cat',
+      'mail.example．co.jp',
+      'mail.example。co。jp',
       '[192.168.1.20]',
       '[IPv6:2001:db8::1]',
     ]) {
       expect(maskEmail(`@${host}`)).toBe(`@${maskDomain(host)}`);
+      expect(maskEmail(`@${host}`, '*', 100, 100)).toBe(
+        `@${maskDomain(host, '*', 100)}`,
+      );
     }
   });
 
