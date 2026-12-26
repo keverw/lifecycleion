@@ -3108,6 +3108,7 @@ describe('sensitiveFieldNames and nested objects', () => {
         'inner.sensitiveFieldNames',
         'unset.sensitiveFieldNames',
         'short.sensitiveFieldNames[99]',
+        'short.sensitiveFieldNames.length',
         'empty.sensitiveFieldNames[*]',
         'items[*].sensitiveFieldNames',
       ],
@@ -3118,6 +3119,32 @@ describe('sensitiveFieldNames and nested objects', () => {
     expect(rendered).toContain('done');
     expect(rendered).toContain('visible');
     expect(rendered).not.toContain('private-value');
+  });
+
+  it('look up a few items, not every path, each time an object with a short list is met', () => {
+    const count = 300;
+    const item = { id: 'visible', sensitiveFieldNames: ['other'] };
+    const steps = spyOn(
+      Object.getPrototypeOf(new Map().entries()) as Iterator<unknown>,
+      'next',
+    );
+    let taken: number;
+    try {
+      causeOf(undefined, {
+        additionalInfo: {
+          items: Array.from({ length: count }, () => item),
+        },
+        sensitiveFieldNames: Array.from(
+          { length: count },
+          (_, index) => `items[*].sensitiveFieldNames[${index + 1}]`,
+        ),
+      });
+      taken = steps.mock.calls.length;
+    } finally {
+      steps.mockRestore();
+    }
+    // One step per path for each object would be 90,000.
+    expect(taken).toBeLessThan(count * 30);
   });
 
   it('hide the whole object when its list is hidden from enumeration or unreadable', () => {
