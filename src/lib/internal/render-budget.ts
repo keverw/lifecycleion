@@ -328,6 +328,9 @@ export function capToMaxRenderLength(
   return `${cutAt(text, limit)}${TRUNCATED_LENGTH}`;
 }
 
+/** Set by the logger on the options of a template it renders for a log line. */
+export const LOG_LINE = Symbol('lifecycleion.logLine');
+
 /** Remaining output allowance for one render, shared by every level of it. */
 export interface RenderBudget {
   remaining: number;
@@ -371,6 +374,11 @@ export interface RenderBudget {
    * would let the output pass the cap by more the deeper the value is.
    */
   tailMarks: number;
+  /**
+   * Whether the password in a `URL` is written out. Only for a template that is no log line,
+   * since its text can be one to connect with.
+   */
+  shouldKeepURLPassword?: boolean;
   /**
    * Which bound stopped this render first, or `undefined` if none did.
    *

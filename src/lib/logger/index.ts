@@ -19,9 +19,10 @@ import {
   installGlobalEventTarget,
   isGlobalEventTargetAvailable,
 } from '../global-event-target';
-import { CurlyBrackets } from '../curly-brackets';
+import { CurlyBrackets, type CurlyBracketsOptions } from '../curly-brackets';
 import {
   capToMaxRenderLength,
+  LOG_LINE,
   MAX_RENDER_LENGTH,
 } from '../internal/render-budget';
 import {
@@ -1858,7 +1859,8 @@ export class Logger extends EventEmitter {
     // It renders the same `(null)` a typo does.
     const onFormatError = this.formatErrorHandler();
     try {
-      return CurlyBrackets(template, params, undefined, {
+      const options: CurlyBracketsOptions & { [LOG_LINE]: true } = {
+        [LOG_LINE]: true,
         onFormatError,
         // Pinned rather than inherited. `maxRenderLength` exists for callers rendering
         // templates for something other than a log line - an email body, a document -
@@ -1870,7 +1872,9 @@ export class Logger extends EventEmitter {
         // message a reader already sees, and a callback per truncated line is the flood
         // every other bound in this file exists to avoid.
         maxRenderLength: MAX_RENDER_LENGTH,
-      });
+      };
+
+      return CurlyBrackets(template, params, undefined, options);
     } catch (error) {
       // A template near the engine's string limit can pass it once its values are filled
       // in. The entry is written with what it has, so its exit is not left pending.

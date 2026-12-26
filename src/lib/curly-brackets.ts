@@ -5,6 +5,7 @@ import {
 } from './internal/binary-view';
 import { snapshotMembers } from './internal/read-member';
 import {
+  LOG_LINE,
   TRUNCATED_LENGTH,
   createRenderBudget,
   noteTruncation,
@@ -256,10 +257,13 @@ CurlyBrackets.compileTemplate = function (
   // is the option being absent, which is its documented default.
   //
   // `CurlyBrackets()` compiles and renders in one call, so it gets the same guarantee.
-  const options = snapshotMembers(callerOptions, [
+  const source: (CurlyBracketsOptions & { [LOG_LINE]?: true }) | undefined =
+    callerOptions;
+  const options = snapshotMembers(source, [
     'onFormatError',
     'maxRenderLength',
     'onTruncate',
+    LOG_LINE,
   ]);
 
   return (locals: Record<string, unknown>): string => {
@@ -281,6 +285,7 @@ CurlyBrackets.compileTemplate = function (
     const budget = createRenderBudget(
       resolveMaxRenderLength(options.maxRenderLength),
     );
+    budget.shouldKeepURLPassword = options[LOG_LINE] !== true;
 
     // One notification per render, matching `report`. See
     // `CurlyBracketsOptions.onTruncate`.

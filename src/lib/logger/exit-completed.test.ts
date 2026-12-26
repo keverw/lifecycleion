@@ -2137,3 +2137,19 @@ test.each([
     expect(logger.exitCode).toBe(3);
   },
 );
+
+test('a URL logged as a param or an error does not show its password', async () => {
+  const sink = new ArraySink();
+  const logger = new Logger({ sinks: [sink], callProcessExit: false });
+  const url = new URL('https://bob:hunter2@example.com/');
+  logger.info('{{url}} {{o}}', { params: { url, o: { url } } });
+  logger.errorObject('{{url}}', url, { params: { url } });
+  logger.errorObject('failed', { request: url });
+  logger.errorObject('failed', new Error('x', { cause: url }));
+  for (const { message } of sink.logs) {
+    expect(message).toContain('https://bob:***@example.com/');
+    expect(message).not.toContain('hunter2');
+  }
+  expect(sink.logs).toHaveLength(4);
+  await logger.close();
+});

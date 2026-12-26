@@ -3318,27 +3318,64 @@ test('a path to the sensitiveFieldNames of an object masks the list alone', () =
   });
 });
 
-test('a hole in an array does not show a value added to Object.prototype', () => {
-  const prototype = Object.prototype as unknown as Record<number, unknown>;
+test('a hole in an array does not show a value added to a prototype', () => {
+  for (const owner of [Object.prototype, Array.prototype]) {
+    const prototype = owner as unknown as Record<number, unknown>;
 
-  try {
-    prototype[1] = 'inherited-text';
-    const list = Object.assign(new Array<unknown>(3), { 0: SECRET });
+    try {
+      prototype[1] = 'inherited-text';
+      const list = Object.assign(new Array<unknown>(3), { 0: SECRET });
 
-    for (const redactedKeys of [undefined, ['list'], ['list[0]']]) {
-      expect(stringifyValue({ list }, { redactedKeys })).not.toContain(
-        'inherited-text',
-      );
+      for (const redactedKeys of [undefined, ['list'], ['list[0]']]) {
+        expect(stringifyValue({ list }, { redactedKeys })).not.toContain(
+          'inherited-text',
+        );
+      }
+
+      expect(
+        JSON.stringify(redactValue({ list }, { redactedKeys: ['list[0]'] })),
+      ).not.toContain('inherited-text');
+
+      for (const thrown of [list, { additionalInfo: { list } }]) {
+        expect(errorToString(thrown)).not.toContain('inherited-text');
+      }
+    } finally {
+      delete prototype[1];
     }
-
-    expect(
-      JSON.stringify(redactValue({ list }, { redactedKeys: ['list[0]'] })),
-    ).not.toContain('inherited-text');
-
-    for (const thrown of [list, { additionalInfo: { list } }]) {
-      expect(errorToString(thrown)).not.toContain('inherited-text');
-    }
-  } finally {
-    delete prototype[1];
   }
+});
+
+test('the password in a URL is hidden, and the rest of it kept', () => {
+  const href = 'https://bob:hunter2@example.com/a?b=c#d';
+  const shown = 'https://bob:***@example.com/a?b=c#d';
+  const url = new URL(href);
+  const foreign = Object.assign(Object.create(null), {
+    [Symbol.toStringTag]: 'URL',
+    toString: () => href,
+  }) as object;
+
+  expect(stringifyValue(url)).toBe(shown);
+  expect(stringifyValue({ list: [url] })).toBe(`{"list":["${shown}"]}`);
+  expect(stringifyValue(Object.create(foreign))).toBe(shown);
+  expect(stringifyValue(href)).toBe(href);
+  expect(url.href).toBe(href);
+
+  for (const plain of ['https://bob@example.com/', 'mailto:bob@example.com']) {
+    expect(stringifyValue(new URL(plain))).toBe(plain);
+  }
+
+  // A template can be text to connect with.
+  expect(CurlyBrackets('{{url}} {{o}}', { url, o: { url } })).toBe(
+    `${href} {"url":"${href}"}`,
+  );
+});
+
+test('a class instance is named by its class, not by a constructor of its own', () => {
+  class Session {
+    constructor() {
+      Object.assign(this, { constructor: { name: 'private-value' } });
+    }
+  }
+
+  expect(stringifyValue(new Session())).toBe('[Session]');
 });

@@ -444,8 +444,9 @@ describe('KeyValueASCIITable', () => {
       });
       table.addRow('r', [{ key, value: inner }]);
 
-      return /\+=+\+/.exec(table.toString().split('\n').slice(1).join('\n'))![0]
-        .length;
+      const [, ...rows] = table.toString().split('\n');
+
+      return /\+=+\+/.exec(rows.join('\n'))?.[0].length ?? 0;
     };
     expect(widthUnder('downstreamServiceResponseError')).toBe(widthUnder('e'));
     expect(widthUnder('e')).toBe(32);

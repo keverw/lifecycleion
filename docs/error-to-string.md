@@ -25,7 +25,7 @@ import { errorToString } from 'lifecycleion/error-to-string';
 
 ### errorToString
 
-Converts an error (or any unknown value) into a formatted ASCII table string. A value that is no object, such as a thrown string, is printed on a single `Value` row. So is a plain object or array that has none of the [recognized fields](#recognized-fields), such as `{ reason: 'quota exceeded' }`, with its own `sensitiveFieldNames` applied. Anything else without them, such as a `URL` or a class instance, is named by its type, such as `[URL]`, since its text can hold a secret.
+Converts an error (or any unknown value) into a formatted ASCII table string. A value that is no object, such as a thrown string, is printed on a single `Value` row. So is an object that has none of the [recognized fields](#recognized-fields), such as `{ reason: 'quota exceeded' }`, with its own `sensitiveFieldNames` applied. It prints the same there as it does inside `additionalInfo`.
 
 ```typescript
 function errorToString(
@@ -108,7 +108,7 @@ The following fields are automatically extracted from error objects when their v
 
 A `cause` is rendered as its own nested table when it is itself an error, so a wrapped failure shows the wrapping and the failure together. That is how a report from [`safeHandleCallback`](./safe-handle-callback.md) carries the value a callback actually threw. A `cause` that is not an error is rendered like any other value and is addressed by `sensitiveFieldNames` under the `cause` root - `['cause']` masks the whole of it and `['cause.password']` reaches one field inside it.
 
-A value that is not a plain object or an array - a `Date`, a `Map`, a `URL`, a class instance - is rendered by its own string form rather than walked, which is the same rule the logger's redaction follows. Naming a path inside such a value therefore masks the whole value: masking one field of a class instance and printing its siblings is a disclosure, and the two must agree about what counts as structure.
+A value that is not a plain object or an array - a `Date`, a `Map`, a `URL`, a class instance - is rendered by its own string form rather than walked, which is the same rule the logger's redaction follows. The [password in a `URL`](./stringify-value.md#how-values-render) is written as `***`. Naming a path inside such a value therefore masks the whole value: masking one field of a class instance and printing its siblings is a disclosure, and the two must agree about what counts as structure.
 
 ## Additional Info & Sensitive Fields
 

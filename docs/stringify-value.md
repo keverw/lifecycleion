@@ -177,11 +177,13 @@ A plain object or array renders as JSON, so its contents are readable and an arr
 | plain object, array | `{"k":"v"}`, `["a","b"]` - walked, leaf by leaf |
 | `Error` | `Error: boom` |
 | `Date` | `2020-01-01T00:00:00.000Z` (ISO - sortable, parseable, timezone-explicit) |
-| `URL` | `https://example.test/y` |
+| `URL` | `https://example.test/y`, with any password written as `***` |
 | `Map`, `Set` | `[Map]`, `[Set]` - never walked, so nesting one inside another is a single leaf |
 | class instance | `[ClassName]` |
 
 Anything that is not walked keeps a string form of its own. A class instance that defines no `toString` inherits `Object.prototype`'s, which renders `[object Object]` and names nothing, so it renders as `[ClassName]` instead - enough to identify what was passed without dumping fields the caller never asked to print.
+
+The password in a `URL` object, such as `https://bob:***@example.test/`, is hidden here, in log messages and in `errorToString()`. The rest of it is not, so name a `URL` whose username or query holds a token in `redactedKeys`. A `redactFunction` is handed the text with the password already hidden. A URL held as a string prints as it is, and so does a `URL` in a template you render with `CurlyBrackets` yourself, since that text can be one to connect with.
 
 Being walked comes first, so a **plain object or array is rendered as JSON even when it defines its own `toString`**, and that method is never called: `{ toString: () => 'printable', v: 1 }` renders `{"toString":"[Function: toString]","v":1}`. A plain container's entries are the whole of what it holds, they are what `redactedKeys` addresses, and a `toString` on one is caller code on the rendering path for the same reasons a `toJSON` is not called. Give the value a prototype - a class instance, a `URL` - to have its string form used instead.
 

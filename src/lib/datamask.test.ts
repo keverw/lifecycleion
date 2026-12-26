@@ -419,4 +419,10 @@ test('a quoted local part is masked as one, punctuation included', () => {
     '*** **********@e****le.com',
   );
   expect(maskEmail('"@example.com', '*', 100)).toBe('*@e****le.com');
+  expect(maskEmail(String.raw`"!!!\"abc"@example.com`, '*', 100)).toBe(
+    '**********@e****le.com',
+  );
+  expect(maskEmail(String.raw`"Sue\\" "abc"@example.com`, '*', 100)).toBe(
+    String.raw`"***\\" *****@e****le.com`,
+  );
 });

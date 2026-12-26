@@ -18,6 +18,17 @@ export interface EmailParts {
   after: string;
 }
 
+/** Whether an odd number of backslashes comes before the character at `at`. */
+function isEscaped(text: string, at: number): boolean {
+  let start = at;
+
+  while (text.charAt(start - 1) === '\\') {
+    start--;
+  }
+
+  return (at - start) % 2 === 1;
+}
+
 /** Where the address that ends in `front` starts. */
 function userStart(front: string): number {
   if (front.includes('@')) {
@@ -26,11 +37,13 @@ function userStart(front: string): number {
 
   // A quoted local part, such as `"john doe"`.
   if (front.endsWith('"')) {
-    const quote = front.lastIndexOf('"', front.length - 2);
-
-    if (quote !== -1) {
-      return quote;
+    for (let at = front.length - 2; at >= 0; at--) {
+      if (front.charAt(at) === '"' && !isEscaped(front, at)) {
+        return at;
+      }
     }
+
+    return 0;
   }
 
   let start = front.length;

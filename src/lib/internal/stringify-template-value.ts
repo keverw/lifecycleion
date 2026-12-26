@@ -85,13 +85,16 @@ export function hasOwnStringForm(value: object): boolean {
 }
 
 /** A name for a value whose own string form says nothing, such as `[FooBar]`. */
-export function describeByConstructor(
+function describeByConstructor(
   value: object,
   onRefused: (error: unknown) => void = () => undefined,
 ): string {
   try {
-    const name: unknown = (value as { constructor?: { name?: unknown } })
-      .constructor?.name;
+    // Off the prototype, since a `constructor` of the value's own is data and not its type.
+    const prototype = Object.getPrototypeOf(value) as {
+      constructor?: { name?: unknown };
+    } | null;
+    const name: unknown = prototype?.constructor?.name;
 
     if (typeof name === 'string' && name.length > 0) {
       return `[${name}]`;
@@ -283,6 +286,33 @@ function renderDate(value: unknown): string | null {
   }
 }
 
+/** Whether `value` is a `URL`. Told by its tag, which one from another realm has too. */
+export function isURL(value: object): boolean {
+  return Object.prototype.toString.call(value) === '[object URL]';
+}
+
+/** `text`, the string form of `value`, with the password hidden when `value` is a `URL`. */
+function hideURLPassword(value: object, text: string): string {
+  try {
+    if (!isURL(value)) {
+      return text;
+    }
+
+    const url = new URL(text);
+
+    if (url.password === '') {
+      return text;
+    }
+
+    url.password = '***';
+
+    return url.href;
+  } catch {
+    // A subclass with a string form of its own, which is no URL.
+    return text;
+  }
+}
+
 /**
  * Render one value *inside* a container, as a JSON fragment.
  *
@@ -427,6 +457,7 @@ export function renderLeafWithinBudget(
     truncations: 0,
     droppedChars: 0,
     tailMarks: 0,
+    shouldKeepURLPassword: budget.shouldKeepURLPassword,
   };
 
   const text = stringifyTemplateValue(value, path, report, shadow);
@@ -868,7 +899,13 @@ export function stringifyTemplateValue(
     // Capped as the root string above is: a `toString` of a caller's own is as free to
     // return ten megabytes as a string param is to hold them.
     if (typeof value === 'object' && value !== null) {
-      return emit(objectToString(value));
+      const text = objectToString(value);
+
+      return emit(
+        budget?.shouldKeepURLPassword === true
+          ? text
+          : hideURLPassword(value, text),
+      );
     }
 
     // A symbol: every other primitive has returned, which the rule cannot see.

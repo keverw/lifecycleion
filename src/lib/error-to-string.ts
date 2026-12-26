@@ -32,8 +32,8 @@ import {
   snapshotMembers,
 } from './internal/read-member';
 import {
-  describeByConstructor,
   hasOwnStringForm,
+  isURL,
   noteLeafCut,
   renderLeafWithinBudget,
 } from './internal/stringify-template-value';
@@ -389,7 +389,7 @@ const UNRENDERABLE_TEXT = '<unrenderable: text>';
  * @returns The bag, {@link UNRENDERABLE_KEYS} when the value refuses to be enumerated
  *   at all, which the caller renders as the marker rather than as an absent
  *   `additionalInfo`, or {@link NOT_ADDRESSABLE} when it enumerates to nothing or is an
- *   error, which the caller renders as a single row.
+ *   error, a binary view or a `URL`, which the caller renders as a single row.
  */
 function asAddressableBag(
   info: object,
@@ -425,6 +425,16 @@ function asAddressableBag(
   // non-plain container whose contents are not addressable structure.
   if (ArrayBuffer.isView(info)) {
     return NOT_ADDRESSABLE;
+  }
+
+  // And a `URL`, whose getters are enumerable: the keys it forwards are its parts, the password
+  // that its string form hides among them.
+  try {
+    if (isURL(info)) {
+      return NOT_ADDRESSABLE;
+    }
+  } catch {
+    // A tag that refuses to be read is no `URL`'s.
   }
 
   // Through a `Record` view: `isPlainContainer` is a `value is object` guard, so the early
@@ -1308,8 +1318,6 @@ function errorToASCIITable(
 
     // Something thrown that has none of what an error has, such as `{ reason: 'quota' }`, is a
     // value to print and not an error without content. Under its own list, as it is anywhere else.
-    // Only a plain object or an array: the text of anything else, such as a `URL` holding a
-    // password, goes unmasked, so it is named by its type, as `toError` does not print it either.
     if (
       depth === 0 &&
       !hasMember &&
@@ -1324,19 +1332,6 @@ function errorToASCIITable(
       seen.delete(err);
       chargeUnits(budget, rowFrameCost(maxRowLength, depth));
 
-      if (!isPlainContainer(err)) {
-        const label = describeByConstructor(err, (error) => {
-          reportRender(error, path);
-        });
-
-        table.addRow(
-          'Value',
-          chargeCellText(budget, label, maxRowLength, depth, 'Value'.length),
-        );
-
-        return table;
-      }
-
       const rendered = stringifyValue(
         err,
         path,
@@ -1350,7 +1345,8 @@ function errorToASCIITable(
       );
 
       const isEmpty =
-        rendered === '' || (Array.isArray(rendered) && rendered.length === 0);
+        (rendered === '' && isPlainContainer(err)) ||
+        (Array.isArray(rendered) && rendered.length === 0);
 
       table.addRow(
         'Value',

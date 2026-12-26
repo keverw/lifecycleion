@@ -3683,22 +3683,61 @@ describe('a value that is no object', () => {
     ).toContain('[max length');
   });
 
-  it('names a thrown value that is no plain object or array by its type', () => {
+  it('prints a value the same thrown as it does inside an object', () => {
+    for (const value of [
+      new URL('https://bob:hunter2@example.com/a?b=c'),
+      new Date(0),
+      Buffer.from('bytes'),
+      new Map(),
+    ]) {
+      const [alone, inside] = [value, { additionalInfo: { v: value } }].map(
+        (thrown) =>
+          /\| (?:Value|AdditionalInfo\.v) \| (\S+)/.exec(
+            errorToString(thrown),
+          )?.[1],
+      );
+      expect(alone).toBeDefined();
+      expect(alone).toBe(inside);
+      expect(alone).not.toContain('hunter2');
+    }
+  });
+
+  it('prints a URL that is the additionalInfo as one row, without its password', () => {
+    const additionalInfo = new URL('https://bob:hunter2@example.com/');
+    const rendered = errorToString({ additionalInfo });
+    expect(rendered).toContain('| https://bob:***@example.com/');
+    expect(rendered).not.toContain('hunter2');
+    expect(
+      errorToString({ additionalInfo, sensitiveFieldNames: ['href'] }),
+    ).not.toContain('example.com');
+  });
+
+  it('masks a thrown class instance whole under a list of its own', () => {
     class Session {
       public token = 'hunter2';
+      public sensitiveFieldNames = ['token'];
       public toString(): string {
         return this.token;
       }
     }
+    expect(errorToString(new Session())).not.toContain('hunter2');
+  });
 
-    for (const [value, label] of [
-      [new URL('https://bob:hunter2@example.com/'), '[URL]'],
-      [Buffer.from('hunter2'), '[Buffer]'],
-      [new Session(), '[Session]'],
-    ] as const) {
-      const rendered = errorToString(value);
-      expect(rendered).toContain(label);
+  it('withholds what a sensitiveFieldNames with a hole covers, whatever Array.prototype holds', () => {
+    const prototype = Array.prototype as unknown as Record<number, unknown>;
+    const sensitiveFieldNames = ['other'];
+    sensitiveFieldNames.length = 2;
+
+    try {
+      prototype[1] = 'inherited';
+      const rendered = errorToString(
+        { additionalInfo: { token: 'hunter2' }, sensitiveFieldNames },
+        80,
+        { onFormatError: () => {} },
+      );
       expect(rendered).not.toContain('hunter2');
+    } finally {
+      delete prototype[1];
     }
   });
 
