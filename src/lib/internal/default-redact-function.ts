@@ -355,7 +355,7 @@ export function maskWithConfig(
       if (value.includes('@')) {
         const address = value.slice(
           0,
-          value.length - splitEmail(value).rest.length,
+          value.length - splitEmail(value, maskChar).rest.length,
         );
 
         if (masked.startsWith(address)) {

@@ -189,7 +189,7 @@ export function maskEmail(
     return maskString(value, maskChar, userPercent);
   }
 
-  const { user, host, rest } = splitEmail(value);
+  const { user, host, rest } = splitEmail(value, maskChar);
 
   if (user.includes('@') && userPercent > 0) {
     userPercent = 100;

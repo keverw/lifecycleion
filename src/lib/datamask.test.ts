@@ -237,7 +237,13 @@ describe('maskEmail', () => {
       ['sue@corp.example (Sue J. Jones)', 's*e@c**p.example (*** *. *****)'],
       ['sue@corp.example, Sue Jones', 's*e@c**p.example, *** *****'],
       ['sue@corp.example:Jones', 's*e@c**p.example:*****'],
-      ['sue@corp.example—Jones', 's*e@c**p.example—*****'],
+      ...['–', '—', '…', '+', '~', '|', '#', '/', '、', '（', '’'].map(
+        (separator) =>
+          [
+            `sue@corp.example${separator}Jones`,
+            `s*e@c**p.example${separator}*****`,
+          ] as const,
+      ),
       ['sue@corp.example\nJones', 's*e@c**p.example\n*****'],
       [
         'bob@corp.example, sue@corp.example (Sue Jones)',
@@ -256,6 +262,14 @@ describe('maskEmail', () => {
     );
   });
 
+  test('keeps the shape of an address masked before with the same character', () => {
+    for (const maskChar of ['*', '#', '•', '+', '–', 'x', '(-)']) {
+      const once = maskEmail('test@mail.example.com', maskChar);
+
+      expect(maskEmail(once, maskChar)).toEndWith('.com');
+    }
+  });
+
   test('keeps masking a whole hostname as maskDomain does', () => {
     for (const host of [
       'corp.example.',
@@ -265,7 +279,12 @@ describe('maskEmail', () => {
       'mu\u0308nchen.example',
       'i❤️corp.example',
       'c**p.example',
-      'c##p.example',
+      'c••p.example',
+      'xn--mnchen-3ya.example',
+      'mail‑server.example',
+      'a﹣b.example',
+      'l\u0387l.cat',
+      'ｱ･ｲ.jp',
       'mail.excel·lent.cat',
       'mail.example．co.jp',
       'mail.example。co。jp',
