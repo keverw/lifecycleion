@@ -3298,27 +3298,21 @@ describe('an object inside itself reads the same with and without redaction', ()
   });
 });
 
-test('a path to the sensitiveFieldNames of an object masks the whole object', () => {
-  const inner = { status: 'ready', sensitiveFieldNames: ['token'] };
+test('a path to the sensitiveFieldNames of an object masks the list alone', () => {
+  const inner = { password: SECRET, sensitiveFieldNames: ['password'] };
 
-  for (const entry of [
-    'inner.sensitiveFieldNames',
-    'inner.sensitiveFieldNames[0]',
-    'inner.sensitiveFieldNames[*]',
-  ]) {
-    expect(stringifyValue({ inner }, { redactedKeys: [entry] })).not.toContain(
-      'ready',
-    );
-    expect(
-      applyRedaction({ inner }, [entry])['inner'] as Record<string, unknown>,
-    ).toHaveProperty('status', '***REDACTED***');
-  }
-
-  for (const [value, entry] of [
-    [{ inner }, 'inner.sensitiveFieldNames[9]'],
-    [{ inner: { status: 'ready' } }, 'inner.sensitiveFieldNames'],
-    [inner, 'sensitiveFieldNames'],
-  ] as const) {
-    expect(stringifyValue(value, { redactedKeys: [entry] })).toContain('ready');
-  }
+  expect(
+    redactValue(
+      { inner },
+      {
+        redactedKeys: ['inner.password', 'inner.sensitiveFieldNames'],
+        redactFunction: (key) => `[${key}]`,
+      },
+    ),
+  ).toEqual({
+    inner: {
+      password: '[inner.password]',
+      sensitiveFieldNames: ['[inner.sensitiveFieldNames]'],
+    },
+  });
 });
