@@ -5,12 +5,14 @@ import {
 } from '../../internal/container-entries';
 import { adoptResult, UnreadableReturn } from '../../internal/adopt-promise';
 import { observeRejection } from '../../internal/promise-reactions';
-import { isConsoleReportActive } from '../../internal/report-to-console';
+import {
+  isConsoleReportActive,
+  reportToConsole,
+} from '../../internal/report-to-console';
 import { isPlainContainer } from '../../internal/is-plain-container';
 import { MAX_REDACTION_ENTRIES } from '../../internal/redact-paths';
 import { MAX_RENDER_DEPTH, TRUNCATED } from '../../internal/render-budget';
 import {
-  consoleFormatHandler,
   createFormatReporter,
   type FormatFailureKind,
   type FormatErrorHandler,
@@ -28,6 +30,18 @@ import {
   markDiagnosticEntry,
   reportSinkFailure,
 } from '../internal/sink-failure-routing';
+
+/**
+ * What this sink writes to the console about a failure. It leaves out the failure's text, which
+ * can quote a value the entry masks.
+ */
+function consoleLine(kind: FormatFailureKind, path: string): string {
+  return `${kind === 'redaction' ? 'Redaction' : kind === 'render' ? 'Render' : 'Transform'} failed for ${path}`;
+}
+
+const consoleHandler: FormatErrorHandler = (_error, kind, path): void => {
+  reportToConsole(consoleLine(kind, path));
+};
 
 /**
  * Stands in for a value whose read threw, so the snapshot could not copy it.
@@ -554,7 +568,7 @@ export class ArraySink implements LogSink {
   ): ReportFormatFailure {
     const handler =
       options?.isDiagnostic === true
-        ? consoleFormatHandler()
+        ? consoleHandler
         : (this.onFormatError ??
           ((error, kind, path): void => {
             if (
@@ -566,11 +580,10 @@ export class ArraySink implements LogSink {
                 message: `ArraySink ${kind} failed`,
                 // Without the cause, which can quote a value the entry masks. It is on
                 // `diagnostic.error`.
-                terminalLine: () =>
-                  `${kind === 'redaction' ? 'Redaction' : kind === 'render' ? 'Render' : 'Transform'} failed for ${path}`,
+                terminalLine: () => consoleLine(kind, path),
               })
             ) {
-              consoleFormatHandler()(error, kind, path);
+              consoleHandler(error, kind, path);
             }
           }));
     const isDeferred = options?.isDeferred === true;
@@ -645,7 +658,7 @@ export class ArraySink implements LogSink {
     this.formatReportsInFlight++;
     this.consoleFormatReportsInFlight++;
     try {
-      consoleFormatHandler()(error, kind, path);
+      consoleHandler(error, kind, path);
     } finally {
       this.consoleFormatReportsInFlight--;
       this.formatReportsInFlight--;

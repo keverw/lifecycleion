@@ -367,7 +367,7 @@ describe('ArraySink - redactedParams snapshot', () => {
     }
 
     expect(captured).toHaveLength(1);
-    expect(captured[0]).toContain('getter blew up');
+    expect(captured[0]).toBe('Render failed for <params>.hostile.bad');
 
     const stored = sink.logs[0].redactedParams as Record<string, unknown>;
 
@@ -402,7 +402,8 @@ describe('ArraySink - redactedParams snapshot', () => {
     }
 
     expect(captured).toHaveLength(1);
-    expect(captured[0]).toContain('ownKeys refused');
+    expect(captured[0]).toContain('Render failed for');
+    expect(captured[0]).not.toContain('ownKeys refused');
 
     const stored = sink.logs[0].redactedParams as Record<string, unknown>;
 
@@ -849,7 +850,7 @@ describe('ArraySink - a self-logging onFormatError cannot recurse', () => {
       'first',
     ]);
     expect(captured).toHaveLength(1);
-    expect(captured[0]).toContain('transformer refused');
+    expect(captured[0]).toBe('Transform failed for <transformer>');
   });
 
   test('through a param the snapshot cannot copy', () => {
@@ -891,7 +892,7 @@ describe('ArraySink - a self-logging onFormatError cannot recurse', () => {
 
     expect(calls).toBe(1);
     expect(captured).toHaveLength(1);
-    expect(captured[0]).toContain('accessor refused');
+    expect(captured[0]).toBe('Render failed for <params>.again.token');
     expect(sink.logs).toHaveLength(2);
     // Both entries were snapshotted with the marker; neither was lost.
     expect(JSON.stringify(sink.logs[0]?.redactedParams)).toContain(
@@ -937,7 +938,7 @@ describe('ArraySink - a self-logging onFormatError cannot recurse', () => {
     }
 
     expect(captured).toHaveLength(1);
-    expect(captured[0]).toContain('transformer refused');
+    expect(captured[0]).toBe('Transform failed for <transformer>');
     expect(calls).toBe(1);
     expect(sink.logs.map((log) => log.message)).toEqual([
       'first',
@@ -1494,7 +1495,9 @@ for (const doesConsoleReenter of [false, true]) {
       sink.write(entry('third'));
       expect(calls).toBe(1);
       expect(terminal).toHaveBeenCalledTimes(2);
-      expect(String(terminal.mock.calls[0]?.[0])).toContain('transform failed');
+      expect(terminal.mock.calls[0]?.[0]).toBe(
+        'Transform failed for <transformer>',
+      );
       expect(sink.logs).toHaveLength(doesConsoleReenter ? 5 : 3);
     } finally {
       terminal.mockRestore();
@@ -1527,5 +1530,31 @@ test('a transformer failure that reaches the console leaves out its cause, which
     await logger.close();
   } finally {
     restoreConsoleError();
+  }
+});
+
+test('a sink with no logger and no handler keeps the failure text off the console', () => {
+  const terminal = spyOn(console, 'error').mockImplementation(() => {});
+
+  try {
+    const sink = new ArraySink({
+      transformer: (entry) => {
+        throw new Error(`cannot store ${String(entry.params?.password)}`);
+      },
+    });
+
+    sink.write({
+      timestamp: Date.now(),
+      type: 'info',
+      template: 'signed in',
+      message: 'signed in',
+      params: { password: 'hunter2secret' },
+    });
+
+    expect(terminal.mock.calls).toEqual([
+      ['Transform failed for <transformer>'],
+    ]);
+  } finally {
+    terminal.mockRestore();
   }
 });
