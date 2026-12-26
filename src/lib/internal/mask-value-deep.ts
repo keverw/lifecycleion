@@ -10,6 +10,7 @@ import {
   namedArrayKeys,
 } from './container-entries';
 import { isPlainContainer } from './is-plain-container';
+import { readElement } from './read-member';
 import {
   NOOP_FORMAT_REPORTER,
   type ReportFormatFailure,
@@ -264,7 +265,7 @@ export function maskValueDeep(
           masked.push(
             maskValueDeep(
               key,
-              source[index],
+              readElement(source, index),
               mask,
               seen,
               report,

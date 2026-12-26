@@ -510,21 +510,20 @@ export class KeyValueASCIITable {
    * lose the nesting. The indent is taken off, the rest is wrapped to what is left, and
    * the indent goes back on each piece.
    *
-   * An indent that has already eaten the row leaves nothing to wrap against, so it is
-   * dropped rather than wrapping to a width of zero - a line that deep is past the point
-   * where the indent carries meaning, and the frame matters more.
+   * At most half the width is kept as indent, so a text that starts with a long run of
+   * spaces does not become a line for every few characters of it.
    */
   private static wrapIndentedLine(line: string, width: number): string[] {
-    const indent = line.slice(0, line.length - line.trimStart().length);
-    const body = line.slice(indent.length);
-    const indentWidth = stringWidth(indent);
-    const innerWidth = width - indentWidth;
+    const body = line.trimStart();
+    const maxIndent = Math.max(0, Math.floor(width / 2));
+    let indent = line.slice(0, line.length - body.length);
 
-    if (innerWidth < 1) {
-      // `?? ['']` for the reason below, and for the same line: an indent this deep with
-      // nothing after it has no body to wrap.
-      return nonEmpty(ASCIITableUtils.wrapText(body, Math.max(1, width)));
+    // By length too, since a tab has no width of its own.
+    if (Math.max(indent.length, stringWidth(indent)) > maxIndent) {
+      indent = ' '.repeat(maxIndent);
     }
+
+    const innerWidth = Math.max(1, width - stringWidth(indent));
 
     // `wrapText` returns nothing at all for a body of only spaces, so an over-wide blank
     // line - padding a caller put in a value - dropped out of the `flatMap` and the row
@@ -641,7 +640,8 @@ export class KeyValueASCIITable {
         const formattedKey = `${indent}${key}:`;
         const formattedValue = this.formatValue(
           nestedValue,
-          cellWidth - indent.length - stringWidth(key) - 2,
+          // Below its key, not beside it, so all it gives up is the indent.
+          cellWidth - 4,
           canAutoAdjustWidthWhenPossible,
           `${indent}`,
           lineWidth === undefined ? undefined : lineWidth - 4,
@@ -685,7 +685,7 @@ export class KeyValueASCIITable {
     width: number,
     maxRowLength: number,
   ): string {
-    const lines = value.split('\n');
+    const lines = value.split(LINE_BREAK);
 
     const paddedLines = lines.map((line) => {
       const wrappedLines = ASCIITableUtils.wrapText(line, maxRowLength - 4);

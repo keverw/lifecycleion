@@ -18,6 +18,7 @@ import {
   type TruncationInfo,
 } from './stringify-value';
 import { CurlyBrackets } from './curly-brackets';
+import { errorToString } from './error-to-string';
 import { cutAt, TRUNCATED_LENGTH } from './internal/render-budget';
 import { applyRedaction } from './logger/utils/redaction';
 import * as redactPaths from './internal/redact-paths';
@@ -3315,4 +3316,29 @@ test('a path to the sensitiveFieldNames of an object masks the list alone', () =
       sensitiveFieldNames: ['[inner.sensitiveFieldNames]'],
     },
   });
+});
+
+test('a hole in an array does not show a value added to Object.prototype', () => {
+  const prototype = Object.prototype as unknown as Record<number, unknown>;
+
+  try {
+    prototype[1] = 'inherited-text';
+    const list = Object.assign(new Array<unknown>(3), { 0: SECRET });
+
+    for (const redactedKeys of [undefined, ['list'], ['list[0]']]) {
+      expect(stringifyValue({ list }, { redactedKeys })).not.toContain(
+        'inherited-text',
+      );
+    }
+
+    expect(
+      JSON.stringify(redactValue({ list }, { redactedKeys: ['list[0]'] })),
+    ).not.toContain('inherited-text');
+
+    for (const thrown of [list, { additionalInfo: { list } }]) {
+      expect(errorToString(thrown)).not.toContain('inherited-text');
+    }
+  } finally {
+    delete prototype[1];
+  }
 });

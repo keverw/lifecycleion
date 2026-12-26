@@ -148,3 +148,11 @@ export function isObjectPrototypeMember(value: object, key: string): boolean {
 
   return owner !== null;
 }
+
+/** The element at `index`, where a hole is `undefined` whatever `Object.prototype` holds there. */
+export function readElement(array: unknown[], index: number): unknown {
+  return index in Object.prototype &&
+    isObjectPrototypeMember(array, String(index))
+    ? undefined
+    : array[index];
+}

@@ -407,3 +407,16 @@ test('lone surrogate mask characters cannot produce malformed output', () => {
   expect(maskString('secret', '\udc00', 100)).toBe('******');
   expect(maskString('secret', '😀', 100)).toBe('😀'.repeat(6));
 });
+
+test('a quoted local part is masked as one, punctuation included', () => {
+  expect(maskEmail('"!!!"@example.com', '*', 100, 100)).toBe(
+    '*****@*******.com',
+  );
+  expect(maskEmail('"john doe"@example.com', '*', 100)).toBe(
+    '**********@e****le.com',
+  );
+  expect(maskEmail('Sue "john doe"@example.com', '*', 100)).toBe(
+    '*** **********@e****le.com',
+  );
+  expect(maskEmail('"@example.com', '*', 100)).toBe('*@e****le.com');
+});

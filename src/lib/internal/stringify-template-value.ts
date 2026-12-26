@@ -10,6 +10,7 @@ import {
 } from './binary-view';
 import { isPlainContainer } from './is-plain-container';
 import { objectToString } from './object-to-string';
+import { readElement } from './read-member';
 import {
   NOOP_FORMAT_REPORTER,
   type ReportFormatFailure,
@@ -84,7 +85,7 @@ export function hasOwnStringForm(value: object): boolean {
 }
 
 /** A name for a value whose own string form says nothing, such as `[FooBar]`. */
-function describeByConstructor(
+export function describeByConstructor(
   value: object,
   onRefused: (error: unknown) => void = () => undefined,
 ): string {
@@ -532,7 +533,7 @@ function renderContainer(
       try {
         parts.push(
           renderNested(
-            source[index],
+            readElement(source, index),
             `${path}[${String(index)}]`,
             seen,
             depth + 1,

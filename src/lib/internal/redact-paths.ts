@@ -8,7 +8,7 @@ import {
   namedArrayKeys,
 } from './container-entries';
 import { isPlainContainer } from './is-plain-container';
-import { isObjectPrototypeMember } from './read-member';
+import { isObjectPrototypeMember, readElement } from './read-member';
 import { CIRCULAR, WITHHELD } from './render-marker';
 import { isObjectLike } from './is-object-like';
 import { maskValueDeep } from './mask-value-deep';
@@ -352,7 +352,7 @@ export function snapshotList(value: unknown): unknown[] | null {
     const entries: unknown[] = [];
 
     for (let index = 0; index < claimed; index++) {
-      entries.push((value as unknown[])[index]);
+      entries.push(readElement(value as unknown[], index));
     }
 
     return entries;
@@ -993,7 +993,7 @@ function needsFullWalk(
       let element: unknown;
 
       try {
-        element = elements[index];
+        element = readElement(elements, index);
       } catch {
         return true;
       }
@@ -1363,27 +1363,50 @@ export function carryOwnList(copy: object, source: object): void {
 }
 
 /**
- * Keep the `sensitiveFieldNames` of `value` for the masked `copy` made from it.
+ * A snapshot of the `sensitiveFieldNames` of `value`, taken before a `redactFunction` can change
+ * it. Taken once for each list, since any number of objects can share a long one.
+ */
+function snapshotOwnList(
+  value: object,
+  state: RedactState,
+): { names: unknown } {
+  // The copy gets a list like this with the other keys, unless the pass runs out of entries
+  // first, where `null` withholds the object.
+  if (
+    state.isBeingRendered === undefined &&
+    Object.prototype.propertyIsEnumerable.call(value, 'sensitiveFieldNames')
+  ) {
+    return { names: null };
+  }
+
+  // What `value` is a copy of has any list that is hidden from enumeration.
+  const origin = state.aliases?.get(value);
+
+  return (
+    ownLists.get(value) ??
+    readOwnList(value, state) ??
+    (origin === undefined ? undefined : readOwnList(origin, state)) ?? {
+      names: undefined,
+    }
+  );
+}
+
+/**
+ * Keep `list`, taken from a value by {@link snapshotOwnList}, for the masked `copy` made from it.
  *
  * For a renderer, beside the copy. For any other caller, on the copy, where a list that is
- * hidden from enumeration or inherited was not copied with the rest. A snapshot either way, since
- * a `redactFunction` that runs later can change the original. Taken once for each list, since any
- * number of objects can share a long one.
+ * hidden from enumeration or inherited was not copied with the rest.
  */
-function keepOwnList(copy: object, value: object, state: RedactState): void {
+function keepOwnList(
+  copy: object,
+  list: { names: unknown },
+  state: RedactState,
+): void {
   const isForRenderer = state.isBeingRendered !== undefined;
 
   if (!isForRenderer && Object.hasOwn(copy, 'sensitiveFieldNames')) {
     return;
   }
-
-  // What `value` is a copy of has any list that is hidden from enumeration.
-  const origin = state.aliases?.get(value);
-  const list = ownLists.get(value) ??
-    readOwnList(value, state) ??
-    (origin === undefined ? undefined : readOwnList(origin, state)) ?? {
-      names: undefined,
-    };
 
   if (isForRenderer) {
     ownLists.set(copy, list);
@@ -1823,6 +1846,9 @@ function redactPathsInner(
       return state.failedMarker;
     }
 
+    // Before anything below is masked, since a `redactFunction` can change the list.
+    const ownList = snapshotOwnList(value, state);
+
     if (shape.kind === 'array') {
       const source = value as unknown[];
       let didMask = false;
@@ -1892,7 +1918,7 @@ function redactPathsInner(
         let element: unknown;
 
         try {
-          element = source[index];
+          element = readElement(source, index);
         } catch (error) {
           report(error, pathText(elementPath));
           state.didFailToRead = true;
@@ -2059,7 +2085,7 @@ function redactPathsInner(
       }
 
       if (didMask) {
-        keepOwnList(copy, value, state);
+        keepOwnList(copy, ownList, state);
 
         recordWalkResult(value, memoKey, state, copy, routeDependentBefore);
 
@@ -2247,7 +2273,7 @@ function redactPathsInner(
     // renderer prints, so a path naming one it does not have reaches nothing - exactly as
     // a typo does, and masking over that would blank a payload for a misspelling.
     if (didMask) {
-      keepOwnList(copy, value, state);
+      keepOwnList(copy, ownList, state);
 
       recordWalkResult(value, memoKey, state, copy, routeDependentBefore);
 

@@ -22,6 +22,7 @@ import { REDACTION_FAILED_MARKER } from './default-redact-function';
 import type { ReportFormatFailure } from './format-reporter';
 import { isPlainContainer } from './is-plain-container';
 import { WILDCARD_PATH_SEGMENT } from './path-utils';
+import { readElement } from './read-member';
 import {
   carryOwnList,
   MAX_REDACTION_ENTRIES,
@@ -170,7 +171,7 @@ function forwardingContainerCopy(
 
       for (let index = 0; index < length; index++) {
         Object.defineProperty(arrayCopy, index, {
-          get: () => elements[index],
+          get: () => readElement(elements, index),
           enumerable: true,
           configurable: true,
         });

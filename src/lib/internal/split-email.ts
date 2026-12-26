@@ -18,6 +18,30 @@ export interface EmailParts {
   after: string;
 }
 
+/** Where the address that ends in `front` starts. */
+function userStart(front: string): number {
+  if (front.includes('@')) {
+    return 0;
+  }
+
+  // A quoted local part, such as `"john doe"`.
+  if (front.endsWith('"')) {
+    const quote = front.lastIndexOf('"', front.length - 2);
+
+    if (quote !== -1) {
+      return quote;
+    }
+  }
+
+  let start = front.length;
+
+  while (start > 0 && !USER_START.test(front.charAt(start - 1))) {
+    start--;
+  }
+
+  return start;
+}
+
 /**
  * Split a value holding an `@` at the last one.
  *
@@ -30,12 +54,8 @@ export function splitEmail(value: string): EmailParts {
   const front = value.slice(0, at);
   const domain = value.slice(at + 1);
   const literalEnd = domain.startsWith('[') ? domain.indexOf(']') + 1 : 0;
-  let start = front.includes('@') ? 0 : front.length;
+  const start = userStart(front);
   let end = literalEnd;
-
-  while (start > 0 && !USER_START.test(front.charAt(start - 1))) {
-    start--;
-  }
 
   if (literalEnd === 0 || /\s/.test(domain.slice(0, literalEnd))) {
     end = domain.search(HOST_END);

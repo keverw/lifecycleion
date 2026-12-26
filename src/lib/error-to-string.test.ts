@@ -3682,4 +3682,79 @@ describe('a value that is no object', () => {
       errorToString('\r'.repeat(5000), 80, { maxRenderLength: 1000 }),
     ).toContain('[max length');
   });
+
+  it('names a thrown value that is no plain object or array by its type', () => {
+    class Session {
+      public token = 'hunter2';
+      public toString(): string {
+        return this.token;
+      }
+    }
+
+    for (const [value, label] of [
+      [new URL('https://bob:hunter2@example.com/'), '[URL]'],
+      [Buffer.from('hunter2'), '[Buffer]'],
+      [new Session(), '[Session]'],
+    ] as const) {
+      const rendered = errorToString(value);
+      expect(rendered).toContain(label);
+      expect(rendered).not.toContain('hunter2');
+    }
+  });
+
+  it('applies a list that a redactFunction empties or replaces while masking it', () => {
+    for (const change of [
+      (inner: { sensitiveFieldNames: string[] }) => {
+        inner.sensitiveFieldNames.length = 0;
+      },
+      (inner: { sensitiveFieldNames: string[] }) => {
+        inner.sensitiveFieldNames = [];
+      },
+    ]) {
+      const inner = { token: 'hunter2', sensitiveFieldNames: ['token'] };
+      const rendered = errorToString(
+        {
+          additionalInfo: { inner },
+          sensitiveFieldNames: ['inner.sensitiveFieldNames'],
+        },
+        80,
+        {
+          redactFunction: () => {
+            change(inner);
+
+            return '***';
+          },
+        },
+      );
+      expect(rendered).toContain('token');
+      expect(rendered).not.toContain('hunter2');
+    }
+  });
+
+  it('keeps the message of an error under a long key readable and whole', () => {
+    const failure = Object.assign(new Error('x'.repeat(400)), {
+      stack: undefined,
+    });
+    const rendered = errorToString(
+      {
+        additionalInfo: {
+          errors: [{ downstreamServiceResponseError: failure }],
+        },
+      },
+      40,
+      { maxRenderLength: 10_000 },
+    );
+    expect(rendered.match(/x/g)).toHaveLength(400);
+    expect(rendered).toContain('| Message |');
+  });
+
+  it('stays near the limit for text with a long indent beside an error', () => {
+    const text = `${' '.repeat(71)}${'y'.repeat(12_000)}`;
+    const rendered = errorToString(
+      { additionalInfo: { errors: [new Error('a'), text] } },
+      80,
+      { maxRenderLength: 200_000 },
+    );
+    expect(rendered.length).toBeLessThan(50_000);
+  });
 });

@@ -425,4 +425,39 @@ describe('KeyValueASCIITable', () => {
       expect(line).toMatch(/\+=+\+/);
     }
   });
+
+  it('gives a Windows line break in a full-width row one new row', () => {
+    const table = new KeyValueASCIITable({ tableWidth: 30 });
+    table.addValueOnSeparateRow('Details', 'one\r\ntwo');
+    const unix = new KeyValueASCIITable({ tableWidth: 30 });
+    unix.addValueOnSeparateRow('Details', 'one\ntwo');
+    expect(table.toString()).toBe(unix.toString());
+  });
+
+  it('gives a nested table the same width whatever the length of its key', () => {
+    const widthUnder = (key: string): number => {
+      const inner = new KeyValueASCIITable({ tableWidth: 40 });
+      inner.addRow('Message', 'x'.repeat(60));
+      const table = new KeyValueASCIITable({
+        tableWidth: 40,
+        autoAdjustWidthWhenPossible: true,
+      });
+      table.addRow('r', [{ key, value: inner }]);
+
+      return /\+=+\+/.exec(table.toString().split('\n').slice(1).join('\n'))![0]
+        .length;
+    };
+    expect(widthUnder('downstreamServiceResponseError')).toBe(widthUnder('e'));
+    expect(widthUnder('e')).toBe(32);
+  });
+
+  it('keeps at most half the width as the indent of a wrapped line', () => {
+    for (const space of [' ', '\t']) {
+      const table = new KeyValueASCIITable({ tableWidth: 80 });
+      table.addRow('r', [
+        { key: 'k', value: `${space.repeat(71)}${'y'.repeat(4000)}` },
+      ]);
+      expect(table.toString().length).toBeLessThan(12_000);
+    }
+  });
 });

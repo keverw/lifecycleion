@@ -27,10 +27,12 @@ import { describeContainer } from './internal/container-entries';
 import { isPlainContainer } from './internal/is-plain-container';
 import {
   isObjectPrototypeMember,
+  readElement,
   readMember,
   snapshotMembers,
 } from './internal/read-member';
 import {
+  describeByConstructor,
   hasOwnStringForm,
   noteLeafCut,
   renderLeafWithinBudget,
@@ -1306,6 +1308,8 @@ function errorToASCIITable(
 
     // Something thrown that has none of what an error has, such as `{ reason: 'quota' }`, is a
     // value to print and not an error without content. Under its own list, as it is anywhere else.
+    // Only a plain object or an array: the text of anything else, such as a `URL` holding a
+    // password, goes unmasked, so it is named by its type, as `toError` does not print it either.
     if (
       depth === 0 &&
       !hasMember &&
@@ -1319,6 +1323,19 @@ function errorToASCIITable(
       // It is on the path already, as the error this table is for.
       seen.delete(err);
       chargeUnits(budget, rowFrameCost(maxRowLength, depth));
+
+      if (!isPlainContainer(err)) {
+        const label = describeByConstructor(err, (error) => {
+          reportRender(error, path);
+        });
+
+        table.addRow(
+          'Value',
+          chargeCellText(budget, label, maxRowLength, depth, 'Value'.length),
+        );
+
+        return table;
+      }
 
       const rendered = stringifyValue(
         err,
@@ -2396,7 +2413,7 @@ function stringifyValueInner(
       // Each element is read and rendered inside its own guard, exactly as the object
       // branch does, so one unreadable element degrades alone.
       try {
-        const item = source[index];
+        const item = readElement(source, index);
         const remainingBefore = budget.remaining;
 
         const result = stringifyValue(
