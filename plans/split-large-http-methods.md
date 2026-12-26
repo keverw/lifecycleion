@@ -26,7 +26,7 @@ Review rounds on PR #34 flagged the size, the repeated sequences and the side ch
 
 - **Ordering is the behavior.** Timers, abort listeners, stream events and the order promises settle in are what most of PR #34 fixed. Moving code between units can change when a listener is attached or removed without any test failing.
 - **Hot paths.** Every request goes through these methods, so extra allocation per request (a class instance per phase) should be measured, not assumed free.
-- **Bundle isolation.** The package builds with tsup and `splitting: false`, so a new internal module is copied into each entry point that uses it. State shared across entry points must keep using `Symbol.for` keys (see `plans/esm-only.md`).
+- **Bundle isolation.** The package builds with tsup and `splitting: false`, so a new internal module is copied into each entry point that uses it. State shared across entry points must keep using `Symbol.for` keys (see `src/lib/internal/shared-global.ts`).
 
 ## Approach, if done
 

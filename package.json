@@ -7,212 +7,210 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "default": "./dist/index.js"
     },
     "./arrays": {
       "types": "./dist/lib/arrays.d.ts",
       "import": "./dist/lib/arrays.js",
-      "require": "./dist/lib/arrays.cjs"
+      "default": "./dist/lib/arrays.js"
     },
     "./ascii-tables": {
       "types": "./dist/lib/ascii-tables/index.d.ts",
       "import": "./dist/lib/ascii-tables/index.js",
-      "require": "./dist/lib/ascii-tables/index.cjs"
+      "default": "./dist/lib/ascii-tables/index.js"
     },
     "./clamp": {
       "types": "./dist/lib/clamp.d.ts",
       "import": "./dist/lib/clamp.js",
-      "require": "./dist/lib/clamp.cjs"
+      "default": "./dist/lib/clamp.js"
     },
     "./constants": {
       "types": "./dist/lib/constants.d.ts",
       "import": "./dist/lib/constants.js",
-      "require": "./dist/lib/constants.cjs"
+      "default": "./dist/lib/constants.js"
     },
     "./curly-brackets": {
       "types": "./dist/lib/curly-brackets.d.ts",
       "import": "./dist/lib/curly-brackets.js",
-      "require": "./dist/lib/curly-brackets.cjs"
+      "default": "./dist/lib/curly-brackets.js"
     },
     "./datamask": {
       "types": "./dist/lib/datamask.d.ts",
       "import": "./dist/lib/datamask.js",
-      "require": "./dist/lib/datamask.cjs"
+      "default": "./dist/lib/datamask.js"
     },
     "./deep-clone": {
       "types": "./dist/lib/deep-clone.d.ts",
       "import": "./dist/lib/deep-clone.js",
-      "require": "./dist/lib/deep-clone.cjs"
+      "default": "./dist/lib/deep-clone.js"
     },
     "./dev-mode": {
       "types": "./dist/lib/dev-mode.d.ts",
       "import": "./dist/lib/dev-mode.js",
-      "require": "./dist/lib/dev-mode.cjs"
+      "default": "./dist/lib/dev-mode.js"
     },
     "./domain-utils": {
       "types": "./dist/lib/domain-utils/domain-utils.d.ts",
       "import": "./dist/lib/domain-utils/domain-utils.js",
-      "require": "./dist/lib/domain-utils/domain-utils.cjs"
+      "default": "./dist/lib/domain-utils/domain-utils.js"
     },
     "./error-to-string": {
       "types": "./dist/lib/error-to-string.d.ts",
       "import": "./dist/lib/error-to-string.js",
-      "require": "./dist/lib/error-to-string.cjs"
+      "default": "./dist/lib/error-to-string.js"
     },
     "./global-event-target": {
       "types": "./dist/lib/global-event-target.d.ts",
       "import": "./dist/lib/global-event-target.js",
-      "require": "./dist/lib/global-event-target.cjs"
+      "default": "./dist/lib/global-event-target.js"
     },
     "./event-emitter": {
       "types": "./dist/lib/event-emitter.d.ts",
       "import": "./dist/lib/event-emitter.js",
-      "require": "./dist/lib/event-emitter.cjs"
+      "default": "./dist/lib/event-emitter.js"
     },
     "./id-helpers": {
       "types": "./dist/lib/id-helpers.d.ts",
       "import": "./dist/lib/id-helpers.js",
-      "require": "./dist/lib/id-helpers.cjs"
+      "default": "./dist/lib/id-helpers.js"
     },
     "./is-function": {
       "types": "./dist/lib/is-function.d.ts",
       "import": "./dist/lib/is-function.js",
-      "require": "./dist/lib/is-function.cjs"
+      "default": "./dist/lib/is-function.js"
     },
     "./is-number": {
       "types": "./dist/lib/is-number.d.ts",
       "import": "./dist/lib/is-number.js",
-      "require": "./dist/lib/is-number.cjs"
+      "default": "./dist/lib/is-number.js"
     },
     "./is-promise": {
       "types": "./dist/lib/is-promise.d.ts",
       "import": "./dist/lib/is-promise.js",
-      "require": "./dist/lib/is-promise.cjs"
+      "default": "./dist/lib/is-promise.js"
     },
     "./json-helpers": {
       "types": "./dist/lib/json-helpers.d.ts",
       "import": "./dist/lib/json-helpers.js",
-      "require": "./dist/lib/json-helpers.cjs"
+      "default": "./dist/lib/json-helpers.js"
     },
     "./is-boolean": {
       "types": "./dist/lib/is-boolean.d.ts",
       "import": "./dist/lib/is-boolean.js",
-      "require": "./dist/lib/is-boolean.cjs"
+      "default": "./dist/lib/is-boolean.js"
     },
     "./is-plain-object": {
       "types": "./dist/lib/is-plain-object.d.ts",
       "import": "./dist/lib/is-plain-object.js",
-      "require": "./dist/lib/is-plain-object.cjs"
+      "default": "./dist/lib/is-plain-object.js"
     },
     "./lru-cache": {
       "types": "./dist/lib/lru-cache/index.d.ts",
       "import": "./dist/lib/lru-cache/index.js",
-      "require": "./dist/lib/lru-cache/index.cjs"
+      "default": "./dist/lib/lru-cache/index.js"
     },
     "./lifecycle-manager": {
       "types": "./dist/lib/lifecycle-manager/index.d.ts",
       "import": "./dist/lib/lifecycle-manager/index.js",
-      "require": "./dist/lib/lifecycle-manager/index.cjs"
+      "default": "./dist/lib/lifecycle-manager/index.js"
     },
     "./logger": {
       "types": "./dist/lib/logger/index.d.ts",
       "import": "./dist/lib/logger/index.js",
-      "require": "./dist/lib/logger/index.cjs"
+      "default": "./dist/lib/logger/index.js"
     },
     "./padding-utils": {
       "types": "./dist/lib/padding-utils.d.ts",
       "import": "./dist/lib/padding-utils.js",
-      "require": "./dist/lib/padding-utils.cjs"
+      "default": "./dist/lib/padding-utils.js"
     },
     "./process-signal-manager": {
       "types": "./dist/lib/process-signal-manager.d.ts",
       "import": "./dist/lib/process-signal-manager.js",
-      "require": "./dist/lib/process-signal-manager.cjs"
+      "default": "./dist/lib/process-signal-manager.js"
     },
     "./promise-protected-resolver": {
       "types": "./dist/lib/promise-protected-resolver.d.ts",
       "import": "./dist/lib/promise-protected-resolver.js",
-      "require": "./dist/lib/promise-protected-resolver.cjs"
+      "default": "./dist/lib/promise-protected-resolver.js"
     },
     "./retry-utils": {
       "types": "./dist/lib/retry-utils/index.d.ts",
       "import": "./dist/lib/retry-utils/index.js",
-      "require": "./dist/lib/retry-utils/index.cjs"
+      "default": "./dist/lib/retry-utils/index.js"
     },
     "./safe-handle-callback": {
       "types": "./dist/lib/safe-handle-callback.d.ts",
       "import": "./dist/lib/safe-handle-callback.js",
-      "require": "./dist/lib/safe-handle-callback.cjs"
+      "default": "./dist/lib/safe-handle-callback.js"
     },
     "./single-event-observer": {
       "types": "./dist/lib/single-event-observer.d.ts",
       "import": "./dist/lib/single-event-observer.js",
-      "require": "./dist/lib/single-event-observer.cjs"
+      "default": "./dist/lib/single-event-observer.js"
     },
     "./sleep": {
       "types": "./dist/lib/sleep.d.ts",
       "import": "./dist/lib/sleep.js",
-      "require": "./dist/lib/sleep.cjs"
+      "default": "./dist/lib/sleep.js"
     },
     "./strings": {
       "types": "./dist/lib/strings.d.ts",
       "import": "./dist/lib/strings.js",
-      "require": "./dist/lib/strings.cjs"
+      "default": "./dist/lib/strings.js"
     },
     "./tmp-dir": {
       "types": "./dist/lib/tmp-dir.d.ts",
       "import": "./dist/lib/tmp-dir.js",
-      "require": "./dist/lib/tmp-dir.cjs"
+      "default": "./dist/lib/tmp-dir.js"
     },
     "./stringify-value": {
       "types": "./dist/lib/stringify-value.d.ts",
       "import": "./dist/lib/stringify-value.js",
-      "require": "./dist/lib/stringify-value.cjs"
+      "default": "./dist/lib/stringify-value.js"
     },
     "./to-error": {
       "types": "./dist/lib/to-error.d.ts",
       "import": "./dist/lib/to-error.js",
-      "require": "./dist/lib/to-error.cjs"
+      "default": "./dist/lib/to-error.js"
     },
     "./serialize-error": {
       "types": "./dist/lib/serialize-error/index.d.ts",
       "import": "./dist/lib/serialize-error/index.js",
-      "require": "./dist/lib/serialize-error/index.cjs"
+      "default": "./dist/lib/serialize-error/index.js"
     },
     "./unix-time-helpers": {
       "types": "./dist/lib/unix-time-helpers.d.ts",
       "import": "./dist/lib/unix-time-helpers.js",
-      "require": "./dist/lib/unix-time-helpers.cjs"
+      "default": "./dist/lib/unix-time-helpers.js"
     },
     "./http-client": {
       "types": "./dist/lib/http-client/index.d.ts",
       "import": "./dist/lib/http-client/index.js",
-      "require": "./dist/lib/http-client/index.cjs"
+      "default": "./dist/lib/http-client/index.js"
     },
     "./http-client-xhr": {
       "types": "./dist/lib/http-client-xhr/index.d.ts",
       "import": "./dist/lib/http-client-xhr/index.js",
-      "require": "./dist/lib/http-client-xhr/index.cjs"
+      "default": "./dist/lib/http-client-xhr/index.js"
     },
     "./http-client-node": {
       "types": "./dist/lib/http-client-node/index.d.ts",
       "import": "./dist/lib/http-client-node/index.js",
-      "require": "./dist/lib/http-client-node/index.cjs"
+      "default": "./dist/lib/http-client-node/index.js"
     },
     "./http-client-mock": {
       "types": "./dist/lib/http-client-mock/index.d.ts",
       "import": "./dist/lib/http-client-mock/index.js",
-      "require": "./dist/lib/http-client-mock/index.cjs"
+      "default": "./dist/lib/http-client-mock/index.js"
     }
   },
-  "main": "./dist/index.cjs",
+  "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "sideEffects": [
     "./dist/lib/safe-handle-callback.js",
-    "./dist/lib/safe-handle-callback.cjs",
-    "./dist/lib/logger/index.js",
-    "./dist/lib/logger/index.cjs"
+    "./dist/lib/logger/index.js"
   ],
   "files": [
     "dist"
@@ -222,8 +220,9 @@
   },
   "scripts": {
     "build": "bun run update-docs && tsup",
+    "check:package": "bun run scripts/check-package.ts",
     "type-check": "tsc --noEmit",
-    "prepublishOnly": "bun audit && bun run lint && bun run type-check && bun run build && bun test",
+    "prepublishOnly": "bun audit && bun run lint && bun run type-check && bun run build && bun run check:package && bun test",
     "dev": "tsup --watch",
     "test": "bun run scripts/check-playwright.ts && bun test",
     "test:ci": "bun run scripts/check-playwright.ts && bun test --bail=5",

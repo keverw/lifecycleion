@@ -93,7 +93,7 @@ export default defineConfig({
     'src/lib/http-client-mock/index.ts',
   ],
   outDir: 'dist',
-  format: ['cjs', 'esm'],
+  format: ['esm'],
   dts: true,
   splitting: false,
   // The release each built copy is, for state shared on `globalThis` only between copies
