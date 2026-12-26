@@ -3111,6 +3111,36 @@ describe('sensitiveFieldNames and nested objects', () => {
     }
   });
 
+  it('do not copy a long list for each object that shares it', () => {
+    const count = 300;
+    let reads = 0;
+    const names = new Proxy(
+      Array.from({ length: count }, (_, index) => `name${index}`),
+      {
+        get(target, key, receiver): unknown {
+          reads++;
+
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    errorToString(
+      {
+        additionalInfo: {
+          items: Array.from({ length: count }, (_, id) => ({
+            id,
+            sensitiveFieldNames: names,
+          })),
+        },
+        sensitiveFieldNames: ['items[*].sensitiveFieldNames'],
+      },
+      80,
+      { maxRenderLength: 500 },
+    );
+    // A copy for each object would be 90,000.
+    expect(reads).toBeLessThan(count * 30);
+  });
+
   it('mask a nested list and nothing else when it names nothing the object has', () => {
     const rendered = causeOf(undefined, {
       additionalInfo: {
