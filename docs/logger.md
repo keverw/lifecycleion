@@ -668,7 +668,7 @@ interface RedactMaskConfig {
 }
 ```
 
-`'email'` keeps the `@` and the dots so an address stays recognizable as one, and `'domain'` does the same for a hostname. The default `'string'` masks a proportion of the whole value, which mangles both.
+`'email'` keeps the `@` and the dots so an address stays recognizable as one, and `'domain'` does the same for a hostname. The default `'string'` masks a proportion of the whole value, which mangles both. `'email'` expects an email address. Other text that holds an `@`, such as `@ the office`, may come back as `***REDACTED***`.
 
 ```typescript
 redactFunction: (key) => {
@@ -1183,6 +1183,8 @@ service.error('Login failed');
 ```
 
 The transformer is called synchronously. One that throws, returns a promise (an `async` transformer), or returns anything that is neither an entry object nor `false` (`undefined` from a missing `return`, `null`, a string) leaves the untransformed entry stored, and the failure is reported to `onFormatError` under `kind: 'transform'`. A rejection of that promise is observed and reported there too when it arrives. If an `async` `onFormatError` is still handling the first report, the rejection is held and handed to it once it settles, so the handler never runs twice at once. A promise returned while a format failure is being reported - by a write the handler made, logging back into this sink - has its rejection sent to the console instead, and one returned while the console itself is reporting has it dropped, so a handler that logs each failure it is handed cannot feed itself the next one.
+
+The lines the sink itself writes to the console name what failed and leave out the error's text, which can quote a value the entry masks. Set `onFormatError` on a sink used without a logger to receive the error.
 
 ### FileSink
 
