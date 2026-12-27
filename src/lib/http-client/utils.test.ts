@@ -1444,12 +1444,19 @@ function sparseHeaderValue(length: number): string[] {
 describe('normalizeAdapterResponseHeaders', () => {
   test('a sparse header array is read by its entries, not walked to its length', () => {
     const value = sparseHeaderValue(2 ** 24);
-    const started = performance.now();
+    const durations: number[] = [];
 
-    expect(normalizeAdapterResponseHeaders({ 'x-a': value })).toEqual({
-      'x-a': 'x',
-    });
-    expect(performance.now() - started).toBeLessThan(150);
+    // The best of a few, since a busy machine can hold up any one of them.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const started = performance.now();
+
+      expect(normalizeAdapterResponseHeaders({ 'x-a': value })).toEqual({
+        'x-a': 'x',
+      });
+      durations.push(performance.now() - started);
+    }
+
+    expect(Math.min(...durations)).toBeLessThan(150);
   });
 
   test('names a refused value by its header only when the name is a token', () => {

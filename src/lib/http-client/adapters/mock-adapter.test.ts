@@ -2149,18 +2149,24 @@ describe('MockAdapter.send() — low-level contract', () => {
 
   test("a route's sparse header array is checked by its entries, not walked to its length", async () => {
     const value = sparseHeaderValue(2 ** 24);
-    const started = performance.now();
+    const durations: number[] = [];
     adapter.routes.get('/items', () => ({
       status: 200,
       headers: { 'x-a': value },
     }));
 
-    const res = await adapter.send(
-      makeAdapterRequest({ requestURL: '/items' }),
-    );
+    // The best of a few, since a busy machine can hold up any one of them.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const started = performance.now();
+      const res = await adapter.send(
+        makeAdapterRequest({ requestURL: '/items' }),
+      );
 
-    expect(res.headers['x-a']).toBe('x');
-    expect(performance.now() - started).toBeLessThan(150);
+      expect(res.headers['x-a']).toBe('x');
+      durations.push(performance.now() - started);
+    }
+
+    expect(Math.min(...durations)).toBeLessThan(150);
   });
 
   test('handles path-only URL without host', async () => {

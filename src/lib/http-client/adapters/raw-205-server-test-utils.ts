@@ -1,0 +1,83 @@
+import * as net from 'node:net';
+import type { AddressInfo } from 'node:net';
+
+/**
+ * A raw HTTP/1.1 server answering each request with `response` as its head arrives, and
+ * reading its body at `delayMS` a chunk. Raw, so a `205` carries the bytes it is given.
+ */
+export async function listenRaw205(
+  response: string,
+  delayMS = 0,
+): Promise<{
+  port: number;
+  connections: () => number;
+  receivedBytes: () => number;
+  closedSockets: () => number;
+  /** Write to every connection whose response head has been written. */
+  writeToAll: (data: string) => void;
+  close: () => Promise<void>;
+}> {
+  let connections = 0;
+  let receivedBytes = 0;
+  let closedSockets = 0;
+  const sockets = new Set<net.Socket>();
+  // Those whose response head has been written, which `writeToAll` alone writes to.
+  const answered = new Set<net.Socket>();
+  const server = net.createServer((socket) => {
+    connections++;
+    sockets.add(socket);
+    // The head being read, or `undefined` while a body's bytes are.
+    let head: string | undefined = '';
+    let bodyLeft = 0;
+    socket.on('error', () => {});
+    socket.on('close', () => {
+      closedSockets++;
+      sockets.delete(socket);
+      answered.delete(socket);
+    });
+    socket.on('data', (chunk: Buffer) => {
+      let rest = chunk;
+      if (head !== undefined) {
+        head += chunk.toString('latin1');
+        const end = head.indexOf('\r\n\r\n');
+        if (end === -1) {
+          return;
+        }
+        const length = /content-length: *(\d+)/i.exec(head.slice(0, end));
+        bodyLeft = length === null ? 0 : Number(length[1]);
+        rest = Buffer.from(head.slice(end + 4), 'latin1');
+        head = undefined;
+        socket.write(response);
+        answered.add(socket);
+      }
+      receivedBytes += rest.length;
+      bodyLeft -= rest.length;
+      if (bodyLeft <= 0) {
+        head = '';
+      }
+      if (delayMS > 0) {
+        socket.pause();
+        setTimeout(() => socket.resume(), delayMS);
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  return {
+    port: (server.address() as AddressInfo).port,
+    connections: () => connections,
+    receivedBytes: () => receivedBytes,
+    closedSockets: () => closedSockets,
+    writeToAll: (data: string) => {
+      for (const socket of answered) {
+        socket.write(data);
+      }
+    },
+    close: async () => {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
