@@ -1,3 +1,4 @@
+import { countedSparseHeaderValue } from './internal/sparse-header-test-utils';
 import { afterEach, describe, expect, test } from 'bun:test';
 import qs from 'qs';
 import { CookieJar } from './cookie-jar';
@@ -1431,32 +1432,14 @@ describe('extractFetchHeaders', () => {
   });
 });
 
-/**
- * A sparse array of `length` with one header line near its end. Walked to its length, it
- * takes hundreds of milliseconds to read: read by its entries, a few.
- */
-function sparseHeaderValue(length: number): string[] {
-  const value: string[] = [];
-  value[length - 2] = 'x';
-  return value;
-}
-
 describe('normalizeAdapterResponseHeaders', () => {
   test('a sparse header array is read by its entries, not walked to its length', () => {
-    const value = sparseHeaderValue(2 ** 24);
-    const durations: number[] = [];
+    const { value, reads } = countedSparseHeaderValue();
 
-    // The best of a few, since a busy machine can hold up any one of them.
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const started = performance.now();
-
-      expect(normalizeAdapterResponseHeaders({ 'x-a': value })).toEqual({
-        'x-a': 'x',
-      });
-      durations.push(performance.now() - started);
-    }
-
-    expect(Math.min(...durations)).toBeLessThan(150);
+    expect(normalizeAdapterResponseHeaders({ 'x-a': value })).toEqual({
+      'x-a': 'x',
+    });
+    expect(reads()).toBeLessThan(2 ** 20);
   });
 
   test('names a refused value by its header only when the name is a token', () => {

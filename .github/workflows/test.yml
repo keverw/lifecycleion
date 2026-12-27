@@ -99,6 +99,10 @@ jobs:
       - name: Install Playwright Chromium
         run: bun run playwright:install
 
+      # The browser files run first and on their own (`test:browser`). In the
+      # parallel run, a Bun 1.4.0 worker sometimes spun forever in a
+      # `spawnSync` after one of them, and the job sat there until its limit.
+      #
       # `--bail=5` via test:ci, where `bun run test` stays unbounded for local
       # work. A single failure in the named-pipe suite has been followed by
       # every later test in the file failing on a hook timeout, 30 seconds
