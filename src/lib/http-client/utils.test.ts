@@ -1,4 +1,7 @@
-import { countedSparseHeaderValue } from './internal/sparse-header-test-utils';
+import {
+  countedSparseHeaderValue,
+  longestArrayWalked,
+} from './internal/sparse-header-test-utils';
 import { afterEach, describe, expect, test } from 'bun:test';
 import qs from 'qs';
 import { CookieJar } from './cookie-jar';
@@ -1433,13 +1436,17 @@ describe('extractFetchHeaders', () => {
 });
 
 describe('normalizeAdapterResponseHeaders', () => {
-  test('a sparse header array is read by its entries, not walked to its length', () => {
+  test('a sparse header array is read by its entries, not walked to its length', async () => {
     const { value, reads } = countedSparseHeaderValue();
+    let normalized: unknown;
 
-    expect(normalizeAdapterResponseHeaders({ 'x-a': value })).toEqual({
-      'x-a': 'x',
+    const longest = await longestArrayWalked(() => {
+      normalized = normalizeAdapterResponseHeaders({ 'x-a': value });
     });
+
+    expect(normalized).toEqual({ 'x-a': 'x' });
     expect(reads()).toBeLessThan(2 ** 20);
+    expect(longest).toBeLessThan(2 ** 20);
   });
 
   test('names a refused value by its header only when the name is a token', () => {

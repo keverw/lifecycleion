@@ -1,4 +1,7 @@
-import { countedSparseHeaderValue } from '../internal/sparse-header-test-utils';
+import {
+  countedSparseHeaderValue,
+  longestArrayWalked,
+} from '../internal/sparse-header-test-utils';
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
 import { describe, expect, test, beforeEach, spyOn } from 'bun:test';
 import * as binaryView from '../../internal/binary-view';
@@ -2154,13 +2157,18 @@ describe('MockAdapter.send() — low-level contract', () => {
       status: 200,
       headers: { 'x-a': value },
     }));
+    let received: unknown;
 
-    const res = await adapter.send(
-      makeAdapterRequest({ requestURL: '/items' }),
-    );
+    const longest = await longestArrayWalked(async () => {
+      const res = await adapter.send(
+        makeAdapterRequest({ requestURL: '/items' }),
+      );
+      received = res.headers['x-a'];
+    });
 
-    expect(res.headers['x-a']).toBe('x');
+    expect(received).toBe('x');
     expect(reads()).toBeLessThan(2 ** 20);
+    expect(longest).toBeLessThan(2 ** 20);
   });
 
   test('handles path-only URL without host', async () => {
