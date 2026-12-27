@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type * as ManagerModule from './lifecycle-manager';
 
-// Each package entry point - ESM and CommonJS alike - carries its own copy of the
+// Each package entry point carries its own copy of the
 // manager's modules. The one-start-at-a-time guard is shared by every copy, so a
 // manager from one copy refuses an instance whose start() still runs under another.
 

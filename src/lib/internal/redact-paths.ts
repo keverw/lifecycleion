@@ -44,8 +44,8 @@ export type RedactLeafFunction = RedactValueFunction;
  * **Passed in, not marked on the object, and that is deliberate.** The obvious
  * implementation is a symbol property on the copy, and it is wrong three ways here:
  *
- * - `tsup` builds this package with `splitting: false` across 39 entry points in both CJS
- *   and ESM, so this module is *copied into every bundle that reaches it*. A
+ * - `tsup` builds this package with `splitting: false` across 40 entry points, so
+ *   this module is *copied into every bundle that reaches it*. A
  *   `Symbol('...')` is evaluated once per copy, so `dist/lib/logger` and
  *   `dist/lib/stringify-value` would hold different symbols for the same concept - and a
  *   mark written by one copy and read by another reads as absent, silently restoring the

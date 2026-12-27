@@ -47,6 +47,8 @@ yarn add lifecycleion
 bun add lifecycleion
 ```
 
+Lifecycleion ships ES modules only, so load it with `import`. `require()` is not supported. A CommonJS file can use `await import()`.
+
 ### Peer Dependency: `tldts`
 
 Lifecycleion declares [`tldts`](https://github.com/remusao/tldts) as a required peer dependency. It carries the compiled Public Suffix List that `http-client`'s `CookieJar` scopes cookies with and that `domain-utils` re-exports, and it is a peer rather than a direct dependency for two reasons: a compatible shared installation avoids duplicate PSL snapshots, and you can refresh the list by upgrading `tldts` within its supported range without waiting on a Lifecycleion release.

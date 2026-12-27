@@ -12,8 +12,8 @@ import type {
 import type { DependencyRead } from './dependency-policy';
 import type { ShutdownPassOptions } from './manager-config';
 
-// One table for every manager, in every bundled copy of the library (the ESM and
-// CommonJS entry points included): a `start()` call still running keeps its instance
+// One table for every manager, in every bundled copy of the library (each
+// entry point has its own): a `start()` call still running keeps its instance
 // from being registered anywhere until it settles. Not keyed by release - every copy
 // must agree on which instances are blocked.
 const START_BLOCKED_INSTANCES = sharedGlobal(

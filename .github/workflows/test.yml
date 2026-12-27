@@ -84,6 +84,11 @@ jobs:
         if: runner.os == 'Linux'
         run: bun run format:check
 
+      # The suite runs the source, so nothing else here would notice a build that
+      # fails. `tsup` directly, since `bun run build` also rewrites the docs.
+      - name: Build
+        run: bunx tsup
+
       # The xhr-adapter suite launches a real headless browser, which is a
       # separate download from the npm package. Deliberately not cached: the
       # binary is keyed to the Playwright version, and a cache that serves a
