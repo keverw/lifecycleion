@@ -221,10 +221,14 @@ test.concurrent(
       expect(response !== 'quiet window' && response.status).toBe(205);
       expect(response !== 'quiet window' && response.body).toBeNull();
 
-      while (raw.closedSockets() === 0) {
+      while (
+        raw.closedSockets() === 0 &&
+        performance.now() - startedAt < 15_000
+      ) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
 
+      expect(raw.closedSockets()).toBe(1);
       expect(performance.now() - startedAt).toBeGreaterThanOrEqual(4900);
     } finally {
       await raw.close();

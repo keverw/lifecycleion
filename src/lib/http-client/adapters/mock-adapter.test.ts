@@ -1,7 +1,5 @@
-import {
-  countedSparseHeaderValue,
-  longestArrayWalked,
-} from '../internal/sparse-header-test-utils';
+import * as arrayCopy from '../../internal/array-copy';
+import { countedSparseHeaderValue } from '../internal/sparse-header-test-utils';
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
 import { describe, expect, test, beforeEach, spyOn } from 'bun:test';
 import * as binaryView from '../../internal/binary-view';
@@ -2157,18 +2155,25 @@ describe('MockAdapter.send() — low-level contract', () => {
       status: 200,
       headers: { 'x-a': value },
     }));
-    let received: unknown;
+    const copySpy = spyOn(arrayCopy, 'copyOwnEntries');
 
-    const longest = await longestArrayWalked(async () => {
+    try {
       const res = await adapter.send(
         makeAdapterRequest({ requestURL: '/items' }),
       );
-      received = res.headers['x-a'];
-    });
 
-    expect(received).toBe('x');
+      expect(res.headers['x-a']).toBe('x');
+      // What is read from here on is the copy, so it holds the one entry, not the length.
+      expect(copySpy.mock.calls[0]?.[0]).toBe(value);
+      const copied = copySpy.mock.results[0]?.value as unknown[];
+      // The length first: a full-length copy is not printed whole.
+      expect(copied.length).toBe(1);
+      expect(copied).toEqual(['x']);
+    } finally {
+      copySpy.mockRestore();
+    }
+
     expect(reads()).toBeLessThan(2 ** 20);
-    expect(longest).toBeLessThan(2 ** 20);
   });
 
   test('handles path-only URL without host', async () => {

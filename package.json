@@ -185,7 +185,7 @@
     "dev": "tsup --watch",
     "test": "bun run test:browser && bun test --parallel --path-ignore-patterns=\"**/*.playwright.test.ts\" --timeout=30000 --timings=.test-timings.json --update-timings",
     "test:browser": "bun run scripts/check-playwright.ts && bun test .playwright.test.ts",
-    "test:ci": "bun run test:browser && bun test --parallel --path-ignore-patterns=\"**/*.playwright.test.ts\" --timeout=30000 --bail=5",
+    "test:ci": "bun run test:browser && bun test ./src/lib/logger/sinks/named-pipe.test.ts --timeout=30000 --bail=5 && bun test --parallel --path-ignore-patterns=\"**/*.playwright.test.ts\" --path-ignore-patterns=\"**/named-pipe.test.ts\" --timeout=30000 --bail=5",
     "playwright:install": "bunx playwright install chromium",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

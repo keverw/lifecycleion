@@ -109,5 +109,8 @@ jobs:
       # each, which turned one red test into a 15-minute job that reported
       # almost nothing. Five failures is enough to see a pattern without
       # paying for the tail.
+      #
+      # That suite runs on its own for the same reason: under `--parallel`, Bun
+      # finishes the file it is in before it bails.
       - name: Test
         run: bun run test:ci

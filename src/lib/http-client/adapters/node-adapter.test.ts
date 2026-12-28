@@ -14763,8 +14763,9 @@ test("the caller's signal ends the read behind an answered 205", async () => {
     expect(response.status).toBe(205);
 
     controller.abort();
+    const abortedAt = performance.now();
 
-    while (raw.closedSockets() === 0) {
+    while (raw.closedSockets() === 0 && performance.now() - abortedAt < 4000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
 
