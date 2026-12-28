@@ -4735,6 +4735,8 @@ describe('FileSink - holds lines while its log file cannot be opened', () => {
   });
 
   test('an ordinary write failure is still retried at once', async () => {
+    // The real delay between reopens, a second, so waiting on one stands out.
+    setOpenRetryBackoffForTesting(undefined);
     const attempts: number[] = [];
     const sink = new FileSink({
       logDir: directory.path,
@@ -4756,7 +4758,7 @@ describe('FileSink - holds lines while its log file cannot be opened', () => {
 
     // The stream is still usable, so nothing waits on a reopen: back to back.
     expect(attempts).toHaveLength(4);
-    expect(attempts[3] - attempts[0]).toBeLessThan(100);
+    expect(attempts[3] - attempts[0]).toBeLessThan(1000);
     expect(sink.getHealth().droppedByKind.write).toBe(1);
 
     await sink.close();

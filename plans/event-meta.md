@@ -30,6 +30,6 @@ Since PR #30, notifications raised during synchronous state transitions are queu
 ## Done when
 
 - `changelog.md` has an entry under Unreleased, and `docs/lifecycle-manager.md` is updated.
-- `bun test`, `npx eslint src/lib` and `npx tsc --noEmit` are all clean.
+- `bun run test`, `npx eslint src/lib` and `npx tsc --noEmit` are all clean.
 - A reviewer subagent has checked the diff for correctness, and its confirmed findings are fixed.
 - This plan file is deleted in the same PR that implements it.

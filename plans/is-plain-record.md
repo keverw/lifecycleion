@@ -41,5 +41,5 @@ There is no `is-plain-object.test.ts` yet. Add one that covers both functions:
 ## Done when
 
 - `changelog.md` has an entry under Unreleased (an addition, not a breaking change).
-- `bun test`, `npx eslint src/lib` and `npx tsc --noEmit` are all clean.
+- `bun run test`, `npx eslint src/lib` and `npx tsc --noEmit` are all clean.
 - This plan file is deleted in the same PR that implements it.

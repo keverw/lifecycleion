@@ -95,10 +95,11 @@ test('a stop whose option reads spend the budget does not call stop()', async ()
 });
 
 test('a warning hook read that spends the budget keeps the hook from being called', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 10_000 });
   const slow = new Plain(logger, 'slow');
   let warnings = 0;
   Object.defineProperty(slow, 'onShutdownWarning', {
+    configurable: true,
     get: () => {
       spin(60);
       return () => {
@@ -124,8 +125,9 @@ test('a warning hook read that spends the budget keeps the hook from being calle
     expect(warnings).toBe(0);
     expect(timedOut).toEqual([['slow']]);
     // Not another warning budget past the pass's deadline.
-    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(Date.now() - startedAt).toBeLessThan(5000);
   } finally {
+    Object.defineProperty(slow, 'onShutdownWarning', { value: undefined });
     await manager.stopAllComponents();
     await logger.close();
   }

@@ -466,6 +466,7 @@ test('a graceful stop released by its abort listener skips a hanging force phase
   };
   (a as unknown as { onShutdownForce: () => Promise<void> }).onShutdownForce =
     (): Promise<void> => new Promise<void>(() => {});
+  Object.assign(a, { shutdownForceTimeoutMS: 10_000 });
   await manager.registerComponent(a);
   await manager.startComponent('a');
 
@@ -473,7 +474,7 @@ test('a graceful stop released by its abort listener skips a hanging force phase
   const result = await manager.stopComponent('a', { timeout: 10 });
 
   expect(result.success).toBe(true);
-  expect(Date.now() - startedAt).toBeLessThan(500);
+  expect(Date.now() - startedAt).toBeLessThan(5000);
 });
 
 test('a force handler is called as read, not read a second time', async () => {

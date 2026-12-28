@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import * as zlib from 'node:zlib';
 import * as responseDecoding from '../internal/response-decoding';
-import { listenRaw205 } from './raw-205-server-test-utils';
+import { bodyByteCounter, listenRaw205 } from './raw-205-server-test-utils';
 import { NodeAdapter } from './node-adapter';
 import { FetchAdapter } from './fetch-adapter';
 import { BodyBytes } from '../internal/body-bytes';
@@ -9063,7 +9063,7 @@ describe('NodeAdapter via HTTPClient', () => {
     // would finish the request and the socket would be held, unfinished and unusable,
     // until the server's own timeout.
     let didCloseSocket = false;
-    let receivedBytes = 0;
+    const received = bodyByteCounter();
 
     const server = net.createServer((socket) => {
       socket.on('close', () => {
@@ -9071,7 +9071,7 @@ describe('NodeAdapter via HTTPClient', () => {
       });
 
       socket.on('data', (chunk: Buffer) => {
-        receivedBytes += chunk.length;
+        received.add(chunk);
       });
 
       socket.once('data', () => {
@@ -9106,11 +9106,11 @@ describe('NodeAdapter via HTTPClient', () => {
       expect(await res.requestBodySettled).toBeUndefined();
 
       const deadline = Date.now() + 10_000;
-      while (receivedBytes < bodySize && Date.now() < deadline) {
+      while (received.bytes() < bodySize && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
 
-      expect(receivedBytes).toBeGreaterThanOrEqual(bodySize);
+      expect(received.bytes()).toBe(bodySize);
       expect(didCloseSocket).toBe(false);
     } finally {
       server.close();

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import * as net from 'node:net';
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
 import { NodeAdapter } from './node-adapter';
-import { listenRaw205 } from './raw-205-server-test-utils';
+import { bodyByteCounter, listenRaw205 } from './raw-205-server-test-utils';
 
 // Each test here waits in real time on one of the adapter's grace windows, up to fifteen
 // seconds, against a server of its own. They run at the same time, so none may spy on or replace
@@ -136,7 +136,7 @@ test.concurrent(
     // accepted chunk, so a receiver that is merely busy for a moment reports nothing at
     // all - and a watchdog impatient with that cuts a body short of the `Content-Length`
     // already on the wire while handing the caller the early status as a clean success.
-    let receivedBytes = 0;
+    const received = bodyByteCounter();
 
     const server = net.createServer((socket) => {
       socket.on('error', () => {
@@ -144,7 +144,7 @@ test.concurrent(
       });
 
       socket.on('data', (chunk: Buffer) => {
-        receivedBytes += chunk.length;
+        received.add(chunk);
       });
 
       socket.once('data', () => {
@@ -181,14 +181,14 @@ test.concurrent(
       const startedAt = performance.now();
 
       while (
-        receivedBytes < bodySize &&
+        received.bytes() < bodySize &&
         performance.now() - startedAt < 15_000
       ) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
 
       // Every byte the caller handed over, not the prefix that fitted before the pause.
-      expect(receivedBytes).toBeGreaterThanOrEqual(bodySize);
+      expect(received.bytes()).toBe(bodySize);
     } finally {
       server.close();
     }

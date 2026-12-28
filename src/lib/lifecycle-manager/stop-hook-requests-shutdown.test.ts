@@ -69,7 +69,8 @@ test('a shutdown pass an automatic stop requests and awaits does not join the st
   Object.assign(late, {
     start: () => gate.promise,
     stop: async (): Promise<void> => {
-      pass = await manager.stopAllComponents({ timeoutMS: 1000 });
+      // Under the stop's own 5 s limit, so a pass that waits is the one that times out.
+      pass = await manager.stopAllComponents({ timeoutMS: 3000 });
       stopFinished();
     },
   });
@@ -86,7 +87,7 @@ test('a shutdown pass an automatic stop requests and awaits does not join the st
     await start;
     await stopDone;
     expect(pass?.code).not.toBe('shutdown_timeout');
-    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(Date.now() - startedAt).toBeLessThan(2500);
   } finally {
     await manager.stopAllComponents();
     await logger.close();

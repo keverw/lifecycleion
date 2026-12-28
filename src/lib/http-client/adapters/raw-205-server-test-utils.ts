@@ -81,3 +81,31 @@ export async function listenRaw205(
     },
   };
 }
+
+/** Counts the bytes of one request's body, leaving out the head it arrives behind. */
+export function bodyByteCounter(): {
+  add: (chunk: Buffer) => void;
+  bytes: () => number;
+} {
+  // The head being read, or `undefined` once the body's bytes are.
+  let head: string | undefined = '';
+  let bytes = 0;
+
+  return {
+    add: (chunk) => {
+      if (head === undefined) {
+        bytes += chunk.length;
+        return;
+      }
+
+      head += chunk.toString('latin1');
+      const end = head.indexOf('\r\n\r\n');
+
+      if (end !== -1) {
+        bytes = head.length - end - 4;
+        head = undefined;
+      }
+    },
+    bytes: () => bytes,
+  };
+}
