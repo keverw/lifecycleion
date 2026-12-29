@@ -1,5 +1,6 @@
 import { spyOn } from 'bun:test';
 import { Logger } from '../logger';
+import { sleep } from '../sleep';
 import { ArraySink } from '../logger/sinks/array';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
@@ -91,6 +92,36 @@ export function deferred<T = void>(): {
   });
 
   return { promise, resolve, reject };
+}
+
+/**
+ * Waits up to `ms` for the component to reach `expected`, and answers the state it is in
+ * then: for a state that has to be reached before a deadline further off than `ms`.
+ */
+export async function stateWithin(
+  manager: LifecycleManager,
+  name: string,
+  expected: string,
+  ms: number,
+): Promise<string | undefined> {
+  const until = Date.now() + ms;
+  while (
+    manager.getComponentStatus(name)?.state !== expected &&
+    Date.now() < until
+  ) {
+    await sleep(5);
+  }
+  return manager.getComponentStatus(name)?.state;
+}
+
+/**
+ * Makes `component`'s next stop wait until the returned function is called, for a test
+ * that has to act while the component is still stopping, however slow the runner is.
+ */
+export function holdStop(component: BaseComponent): () => void {
+  const gate = deferred();
+  component.stop = () => gate.promise;
+  return gate.resolve;
 }
 
 /**

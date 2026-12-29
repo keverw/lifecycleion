@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { LifecycleManager } from './lifecycle-manager';
@@ -468,7 +469,7 @@ test('a startup that times out lists a late optional start it kept up as started
   await manager.registerComponent(dependent.component);
 
   try {
-    const startup = manager.startAllComponents({ timeoutMS: 80 });
+    const startup = manager.startAllComponents({ timeoutMS: testMS(80) });
     await dependent.entered.promise;
     optional.gate.resolve();
     const result = await startup;
@@ -664,7 +665,7 @@ test('a startup that times out after a late optional start failed to attach sign
   await manager.registerComponent(dependent.component);
 
   try {
-    const startup = manager.startAllComponents({ timeoutMS: 150 });
+    const startup = manager.startAllComponents({ timeoutMS: testMS(150) });
     await dependent.entered.promise;
     optional.gate.resolve();
     await tick(20);
@@ -693,7 +694,7 @@ test('a startup whose deadline a listener passes after a late optional start fai
   manager.on('component:started', ({ name }: { name: string }) => {
     if (name === 'dependent') {
       // Spends the rest of the budget before the startup's timer can fire.
-      const until = Date.now() + 150;
+      const until = Date.now() + testMS(150);
       while (Date.now() < until) {
         // busy
       }
@@ -701,7 +702,7 @@ test('a startup whose deadline a listener passes after a late optional start fai
   });
 
   try {
-    const startup = manager.startAllComponents({ timeoutMS: 100 });
+    const startup = manager.startAllComponents({ timeoutMS: testMS(100) });
     await dependent.entered.promise;
     optional.gate.resolve();
     await tick(20);
@@ -822,7 +823,7 @@ test('a required stop reported by the timeout log after a late start failed to a
   manager.on('component:started', ({ name }: { name: string }) => {
     if (name === 'dependent') {
       // Spends the rest of the budget before the startup's timer can fire.
-      const until = Date.now() + 150;
+      const until = Date.now() + testMS(150);
       while (Date.now() < until) {
         // busy
       }
@@ -830,7 +831,7 @@ test('a required stop reported by the timeout log after a late start failed to a
   });
 
   try {
-    const startup = manager.startAllComponents({ timeoutMS: 100 });
+    const startup = manager.startAllComponents({ timeoutMS: testMS(100) });
     await dependent.entered.promise;
     optional.gate.resolve();
     await tick(20);
@@ -860,7 +861,7 @@ test('a startup whose reconciliation spends the budget after a late start failed
     get: () => {
       if (isSlowOnce) {
         isSlowOnce = false;
-        const until = Date.now() + 150;
+        const until = Date.now() + testMS(150);
         while (Date.now() < until) {
           // busy
         }
@@ -875,7 +876,7 @@ test('a startup whose reconciliation spends the budget after a late start failed
   await manager.registerComponent(dependent.component);
 
   try {
-    const startup = manager.startAllComponents({ timeoutMS: 100 });
+    const startup = manager.startAllComponents({ timeoutMS: testMS(100) });
     await dependent.entered.promise;
     // Down before the late start comes up, so that start is the first one up again.
     isSlowOnce = true;

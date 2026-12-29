@@ -10,6 +10,7 @@ import {
 } from './retry-runner';
 import type { RetryPolicyOptionsStrategyFixed } from './types';
 import { sleep } from '../../sleep';
+import { testMS } from '../../internal/test-time-utils';
 import {
   muteConsoleError,
   restoreConsoleError,
@@ -461,6 +462,12 @@ describe('RetryRunner', () => {
   });
 
   describe('forceTry', () => {
+    // For a test that has to act while the retry is still pending.
+    const slowPolicy: RetryPolicyOptionsStrategyFixed = {
+      ...policy,
+      delayMS: testMS(10),
+    };
+
     test('should force immediate retry when retry is pending', async () => {
       let attemptCount = 0;
 
@@ -473,10 +480,10 @@ describe('RetryRunner', () => {
         }
       };
 
-      const runner = new RetryRunner(policy, operation);
+      const runner = new RetryRunner(slowPolicy, operation);
       void runner.run(false);
 
-      await sleep(5); // Wait for first attempt to fail
+      await sleep(testMS(5)); // Wait for first attempt to fail
 
       const result = await runner.forceTry({
         shouldWaitForCompletion: true,
@@ -498,10 +505,10 @@ describe('RetryRunner', () => {
         }
       };
 
-      const runner = new RetryRunner(policy, operation);
+      const runner = new RetryRunner(slowPolicy, operation);
       void runner.run(false);
 
-      await sleep(5); // Wait for first attempt to fail and retry to be scheduled
+      await sleep(testMS(5)); // Wait for first attempt to fail and retry to be scheduled
 
       const result = await runner.forceTry({
         shouldWaitForCompletion: false,
@@ -525,10 +532,10 @@ describe('RetryRunner', () => {
         }
       };
 
-      const runner = new RetryRunner(policy, operation);
+      const runner = new RetryRunner(slowPolicy, operation);
       void runner.run(false);
 
-      await sleep(5); // Wait for first attempt to fail
+      await sleep(testMS(5)); // Wait for first attempt to fail
 
       const timeBefore = runner.timeTakenMS;
       expect(timeBefore).toBeGreaterThan(0);
@@ -537,7 +544,7 @@ describe('RetryRunner', () => {
         shouldWaitForCompletion: false,
       });
 
-      await sleep(2);
+      await sleep(testMS(2));
 
       const timeAfter = runner.timeTakenMS;
       // Time should have continued from before, not reset
@@ -549,14 +556,14 @@ describe('RetryRunner', () => {
 
       const operation = async (reportResult: ReportResult): Promise<void> => {
         attemptCount++;
-        await sleep(50);
+        await sleep(testMS(50));
         reportResult('success', 'from-original');
       };
 
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10); // Attempt is now in-flight
+      await sleep(testMS(10)); // Attempt is now in-flight
 
       expect(runner.isAttemptRunning).toBe(true);
 
@@ -574,14 +581,14 @@ describe('RetryRunner', () => {
 
     test('should return reattached: true when attaching to running attempt', async () => {
       const operation = async (reportResult: ReportResult): Promise<void> => {
-        await sleep(50);
+        await sleep(testMS(50));
         reportResult('success');
       };
 
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10); // Attempt is now in-flight
+      await sleep(testMS(10)); // Attempt is now in-flight
 
       const result = await runner.forceTry({
         shouldWaitForCompletion: false,
@@ -601,7 +608,7 @@ describe('RetryRunner', () => {
         signal: AbortSignal,
       ): Promise<void> => {
         attemptCount++;
-        await sleep(50);
+        await sleep(testMS(50));
         if (signal.aborted) {
           reportResult('skip', 'aborted');
         } else {
@@ -612,7 +619,7 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10); // Attempt is now in-flight
+      await sleep(testMS(10)); // Attempt is now in-flight
 
       expect(runner.isAttemptRunning).toBe(true);
 
@@ -647,7 +654,7 @@ describe('RetryRunner', () => {
           reportResult: ReportResult,
           signal: AbortSignal,
         ): Promise<void> => {
-          await sleep(50);
+          await sleep(testMS(50));
 
           if (signal.aborted) {
             reportResult('skip', 'aborted');
@@ -659,7 +666,7 @@ describe('RetryRunner', () => {
         const runner = new RetryRunner(policy, operation);
         void runner.run(false);
 
-        await sleep(10);
+        await sleep(testMS(10));
 
         await runner.forceTry({
           shouldWaitForCompletion: true,
@@ -667,7 +674,7 @@ describe('RetryRunner', () => {
         });
 
         // Long enough for the aborted attempt's own `reportResult` to land.
-        await sleep(100);
+        await sleep(testMS(100));
 
         expect(
           captured.filter((line) => line.includes('already settled')),

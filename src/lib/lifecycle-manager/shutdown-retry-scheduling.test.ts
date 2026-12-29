@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import type { ShutdownResult } from './types';
 import {
@@ -8,6 +9,7 @@ import {
   Plain,
   seedRegistry,
   setup,
+  stateWithin,
 } from './test-helpers';
 
 // A shutdown that would wait on a start in flight first goes back to what no pending
@@ -59,12 +61,16 @@ test('a shutdown stops a dependency another caller released while it waits on an
   const setupResult = await concurrentStopAndPendingStart();
   const { logger, manager, workerStop, otherStart } = setupResult;
   try {
-    const stopping = manager.stopAllComponents({ timeoutMS: 300 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(300) });
     await sleep(30);
     workerStop.resolve();
-    await sleep(100);
     // Before the deadline, with `other` still starting.
-    const databaseState = manager.getComponentStatus('database')?.state;
+    const databaseState = await stateWithin(
+      manager,
+      'database',
+      'stopped',
+      testMS(100),
+    );
     await stopping;
     expect(databaseState).toBe('stopped');
     expect(manager.getComponentStatus('slow-database')?.state).toBe('running');
@@ -167,7 +173,7 @@ test('a shutdown stops a dependency released through an already stopped link whi
   // `middle` between them.
   worker.stop = function (this: Plain): Promise<void> {
     void this.lifecycle.stopAllComponents({
-      timeoutMS: 400,
+      timeoutMS: testMS(400),
       keepStuckDependencies: false,
     });
     return workerStop.promise;
@@ -189,9 +195,13 @@ test('a shutdown stops a dependency released through an already stopped link whi
   try {
     await sleep(30);
     workerStop.resolve();
-    await sleep(100);
     // Before the deadline, with `other` still starting.
-    const databaseState = manager.getComponentStatus('database')?.state;
+    const databaseState = await stateWithin(
+      manager,
+      'database',
+      'stopped',
+      testMS(100),
+    );
     expect(databaseState).toBe('stopped');
     expect(manager.getComponentStatus('other')?.state).not.toBe('stopped');
   } finally {
@@ -252,16 +262,20 @@ for (const variant of [
     await sleep(40);
     const { release } = claimReports();
     try {
-      const stopping = manager.stopAllComponents({ timeoutMS: 400 });
+      const stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
       await sleep(30);
       if (variant.isFulfilled) {
         workerStart.resolve();
       } else {
         workerStart.reject(new Error('late start failed'));
       }
-      await sleep(120);
       // Before the deadline, with `other` still starting.
-      const databaseState = manager.getComponentStatus('database')?.state;
+      const databaseState = await stateWithin(
+        manager,
+        'database',
+        'stopped',
+        testMS(120),
+      );
       await stopping;
       expect(databaseState).toBe('stopped');
       expect(manager.getComponentStatus('slow-database')?.state).toBe(
@@ -319,7 +333,7 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
   const { release } = claimReports();
   try {
     const stopping = manager.stopAllComponents({
-      timeoutMS: 400,
+      timeoutMS: testMS(400),
       keepStuckDependencies: false,
     });
     await sleep(20);
@@ -328,10 +342,13 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
     workerStart.reject(new Error('start failed'));
     await sleep(20);
     otherWorkerStart.reject(new Error('start failed'));
-    await sleep(100);
     // Before the deadline, with the cleanup of `late` still holding `database`.
-    const otherDatabaseState =
-      manager.getComponentStatus('other-database')?.state;
+    const otherDatabaseState = await stateWithin(
+      manager,
+      'other-database',
+      'stopped',
+      testMS(100),
+    );
     const databaseState = manager.getComponentStatus('database')?.state;
     lateStop.resolve();
     await stopping;
@@ -367,12 +384,16 @@ test('a shutdown stops a dependency whose other-caller stop ended while another 
   );
   await sleep(5);
   try {
-    const stopping = manager.stopAllComponents({ timeoutMS: 400 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
     await sleep(30);
     stops[1].resolve();
-    await sleep(100);
     // Before the deadline, with `worker-1` still stopping.
-    const databaseState = manager.getComponentStatus('database-2')?.state;
+    const databaseState = await stateWithin(
+      manager,
+      'database-2',
+      'stopped',
+      testMS(100),
+    );
     await stopping;
     expect(databaseState).toBe('stopped');
     expect(manager.getComponentStatus('database-1')?.state).toBe('running');
@@ -431,15 +452,19 @@ test('a shutdown stops a dependency a late start cleanup released while another 
     starts[0].resolve();
     starts[1].resolve();
     await sleep(10);
-    const stopping = manager.stopAllComponents({ timeoutMS: 400 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
     await sleep(10);
     // The ordinary start fails with both cleanups running; the second ends after.
     ordinaryStart.reject(new Error('start failed'));
     await sleep(20);
     secondStop.resolve();
-    await sleep(100);
     // Before the deadline, with the first cleanup still running.
-    const databaseState = manager.getComponentStatus('database-2')?.state;
+    const databaseState = await stateWithin(
+      manager,
+      'database-2',
+      'stopped',
+      testMS(100),
+    );
     await stopping;
     expect(databaseState).toBe('stopped');
     expect(manager.getComponentStatus('database-1')?.state).toBe('running');
@@ -498,7 +523,7 @@ for (let depth = 0; depth <= 60; depth += 2) {
     const { release } = claimReports();
     try {
       const stopping = manager.stopAllComponents({
-        timeoutMS: 300,
+        timeoutMS: testMS(300),
         keepStuckDependencies: false,
       });
       await sleep(20);
@@ -513,10 +538,13 @@ for (let depth = 0; depth <= 60; depth += 2) {
         }
       };
       step();
-      await sleep(120);
       // Before the deadline, with the cleanup of `late` holding `database`.
-      const otherDatabaseState =
-        manager.getComponentStatus('other-database')?.state;
+      const otherDatabaseState = await stateWithin(
+        manager,
+        'other-database',
+        'stopped',
+        testMS(120),
+      );
       lateStop.resolve();
       await stopping;
       expect(otherDatabaseState).toBe('stopped');
@@ -705,7 +733,7 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
   const { release } = claimReports();
   try {
     const stopping = manager.stopAllComponents({
-      timeoutMS: 400,
+      timeoutMS: testMS(400),
       keepStuckDependencies: false,
     });
     await sleep(20);
@@ -714,9 +742,13 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
     workerStart.reject(new Error('start failed'));
     await sleep(20);
     otherWorkerStart.reject(new Error('start failed'));
-    await sleep(100);
-    const otherDatabaseState =
-      manager.getComponentStatus('other-database')?.state;
+
+    const otherDatabaseState = await stateWithin(
+      manager,
+      'other-database',
+      'stopped',
+      testMS(100),
+    );
     const databaseState = manager.getComponentStatus('database')?.state;
     lateStop.resolve();
     await stopping;
@@ -768,7 +800,7 @@ test('a shutdown stops a dependency a late start cleanup gained and then release
   await sleep(5);
   const { release } = claimReports();
   try {
-    const stopping = manager.stopAllComponents({ timeoutMS: 300 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(300) });
     await sleep(10);
     lateStart.resolve();
     await sleep(10);
@@ -777,9 +809,8 @@ test('a shutdown stops a dependency a late start cleanup gained and then release
     // Held by the cleanup meanwhile.
     const dbStateDuringCleanup = manager.getComponentStatus('db')?.state;
     cleanupGate.resolve();
-    await sleep(60);
     // Before the deadline, with `other` still starting.
-    const dbState = manager.getComponentStatus('db')?.state;
+    const dbState = await stateWithin(manager, 'db', 'stopped', testMS(60));
     await stopping;
     expect(dbStateDuringCleanup).toBe('running');
     expect(dbState).toBe('stopped');
@@ -825,7 +856,7 @@ async function runLateFailureProbe(depth: number): Promise<{
         (settlement) => settlement.name === 'worker',
       );
     });
-    const stopping = manager.stopAllComponents({ timeoutMS: 250 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(250) });
     let left = depth;
     const step = (): void => {
       if (left-- <= 0) {

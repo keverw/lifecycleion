@@ -3,6 +3,7 @@ import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { deferred } from './test-helpers';
 
@@ -375,10 +376,10 @@ test('late cleanup still runs when an abort listener immediately resolves start'
   await manager.registerComponent(
     new Component(logger, { name: 'abort-resolves', startupTimeoutMS: 0 }),
   );
-  expect((await manager.startAllComponents({ timeoutMS: 10 })).code).toBe(
-    'startup_timeout',
-  );
-  await sleep(20);
+  expect(
+    (await manager.startAllComponents({ timeoutMS: testMS(10) })).code,
+  ).toBe('startup_timeout');
+  await sleep(testMS(20));
   expect(stops).toBe(1);
   expect(manager.isComponentRunning('abort-resolves')).toBe(false);
 });

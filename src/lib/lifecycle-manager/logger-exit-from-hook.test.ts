@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -597,7 +598,7 @@ test('the exit shutdown that follows a requested pass reads no logger getter as 
   await manager.registerComponent(x);
   await manager.startComponent('db');
   const starting = manager.startComponent('x');
-  setTimeout(() => startGate.resolve(), 40);
+  setTimeout(() => startGate.resolve(), testMS(40));
   try {
     await waitForExit(logger, dbStateAtExit);
     expect(dbStateAtExit()).toBe('stopped');

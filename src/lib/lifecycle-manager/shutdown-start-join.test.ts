@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 import type { ComponentLifecycleRef } from './types';
@@ -85,7 +86,7 @@ test('an expired shutdown leaves its dependencies to one follow-up shutdown once
   const starting = manager.startComponent('worker');
   try {
     // The follow-up gets the same budget, which a slow runner must not use up.
-    const result = await manager.stopAllComponents({ timeoutMS: 200 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(200) });
     expect(result.code).toBe('shutdown_timeout');
     expect(manager.getComponentStatus('database')?.state).toBe('running');
     let followUps = 0;

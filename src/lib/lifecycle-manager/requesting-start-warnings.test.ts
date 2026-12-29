@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 
@@ -223,7 +224,7 @@ async function setupLateWarning(
 
 test('a late warning that outlives the shutdown budget is published before the shutdown completes', async () => {
   const { logger, manager, events, stopApp } = await setupLateWarning(
-    { shutdownWarningTimeoutMS: 1_000 },
+    { shutdownWarningTimeoutMS: testMS(200) },
     () => new Promise(() => {}),
   );
   manager.on('component:shutdown-warning-timeout', () => {
@@ -233,7 +234,7 @@ test('a late warning that outlives the shutdown budget is published before the s
     events.push('completed');
   });
   try {
-    await stopApp({ timeoutMS: 60 });
+    await stopApp({ timeoutMS: testMS(60) });
     expect(events).toEqual(['db warn', 'warning timeout', 'completed']);
   } finally {
     await manager.stopAllComponents();

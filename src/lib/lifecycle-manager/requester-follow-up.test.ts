@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -156,12 +157,12 @@ test('no follow-up interrupts a start begun after the requested pass ended and s
   const { release } = claimReports();
   try {
     const appStarting = manager.startComponent('app');
-    await sleep(20);
+    await sleep(testMS(20));
     const otherStarting = manager.startComponent('other');
-    await sleep(5);
+    await sleep(testMS(5));
     appDone.resolve();
     await appStarting;
-    await sleep(20);
+    await sleep(testMS(20));
     otherStart.resolve();
     const otherResult = await otherStarting;
     expect(otherResult.success).toBe(true);

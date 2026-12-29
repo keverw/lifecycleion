@@ -1,5 +1,6 @@
 // Edge cases of signal attach and detach, shutdown signals and escalation, and logger.exit().
 import { describe, test, expect, spyOn } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -863,7 +864,7 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
     await stopAllBesideLateStart(manager, logger, component);
 
     component.gate.resolve();
-    await sleep(120);
+    await sleep(testMS(120));
 
     expect(manager.getComponentStatus('late')?.state).toBe('stalled');
     expect(signals.isAttached()).toBe(true);
@@ -907,7 +908,7 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
       const component = new LateStart(logger);
       await stopAllBesideLateStart(manager, logger, component);
       component.gate.resolve();
-      await sleep(120);
+      await sleep(testMS(120));
 
       expect(manager.getComponentStatus('late')?.state).toBe('stalled');
       expect(signals.isAttached()).toBe(true);
@@ -927,7 +928,7 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
       manager.detachSignals();
 
       component.gate.resolve();
-      await sleep(120);
+      await sleep(testMS(120));
 
       expect(manager.getComponentStatus('late')?.state).toBe('stalled');
       expect(manager.getSignalStatus().isAttached).toBe(false);

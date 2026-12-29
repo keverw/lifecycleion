@@ -22,8 +22,9 @@ import {
   lifecycleManagerErrCodes,
 } from './errors';
 import type { LifecycleManagerEventMap } from './events';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
-import { coreOf, deferred } from './test-helpers';
+import { coreOf, deferred, holdStop } from './test-helpers';
 import {
   TestComponent,
   SlowStartComponent,
@@ -8204,7 +8205,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
+          withinMS: testMS(100),
           onForceShutdown: () => {},
         },
       });
@@ -8240,9 +8241,9 @@ describe('LifecycleManager - Signal Integration', () => {
       });
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
       finishStop();
 
@@ -8260,8 +8261,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 250,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(250),
           onForceShutdown: () => {},
         },
       });
@@ -8459,7 +8460,7 @@ describe('LifecycleManager - Signal Integration', () => {
       await lifecycle.startAllComponents();
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
 
       expect(lifecycle.getShutdownEscalationStatus()).toEqual({
         configured: false,
@@ -8485,8 +8486,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 250,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(250),
           onForceShutdown: () => {},
         },
       });
@@ -8508,8 +8509,8 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(status.isShuttingDown).toBe(false);
       expect(status.isArmed).toBe(true);
       expect(status.forceAfterCount).toBe(3);
-      expect(status.withinMS).toBe(100);
-      expect(status.armedAfterFailureMS).toBe(250);
+      expect(status.withinMS).toBe(testMS(100));
+      expect(status.armedAfterFailureMS).toBe(testMS(250));
       expect(status.armedAfterFailureMSSource).toBe('explicit');
       expect(status.requestCount).toBe(0);
       expect(status.firstMethod).toBe('manual');
@@ -8572,8 +8573,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 20,
-          armedAfterFailureMS: 40,
+          withinMS: testMS(20),
+          armedAfterFailureMS: testMS(40),
           onForceShutdown: () => {},
         },
       });
@@ -8591,7 +8592,7 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(shutdownResult.success).toBe(false);
       expect(lifecycle.getShutdownEscalationStatus().isArmed).toBe(true);
 
-      await sleep(60);
+      await sleep(testMS(60));
 
       const status = lifecycle.getShutdownEscalationStatus();
       expect(status.isArmed).toBe(false);
@@ -8606,8 +8607,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(400),
           onForceShutdown: () => {},
         },
       });
@@ -8665,7 +8666,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
+          withinMS: testMS(100),
           onForceShutdown: (context) => {
             eventOrder.push('callback');
             forceShutdownCalls.push({
@@ -8683,9 +8684,9 @@ describe('LifecycleManager - Signal Integration', () => {
         eventOrder.push('event');
       });
 
-      await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow-stop', 100),
-      );
+      const component = new SlowStopComponent(logger, 'slow-stop');
+      const finishStop = holdStop(component);
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       const shutdownCompleted = new Promise<void>((resolve) => {
@@ -8695,13 +8696,14 @@ describe('LifecycleManager - Signal Integration', () => {
       });
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(5);
+      await sleep(testMS(5));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(5);
+      await sleep(testMS(5));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
+      finishStop();
       await shutdownCompleted;
 
       expect(forceShutdownCalls).toHaveLength(1);
@@ -8825,9 +8827,6 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          // Scaled well above the sleeps below rather than sitting just outside them:
-          // these race a real wall-clock window, and at the previous 20ms a 5ms sleep
-          // had only 15ms of slack, which the full suite under load regularly overshot.
           withinMS: 200,
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
@@ -8839,9 +8838,9 @@ describe('LifecycleManager - Signal Integration', () => {
         },
       });
 
-      await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow-stop', 1200),
-      );
+      const component = new SlowStopComponent(logger, 'slow-stop');
+      const finishStop = holdStop(component);
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       const shutdownCompleted = new Promise<void>((resolve) => {
@@ -8850,15 +8849,25 @@ describe('LifecycleManager - Signal Integration', () => {
         });
       });
 
-      coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-      await sleep(400);
-      coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(400);
-      coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(50);
-      coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(50);
-      coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+      // Only the policy's clock moves, so a slow runner cannot stretch the gaps.
+      let currentTime = Date.now();
+      const clock = spyOn(Date, 'now').mockImplementation(() => currentTime);
+      try {
+        coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
+        currentTime += 400;
+        coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+        currentTime += 400;
+        coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+        currentTime += 50;
+        coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+        // Three requests by now, but the window restarted at the second of them.
+        expect(forceShutdownCalls).toEqual([]);
+        currentTime += 50;
+        coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+      } finally {
+        clock.mockRestore();
+        finishStop();
+      }
 
       await shutdownCompleted;
 
@@ -8897,9 +8906,9 @@ describe('LifecycleManager - Signal Integration', () => {
           },
         });
 
-        await lifecycle.registerComponent(
-          new SlowStopComponent(logger, 'slow-stop', 100),
-        );
+        const component = new SlowStopComponent(logger, 'slow-stop');
+        const finishStop = holdStop(component);
+        await lifecycle.registerComponent(component);
         await lifecycle.startAllComponents();
 
         const shutdownCompleted = new Promise<void>((resolve) => {
@@ -8909,15 +8918,16 @@ describe('LifecycleManager - Signal Integration', () => {
         });
 
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-        await sleep(10);
+        await sleep(testMS(10));
 
         currentTime = 1100;
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-        await sleep(10);
+        await sleep(testMS(10));
 
         currentTime = 1200;
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
+        finishStop();
         await shutdownCompleted;
 
         expect(forceShutdownCalls).toEqual([
@@ -8959,9 +8969,9 @@ describe('LifecycleManager - Signal Integration', () => {
           },
         });
 
-        await lifecycle.registerComponent(
-          new SlowStopComponent(logger, 'slow-stop', 100),
-        );
+        const component = new SlowStopComponent(logger, 'slow-stop');
+        const finishStop = holdStop(component);
+        await lifecycle.registerComponent(component);
         await lifecycle.startAllComponents();
 
         const shutdownCompleted = new Promise<void>((resolve) => {
@@ -8971,15 +8981,15 @@ describe('LifecycleManager - Signal Integration', () => {
         });
 
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-        await sleep(10);
+        await sleep(testMS(10));
 
         currentTime = 2100;
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-        await sleep(10);
+        await sleep(testMS(10));
 
         currentTime = 2101;
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-        await sleep(10);
+        await sleep(testMS(10));
         expect(forceShutdownCalls).toEqual([]);
 
         currentTime = 2200;
@@ -8987,6 +8997,7 @@ describe('LifecycleManager - Signal Integration', () => {
         currentTime = 2200;
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
+        finishStop();
         await shutdownCompleted;
 
         expect(forceShutdownCalls).toEqual([
@@ -9012,7 +9023,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 1,
-          withinMS: 100,
+          withinMS: testMS(100),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9023,9 +9034,9 @@ describe('LifecycleManager - Signal Integration', () => {
         },
       });
 
-      await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow-stop', 100),
-      );
+      const component = new SlowStopComponent(logger, 'slow-stop');
+      const finishStop = holdStop(component);
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       const shutdownCompleted = new Promise<void>((resolve) => {
@@ -9035,9 +9046,10 @@ describe('LifecycleManager - Signal Integration', () => {
       });
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
+      finishStop();
       await shutdownCompleted;
 
       expect(forceShutdownCalls).toEqual([
@@ -9079,7 +9091,7 @@ describe('LifecycleManager - Signal Integration', () => {
         });
 
         await lifecycle.registerComponent(
-          new SlowStopComponent(logger, 'slow-stop', 60),
+          new SlowStopComponent(logger, 'slow-stop', testMS(60)),
         );
         await lifecycle.startAllComponents();
 
@@ -9142,7 +9154,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
+          withinMS: testMS(100),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9154,7 +9166,7 @@ describe('LifecycleManager - Signal Integration', () => {
       });
 
       await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow-stop', 20),
+        new SlowStopComponent(logger, 'slow-stop', testMS(20)),
       );
       await lifecycle.startAllComponents();
 
@@ -9170,9 +9182,9 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(lifecycle.getRunningComponentCount()).toBe(0);
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
       expect(forceShutdownCalls).toEqual([]);
@@ -9189,7 +9201,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
+          withinMS: testMS(100),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9230,9 +9242,9 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(typeof armedEvent.armedUntil).toBe('number');
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
       expect(forceShutdownCalls).toEqual([
@@ -9257,7 +9269,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
+          withinMS: testMS(100),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9285,9 +9297,9 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(coreOf(lifecycle).shutdownPass.isShuttingDown).toBe(false);
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
       expect(forceShutdownCalls).toEqual([
@@ -9317,7 +9329,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
+          withinMS: testMS(100),
           armedAfterFailureMS: 0,
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
@@ -9352,9 +9364,9 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(armedEvents).toEqual([]);
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
       expect(forceShutdownCalls).toEqual([]);
@@ -9371,8 +9383,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 20,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(20),
+          armedAfterFailureMS: testMS(400),
           onForceShutdown: () => {},
         },
       });
@@ -9396,11 +9408,11 @@ describe('LifecycleManager - Signal Integration', () => {
 
       // The derived default would only arm for 60ms here (20 * 3). Waiting
       // past that proves later requests are using the explicit override.
-      await sleep(120);
+      await sleep(testMS(120));
       expect(lifecycle.getShutdownEscalationStatus().isArmed).toBe(true);
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       const refreshedStatus = lifecycle.getShutdownEscalationStatus();
 
       expect(refreshedStatus.isArmed).toBe(true);
@@ -9437,8 +9449,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 250,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(250),
           onForceShutdown: () => {},
         },
       });
@@ -9489,8 +9501,8 @@ describe('LifecycleManager - Signal Integration', () => {
         },
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 200,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(200),
+          armedAfterFailureMS: testMS(400),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9513,7 +9525,7 @@ describe('LifecycleManager - Signal Integration', () => {
       await lifecycle.startAllComponents();
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
-      await sleep(10);
+      await sleep(testMS(10));
       expect(lifecycle.getShutdownEscalationStatus()).toMatchObject({
         isShuttingDown: false,
         isArmed: true,
@@ -9523,7 +9535,7 @@ describe('LifecycleManager - Signal Integration', () => {
       });
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       expect(lifecycle.getShutdownEscalationStatus()).toMatchObject({
         isShuttingDown: false,
         isArmed: true,
@@ -9533,9 +9545,9 @@ describe('LifecycleManager - Signal Integration', () => {
       });
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
 
       expect(forceShutdownCalls).toEqual([
         {
@@ -9561,7 +9573,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
+          withinMS: testMS(100),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9581,9 +9593,9 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(shutdownResult.success).toBe(false);
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
       expect(forceShutdownCalls).toEqual([
@@ -9600,8 +9612,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(400),
           onForceShutdown: () => {},
         },
       });
@@ -9619,7 +9631,7 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(firstShutdown.success).toBe(false);
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       const statusAfterSignal = lifecycle.getShutdownEscalationStatus();
       expect(statusAfterSignal.requestCount).toBe(1);
       expect(statusAfterSignal.firstMethod).toBe('manual');
@@ -9653,8 +9665,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(400),
           countManualRetriesTowardEscalation: true,
           onForceShutdown: () => {},
         },
@@ -9673,7 +9685,7 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(firstShutdown.success).toBe(false);
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       const statusAfterSignal = lifecycle.getShutdownEscalationStatus();
       expect(statusAfterSignal.requestCount).toBe(1);
       expect(statusAfterSignal.firstMethod).toBe('manual');
@@ -9707,8 +9719,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 2,
-          withinMS: 100,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(400),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9766,8 +9778,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 2,
-          withinMS: 100,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(400),
           countManualRetriesTowardEscalation: true,
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
@@ -9860,8 +9872,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 50,
-          armedAfterFailureMS: 80,
+          withinMS: testMS(50),
+          armedAfterFailureMS: testMS(80),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9890,7 +9902,7 @@ describe('LifecycleManager - Signal Integration', () => {
         keepStuckDependencies: false,
       });
 
-      await sleep(100);
+      await sleep(testMS(100));
       expect(coreOf(lifecycle).shutdownPass.isShuttingDown).toBe(true);
       expect(lifecycle.getShutdownEscalationStatus().firstMethod).toBe(
         'manual',
@@ -9926,7 +9938,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
+          withinMS: testMS(100),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -9963,9 +9975,9 @@ describe('LifecycleManager - Signal Integration', () => {
       expect(lifecycle.getRunningComponentCount()).toBe(0);
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
       expect(forceShutdownCalls).toEqual([]);
@@ -9979,7 +9991,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 20,
+          withinMS: testMS(20),
           onForceShutdown: () => {},
         },
       });
@@ -10007,10 +10019,10 @@ describe('LifecycleManager - Signal Integration', () => {
       const failedShutdown = await lifecycle.stopAllComponents();
       expect(failedShutdown.success).toBe(false);
 
-      await sleep(80);
+      await sleep(testMS(80));
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
 
       expect(expiredEventPayload).not.toBeNull();
       expect(expiredEventPayload).toMatchObject({
@@ -10031,8 +10043,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(400),
           onForceShutdown: (context) => {
             forceShutdownCalls.push({
               requestCount: context.requestCount,
@@ -10069,7 +10081,7 @@ describe('LifecycleManager - Signal Integration', () => {
       repeatedState.remainsArmedUntil = Date.now() - 1;
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
 
       expect(expiredEventPayload).not.toBeNull();
       expect(shutdownInitiatedCount).toBe(2);
@@ -10091,8 +10103,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(400),
           onForceShutdown: () => {},
         },
       });
@@ -10124,7 +10136,7 @@ describe('LifecycleManager - Signal Integration', () => {
       repeatedState.remainsArmedUntil = Date.now() - 1;
 
       coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      await sleep(10);
+      await sleep(testMS(10));
 
       expect(shutdownSignals).toEqual([
         {
@@ -10140,7 +10152,7 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 20,
+          withinMS: testMS(20),
           onForceShutdown: () => {},
         },
       });
@@ -10169,7 +10181,7 @@ describe('LifecycleManager - Signal Integration', () => {
         'firstRequestAt',
       );
 
-      await sleep(80);
+      await sleep(testMS(80));
       expect(lifecycle.getShutdownEscalationStatus().isArmed).toBe(false);
 
       const retriedShutdown = await lifecycle.stopAllComponents({
@@ -10206,8 +10218,8 @@ describe('LifecycleManager - Signal Integration', () => {
         logger,
         repeatedShutdownRequestPolicy: {
           forceAfterCount: 3,
-          withinMS: 100,
-          armedAfterFailureMS: 400,
+          withinMS: testMS(100),
+          armedAfterFailureMS: testMS(400),
           onForceShutdown: () => {},
         },
       });

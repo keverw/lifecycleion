@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import type { LifecycleManager } from './lifecycle-manager';
 import { coreOf, deferred, Plain, setup } from './test-helpers';
 
@@ -774,7 +775,7 @@ test('stop boundaries do not rescan every pending start', async () => {
   try {
     // The pending starts never settle: the pass stops every ready component, then
     // waits on them until its deadline.
-    const result = await manager.stopAllComponents({ timeoutMS: 200 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(200) });
     // Every ready component was reached, so every boundary was measured.
     for (let index = 0; index < count; index++) {
       expect(result.stoppedComponents).toContain(`ready-${index}`);
