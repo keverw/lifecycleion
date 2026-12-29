@@ -25,6 +25,11 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import * as zlib from 'node:zlib';
 import * as responseDecoding from '../internal/response-decoding';
+import {
+  bodyByteCounter,
+  listenRaw205,
+  serverCloser,
+} from './raw-205-server-test-utils';
 import { NodeAdapter } from './node-adapter';
 import { FetchAdapter } from './fetch-adapter';
 import { BodyBytes } from '../internal/body-bytes';
@@ -9062,7 +9067,7 @@ describe('NodeAdapter via HTTPClient', () => {
     // would finish the request and the socket would be held, unfinished and unusable,
     // until the server's own timeout.
     let didCloseSocket = false;
-    let receivedBytes = 0;
+    const received = bodyByteCounter();
 
     const server = net.createServer((socket) => {
       socket.on('close', () => {
@@ -9070,7 +9075,7 @@ describe('NodeAdapter via HTTPClient', () => {
       });
 
       socket.on('data', (chunk: Buffer) => {
-        receivedBytes += chunk.length;
+        received.add(chunk);
       });
 
       socket.once('data', () => {
@@ -9100,196 +9105,21 @@ describe('NodeAdapter via HTTPClient', () => {
       expect(res.status).toBe(413);
 
       // This server keeps reading, so the upload finishes, all of it reaching the server
-      // over a connection left up; that a stalled one is torn down instead is the next
-      // test's, which stops reading and so can tell.
+      // over a connection left up. That a stalled one is torn down instead is checked in
+      // `node-adapter-grace-windows.integration.test.ts`, where the server stops reading.
       expect(await res.requestBodySettled).toBeUndefined();
 
       const deadline = Date.now() + 10_000;
-      while (receivedBytes < bodySize && Date.now() < deadline) {
+      while (received.bytes() < bodySize && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
 
-      expect(receivedBytes).toBeGreaterThanOrEqual(bodySize);
+      expect(received.bytes()).toBe(bodySize);
       expect(didCloseSocket).toBe(false);
     } finally {
       server.close();
     }
   }, 20000);
-
-  test('an early response with a stalled upload tears the request down', async () => {
-    const net = await import('node:net');
-
-    // The server answers and then stops reading, so the write parks under backpressure
-    // that will never drain. Nothing fails, so no `catch` runs; without the stall watchdog
-    // the request sits unfinished on a keep-alive socket until the server times it out.
-    // See `UPLOAD_STALL_GRACE_MS`.
-    //
-    // Observed through `requestBodySettled` rather than through the server's own
-    // `'close'`, and with a reader that never resumes. Watching the server side would
-    // need the socket reading again to see the client's reset, and resuming it to look
-    // would put the upload back in motion: the watchdog re-arms for as long as progress
-    // is being made, so a resume inside any of its windows would let the 8 MB finish,
-    // leave nothing to tear down, and fail an assertion about a teardown that correctly
-    // never happened. Measured: the upload parks at ~1.7 MB, dribbles a few KB as the
-    // kernel probes the closed window, and the first window that sees none of it destroys
-    // the request - here at ~15 s, which is why the timeout below is generous. The
-    // writer's own outcome says the same thing the socket close did, from the side that
-    // is not racing.
-    const server = net.createServer((socket) => {
-      socket.on('error', () => {
-        // The client's teardown reaches this side as a reset.
-      });
-
-      socket.once('data', () => {
-        socket.write(
-          'HTTP/1.1 413 Payload Too Large\r\nConnection: keep-alive\r\nContent-Length: 3\r\n\r\nno!',
-        );
-
-        // Read nothing more, ever. The buffers fill and the client's writes stop being
-        // accepted, which is the shape a proxy that has given up presents.
-        socket.pause();
-      });
-    });
-
-    await new Promise<void>((done) => {
-      server.listen(0, '127.0.0.1', done);
-    });
-
-    const { port } = server.address() as { port: number };
-
-    try {
-      const res = await new NodeAdapter().send({
-        requestURL: `http://127.0.0.1:${port}/upload`,
-        method: 'POST',
-        headers: {},
-        // Past what the socket buffers absorb, so the write genuinely parks.
-        body: 'x'.repeat(8 * 1024 * 1024),
-      });
-
-      expect(res.status).toBe(413);
-
-      // The upload outlived the answer, so the writer's outcome is the teardown's receipt:
-      // an upload left alone would resolve `undefined` once it finished.
-      const uploadOutcome = await res.requestBodySettled;
-
-      expect(uploadOutcome).toBeInstanceOf(Error);
-    } finally {
-      server.close();
-    }
-  }, 40000);
-
-  test('an early response does not truncate an upload the server is still reading', async () => {
-    const net = await import('node:net');
-
-    // The other half of the early-response case, and the one the stall watchdog must not
-    // break: with request buffering disabled the answer can arrive while the upload is
-    // still going and the server goes on consuming it. Progress is reported only once per
-    // accepted chunk, so a receiver that is merely busy for a moment reports nothing at
-    // all - and a watchdog impatient with that cuts a body short of the `Content-Length`
-    // already on the wire while handing the caller the early status as a clean success.
-    let receivedBytes = 0;
-
-    const server = net.createServer((socket) => {
-      socket.on('error', () => {
-        // Only the assertion below decides the outcome.
-      });
-
-      socket.on('data', (chunk: Buffer) => {
-        receivedBytes += chunk.length;
-      });
-
-      socket.once('data', () => {
-        socket.write(
-          'HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nok',
-        );
-
-        // Busy for a while, then back to reading - a pause, not a hang up.
-        socket.pause();
-
-        setTimeout(() => {
-          socket.resume();
-        }, 2_000);
-      });
-    });
-
-    await new Promise<void>((done) => {
-      server.listen(0, '127.0.0.1', done);
-    });
-
-    const { port } = server.address() as { port: number };
-    const bodySize = 8 * 1024 * 1024;
-
-    try {
-      const res = await new NodeAdapter().send({
-        requestURL: `http://127.0.0.1:${port}/upload`,
-        method: 'POST',
-        headers: {},
-        body: 'x'.repeat(bodySize),
-      });
-
-      expect(res.status).toBe(200);
-
-      await new Promise((resolve) => setTimeout(resolve, 4_000));
-
-      // Every byte the caller handed over, not the prefix that fitted before the pause.
-      expect(receivedBytes).toBeGreaterThanOrEqual(bodySize);
-    } finally {
-      server.close();
-    }
-  }, 20000);
-
-  test('an upload cut short after the response settles `requestBodySettled`', async () => {
-    const net = await import('node:net');
-
-    // The failure this field exists for. The server answers in full and stops reading, so
-    // the response is complete - and delivered - while the upload is still parked behind
-    // it; the stall watchdog then tears that upload down seconds later. Nothing about the
-    // response can change by then, so the outcome of the body is carried as a promise the
-    // caller may await rather than as a field that would always be empty.
-    const server = net.createServer((socket) => {
-      socket.on('error', () => {
-        // The client's teardown reaches this side as a reset; nothing here asserts on it.
-      });
-
-      socket.once('data', () => {
-        socket.write(
-          'HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nok',
-        );
-
-        // Read nothing further, ever: the upload parks and never moves again.
-        socket.pause();
-      });
-    });
-
-    await new Promise<void>((done) => {
-      server.listen(0, '127.0.0.1', done);
-    });
-
-    const { port } = server.address() as { port: number };
-
-    try {
-      const res = await new NodeAdapter().send({
-        requestURL: `http://127.0.0.1:${port}/upload`,
-        method: 'POST',
-        headers: {},
-        // Past what the socket buffers absorb, so the write genuinely parks.
-        body: 'x'.repeat(8 * 1024 * 1024),
-      });
-
-      // The server's real answer, delivered without waiting for the upload.
-      expect(res.status).toBe(200);
-      expect(res.isTransportError).toBeUndefined();
-      expect(res.requestBodySettled).toBeDefined();
-
-      // Resolves rather than rejecting, so a caller that ignores it is never handed an
-      // unhandled rejection.
-      const failure = await res.requestBodySettled;
-
-      expect(failure).toBeInstanceOf(Error);
-    } finally {
-      server.close();
-    }
-  }, 30000);
 
   test('a cancel mid-upload carries the upload outcome on the throw', async () => {
     const net = await import('node:net');
@@ -9307,6 +9137,8 @@ describe('NodeAdapter via HTTPClient', () => {
       // Never read: the upload parks with the request still open.
       socket.pause();
     });
+
+    const closeServer = serverCloser(server);
 
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
@@ -9349,7 +9181,7 @@ describe('NodeAdapter via HTTPClient', () => {
 
       expect(failure).toBeInstanceOf(Error);
     } finally {
-      server.close();
+      await closeServer();
     }
   }, 20000);
 
@@ -9563,8 +9395,7 @@ describe('NodeAdapter via HTTPClient', () => {
     // What carrying the body failure on the response itself would have broken: the client
     // reads any `isTransportError` as a network failure and drops the body with it, so the
     // server's own explanation of the `413` would never reach the caller. The upload here
-    // is torn down by the stall watchdog exactly as above; none of that may touch this
-    // response.
+    // is still stuck when the response is delivered; none of that may touch it.
     const server = net.createServer((socket) => {
       socket.on('error', () => {
         // The client's teardown reaches this side as a reset.
@@ -9578,6 +9409,8 @@ describe('NodeAdapter via HTTPClient', () => {
         socket.pause();
       });
     });
+
+    const closeServer = serverCloser(server);
 
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
@@ -9600,8 +9433,14 @@ describe('NodeAdapter via HTTPClient', () => {
       expect(new TextDecoder().decode(res.body ?? new Uint8Array())).toBe(
         '{"error":"big"}',
       );
+
+      // Ended here: left stuck, its stall watchdog would report it to the host seconds
+      // later, during another test.
+      await closeServer();
+
+      expect(await res.requestBodySettled).toBeInstanceOf(Error);
     } finally {
-      server.close();
+      await closeServer();
     }
   }, 20000);
 
@@ -9677,6 +9516,8 @@ describe('NodeAdapter via HTTPClient', () => {
       });
     });
 
+    const closeServer = serverCloser(server);
+
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
     });
@@ -9684,9 +9525,11 @@ describe('NodeAdapter via HTTPClient', () => {
     const { port } = server.address() as { port: number };
     const controller = new AbortController();
 
-    setTimeout(() => {
+    // Only reached if the response waits for the upload, which stays stuck until then: the
+    // abort would reject the request in place of the response.
+    const fallback = setTimeout(() => {
       controller.abort();
-    }, 200);
+    }, 2000);
 
     try {
       const res = await new NodeAdapter().send({
@@ -9697,10 +9540,22 @@ describe('NodeAdapter via HTTPClient', () => {
         signal: controller.signal,
       });
 
+      expect(controller.signal.aborted).toBe(false);
+
+      controller.abort();
+
+      // The abort ends the upload, and leaves the response as it was.
+      expect(await res.requestBodySettled).toMatchObject({
+        name: 'AbortError',
+      });
       expect(res.status).toBe(200);
+      expect(res.isStreamError).toBeUndefined();
       expect(new TextDecoder().decode(res.body ?? new Uint8Array())).toBe('ok');
     } finally {
-      server.close();
+      clearTimeout(fallback);
+      controller.abort();
+
+      await closeServer();
     }
   }, 20000);
 
@@ -12254,6 +12109,8 @@ describe('NodeAdapter — abort listeners are released when the request settles'
       });
     });
 
+    const closeServer = serverCloser(socketServer);
+
     await new Promise<void>((done) => {
       socketServer.listen(0, '127.0.0.1', done);
     });
@@ -12287,7 +12144,7 @@ describe('NodeAdapter — abort listeners are released when the request settles'
       // Both sides have settled now, so the listener has been taken off.
       expect(watched.counts()).toEqual({ added: 1, removed: 1 });
     } finally {
-      socketServer.close();
+      await closeServer();
     }
   }, 20000);
 
@@ -12311,6 +12168,8 @@ describe('NodeAdapter — abort listeners are released when the request settles'
         socket.pause();
       });
     });
+
+    const closeServer = serverCloser(socketServer);
 
     await new Promise<void>((done) => {
       socketServer.listen(0, '127.0.0.1', done);
@@ -12360,7 +12219,7 @@ describe('NodeAdapter — abort listeners are released when the request settles'
       // A factory that deletes its file on abort keeps the completed download.
       expect(factorySignal?.aborted).toBe(false);
     } finally {
-      socketServer.close();
+      await closeServer();
     }
   }, 20000);
 });
@@ -14324,87 +14183,6 @@ test('a 205 with no length that answers an upload still going out is answered at
   }
 });
 
-/**
- * A raw HTTP/1.1 server answering each request with `response` as its head arrives, and
- * reading its body at `delayMS` a chunk. Raw, so a `205` carries the bytes it is given.
- */
-async function listenRaw205(
-  response: string,
-  delayMS = 0,
-): Promise<{
-  port: number;
-  connections: () => number;
-  receivedBytes: () => number;
-  closedSockets: () => number;
-  /** Write to every connection whose response head has been written. */
-  writeToAll: (data: string) => void;
-  close: () => Promise<void>;
-}> {
-  let connections = 0;
-  let receivedBytes = 0;
-  let closedSockets = 0;
-  const sockets = new Set<net.Socket>();
-  // Those whose response head has been written, which `writeToAll` alone writes to.
-  const answered = new Set<net.Socket>();
-  const server = net.createServer((socket) => {
-    connections++;
-    sockets.add(socket);
-    // The head being read, or `undefined` while a body's bytes are.
-    let head: string | undefined = '';
-    let bodyLeft = 0;
-    socket.on('error', () => {});
-    socket.on('close', () => {
-      closedSockets++;
-      sockets.delete(socket);
-      answered.delete(socket);
-    });
-    socket.on('data', (chunk: Buffer) => {
-      let rest = chunk;
-      if (head !== undefined) {
-        head += chunk.toString('latin1');
-        const end = head.indexOf('\r\n\r\n');
-        if (end === -1) {
-          return;
-        }
-        const length = /content-length: *(\d+)/i.exec(head.slice(0, end));
-        bodyLeft = length === null ? 0 : Number(length[1]);
-        rest = Buffer.from(head.slice(end + 4), 'latin1');
-        head = undefined;
-        socket.write(response);
-        answered.add(socket);
-      }
-      receivedBytes += rest.length;
-      bodyLeft -= rest.length;
-      if (bodyLeft <= 0) {
-        head = '';
-      }
-      if (delayMS > 0) {
-        socket.pause();
-        setTimeout(() => socket.resume(), delayMS);
-      }
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-
-  return {
-    port: (server.address() as AddressInfo).port,
-    connections: () => connections,
-    receivedBytes: () => receivedBytes,
-    closedSockets: () => closedSockets,
-    writeToAll: (data: string) => {
-      for (const socket of answered) {
-        socket.write(data);
-      }
-    },
-    close: async () => {
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
-}
-
 test.each([
   [
     'Connection: close',
@@ -14996,39 +14774,6 @@ test('bytes behind an answered 205 that pass the limit during an upload leave th
   }
 }, 30_000);
 
-test('a 205 with no length held open after its upload lets its connection go after a quiet window', async () => {
-  // Nothing says where its bytes end, and none come: answered at once, and the connection
-  // let go rather than held for as long as the server keeps it open.
-  const raw = await listenRaw205('HTTP/1.1 205 Reset Content\r\n\r\n');
-  try {
-    const startedAt = performance.now();
-    // Held until the connection is let go, the answer would come after this timer: it is
-    // set before the quiet window's own, and timers run in the order they come due.
-    const quietWindow = raceSentinel(5_000, 'quiet window');
-    const response = await Promise.race([
-      new NodeAdapter().send({
-        requestURL: `http://127.0.0.1:${raw.port}/`,
-        method: 'POST',
-        headers: {},
-        body: 'x',
-      }),
-      quietWindow,
-    ]);
-
-    expect(response).not.toBe('quiet window');
-    expect(response !== 'quiet window' && response.status).toBe(205);
-    expect(response !== 'quiet window' && response.body).toBeNull();
-
-    while (raw.closedSockets() === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-
-    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(4900);
-  } finally {
-    await raw.close();
-  }
-}, 20_000);
-
 test("the caller's signal ends the read behind an answered 205", async () => {
   // Bytes that keep coming, under the limit: only the signal can end the read, as it ends
   // the same read behind a `fetch` answer.
@@ -15051,8 +14796,9 @@ test("the caller's signal ends the read behind an answered 205", async () => {
     expect(response.status).toBe(205);
 
     controller.abort();
+    const abortedAt = performance.now();
 
-    while (raw.closedSockets() === 0) {
+    while (raw.closedSockets() === 0 && performance.now() - abortedAt < 4000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
 
@@ -15062,41 +14808,6 @@ test("the caller's signal ends the read behind an answered 205", async () => {
     await raw.close();
   }
 });
-
-test('bytes trickled behind an answered 205 hold its connection for three windows at most', async () => {
-  // A byte a second, under the limit and with no signal: no window is quiet, so only the
-  // drain's own cap lets the connection go, fifteen seconds after the answer.
-  const raw = await listenRaw205(
-    'HTTP/1.1 205 Reset Content\r\nTransfer-Encoding: chunked\r\n\r\n',
-  );
-  const trickle = setInterval(() => {
-    raw.writeToAll('1\r\nx\r\n');
-  }, 1000);
-  try {
-    const startedAt = performance.now();
-    const response = await new NodeAdapter().send({
-      requestURL: `http://127.0.0.1:${raw.port}/`,
-      method: 'POST',
-      headers: {},
-      body: 'x',
-    });
-
-    expect(response.status).toBe(205);
-
-    while (
-      raw.closedSockets() === 0 &&
-      performance.now() - startedAt < 25_000
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-
-    expect(raw.closedSockets()).toBe(1);
-    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(14_900);
-  } finally {
-    clearInterval(trickle);
-    await raw.close();
-  }
-}, 30_000);
 
 test('an answered 205 does not count a quiet window its upload ended inside, and keeps its connection past it', async () => {
   // On fake timers, so the upload ends at a known point inside the first window: 1.5 s

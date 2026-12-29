@@ -1,3 +1,5 @@
+import * as arrayCopy from '../../internal/array-copy';
+import { countedSparseHeaderValue } from '../internal/sparse-header-test-utils';
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
 import { describe, expect, test, beforeEach, spyOn } from 'bun:test';
 import * as binaryView from '../../internal/binary-view';
@@ -2148,19 +2150,30 @@ describe('MockAdapter.send() — low-level contract', () => {
   );
 
   test("a route's sparse header array is checked by its entries, not walked to its length", async () => {
-    const value = sparseHeaderValue(2 ** 24);
-    const started = performance.now();
+    const { value, reads } = countedSparseHeaderValue();
     adapter.routes.get('/items', () => ({
       status: 200,
       headers: { 'x-a': value },
     }));
+    const copySpy = spyOn(arrayCopy, 'copyOwnEntries');
 
-    const res = await adapter.send(
-      makeAdapterRequest({ requestURL: '/items' }),
-    );
+    try {
+      const res = await adapter.send(
+        makeAdapterRequest({ requestURL: '/items' }),
+      );
 
-    expect(res.headers['x-a']).toBe('x');
-    expect(performance.now() - started).toBeLessThan(150);
+      expect(res.headers['x-a']).toBe('x');
+      // What is read from here on is the copy, so it holds the one entry, not the length.
+      expect(copySpy.mock.calls[0]?.[0]).toBe(value);
+      const copied = copySpy.mock.results[0]?.value as unknown[];
+      // The length first: a full-length copy is not printed whole.
+      expect(copied.length).toBe(1);
+      expect(copied).toEqual(['x']);
+    } finally {
+      copySpy.mockRestore();
+    }
+
+    expect(reads()).toBeLessThan(2 ** 20);
   });
 
   test('handles path-only URL without host', async () => {
@@ -4817,16 +4830,6 @@ test.each([
     expect(routed).toBe(0);
   },
 );
-
-/**
- * A sparse array of `length` with one header line near its end. Walked to its length, it
- * takes hundreds of milliseconds to read: read by its entries, a few.
- */
-function sparseHeaderValue(length: number): string[] {
-  const value: string[] = [];
-  value[length - 2] = 'x';
-  return value;
-}
 
 describe('MockAdapter - routes changed by the upload callback', () => {
   test('the route that runs is the one registered once the 0% upload callback has run', async () => {

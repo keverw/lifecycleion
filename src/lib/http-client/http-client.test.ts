@@ -9287,7 +9287,12 @@ describe('HTTPClient — sub-clients', () => {
   });
 
   test('sub-client parent error observers run before sub-client observers', async () => {
-    const root = new HTTPClient({ timeout: 100 });
+    const root = new HTTPClient({
+      adapter: {
+        getType: () => 'mock',
+        send: () => Promise.reject(new Error('transport down')),
+      },
+    });
     const order: string[] = [];
 
     root.addErrorObserver(() => {
@@ -9299,9 +9304,7 @@ describe('HTTPClient — sub-clients', () => {
       order.push('sub');
     });
 
-    // Use a port nothing is listening on, and no fetch blocks, to guarantee a transport
-    // failure
-    await sub.get('http://127.0.0.1:59999').send();
+    await sub.get('http://api.test').send();
     expect(order).toEqual(['root', 'sub']);
   });
 

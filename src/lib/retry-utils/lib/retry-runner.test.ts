@@ -1,5 +1,5 @@
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import {
   ATTEMPT_HANDLED,
   ATTEMPT_STARTED,
@@ -991,50 +991,38 @@ describe('RetryRunner', () => {
     });
 
     test('attemptTimeTakenMS should update for each new attempt', async () => {
+      // The clock moves only as each attempt says, so a busy machine changes nothing.
+      let now = 1000;
+      const clock = spyOn(Date, 'now').mockImplementation(() => now);
+      const durations = [40, 250, 20];
       let attemptCount = 0;
 
-      const operation = async (reportResult: ReportResult): Promise<void> => {
+      const operation = (reportResult: ReportResult): void => {
+        now += durations[attemptCount];
         attemptCount++;
-        if (attemptCount === 1) {
-          await sleep(40);
-          reportResult('error', new Error('First fails'));
-        } else if (attemptCount === 2) {
-          // Keep a wide gap vs attempt 1 so noisy CI cannot invert the order.
-          await sleep(250);
-          reportResult('error', new Error('Second fails'));
+
+        if (attemptCount < durations.length) {
+          reportResult('error', new Error('Temporary failure'));
         } else {
-          await sleep(20);
           reportResult('success');
         }
       };
 
       const runner = new RetryRunner(policy, operation);
-
-      let attempt1Time = 0;
-      let attempt2Time = 0;
-      let attempt3Time = 0;
-
+      const recorded: number[] = [];
       runner.on(ATTEMPT_HANDLED, () => {
-        if (attemptCount === 1) {
-          attempt1Time = runner.attemptTimeTakenMS;
-        } else if (attemptCount === 2) {
-          attempt2Time = runner.attemptTimeTakenMS;
-        } else if (attemptCount === 3) {
-          attempt3Time = runner.attemptTimeTakenMS;
-        }
+        recorded.push(runner.attemptTimeTakenMS);
       });
 
-      await runner.run(true);
+      try {
+        await runner.run(true);
+      } finally {
+        clock.mockRestore();
+      }
 
-      // Each attempt should have recorded its own duration (floors leave room for
-      // timer undershoot; relative order uses a large sleep gap instead of tight bounds).
-      expect(attempt1Time).toBeGreaterThanOrEqual(30);
-      expect(attempt2Time).toBeGreaterThanOrEqual(200);
-      expect(attempt3Time).toBeGreaterThanOrEqual(10);
-      expect(attempt2Time).toBeGreaterThan(attempt1Time);
-
+      expect(recorded).toEqual(durations);
       // Final value should be the last attempt
-      expect(runner.attemptTimeTakenMS).toBeCloseTo(attempt3Time, 0);
+      expect(runner.attemptTimeTakenMS).toBe(20);
     });
 
     test('timeTakenMS should track total operation time', async () => {

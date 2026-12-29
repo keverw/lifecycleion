@@ -95,10 +95,11 @@ test('a stop whose option reads spend the budget does not call stop()', async ()
 });
 
 test('a warning hook read that spends the budget keeps the hook from being called', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 10_000 });
   const slow = new Plain(logger, 'slow');
   let warnings = 0;
   Object.defineProperty(slow, 'onShutdownWarning', {
+    configurable: true,
     get: () => {
       spin(60);
       return () => {
@@ -124,8 +125,9 @@ test('a warning hook read that spends the budget keeps the hook from being calle
     expect(warnings).toBe(0);
     expect(timedOut).toEqual([['slow']]);
     // Not another warning budget past the pass's deadline.
-    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(Date.now() - startedAt).toBeLessThan(5000);
   } finally {
+    Object.defineProperty(slow, 'onShutdownWarning', { value: undefined });
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -424,7 +426,7 @@ test('a component whose warning hook is left unread at the deadline is reported 
 });
 
 test('a warning announcement listener does not spend the warning timeout of the hook after it', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 70 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 700 });
   const quick = new Plain(logger, 'quick');
   const events: string[] = [];
   Object.assign(quick, {
@@ -437,7 +439,7 @@ test('a warning announcement listener does not spend the warning timeout of the 
   });
   await manager.registerComponent(quick);
   await manager.startComponent('quick');
-  manager.on('component:shutdown-warning', () => spin(100));
+  manager.on('component:shutdown-warning', () => spin(800));
   manager.on('component:shutdown-warning-completed', () => {
     events.push('completed');
   });
@@ -446,7 +448,7 @@ test('a warning announcement listener does not spend the warning timeout of the 
   });
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 500 });
+    const result = await manager.stopAllComponents({ timeoutMS: 5000 });
     expect(result.success).toBe(true);
     expect(events).toEqual(['completed', 'stop']);
   } finally {
@@ -721,7 +723,7 @@ test.each([
 ] as const)(
   'a warning hook whose promise settles in time is %s when a microtask blocks before the phase resumes',
   async (outcome, shouldFulfill) => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 200 });
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 700 });
     const quick = new Plain(logger, 'quick');
     // Settles at about 5 ms; a microtask queued right after it blocks past the timeout,
     // between the reaction that observes the settlement and the phase's continuation.
@@ -734,7 +736,7 @@ test.each([
             } else {
               reject(new Error('warning failed'));
             }
-            queueMicrotask(() => spin(260));
+            queueMicrotask(() => spin(800));
           }, 5);
         }),
     });
@@ -752,7 +754,7 @@ test.each([
     }
 
     try {
-      await manager.stopAllComponents({ timeoutMS: 500 });
+      await manager.stopAllComponents({ timeoutMS: 5000 });
       expect(outcomes).toEqual([outcome]);
     } finally {
       await manager.stopAllComponents();

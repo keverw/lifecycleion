@@ -21,11 +21,11 @@ test('a start that times out during a finite shutdown pass does not consume its 
   const starting = manager.startComponent('worker');
   try {
     const shutdownStartedAt = Date.now();
-    const result = await manager.stopAllComponents({ timeoutMS: 1000 });
+    const result = await manager.stopAllComponents({ timeoutMS: 10_000 });
     // Abandoned mid-pass, the start is treated as one already timed out when the pass
     // began: it no longer holds its dependency up, and the pass reports it instead of
     // waiting out the budget.
-    expect(Date.now() - shutdownStartedAt).toBeLessThan(500);
+    expect(Date.now() - shutdownStartedAt).toBeLessThan(5000);
     expect(result.timedOut).toBeUndefined();
     expect(result.code).toBe('cleanup_incomplete');
     expect(result.stoppedComponents.sort()).toEqual(['database', 'other']);

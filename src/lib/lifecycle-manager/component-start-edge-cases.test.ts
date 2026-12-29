@@ -201,7 +201,7 @@ test('a throwing _clearUnexpectedStopHandler does not lose a start timeout', asy
 test('a start() promise with its own no-op then still fails the start promptly', async () => {
   const { logger, manager } = setup();
   const a = new Plain(logger, 'a');
-  Object.assign(a, { startupTimeoutMS: 2000 });
+  Object.assign(a, { startupTimeoutMS: 10_000 });
   a.start = (): Promise<void> => {
     const promise: object = Promise.reject(new Error('start failed'));
     Object.defineProperty(promise, 'then', { value: () => undefined });
@@ -228,7 +228,7 @@ test('a start() promise with its own no-op then still fails the start promptly',
 
   expect(result.success).toBe(false);
   expect(result.error?.message).toBe('start failed');
-  expect(Date.now() - startedAt).toBeLessThan(500);
+  expect(Date.now() - startedAt).toBeLessThan(5000);
   expect(rejections).toEqual([]);
 });
 

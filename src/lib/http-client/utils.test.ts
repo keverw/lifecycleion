@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import * as arrayCopy from '../internal/array-copy';
+import { countedSparseHeaderValue } from './internal/sparse-header-test-utils';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import qs from 'qs';
 import { CookieJar } from './cookie-jar';
 import { HTTPClient } from './http-client';
@@ -1431,25 +1433,26 @@ describe('extractFetchHeaders', () => {
   });
 });
 
-/**
- * A sparse array of `length` with one header line near its end. Walked to its length, it
- * takes hundreds of milliseconds to read: read by its entries, a few.
- */
-function sparseHeaderValue(length: number): string[] {
-  const value: string[] = [];
-  value[length - 2] = 'x';
-  return value;
-}
-
 describe('normalizeAdapterResponseHeaders', () => {
   test('a sparse header array is read by its entries, not walked to its length', () => {
-    const value = sparseHeaderValue(2 ** 24);
-    const started = performance.now();
+    const { value, reads } = countedSparseHeaderValue();
+    const copySpy = spyOn(arrayCopy, 'copyOwnEntries');
 
-    expect(normalizeAdapterResponseHeaders({ 'x-a': value })).toEqual({
-      'x-a': 'x',
-    });
-    expect(performance.now() - started).toBeLessThan(150);
+    try {
+      expect(normalizeAdapterResponseHeaders({ 'x-a': value })).toEqual({
+        'x-a': 'x',
+      });
+      // What is read from here on is the copy, so it holds the one entry, not the length.
+      expect(copySpy.mock.calls[0]?.[0]).toBe(value);
+      const copied = copySpy.mock.results[0]?.value as unknown[];
+      // The length first: a full-length copy is not printed whole.
+      expect(copied.length).toBe(1);
+      expect(copied).toEqual(['x']);
+    } finally {
+      copySpy.mockRestore();
+    }
+
+    expect(reads()).toBeLessThan(2 ** 20);
   });
 
   test('names a refused value by its header only when the name is a token', () => {

@@ -1196,6 +1196,11 @@ describe('Logger', () => {
   });
 
   describe('reportError Listener', () => {
+    // Left on, it would take the reports of every test file that runs after this one.
+    afterEach(() => {
+      logger.unregisterReportErrorListener();
+    });
+
     test('should not depend on globalThis.reportError when event primitives exist', () => {
       const originalReportError = (globalThis as Record<string, unknown>)
         .reportError;

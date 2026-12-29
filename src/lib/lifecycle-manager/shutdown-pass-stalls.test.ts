@@ -1017,12 +1017,19 @@ for (const outcome of ['succeeds', 'fails'] as const) {
         allowNonRunningDependencies: true,
       });
       opening.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      for (
+        let waited = 0;
+        !manager.isComponentRunning('db') && waited < 5000;
+        waited += 5
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       expect(manager.isComponentRunning('db')).toBe(true);
       await manager.stopComponent('app');
       Object.assign(app, { onShutdownForce: () => retry.promise });
       const result = await manager.stopAllComponents({
-        timeoutMS: 30,
+        // Long enough that a slow machine still reaches the retry within it.
+        timeoutMS: 300,
         keepStuckDependencies: false,
       });
       expect(result.code).toBe('shutdown_timeout');

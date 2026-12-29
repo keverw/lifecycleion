@@ -21430,18 +21430,21 @@ test("an interceptor's malformed requestURL is named before a throwing body gett
 });
 
 test('an unknown key of many capitals is refused at once, not by a regex that backtracks', () => {
-  // About 0.5 s of backtracking on Node and Bun for a pattern that can split the run of
-  // capitals many ways; none for one that reads it one way.
-  const key = `a${'A'.repeat(48)}_`;
+  // A pattern that can split the run of capitals many ways takes about 0.5 s or more on each of
+  // these keys, one that reads it one way none. Ten of them, so the two are seconds apart,
+  // and each short enough to be read at all (see `MAX_NAMED_KEY_LENGTH`). Timed after each
+  // key: on Node the time grows with every capital, and all ten would take minutes.
   const started = performance.now();
-  expect(
-    () =>
-      new HTTPClient({
-        adapter: new MockAdapter(),
-        [key]: 1,
-      }),
-  ).toThrow('HTTPClient config has no field by that name');
-  expect(performance.now() - started).toBeLessThan(250);
+  for (let capitals = 28; capitals < 38; capitals++) {
+    expect(
+      () =>
+        new HTTPClient({
+          adapter: new MockAdapter(),
+          [`a${'A'.repeat(capitals)}_`]: 1,
+        }),
+    ).toThrow('HTTPClient config has no field by that name');
+    expect(performance.now() - started).toBeLessThan(2000);
+  }
 });
 
 test.each([

@@ -35,6 +35,8 @@ coverage/
 .nyc_output/
 *.tsbuildinfo
 .eslintcache
+# How long each test file took, so `bun run test` starts the slowest first
+.test-timings.json*
 
 # Editor directories and files
 .vscode/*

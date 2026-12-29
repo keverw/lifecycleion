@@ -76,9 +76,11 @@ test('no follow-up stops a component started after the requested pass ended', as
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
   const other = new Plain(logger, 'other');
+  const passEnded = deferred();
   const appDone = deferred();
   app.start = async function (this: Plain): Promise<void> {
     await this.lifecycle.stopAllComponents();
+    passEnded.resolve();
     // Something else is started before this start settles.
     await appDone.promise;
     throw new Error('bad config');
@@ -90,7 +92,7 @@ test('no follow-up stops a component started after the requested pass ended', as
   const { release } = claimReports();
   try {
     const appStarting = manager.startComponent('app');
-    await sleep(20);
+    await passEnded.promise;
     await manager.startComponent('other');
     appDone.resolve();
     await appStarting;

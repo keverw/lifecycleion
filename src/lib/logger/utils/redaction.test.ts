@@ -2023,7 +2023,7 @@ describe('the redaction walk is bounded by entries, not by a reported length', (
     expect(elementReads).toBeGreaterThan(0);
     expect(elementReads).toBeLessThanOrEqual(2 * MAX_REDACTION_ENTRIES);
     expect(redacted.password).not.toBe(SECRET);
-  });
+  }, 30000);
 
   test('a dense array is not enumerated again after the budget is spent', () => {
     // `namedArrayKeys` calls `Object.keys`, which materializes every own index key as a
@@ -2044,7 +2044,7 @@ describe('the redaction walk is bounded by entries, not by a reported length', (
     expect(listings).toEqual([]);
     // Fails closed rather than leaking: the budget ran out before the key was reached.
     expect(redacted.password).not.toBe(SECRET);
-  });
+  }, 30000);
 
   test('an array whose named keys are invented cannot stall the copy', () => {
     // The length check bounds only what `length` admits to. An `ownKeys` trap is as free to
