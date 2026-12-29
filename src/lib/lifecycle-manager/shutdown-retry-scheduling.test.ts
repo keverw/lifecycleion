@@ -349,6 +349,8 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
       'stopped',
       testMS(100),
     );
+    // Long enough for a wrong stop of `database` to show, and well before the deadline.
+    await sleep(testMS(40));
     const databaseState = manager.getComponentStatus('database')?.state;
     lateStop.resolve();
     await stopping;
@@ -749,6 +751,8 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
       'stopped',
       testMS(100),
     );
+    // Long enough for a wrong stop of `database` to show, and well before the deadline.
+    await sleep(testMS(40));
     const databaseState = manager.getComponentStatus('database')?.state;
     lateStop.resolve();
     await stopping;

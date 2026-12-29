@@ -185,6 +185,10 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
     expect(timeouts).toHaveLength(2);
     expect(timeouts[0].timeoutMS).toBeLessThanOrEqual(testMS(100));
   } finally {
+    // Cleanup warns both again: without this, each would spin once more.
+    for (const component of [first, second]) {
+      Object.assign(component, { onShutdownWarning: undefined });
+    }
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -322,6 +326,10 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
     expect(completed).toEqual([called[0]]);
   } finally {
     settleHook.resolve();
+    // Cleanup warns both again: without this, each would spin once more.
+    for (const component of [first, second]) {
+      Object.assign(component, { onShutdownWarning: undefined });
+    }
     await manager.stopAllComponents();
     await logger.close();
   }

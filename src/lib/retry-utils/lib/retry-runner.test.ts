@@ -462,12 +462,6 @@ describe('RetryRunner', () => {
   });
 
   describe('forceTry', () => {
-    // For a test that has to act while the retry is still pending.
-    const slowPolicy: RetryPolicyOptionsStrategyFixed = {
-      ...policy,
-      delayMS: testMS(10),
-    };
-
     test('should force immediate retry when retry is pending', async () => {
       let attemptCount = 0;
 
@@ -480,10 +474,11 @@ describe('RetryRunner', () => {
         }
       };
 
-      const runner = new RetryRunner(slowPolicy, operation);
+      const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(testMS(5)); // Wait for first attempt to fail
+      // The first attempt fails as it runs, so its retry is already pending.
+      expect(runner.isRetryPending).toBe(true);
 
       const result = await runner.forceTry({
         shouldWaitForCompletion: true,
@@ -505,10 +500,11 @@ describe('RetryRunner', () => {
         }
       };
 
-      const runner = new RetryRunner(slowPolicy, operation);
+      const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(testMS(5)); // Wait for first attempt to fail and retry to be scheduled
+      // The first attempt fails as it runs, so its retry is already pending.
+      expect(runner.isRetryPending).toBe(true);
 
       const result = await runner.forceTry({
         shouldWaitForCompletion: false,
@@ -532,23 +528,27 @@ describe('RetryRunner', () => {
         }
       };
 
-      const runner = new RetryRunner(slowPolicy, operation);
-      void runner.run(false);
+      let currentTime = Date.now();
+      const clock = spyOn(Date, 'now').mockImplementation(() => currentTime);
+      try {
+        const runner = new RetryRunner(policy, operation);
+        void runner.run(false);
 
-      await sleep(testMS(5)); // Wait for first attempt to fail
+        // The first attempt fails as it runs, so its retry is already pending.
+        expect(runner.isRetryPending).toBe(true);
+        currentTime += 50;
+        expect(runner.timeTakenMS).toBe(50);
 
-      const timeBefore = runner.timeTakenMS;
-      expect(timeBefore).toBeGreaterThan(0);
+        await runner.forceTry({
+          shouldWaitForCompletion: true,
+        });
 
-      await runner.forceTry({
-        shouldWaitForCompletion: false,
-      });
-
-      await sleep(testMS(2));
-
-      const timeAfter = runner.timeTakenMS;
-      // Time should have continued from before, not reset
-      expect(timeAfter).toBeGreaterThanOrEqual(timeBefore);
+        expect(runner.wasLastAttemptForced).toBe(true);
+        // Counted from the first attempt, not from the forced one.
+        expect(runner.timeTakenMS).toBe(50);
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     test('should attach to running attempt by default (no abort)', async () => {

@@ -9,10 +9,10 @@ const SCALE = process.env.CI && process.platform === 'darwin' ? 10 : 1;
 /**
  * `ms`, or ten times that on a macOS CI runner.
  *
- * Wrap every time in a test that is compared with another - the limit, the work that has to
- * fit in it or overrun it, and any assertion on either. Scaling only some of them changes
- * what the test checks. Where a test can wait for an event or control the clock instead,
- * prefer that: it needs no scaling.
+ * Wrap a test's time limit, and any time that has to stay shorter or longer than it: the
+ * work that must fit in it or overrun it, and any assertion on either. Scaling only some of
+ * them changes what the test checks. A short wait that only lets earlier work finish needs
+ * no scaling, nor does a test that waits for an event or controls the clock: prefer those.
  */
 export function testMS(ms: number): number {
   return ms * SCALE;
