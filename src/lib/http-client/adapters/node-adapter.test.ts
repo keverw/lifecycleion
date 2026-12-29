@@ -9502,7 +9502,9 @@ describe('NodeAdapter via HTTPClient', () => {
     // The other thing that waiting for the writer would break. The answer is complete at once
     // and the upload runs on behind it, so a signal that fires in that window must not
     // turn a response the caller already has into an `AbortError`.
+    const sockets: Socket[] = [];
     const server = net.createServer((socket) => {
+      sockets.push(socket);
       socket.on('error', () => {
         // Only the assertions below decide the outcome.
       });
@@ -9552,6 +9554,11 @@ describe('NodeAdapter via HTTPClient', () => {
     } finally {
       clearTimeout(fallback);
       controller.abort();
+
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+
       server.close();
     }
   }, 20000);
