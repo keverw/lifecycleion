@@ -3387,12 +3387,7 @@ test.each([
     {},
     (href: string): string => `https://k:v@proxy.test/?u=${href}`,
   ],
-  [
-    'the password decoded',
-    {},
-    (href: string): string =>
-      `api with ${new URL(href).password.replace('%40', '@')}`,
-  ],
+  ['the password decoded', {}, (): string => 'api with hunter@2'],
 ])(
   'the password in a URL subclass is hidden, and handed to no redactFunction: %s',
   (_kind, members, format) => {
