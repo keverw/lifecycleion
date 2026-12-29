@@ -1,6 +1,24 @@
 import * as net from 'node:net';
 import type { AddressInfo } from 'node:net';
 
+/** The longest request head read here. Far past any these tests send. */
+const MAX_HEAD_BYTES = 64 * 1024;
+
+/**
+ * Where the blank line ending a request's head starts, or `-1` while it has yet to come.
+ * Throws once more than {@link MAX_HEAD_BYTES} have come without one, so a head that never
+ * ends is not buffered for as long as its sender keeps writing.
+ */
+function findHeadEnd(head: string): number {
+  const end = head.indexOf('\r\n\r\n');
+
+  if (end === -1 && head.length > MAX_HEAD_BYTES) {
+    throw new Error(`Request head has no end in ${MAX_HEAD_BYTES} bytes`);
+  }
+
+  return end;
+}
+
 /**
  * A raw HTTP/1.1 server answering each request with `response` as its head arrives, and
  * reading its body at `delayMS` a chunk. Raw, so a `205` carries the bytes it is given.
@@ -39,7 +57,7 @@ export async function listenRaw205(
       let rest = chunk;
       if (head !== undefined) {
         head += chunk.toString('latin1');
-        const end = head.indexOf('\r\n\r\n');
+        const end = findHeadEnd(head);
         if (end === -1) {
           return;
         }
@@ -99,7 +117,7 @@ export function bodyByteCounter(): {
       }
 
       head += chunk.toString('latin1');
-      const end = head.indexOf('\r\n\r\n');
+      const end = findHeadEnd(head);
 
       if (end !== -1) {
         bytes = head.length - end - 4;
