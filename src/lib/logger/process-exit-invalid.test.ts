@@ -170,7 +170,8 @@ test('a real Node exit listener that throws cannot strand the closed logger', as
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    const timeout = setTimeout(() => child.kill(), 1000);
+    // Room for a slow start: the interval keeps a process that did not exit up for good.
+    const timeout = setTimeout(() => child.kill(), 10_000);
     try {
       const [exitCode, stdout, stderr] = await Promise.all([
         child.exited,
@@ -187,7 +188,7 @@ test('a real Node exit listener that throws cannot strand the closed logger', as
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-});
+}, 15_000);
 
 test.each([1.5, -1, 256, 2 ** 40])(
   'simulated exits retain code %s for inspection',
