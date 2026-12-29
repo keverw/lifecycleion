@@ -169,6 +169,8 @@ test.concurrent(
       });
     });
 
+    const closeServer = serverCloser(server);
+
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
     });
@@ -198,7 +200,7 @@ test.concurrent(
       // Every byte the caller handed over, not the prefix that fitted before the pause.
       expect(received.bytes()).toBe(bodySize);
     } finally {
-      server.close();
+      await closeServer();
     }
   },
   20000,
