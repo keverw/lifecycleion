@@ -3675,8 +3675,8 @@ describe('HTTPClient — cancel reason via AbortError-throwing adapters', () => 
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    // Well short of the ten seconds the listeners are kept for.
-    const killer = setTimeout(() => child.kill(), 3000);
+    // Room for a slow start, and short of the ten seconds the listeners are kept for.
+    const killer = setTimeout(() => child.kill(), 8000);
     const [stderr, code] = await Promise.all([
       new Response(child.stderr).text(),
       child.exited,
@@ -3684,7 +3684,7 @@ describe('HTTPClient — cancel reason via AbortError-throwing adapters', () => 
     clearTimeout(killer);
 
     expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
-  });
+  }, 15_000);
 
   test('a retry chain leaves no abort listener on any signal when AbortSignal.any is unavailable', async () => {
     // The same release covers the per-attempt composition: every attempt composes the
@@ -4099,7 +4099,7 @@ describe('HTTPClient — adapter marker flags', () => {
     expect(response.isCanceled).toBe(false);
     expect(builder.error?.code).toBe('adapter_error');
     expect(builder.error?.cause?.message).toBe(
-      'Non-error value thrown: unknown value',
+      'Non-error value thrown: [object Object]',
     );
   });
 

@@ -77,10 +77,9 @@ export function resolveRedaction(
 
     if (typeof requested === 'number') {
       // A non-finite percent names no usable setting, so it lands where `null` and an
-      // empty config land rather than being emitted as a literal - which is what a bare
-      // `NaN` used to do, serializing to `null` in the output. `Number(process.env.X)`
-      // reaches here, and `{ percent: NaN }` already fell back to the default, so the
-      // two spellings agreeing matters.
+      // empty config land: emitted as a literal, a `NaN` serializes to `null` in the output.
+      // `Number(process.env.X)` reaches here, and `{ percent: NaN }` falls back to the
+      // default too, so the two spellings agree.
       if (!Number.isFinite(requested) || requested < 0) {
         return isDerived
           ? REDACTED_PLACEHOLDER

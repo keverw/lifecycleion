@@ -1,6 +1,6 @@
 # Plan: timestamps and sequence numbers on LifecycleManager events
 
-Status: not started. Do this after PR #30 has merged, on a new branch from main (for example `feat-event-meta`).
+Status: not started. Do this on a new branch from main (for example `feat-event-meta`).
 
 ## Goal
 

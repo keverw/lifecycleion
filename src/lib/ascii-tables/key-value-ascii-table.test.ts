@@ -411,4 +411,54 @@ describe('KeyValueASCIITable', () => {
       table.toString();
     }).toThrow('Invalid value type provided');
   });
+
+  it('keeps a multi-column table in nested entries whole', () => {
+    const inner = new MultiColumnASCIITable(['h1', 'h2'], { tableWidth: 36 });
+    inner.addRow(['q', '']);
+    const table = new KeyValueASCIITable({
+      tableWidth: 33,
+      autoAdjustWidthWhenPossible: false,
+    });
+    table.addRow('r', [{ key: 'key0', value: inner as never }]);
+    const rendered = table.toString();
+    for (const line of rendered.split('\n').filter((line) => /=/.test(line))) {
+      expect(line).toMatch(/\+=+\+/);
+    }
+  });
+
+  it('gives a Windows line break in a full-width row one new row', () => {
+    const table = new KeyValueASCIITable({ tableWidth: 30 });
+    table.addValueOnSeparateRow('Details', 'one\r\ntwo');
+    const unix = new KeyValueASCIITable({ tableWidth: 30 });
+    unix.addValueOnSeparateRow('Details', 'one\ntwo');
+    expect(table.toString()).toBe(unix.toString());
+  });
+
+  it('gives a nested table the same width whatever the length of its key', () => {
+    const widthUnder = (key: string): number => {
+      const inner = new KeyValueASCIITable({ tableWidth: 40 });
+      inner.addRow('Message', 'x'.repeat(60));
+      const table = new KeyValueASCIITable({
+        tableWidth: 40,
+        autoAdjustWidthWhenPossible: true,
+      });
+      table.addRow('r', [{ key, value: inner }]);
+
+      const [, ...rows] = table.toString().split('\n');
+
+      return /\+=+\+/.exec(rows.join('\n'))?.[0].length ?? 0;
+    };
+    expect(widthUnder('downstreamServiceResponseError')).toBe(widthUnder('e'));
+    expect(widthUnder('e')).toBe(32);
+  });
+
+  it('keeps at most half the width as the indent of a wrapped line', () => {
+    for (const space of [' ', '\t']) {
+      const table = new KeyValueASCIITable({ tableWidth: 80 });
+      table.addRow('r', [
+        { key: 'k', value: `${space.repeat(71)}${'y'.repeat(4000)}` },
+      ]);
+      expect(table.toString().length).toBeLessThan(12_000);
+    }
+  });
 });

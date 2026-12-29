@@ -95,7 +95,7 @@ stringifyValue(value, { maxRenderLength: 20_000_000 });
 stringifyValue(value, { maxRenderLength: Infinity }); // no bound
 ```
 
-The cap bounds the _content_. Every cut leaves a short `[max length exceeded]` marker where it stopped, and the markers are not charged against it, so the output can run past `maxRenderLength` by a marker or two - never by more than a small, fixed amount, since a container that has spent its allowance drops its tail rather than marking every entry. `maxRenderLength: 1` renders a few dozen characters, not one. Set the cap for the size you can carry and read `onTruncate` for whether it held.
+The cap bounds the _content_. Every cut leaves a short `[max length exceeded]` marker where it stopped, and the markers are not charged against it, so the output can run past `maxRenderLength` by a few markers and one short key - never by more than a small, fixed amount, however deep the value is. A container that has spent its allowance drops its tail, and only the innermost one marks it. `maxRenderLength: 1` renders a few dozen characters, not one. Set the cap for the size you can carry and read `onTruncate` for whether it held.
 
 `Infinity` is the only way to render unbounded. Anything else unusable - a negative, zero, `NaN`, a non-number - takes the default rather than being honored, because this is the bound that makes an untrusted payload safe to render and a typo must not be what switches it off.
 
@@ -177,11 +177,13 @@ A plain object or array renders as JSON, so its contents are readable and an arr
 | plain object, array | `{"k":"v"}`, `["a","b"]` - walked, leaf by leaf |
 | `Error` | `Error: boom` |
 | `Date` | `2020-01-01T00:00:00.000Z` (ISO - sortable, parseable, timezone-explicit) |
-| `URL` | `https://example.test/y` |
+| `URL` | `https://example.test/y`, with any password written as `***` |
 | `Map`, `Set` | `[Map]`, `[Set]` - never walked, so nesting one inside another is a single leaf |
 | class instance | `[ClassName]` |
 
 Anything that is not walked keeps a string form of its own. A class instance that defines no `toString` inherits `Object.prototype`'s, which renders `[object Object]` and names nothing, so it renders as `[ClassName]` instead - enough to identify what was passed without dumping fields the caller never asked to print.
+
+The password in a `URL` object, such as `https://bob:***@example.test/`, is hidden here, in log messages and in `errorToString()`. A subclass whose own `toString()` shows the password prints its address, with the password hidden, in place of that text. The rest of it is not, so name a `URL` whose username or query holds a token in `redactedKeys`. A `redactFunction` is handed the text with the password already hidden. A URL held as a string prints as it is, and so does a `URL` in a template you render with `CurlyBrackets` yourself, since that text can be one to connect with.
 
 Being walked comes first, so a **plain object or array is rendered as JSON even when it defines its own `toString`**, and that method is never called: `{ toString: () => 'printable', v: 1 }` renders `{"toString":"[Function: toString]","v":1}`. A plain container's entries are the whole of what it holds, they are what `redactedKeys` addresses, and a `toString` on one is caller code on the rendering path for the same reasons a `toJSON` is not called. Give the value a prototype - a class instance, a `URL` - to have its string form used instead.
 
@@ -233,7 +235,7 @@ A `toJSON` method is **not** called. `JSON.stringify` honors it, but this does n
 
 Masking a value the renderer prints whole replaces it with a **string** - nothing is rebuilt for it. That is what keeps the shape stable: `"[Map]"` before, `"***REDACTED***"` after. Only plain objects and arrays are ever rebuilt, because they are the only things either walk enters.
 
-Unreadable keys and cycles can force changes to values nobody named: a container whose keys cannot be read, and a container that holds itself once a mask has landed elsewhere in the payload. Redaction can copy around neither, and handing back the original would risk returning it unmasked. A cycle in a payload where nothing matched at all is left exactly as it came in.
+Unreadable keys and cycles can force changes to values nobody named: a container whose keys cannot be read becomes `***REDACTION FAILED***`, and a container that holds itself becomes `[circular]` where it repeats, when the loop runs through something that was masked or through the value you passed in. Redaction can copy around neither, and handing back the original would risk returning it unmasked. Any other cycle is left as it came in by `redactValue()`, and `stringifyValue()` renders it as `[circular]`. A cycle inside a container that is itself named is masked like the rest of it.
 
 Opaque values such as errors and class instances also require inspection because template lookups can reach their properties. Each opaque graph has a 16,384-entry inspection allowance and a separate depth limit. If inspection cannot establish that a value is safe, redaction uses `***REDACTION FAILED***` and reports the failure. It does not return an unchecked reference.
 

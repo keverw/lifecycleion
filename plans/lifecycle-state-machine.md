@@ -1,6 +1,6 @@
 # Plan: One State Machine per Component
 
-Status: not started. A refactor, not a feature. Do it after PR #35 has merged, on a new branch from main (for example `refactor-lifecycle-state-machine`). Behavior stays the same, so the existing lifecycle tests are the safety net and must pass unchanged.
+Status: not started. A refactor, not a feature. Do it on a new branch from main (for example `refactor-lifecycle-state-machine`). Behavior stays the same, so the existing lifecycle tests are the safety net and must pass unchanged.
 
 ## Why
 

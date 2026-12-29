@@ -126,3 +126,32 @@ export function snapshotMembers<
 
   return snapshot;
 }
+
+/**
+ * Whether `key` reaches `value` only from `Object.prototype`, where a JSON merge of
+ * untrusted input can put one. Such a member is not the value's own, so it counts as absent.
+ */
+export function isObjectPrototypeMember(value: object, key: string): boolean {
+  if (!Object.hasOwn(Object.prototype, key)) {
+    return false;
+  }
+
+  let owner: object | null = value;
+
+  while (owner !== null && owner !== Object.prototype) {
+    if (Object.hasOwn(owner, key)) {
+      return false;
+    }
+
+    owner = Object.getPrototypeOf(owner) as object | null;
+  }
+
+  return owner !== null;
+}
+
+/** The element at `index`, where a hole is `undefined` whatever `Array.prototype` answers there. */
+export function readElement(array: unknown[], index: number): unknown {
+  return index in Array.prototype && !Object.hasOwn(array, index)
+    ? undefined
+    : array[index];
+}

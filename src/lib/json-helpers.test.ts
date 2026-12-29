@@ -71,3 +71,18 @@ describe('formatJSON', () => {
     expect(result).toContain('  '); // Should have indentation
   });
 });
+
+describe('formatJSON with a value that has no JSON', () => {
+  it.each([undefined, () => 1, Symbol('s'), { toJSON: () => undefined }])(
+    'throws a TypeError for %p',
+    (value) => {
+      expect(() => formatJSON(value)).toThrow(TypeError);
+      expect(() => formatJSON(value, true)).toThrow(TypeError);
+    },
+  );
+
+  it('still formats null and an object holding undefined', () => {
+    expect(formatJSON(null)).toBe('null');
+    expect(formatJSON({ a: undefined })).toBe('{}');
+  });
+});

@@ -25,7 +25,7 @@ import { errorToString } from 'lifecycleion/error-to-string';
 
 ### errorToString
 
-Converts an error (or any unknown value) into a formatted ASCII table string.
+Converts an error (or any unknown value) into a formatted ASCII table string. A value that is no object, such as a thrown string, is printed on a single `Value` row. So is an object that has none of the [recognized fields](#recognized-fields), such as `{ reason: 'quota exceeded' }`, with its own `sensitiveFieldNames` applied. It prints the same there as it does inside `additionalInfo`.
 
 ```typescript
 function errorToString(
@@ -108,11 +108,11 @@ The following fields are automatically extracted from error objects when their v
 
 A `cause` is rendered as its own nested table when it is itself an error, so a wrapped failure shows the wrapping and the failure together. That is how a report from [`safeHandleCallback`](./safe-handle-callback.md) carries the value a callback actually threw. A `cause` that is not an error is rendered like any other value and is addressed by `sensitiveFieldNames` under the `cause` root - `['cause']` masks the whole of it and `['cause.password']` reaches one field inside it.
 
-A value that is not a plain object or an array - a `Date`, a `Map`, a `URL`, a class instance - is rendered by its own string form rather than walked, which is the same rule the logger's redaction follows. Naming a path inside such a value therefore masks the whole value: masking one field of a class instance and printing its siblings is a disclosure, and the two must agree about what counts as structure.
+A value that is not a plain object or an array - a `Date`, a `Map`, a `URL`, a class instance - is rendered by its own string form rather than walked, which is the same rule the logger's redaction follows. The [password in a `URL`](./stringify-value.md#how-values-render) is written as `***`. Naming a path inside such a value therefore masks the whole value: masking one field of a class instance and printing its siblings is a disclosure, and the two must agree about what counts as structure.
 
 ## Additional Info & Sensitive Fields
 
-If the error has an `additionalInfo` object, each key is rendered as an `AdditionalInfo.<key>` row. Nested objects and arrays are handled recursively, and nested `Error` instances produce sub-tables.
+If the error has an `additionalInfo` object, each key is rendered as an `AdditionalInfo.<key>` row. Nested objects and arrays are handled recursively, and nested `Error` instances produce sub-tables. An array that holds an error gets an indexed row for each one, and one for each run of other elements between them, such as `[0-3]`.
 
 Fields listed in `sensitiveFieldNames` (a string array on the error) are masked:
 
@@ -126,7 +126,7 @@ console.log(errorToString(err));
 // AdditionalInfo.user  → alice
 ```
 
-`sensitiveFieldNames` uses the **same path syntax as the logger's [`redactedKeys`](./logger.md#redaction-of-sensitive-data)**, so one mental model covers both. That extends to what a path _means_: it names a **location, not a value**, so one object sitting at two places in `additionalInfo` is masked only where it was named and is printed in full at the other. See [A Path Names a Location, Not a Value](./logger.md#a-path-names-a-location-not-a-value). A bare name addresses a top-level key of `additionalInfo`. Reaching a nested value takes a path, and array indexes and quoted bracket keys work the same way:
+`sensitiveFieldNames` uses the **same path syntax as the logger's [`redactedKeys`](./logger.md#redaction-of-sensitive-data)**, so one mental model covers both. That extends to what a path _means_: it names a **location, not a value**, so one object sitting at two places in `additionalInfo` is masked only where it was named and is printed in full at the other. See [A Path Names a Location, Not a Value](./logger.md#a-path-names-a-location-not-a-value). A bare name addresses a top-level key of `additionalInfo`. So `['message']` masks `additionalInfo.message`, not the error's own message. The text of an error's own `message` and `stack` is never masked by its list, so keep secrets out of both. Reaching a nested value takes a path, and array indexes and quoted bracket keys work the same way:
 
 ```typescript
 const err = new Error('auth failed');
@@ -148,7 +148,7 @@ const err = new Error('auth failed');
 
 A bare name does **not** match at depth. `sensitiveFieldNames: ['password']` masks `additionalInfo.password` and leaves `additionalInfo.user.password` rendered, exactly as `redactedKeys: ['password']` does in the logger. Name the path to reach it.
 
-An error nested in `cause` or `additionalInfo` starts a fresh path root. Its own `sensitiveFieldNames` covers its contents. An outer path naming that error, or pointing inside it (such as `cause.additionalInfo.token`), masks the entire nested error. To retain its message and stack while masking a field, put the field's path in the nested error's own `sensitiveFieldNames`.
+An error nested in `cause` or `additionalInfo` starts a fresh path root. Its own `sensitiveFieldNames` covers its contents. So does that of a plain object or array that is the `additionalInfo` or `cause`, or sits inside one, such as one that was thrown and became the `cause`. An `additionalInfo` with a list of its own is masked under both that list and the error's. The paths of a plain object with no `additionalInfo` or `cause` of its own name its own keys. A class instance printed as its `toString()` text is masked whole when it has a list of its own, since that text can hold what the list names. A path that names a nested object's `sensitiveFieldNames` itself, such as `inner.sensitiveFieldNames`, masks the list where it is printed, and the list still applies to that object. An outer path naming that error, or pointing inside it (such as `cause.additionalInfo.token`), masks the entire nested error. To retain its message and stack while masking a field, put the field's path in the nested error's own `sensitiveFieldNames`.
 
 A bare name is taken literally, so `sensitiveFieldNames: ['password-hash']` masks `additionalInfo['password-hash']`.
 
@@ -244,6 +244,5 @@ For a single-line description rather than a table, see [`describeError`](./to-er
 
 ## Notes
 
-- Non-object values passed to `errorToString` return an empty table - a bordered box with no rows, not an empty string.
 - The table auto-adjusts column widths when possible to minimize wasted space.
 - Stack traces are rendered on a separate full-width row for readability.

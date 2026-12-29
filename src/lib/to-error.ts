@@ -93,28 +93,29 @@ const errorIsError = (
  * **Anything else becomes `Non-error value thrown: <description>`**, with the original
  * value kept on `cause`. The prefix is the point: it says the failure path was handed
  * something that was never an `Error`, which a bare `String(value)` would have disguised.
- * Read `cause`, not the message, to recover the thrown value.
+ * A string or another primitive is described by its text, and an object only as
+ * `[object Object]` or `[function]`. Read `cause`, not the message, to recover the thrown value.
  */
 export function toError(value: unknown): Error {
-  let description: string;
-
-  try {
-    if (isErrorValue(value)) {
-      return value;
-    }
-
-    description = typeof value === 'string' ? value : String(value);
-  } catch {
-    // `String()` is what reaches here: it invokes `toString`/`Symbol.toPrimitive`, which
-    // are ordinary properties this module does not own. `isErrorValue` guards itself, so
-    // the check above cannot throw - but the guard stays, because the value that makes
-    // that check need one (a revoked `Proxy`) is the same value that makes `String()`
-    // throw a line later.
-    description = 'unknown value';
+  if (isErrorValue(value)) {
+    return value;
   }
 
-  // The value itself is kept as the cause: the description is lossy, and for a value
-  // whose `toString` threw it carries nothing at all.
+  let description: string;
+
+  // Never an object's own text: an array, a `URL` or a class with a `toString()` would put
+  // its contents in the message, which goes to logs with nothing to mask it. An async
+  // `toString()` would also leave a rejection nothing observes.
+  if (typeof value === 'function') {
+    description = '[function]';
+  } else if (typeof value === 'object' && value !== null) {
+    description = '[object Object]';
+  } else {
+    description = String(value);
+  }
+
+  // The value itself is kept as the cause: the description is lossy, and for an object it
+  // says nothing about what it holds.
   return new Error(`Non-error value thrown: ${description}`, { cause: value });
 }
 
@@ -141,10 +142,13 @@ export function describeError(value: unknown): string {
   try {
     const message: unknown = toError(value).message;
 
-    return typeof message === 'string' ? message : String(message);
+    // Not an object's own text, for the reason `toError` gives.
+    return (typeof message === 'object' && message !== null) ||
+      typeof message === 'function'
+      ? '<error message could not be read>'
+      : String(message);
   } catch {
-    // `message` may be an accessor that throws, and a non-string `message` may be an
-    // object whose `toString` throws in turn.
+    // `message` may be an accessor that throws.
     return '<error message could not be read>';
   }
 }

@@ -1,6 +1,6 @@
 # Plan: a total deadline for a request, retries included
 
-Status: not started. A new feature, not a fix. Do it after PR #34 and PR #35 have merged, on a new branch from main (for example `feat-http-total-timeout`).
+Status: not started. A new feature, not a fix. Do it on a new branch from main (for example `feat-http-total-timeout`).
 
 ## What it is now
 
