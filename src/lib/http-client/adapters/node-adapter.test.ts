@@ -9389,9 +9389,10 @@ describe('NodeAdapter via HTTPClient', () => {
     // What carrying the body failure on the response itself would have broken: the client
     // reads any `isTransportError` as a network failure and drops the body with it, so the
     // server's own explanation of the `413` would never reach the caller. The upload here
-    // is torn down by the stall watchdog exactly as above; none of that may touch this
-    // response.
+    // is still stuck when the response is delivered; none of that may touch it.
+    const sockets: Socket[] = [];
     const server = net.createServer((socket) => {
+      sockets.push(socket);
       socket.on('error', () => {
         // The client's teardown reaches this side as a reset.
       });
@@ -9426,7 +9427,19 @@ describe('NodeAdapter via HTTPClient', () => {
       expect(new TextDecoder().decode(res.body ?? new Uint8Array())).toBe(
         '{"error":"big"}',
       );
+
+      // Ended here: left stuck, its stall watchdog would report it to the host seconds
+      // later, during another test.
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+
+      expect(await res.requestBodySettled).toBeInstanceOf(Error);
     } finally {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+
       server.close();
     }
   }, 20000);
@@ -9510,9 +9523,11 @@ describe('NodeAdapter via HTTPClient', () => {
     const { port } = server.address() as { port: number };
     const controller = new AbortController();
 
-    setTimeout(() => {
+    // Only reached if the response waits for the upload, which stays stuck until then: the
+    // abort would reject the request in place of the response.
+    const fallback = setTimeout(() => {
       controller.abort();
-    }, 200);
+    }, 2000);
 
     try {
       const res = await new NodeAdapter().send({
@@ -9523,9 +9538,20 @@ describe('NodeAdapter via HTTPClient', () => {
         signal: controller.signal,
       });
 
+      expect(controller.signal.aborted).toBe(false);
+
+      controller.abort();
+
+      // The abort ends the upload, and leaves the response as it was.
+      expect(await res.requestBodySettled).toMatchObject({
+        name: 'AbortError',
+      });
       expect(res.status).toBe(200);
+      expect(res.isStreamError).toBeUndefined();
       expect(new TextDecoder().decode(res.body ?? new Uint8Array())).toBe('ok');
     } finally {
+      clearTimeout(fallback);
+      controller.abort();
       server.close();
     }
   }, 20000);
