@@ -2,7 +2,11 @@ import { expect, test } from 'bun:test';
 import * as net from 'node:net';
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
 import { NodeAdapter } from './node-adapter';
-import { bodyByteCounter, listenRaw205 } from './raw-205-server-test-utils';
+import {
+  bodyByteCounter,
+  listenRaw205,
+  serverCloser,
+} from './raw-205-server-test-utils';
 
 // Each test here waits in real time on one of the adapter's grace windows, up to fifteen
 // seconds, against a server of its own. They run at the same time, so none may spy on or replace
@@ -31,6 +35,8 @@ test.concurrent(
       });
     });
 
+    const closeServer = serverCloser(server);
+
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
     });
@@ -57,7 +63,7 @@ test.concurrent(
 
       expect(failure).toBeInstanceOf(Error);
     } finally {
-      server.close();
+      await closeServer();
     }
   },
   30000,
@@ -98,6 +104,8 @@ test.concurrent(
       });
     });
 
+    const closeServer = serverCloser(server);
+
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
     });
@@ -121,7 +129,7 @@ test.concurrent(
 
       expect(uploadOutcome).toBeInstanceOf(Error);
     } finally {
-      server.close();
+      await closeServer();
     }
   },
   40000,

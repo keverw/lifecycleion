@@ -20,6 +20,28 @@ function findHeadEnd(head: string): number {
 }
 
 /**
+ * Returns a function that closes `server` and every connection made to it. `server.close()`
+ * alone leaves open connections as they are, so one a test paused would outlive the test.
+ * Call before the server gets a connection. Closing twice is harmless.
+ */
+export function serverCloser(server: net.Server): () => Promise<void> {
+  const sockets = new Set<net.Socket>();
+
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+
+  return async () => {
+    for (const socket of sockets) {
+      socket.destroy();
+    }
+
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+}
+
+/**
  * A raw HTTP/1.1 server answering each request with `response` as its head arrives, and
  * reading its body at `delayMS` a chunk. Raw, so a `205` carries the bytes it is given.
  */
@@ -38,19 +60,16 @@ export async function listenRaw205(
   let connections = 0;
   let receivedBytes = 0;
   let closedSockets = 0;
-  const sockets = new Set<net.Socket>();
   // Those whose response head has been written, which `writeToAll` alone writes to.
   const answered = new Set<net.Socket>();
   const server = net.createServer((socket) => {
     connections++;
-    sockets.add(socket);
     // The head being read, or `undefined` while a body's bytes are.
     let head: string | undefined = '';
     let bodyLeft = 0;
     socket.on('error', () => {});
     socket.on('close', () => {
       closedSockets++;
-      sockets.delete(socket);
       answered.delete(socket);
     });
     socket.on('data', (chunk: Buffer) => {
@@ -79,6 +98,7 @@ export async function listenRaw205(
       }
     });
   });
+  const closeServer = serverCloser(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 
   return {
@@ -91,12 +111,7 @@ export async function listenRaw205(
         socket.write(data);
       }
     },
-    close: async () => {
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
+    close: closeServer,
   };
 }
 

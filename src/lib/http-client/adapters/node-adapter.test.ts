@@ -25,7 +25,11 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import * as zlib from 'node:zlib';
 import * as responseDecoding from '../internal/response-decoding';
-import { bodyByteCounter, listenRaw205 } from './raw-205-server-test-utils';
+import {
+  bodyByteCounter,
+  listenRaw205,
+  serverCloser,
+} from './raw-205-server-test-utils';
 import { NodeAdapter } from './node-adapter';
 import { FetchAdapter } from './fetch-adapter';
 import { BodyBytes } from '../internal/body-bytes';
@@ -9134,6 +9138,8 @@ describe('NodeAdapter via HTTPClient', () => {
       socket.pause();
     });
 
+    const closeServer = serverCloser(server);
+
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
     });
@@ -9175,7 +9181,7 @@ describe('NodeAdapter via HTTPClient', () => {
 
       expect(failure).toBeInstanceOf(Error);
     } finally {
-      server.close();
+      await closeServer();
     }
   }, 20000);
 
@@ -9390,9 +9396,7 @@ describe('NodeAdapter via HTTPClient', () => {
     // reads any `isTransportError` as a network failure and drops the body with it, so the
     // server's own explanation of the `413` would never reach the caller. The upload here
     // is still stuck when the response is delivered; none of that may touch it.
-    const sockets: Socket[] = [];
     const server = net.createServer((socket) => {
-      sockets.push(socket);
       socket.on('error', () => {
         // The client's teardown reaches this side as a reset.
       });
@@ -9405,6 +9409,8 @@ describe('NodeAdapter via HTTPClient', () => {
         socket.pause();
       });
     });
+
+    const closeServer = serverCloser(server);
 
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
@@ -9430,17 +9436,11 @@ describe('NodeAdapter via HTTPClient', () => {
 
       // Ended here: left stuck, its stall watchdog would report it to the host seconds
       // later, during another test.
-      for (const socket of sockets) {
-        socket.destroy();
-      }
+      await closeServer();
 
       expect(await res.requestBodySettled).toBeInstanceOf(Error);
     } finally {
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-
-      server.close();
+      await closeServer();
     }
   }, 20000);
 
@@ -9502,9 +9502,7 @@ describe('NodeAdapter via HTTPClient', () => {
     // The other thing that waiting for the writer would break. The answer is complete at once
     // and the upload runs on behind it, so a signal that fires in that window must not
     // turn a response the caller already has into an `AbortError`.
-    const sockets: Socket[] = [];
     const server = net.createServer((socket) => {
-      sockets.push(socket);
       socket.on('error', () => {
         // Only the assertions below decide the outcome.
       });
@@ -9517,6 +9515,8 @@ describe('NodeAdapter via HTTPClient', () => {
         socket.pause();
       });
     });
+
+    const closeServer = serverCloser(server);
 
     await new Promise<void>((done) => {
       server.listen(0, '127.0.0.1', done);
@@ -9555,11 +9555,7 @@ describe('NodeAdapter via HTTPClient', () => {
       clearTimeout(fallback);
       controller.abort();
 
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-
-      server.close();
+      await closeServer();
     }
   }, 20000);
 
@@ -12113,6 +12109,8 @@ describe('NodeAdapter — abort listeners are released when the request settles'
       });
     });
 
+    const closeServer = serverCloser(socketServer);
+
     await new Promise<void>((done) => {
       socketServer.listen(0, '127.0.0.1', done);
     });
@@ -12146,7 +12144,7 @@ describe('NodeAdapter — abort listeners are released when the request settles'
       // Both sides have settled now, so the listener has been taken off.
       expect(watched.counts()).toEqual({ added: 1, removed: 1 });
     } finally {
-      socketServer.close();
+      await closeServer();
     }
   }, 20000);
 
@@ -12170,6 +12168,8 @@ describe('NodeAdapter — abort listeners are released when the request settles'
         socket.pause();
       });
     });
+
+    const closeServer = serverCloser(socketServer);
 
     await new Promise<void>((done) => {
       socketServer.listen(0, '127.0.0.1', done);
@@ -12219,7 +12219,7 @@ describe('NodeAdapter — abort listeners are released when the request settles'
       // A factory that deletes its file on abort keeps the completed download.
       expect(factorySignal?.aborted).toBe(false);
     } finally {
-      socketServer.close();
+      await closeServer();
     }
   }, 20000);
 });
