@@ -378,7 +378,7 @@ export interface RenderBudget {
    * Whether the password in a `URL` is written out. Only for a template that is no log line,
    * since its text can be one to connect with.
    */
-  shouldKeepURLPassword?: boolean;
+  shouldKeepURLPassword: boolean;
   /**
    * Which bound stopped this render first, or `undefined` if none did.
    *
@@ -406,6 +406,7 @@ export function createRenderBudget(
     truncations: 0,
     droppedChars: 0,
     tailMarks: 0,
+    shouldKeepURLPassword: false,
   };
 }
 

@@ -3370,6 +3370,124 @@ test('the password in a URL is hidden, and the rest of it kept', () => {
   );
 });
 
+test.each([
+  ['a tag of its own', { [Symbol.toStringTag]: 'LabeledAddress' }, undefined],
+  [
+    'the address behind a label',
+    {},
+    (href: string): string => `api at ${href}`,
+  ],
+  [
+    'a label that reads as a scheme',
+    {},
+    (href: string): string => `api:${href}`,
+  ],
+  [
+    'the address in the query of a URL with a password of its own',
+    {},
+    (href: string): string => `https://k:v@proxy.test/?u=${href}`,
+  ],
+  [
+    'the password decoded',
+    {},
+    (href: string): string =>
+      `api with ${new URL(href).password.replace('%40', '@')}`,
+  ],
+])(
+  'the password in a URL subclass is hidden, and handed to no redactFunction: %s',
+  (_kind, members, format) => {
+    class LabeledAddress extends URL {
+      public override toString(): string {
+        return format === undefined ? this.href : format(this.href);
+      }
+    }
+    Object.defineProperties(
+      LabeledAddress.prototype,
+      Object.getOwnPropertyDescriptors(members),
+    );
+    const url = new LabeledAddress('https://bob:hunter%402@example.com/a');
+    const shown = 'https://bob:***@example.com/a';
+    const handed: unknown[] = [];
+
+    expect(stringifyValue(url)).toBe(shown);
+    expect(stringifyValue({ list: [url] })).toBe(`{"list":["${shown}"]}`);
+
+    for (const value of [url, { url }, { additionalInfo: { url } }]) {
+      expect(errorToString(value)).toContain(shown);
+      expect(errorToString(value)).not.toMatch(/hunter/);
+    }
+
+    expect(errorToString({ additionalInfo: url })).toContain(shown);
+
+    stringifyValue(
+      { url },
+      {
+        redactedKeys: ['url'],
+        redactFunction: (_key, value) => {
+          handed.push(value);
+
+          return 'masked';
+        },
+      },
+    );
+    expect(handed).toEqual([shown]);
+  },
+);
+
+test('a URL subclass with a string form that shows no password keeps it', () => {
+  class LabeledAddress extends URL {
+    public override toString(): string {
+      return this.host;
+    }
+  }
+
+  expect(
+    stringifyValue(new LabeledAddress('https://bob:hunter2@example.com/a')),
+  ).toBe('example.com');
+});
+
+test('an object is not taken for a URL where the href getter answers for any object', () => {
+  class Job {
+    public id = 7;
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(
+    URL.prototype,
+    'href',
+  ) as PropertyDescriptor;
+
+  try {
+    Object.defineProperty(URL.prototype, 'href', {
+      ...descriptor,
+      get: () => 'https://example.com/',
+    });
+
+    expect(errorToString({ additionalInfo: new Job() })).toContain(
+      'AdditionalInfo.id',
+    );
+  } finally {
+    Object.defineProperty(URL.prototype, 'href', descriptor);
+  }
+});
+
+test('the password in a URL is hidden whatever Object.prototype holds', () => {
+  const prototype = Object.prototype as Record<string, unknown>;
+  const url = new URL('https://bob:hunter2@example.com/');
+
+  try {
+    prototype.shouldKeepURLPassword = true;
+
+    for (const text of [
+      stringifyValue(url),
+      stringifyValue({ url }),
+      errorToString({ additionalInfo: { url } }),
+    ]) {
+      expect(text).toContain('https://bob:***@example.com/');
+    }
+  } finally {
+    delete prototype.shouldKeepURLPassword;
+  }
+});
+
 test('a class instance is named by its class, not by a constructor of its own', () => {
   class Session {
     constructor() {

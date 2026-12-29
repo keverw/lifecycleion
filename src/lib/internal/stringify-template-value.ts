@@ -286,9 +286,68 @@ function renderDate(value: unknown): string | null {
   }
 }
 
-/** Whether `value` is a `URL`. Told by its tag, which one from another realm has too. */
+/**
+ * The address of `value` when it is a `URL` of this realm, whatever its class says of itself,
+ * or `undefined`. Read by the built-in getter, which refuses anything else.
+ */
+function readURLAddress(value: object): string | undefined {
+  try {
+    // Asked first: a polyfill's getter can answer for any object, and one that refuses throws.
+    if (!(value instanceof URL)) {
+      return undefined;
+    }
+
+    return Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get?.call(
+      value,
+    ) as string | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether `value` is a `URL`. One from another realm is told by its tag. */
 export function isURL(value: object): boolean {
-  return Object.prototype.toString.call(value) === '[object URL]';
+  return (
+    readURLAddress(value) !== undefined ||
+    Object.prototype.toString.call(value) === '[object URL]'
+  );
+}
+
+/** `text` with its password hidden, or `undefined` when it is no URL or has none. */
+function maskURLPassword(text: string): string | undefined {
+  try {
+    const url = new URL(text);
+
+    if (url.password === '') {
+      return undefined;
+    }
+
+    url.password = '***';
+
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether `text` holds the password of the URL at `address`, as written there or decoded. */
+function hasURLPassword(text: string, address: string): boolean {
+  const { password } = new URL(address);
+
+  if (password === '') {
+    return false;
+  }
+
+  if (text.includes(password)) {
+    return true;
+  }
+
+  try {
+    return text.includes(decodeURIComponent(password));
+  } catch {
+    // A `%` that starts no escape: there is no other way to write it.
+    return false;
+  }
 }
 
 /** `text`, the string form of `value`, with the password hidden when `value` is a `URL`. */
@@ -298,17 +357,17 @@ function hideURLPassword(value: object, text: string): string {
       return text;
     }
 
-    const url = new URL(text);
+    const shown = maskURLPassword(text) ?? text;
 
-    if (url.password === '') {
-      return text;
-    }
+    // A subclass can have a string form of its own, such as the address behind a label. One
+    // that shows the password gives way to the address without it.
+    const address = readURLAddress(value);
 
-    url.password = '***';
-
-    return url.href;
+    return address !== undefined && hasURLPassword(shown, address)
+      ? (maskURLPassword(address) ?? shown)
+      : shown;
   } catch {
-    // A subclass with a string form of its own, which is no URL.
+    // A tag that refuses to be read is no `URL`'s.
     return text;
   }
 }
