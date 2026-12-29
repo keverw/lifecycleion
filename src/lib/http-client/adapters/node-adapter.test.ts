@@ -9101,8 +9101,8 @@ describe('NodeAdapter via HTTPClient', () => {
       expect(res.status).toBe(413);
 
       // This server keeps reading, so the upload finishes, all of it reaching the server
-      // over a connection left up; that a stalled one is torn down instead is the next
-      // test's, which stops reading and so can tell.
+      // over a connection left up. That a stalled one is torn down instead is checked in
+      // `node-adapter-grace-windows.integration.test.ts`, where the server stops reading.
       expect(await res.requestBodySettled).toBeUndefined();
 
       const deadline = Date.now() + 10_000;
