@@ -4758,7 +4758,7 @@ describe('FileSink - holds lines while its log file cannot be opened', () => {
 
     // The stream is still usable, so nothing waits on a reopen: back to back.
     expect(attempts).toHaveLength(4);
-    expect(attempts[3] - attempts[0]).toBeLessThan(1000);
+    expect(attempts[3] - attempts[0]).toBeLessThan(900);
     expect(sink.getHealth().droppedByKind.write).toBe(1);
 
     await sink.close();
