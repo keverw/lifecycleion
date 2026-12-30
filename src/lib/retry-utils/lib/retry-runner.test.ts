@@ -10,7 +10,6 @@ import {
 } from './retry-runner';
 import type { RetryPolicyOptionsStrategyFixed } from './types';
 import { sleep } from '../../sleep';
-import { testMS } from '../../internal/test-time-utils';
 import {
   muteConsoleError,
   restoreConsoleError,
@@ -559,24 +558,29 @@ describe('RetryRunner', () => {
 
     test('should attach to running attempt by default (no abort)', async () => {
       let attemptCount = 0;
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
 
       const operation = async (reportResult: ReportResult): Promise<void> => {
         attemptCount++;
-        await sleep(testMS(50));
+        started.resolve();
+        await finish.promise;
         reportResult('success', 'from-original');
       };
 
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(testMS(10)); // Attempt is now in-flight
+      await started.promise; // Attempt is now in-flight, until `finish`
 
       expect(runner.isAttemptRunning).toBe(true);
 
       // Default: attach to current attempt instead of aborting
-      const result = await runner.forceTry({
+      const forced = runner.forceTry({
         shouldWaitForCompletion: true,
       });
+      finish.resolve();
+      const result = await forced;
 
       expect(result.status).toBe('attempt_success');
       if (result.status === 'attempt_success') {
@@ -586,19 +590,25 @@ describe('RetryRunner', () => {
     });
 
     test('should return reattached: true when attaching to running attempt', async () => {
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+
       const operation = async (reportResult: ReportResult): Promise<void> => {
-        await sleep(testMS(50));
+        started.resolve();
+        await finish.promise;
         reportResult('success');
       };
 
       const runner = new RetryRunner(policy, operation);
-      void runner.run(false);
+      const running = runner.run(true);
 
-      await sleep(testMS(10)); // Attempt is now in-flight
+      await started.promise; // Attempt is now in-flight, until `finish`
 
       const result = await runner.forceTry({
         shouldWaitForCompletion: false,
       });
+      finish.resolve();
+      await running;
 
       expect(result.status).toBe('running');
       if (result.status === 'running') {
@@ -608,13 +618,21 @@ describe('RetryRunner', () => {
 
     test('should abort running attempt when shouldAbortRunning is true', async () => {
       let attemptCount = 0;
+      const started = Promise.withResolvers<void>();
+      const forcedStarted = Promise.withResolvers<void>();
 
       const operation = async (
         reportResult: ReportResult,
         signal: AbortSignal,
       ): Promise<void> => {
         attemptCount++;
-        await sleep(testMS(50));
+        if (attemptCount === 1) {
+          // In-flight until the forced attempt has replaced it.
+          started.resolve();
+          await forcedStarted.promise;
+        } else {
+          forcedStarted.resolve();
+        }
         if (signal.aborted) {
           reportResult('skip', 'aborted');
         } else {
@@ -625,7 +643,7 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(testMS(10)); // Attempt is now in-flight
+      await started.promise;
 
       expect(runner.isAttemptRunning).toBe(true);
 
@@ -655,33 +673,56 @@ describe('RetryRunner', () => {
 
       globalThis.addEventListener?.('error', onGlobalError);
 
+      const started = Promise.withResolvers<void>();
+      const forcedStarted = Promise.withResolvers<void>();
+      const abortReported = Promise.withResolvers<void>();
+      const reports: string[] = [];
+      let attemptCount = 0;
+
       try {
         const operation = async (
           reportResult: ReportResult,
           signal: AbortSignal,
         ): Promise<void> => {
-          await sleep(testMS(50));
+          attemptCount++;
+          const isFirst = attemptCount === 1;
+
+          // The first attempt is in-flight until the forced one has replaced it, and the
+          // forced one until the first has reported.
+          if (isFirst) {
+            started.resolve();
+            await forcedStarted.promise;
+          } else {
+            forcedStarted.resolve();
+            await abortReported.promise;
+          }
 
           if (signal.aborted) {
+            reports.push('skip');
             reportResult('skip', 'aborted');
           } else {
+            reports.push('success');
             reportResult('success', 'completed');
+          }
+
+          if (isFirst) {
+            abortReported.resolve();
           }
         };
 
         const runner = new RetryRunner(policy, operation);
         void runner.run(false);
 
-        await sleep(testMS(10));
+        await started.promise;
 
-        await runner.forceTry({
+        const result = await runner.forceTry({
           shouldWaitForCompletion: true,
           shouldAbortRunning: true,
         });
 
-        // Long enough for the aborted attempt's own `reportResult` to land.
-        await sleep(testMS(100));
-
+        expect(result.status).toBe('attempt_success');
+        // The first attempt was aborted, and said so while the forced one was running.
+        expect(reports).toEqual(['skip', 'success']);
         expect(
           captured.filter((line) => line.includes('already settled')),
         ).toEqual([]);

@@ -436,8 +436,8 @@ test('a stall whose retry outlasts every shutdown sets off one follow-up, not on
     release();
     await logger.close();
   }
-  // The wait alone is five seconds on macOS CI, Bun's default limit for a test.
-}, 10_000);
+  // The wait alone is five seconds on macOS CI.
+}, 15_000);
 
 test('a requester whose stop an earlier timed-out shutdown runs has its dependencies stopped once that stop settles', async () => {
   const { logger, manager } = setup();

@@ -262,7 +262,9 @@ async function waitForExit(
   logger: Logger,
   dbStateAtExit: () => string | undefined,
 ): Promise<void> {
-  for (let i = 0; i < 200 && dbStateAtExit() === undefined; i++) {
+  // Counted in sleeps, so a pause uses up one of them. Two seconds or more in all, well over
+  // the longest any test here holds the exit up.
+  for (let i = 0; i < 400 && dbStateAtExit() === undefined; i++) {
     await sleep(5);
   }
   expect(logger.didExit).toBe(true);

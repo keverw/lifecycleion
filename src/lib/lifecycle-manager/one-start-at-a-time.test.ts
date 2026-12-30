@@ -536,7 +536,8 @@ test('a component skipped for a late start keeps its own dependencies up until i
       await logger.close();
     }
   }
-});
+  // Sixty-one managers, each started and shut down in turn.
+}, 30_000);
 
 test('a shutdown joins a late cleanup that begins while it goes back to a skipped dependency', async () => {
   let checked = 0;
@@ -886,7 +887,8 @@ test('a stalled component skipped for a late start keeps its dependencies up unt
     }
   }
   expect(checked).toBeGreaterThan(0);
-});
+  // Sixty-one managers, each started and shut down in turn.
+}, 30_000);
 
 test('a shutdown counts the waits of its return to skipped dependencies before deciding it is done', async () => {
   let checked = 0;
