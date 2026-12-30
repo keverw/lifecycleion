@@ -191,11 +191,15 @@ for (let depth = 0; depth <= 12; depth++) {
         'stopped',
         testMS(60),
       );
-      expect(manager.getComponentStatus('database-1')?.state).toBe('stopped');
-      expect(databaseState).toBe('stopped');
-      // Both stopped with the third start still pending: let the shutdown finish.
+      // No wait of its own: the pass stops one component at a time, and `database-2` is
+      // free only once `worker-2` fails, which `database-1`'s stop makes happen.
+      const firstDatabaseState =
+        manager.getComponentStatus('database-1')?.state;
+      // Both states were read with the third start still pending: let the shutdown finish.
       gates[2].resolve();
       await stopping;
+      expect(firstDatabaseState).toBe('stopped');
+      expect(databaseState).toBe('stopped');
     } finally {
       for (const gate of gates) {
         gate.resolve();

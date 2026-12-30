@@ -100,6 +100,9 @@ export function deferred<T = void>(): {
  * The limit is one timer rather than a clock read on each poll. After a pause, overdue
  * timers run in the order they were due, so this one still answers before that deadline's
  * own timer can change the state.
+ *
+ * A state read that throws needs no handling here: Bun fails the running test at once with
+ * an error thrown in a timer.
  */
 export function stateWithin(
   manager: LifecycleManager,
