@@ -9406,7 +9406,7 @@ describe('LifecycleManager - Signal Integration', () => {
         'initialArmedUntil',
       );
 
-      // The derived default would only arm for 60ms here (20 * 3). Waiting
+      // The derived default would only arm for `testMS(60)` here (20 * 3). Waiting
       // past that proves later requests are using the explicit override.
       await sleep(testMS(120));
       expect(lifecycle.getShutdownEscalationStatus().isArmed).toBe(true);

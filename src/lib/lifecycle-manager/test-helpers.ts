@@ -1,6 +1,5 @@
 import { spyOn } from 'bun:test';
 import { Logger } from '../logger';
-import { sleep } from '../sleep';
 import { ArraySink } from '../logger/sinks/array';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
@@ -97,21 +96,32 @@ export function deferred<T = void>(): {
 /**
  * Waits up to `ms` for the component to reach `expected`, and answers the state it is in
  * then: for a state that has to be reached before a deadline further off than `ms`.
+ *
+ * The limit is one timer rather than a clock read on each poll. After a pause, overdue
+ * timers run in the order they were due, so this one still answers before that deadline's
+ * own timer can change the state.
  */
-export async function stateWithin(
+export function stateWithin(
   manager: LifecycleManager,
   name: string,
   expected: string,
   ms: number,
 ): Promise<string | undefined> {
-  const until = Date.now() + ms;
-  while (
-    manager.getComponentStatus(name)?.state !== expected &&
-    Date.now() < until
-  ) {
-    await sleep(5);
-  }
-  return manager.getComponentStatus(name)?.state;
+  return new Promise((resolve) => {
+    const readState = (): string | undefined =>
+      manager.getComponentStatus(name)?.state;
+    const finish = (): void => {
+      clearTimeout(limit);
+      clearInterval(poll);
+      resolve(readState());
+    };
+    const limit = setTimeout(finish, ms);
+    const poll = setInterval(() => {
+      if (readState() === expected) {
+        finish();
+      }
+    }, 5);
+  });
 }
 
 /**
