@@ -367,6 +367,8 @@ for (const shouldFailFirst of [false, true]) {
         testMS(150),
       );
       const workerState = manager.getComponentStatus('worker')?.state;
+      // Both states were read with `other` still starting: let the shutdown finish.
+      otherStart.resolve();
       await stopping;
       expect(workerState).toBe('stopped');
       expect(databaseState).toBe('stopped');
@@ -485,6 +487,8 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
         'stopped',
         testMS(150),
       );
+      // Read with `slow` still starting: let the shutdown finish.
+      slowStart.resolve();
       await stopping;
       expect(quickState).toBe('stopped');
     } finally {

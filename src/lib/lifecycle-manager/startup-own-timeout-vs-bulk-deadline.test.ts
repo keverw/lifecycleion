@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import type { Logger } from '../logger';
 import { BaseComponent } from './base-component';
 import { Plain, setup } from './test-helpers';
@@ -96,7 +97,7 @@ test('a timeout the bulk deadline causes still returns partial startup_timeout r
   Object.defineProperty(hangs, 'startupTimeoutMS', { value: 60_000 });
   await manager.registerComponent(hangs);
 
-  const result = await manager.startAllComponents({ timeoutMS: 50 });
+  const result = await manager.startAllComponents({ timeoutMS: testMS(50) });
 
   expect(result.success).toBe(false);
   expect(result.code).toBe('startup_timeout');

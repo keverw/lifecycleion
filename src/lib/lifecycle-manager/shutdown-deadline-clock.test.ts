@@ -982,7 +982,9 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
   const gate = deferred();
   const worker = components[3];
   worker.stop = () => gate.promise;
-  const stopping = manager.stopComponent('worker', { timeout: 5000 });
+  const stopping = manager.stopComponent('worker', {
+    timeout: testMS(5000),
+  });
   const reads: string[] = [];
   for (const [index, component] of components.entries()) {
     const [name, dependencies] = chain[index];

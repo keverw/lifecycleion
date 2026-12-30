@@ -281,7 +281,9 @@ for (const timeoutMS of [undefined, 100, 0]) {
       Awaited<ReturnType<typeof manager.stopAllComponents>> | undefined;
     let databaseStateAtReturn: string | undefined;
     worker.start = async () => {
-      shutdownResult = await manager.stopAllComponents({ timeoutMS });
+      shutdownResult = await manager.stopAllComponents({
+        timeoutMS: timeoutMS === undefined ? undefined : testMS(timeoutMS),
+      });
       databaseStateAtReturn = manager.getComponentStatus('database')?.state;
     };
     await manager.registerComponent(database);
@@ -317,7 +319,9 @@ for (const timeoutMS of [undefined, 100, 0]) {
       const { lifecycle } = worker as unknown as {
         lifecycle: ComponentLifecycleRef;
       };
-      shutdownResult = await lifecycle.stopAllComponents({ timeoutMS });
+      shutdownResult = await lifecycle.stopAllComponents({
+        timeoutMS: timeoutMS === undefined ? undefined : testMS(timeoutMS),
+      });
       databaseStateAtReturn = manager.getComponentStatus('database')?.state;
     };
     await manager.registerComponent(database);
@@ -531,7 +535,9 @@ for (const hasDependency of [false, true]) {
     expect(manager.getComponentStatus('cache')?.state).toBe('failed');
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const result = await manager.stopAllComponents({ timeoutMS: 50 });
+        const result = await manager.stopAllComponents({
+          timeoutMS: testMS(50),
+        });
         expect(result.timedOut).toBeUndefined();
         expect(result.success).toBe(false);
         expect(result.reason).toContain('cache');

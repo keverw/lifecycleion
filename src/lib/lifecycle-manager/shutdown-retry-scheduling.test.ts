@@ -815,6 +815,8 @@ test('a shutdown stops a dependency a late start cleanup gained and then release
     cleanupGate.resolve();
     // Before the deadline, with `other` still starting.
     const dbState = await stateWithin(manager, 'db', 'stopped', testMS(60));
+    // Read with `other` still starting: let the shutdown finish.
+    otherStart.resolve();
     await stopping;
     expect(dbStateDuringCleanup).toBe('running');
     expect(dbState).toBe('stopped');

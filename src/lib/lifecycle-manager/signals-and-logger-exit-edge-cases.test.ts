@@ -1105,9 +1105,9 @@ test('a press counted on a cycle a log sink reset does not force shutdown', asyn
   await manager.startAllComponents();
   // A timed-out pass arms the escalation window. Its stop then finishes, so a startup
   // is not refused for anything left behind.
-  expect((await manager.stopAllComponents({ timeoutMS: 10 })).timedOut).toBe(
-    true,
-  );
+  expect(
+    (await manager.stopAllComponents({ timeoutMS: testMS(20) })).timedOut,
+  ).toBe(true);
   stopGate.resolve();
   await stopped.promise;
   await sleep(0);

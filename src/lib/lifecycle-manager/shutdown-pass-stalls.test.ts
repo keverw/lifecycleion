@@ -838,7 +838,7 @@ test('a force retry that requested the shutdown is reported in progress, not as 
   // Runs in the retry of the first shutdown, which runs out of budget beside it.
   Object.assign(app, {
     onShutdownForce: async function (this: Plain): Promise<void> {
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await new Promise((resolve) => setTimeout(resolve, testMS(40)));
       requested.resolve(
         await this.lifecycle.stopAllComponents({ retryStalled: false }),
       );
@@ -846,9 +846,9 @@ test('a force retry that requested the shutdown is reported in progress, not as 
     },
   });
   try {
-    expect((await manager.stopAllComponents({ timeoutMS: 20 })).code).toBe(
-      'shutdown_timeout',
-    );
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(20) })).code,
+    ).toBe('shutdown_timeout');
     const result = await requested.promise;
     expect(result.code).toBe('cleanup_incomplete');
     expect(result.reason).toMatch(/still in progress for: .*app/);

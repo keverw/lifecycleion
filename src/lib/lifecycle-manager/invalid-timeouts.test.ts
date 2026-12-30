@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { Logger } from '../logger';
 import { MAX_TIMER_MS } from '../internal/timer-limits';
 import { BaseComponent } from './base-component';
@@ -408,7 +409,7 @@ test('restart snapshots startup timeout once before stopping', async () => {
   const startupOptions = {
     get timeoutMS() {
       reads++;
-      return reads === 1 ? 100 : NaN;
+      return reads === 1 ? testMS(100) : NaN;
     },
   };
   const result = await manager.restartAllComponents({ startupOptions });
@@ -421,7 +422,7 @@ test('restart snapshots startup timeout once before stopping', async () => {
 
 test('restart uses validated startup timeout when caller mutates options during stop', async () => {
   const manager = new LifecycleManager({ logger });
-  const startupOptions = { timeoutMS: 100 };
+  const startupOptions = { timeoutMS: testMS(100) };
   class MutatingComponent extends Component {
     public override stop(): void {
       super.stop();

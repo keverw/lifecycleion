@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { Logger } from '../logger';
 import { sleep } from '../sleep';
 import { LifecycleManager } from './lifecycle-manager';
@@ -1027,7 +1028,7 @@ for (const ending of ['runs out of budget', 'crashes'] as const) {
       }
       const result = await manager.stopAllComponents({
         keepStuckDependencies: true,
-        timeoutMS: 30,
+        timeoutMS: testMS(30),
       });
       manager.isComponentRunning = isComponentRunning;
       expect(result.code).toBe(

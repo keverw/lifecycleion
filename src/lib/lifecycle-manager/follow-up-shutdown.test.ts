@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -412,8 +413,10 @@ test('a stall whose retry outlasts every shutdown sets off one follow-up, not on
   Object.assign(stuck, {
     onShutdownForce: (): Promise<void> => new Promise<void>(() => {}),
   });
-  Object.defineProperty(stuck, 'shutdownGracefulTimeoutMS', { value: 40 });
-  Object.defineProperty(stuck, 'shutdownForceTimeoutMS', { value: 40 });
+  Object.defineProperty(stuck, 'shutdownGracefulTimeoutMS', {
+    value: testMS(40),
+  });
+  Object.defineProperty(stuck, 'shutdownForceTimeoutMS', { value: testMS(40) });
   await manager.registerComponent(stuck);
   await manager.startComponent('stuck');
   let completions = 0;
@@ -422,10 +425,10 @@ test('a stall whose retry outlasts every shutdown sets off one follow-up, not on
   });
   const { release } = claimReports();
   try {
-    expect((await manager.stopAllComponents({ timeoutMS: 20 })).code).toBe(
-      'shutdown_timeout',
-    );
-    await sleep(500);
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(20) })).code,
+    ).toBe('shutdown_timeout');
+    await sleep(testMS(500));
     // The first stall wakes one follow-up, which retries it. That retry failing again
     // wakes nothing.
     expect(completions).toBe(2);
@@ -693,7 +696,7 @@ test('a follow-up does not take the count of an escalation window that lapsed be
   try {
     const workerStarting = manager.startComponent('worker');
     await sleep(30);
-    const stopping = manager.stopAllComponents({ timeoutMS: 60 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(60) });
     // One press during the first shutdown.
     await slowStopEntered.promise;
     sendSignal(manager, 'SIGINT');
@@ -987,7 +990,7 @@ test("a shutdown's own stop that stalls after its deadline is retried once, and 
   const db = new Plain(logger, 'db');
   const app = new Plain(logger, 'app', ['db']);
   app.stop = async (): Promise<void> => {
-    await sleep(40);
+    await sleep(testMS(40));
     throw new Error('stop failed');
   };
   let forceCalls = 0;
@@ -1007,7 +1010,7 @@ test("a shutdown's own stop that stalls after its deadline is retried once, and 
     expect(
       (
         await manager.stopAllComponents({
-          timeoutMS: 20,
+          timeoutMS: testMS(20),
           keepStuckDependencies: false,
         })
       ).code,
@@ -1167,9 +1170,9 @@ test('a stop refused before it began does not set off a follow-up', async () => 
   await manager.startComponent('slow');
   const { release } = claimReports();
   try {
-    expect((await manager.stopAllComponents({ timeoutMS: 60 })).code).toBe(
-      'shutdown_timeout',
-    );
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(60) })).code,
+    ).toBe('shutdown_timeout');
     expect(manager.getComponentStatus('slow')?.state).toBe('stopping');
     expect((await manager.stopComponent('idle')).code).toBe(
       'component_not_running',
@@ -1228,7 +1231,7 @@ test('a follow-up does not take the count of an earlier cycle when post-failure 
   try {
     const workerStarting = manager.startComponent('worker');
     await sleep(30);
-    const stopping = manager.stopAllComponents({ timeoutMS: 60 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(60) });
     // One press during the first shutdown.
     await slowStopEntered.promise;
     sendSignal(manager, 'SIGINT');
@@ -1571,9 +1574,9 @@ test('a stall retry that fails after its shutdown ran out of budget has unrelate
     }
     await manager.startAllComponents();
     await manager.stopComponent('stuck');
-    expect((await manager.stopAllComponents({ timeoutMS: 60 })).code).toBe(
-      'shutdown_timeout',
-    );
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(60) })).code,
+    ).toBe('shutdown_timeout');
     expect(forces).toBe(2);
     retry.reject(new Error('late retry failure'));
     await waitFor(
@@ -2554,7 +2557,7 @@ test('a shutdown that a force handler getter begins at the last check of a follo
         requested ??= manager.stopAllComponents();
       }
       return (): void => {
-        const until = Date.now() + 150;
+        const until = Date.now() + testMS(150);
         while (Date.now() < until) {
           // Blocks the event loop, so the deadline's timer cannot run.
         }
@@ -2573,7 +2576,7 @@ test('a shutdown that a force handler getter begins at the last check of a follo
     active--;
   });
   try {
-    await manager.stopAllComponents({ timeoutMS: 100 });
+    await manager.stopAllComponents({ timeoutMS: testMS(100) });
     // Runs between the follow-up's two checks.
     shutdownEscalation.normalizeRepeatedShutdownRequestStateArmedStatus =
       () => {
@@ -2694,7 +2697,7 @@ test('a follow-up that finds nothing left to stop at its last check is dropped',
   const runner = shutdownPass as unknown as { pendingFollowUp: unknown };
   let calls = 0;
   try {
-    await manager.stopAllComponents({ timeoutMS: 100 });
+    await manager.stopAllComponents({ timeoutMS: testMS(100) });
     expect(runner.pendingFollowUp).not.toBeNull();
     // Runs between the follow-up's two checks. It can log, and a log sink is caller
     // code, which can have `db` report that it stopped by itself.
@@ -2754,7 +2757,7 @@ test('a follow-up does not warn again what its shutdown warned, but a requested 
     await setupStallBesidePendingStop({
       force: () => Promise.reject(new Error('force failed')),
       workerDependencies: ['db'],
-      shutdownWarningTimeoutMS: 100,
+      shutdownWarningTimeoutMS: testMS(100),
     });
   let warnings = 0;
   Object.assign(manager.getComponentInstance('db') as object, {
@@ -2763,9 +2766,9 @@ test('a follow-up does not warn again what its shutdown warned, but a requested 
     },
   });
   try {
-    await manager.stopAllComponents({ timeoutMS: 100 });
+    await manager.stopAllComponents({ timeoutMS: testMS(100) });
     expect(warnings).toBe(1);
-    await manager.stopAllComponents({ timeoutMS: 100 });
+    await manager.stopAllComponents({ timeoutMS: testMS(100) });
     expect(warnings).toBe(2);
     await finishWorkerStop();
     await waitUntilNothingRuns(manager);

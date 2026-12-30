@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { Logger } from '../logger';
 import { sleep } from '../sleep';
 import { LifecycleManagerEvents } from './events';
@@ -241,9 +242,9 @@ test('a late start whose dependent settled during a shutdown that timed out is s
   try {
     await manager.registerComponent(blocker);
     await manager.startComponent('blocker');
-    expect((await manager.stopAllComponents({ timeoutMS: 60 })).code).toBe(
-      'shutdown_timeout',
-    );
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(60) })).code,
+    ).toBe('shutdown_timeout');
     await starting;
     await waitFor(() => !manager.isComponentRunning('late'));
     expect(manager.isComponentRunning('late')).toBe(false);
@@ -279,9 +280,9 @@ test('a late start that comes up during a shutdown that cannot reach it is still
     const starting = manager.startComponent('dependent', {
       allowNonRunningDependencies: true,
     });
-    expect((await manager.stopAllComponents({ timeoutMS: 60 })).success).toBe(
-      false,
-    );
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(60) })).success,
+    ).toBe(false);
     expect(manager.isComponentRunning('late')).toBe(true);
     slow.stop = () => Promise.resolve();
     expect((await manager.startComponent('slow')).success).toBe(true);
@@ -798,9 +799,9 @@ for (const passes of [1, 2]) {
       userStart.resolve();
       expect((await userStarting).success).toBe(true);
       for (let pass = 0; pass < passes; pass++) {
-        expect((await manager.stopAllComponents({ timeoutMS: 30 })).code).toBe(
-          'shutdown_timeout',
-        );
+        expect(
+          (await manager.stopAllComponents({ timeoutMS: testMS(30) })).code,
+        ).toBe('shutdown_timeout');
       }
       lateStop.resolve();
       await waitFor(
@@ -1681,7 +1682,7 @@ for (const source of ['shutdown', 'shutdown it stalled after'] as const) {
       expect((await manager.startAllComponents()).success).toBe(true);
       const result = await manager.stopAllComponents({
         keepStuckDependencies: true,
-        ...(isLate ? { timeoutMS: 20 } : {}),
+        ...(isLate ? { timeoutMS: testMS(20) } : {}),
       });
       expect(result.success).toBe(false);
       stopping.reject(new Error('stop failed'));

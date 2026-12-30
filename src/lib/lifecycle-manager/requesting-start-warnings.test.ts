@@ -459,7 +459,10 @@ test('a stall that replaces an earlier one while the pass yields for a requestin
   await manager.stopComponent('db');
   expect(manager.getComponentStatus('db')?.state).toBe('stalled');
   // A retry that outlives this pass's deadline, still running as the next pass begins.
-  await manager.stopAllComponents({ retryStalled: true, timeoutMS: 20 });
+  await manager.stopAllComponents({
+    retryStalled: true,
+    timeoutMS: testMS(20),
+  });
   expect(manager.getComponentStatus('db')?.state).toBe('force-stopping');
   events.length = 0;
   await manager.registerComponent(app);

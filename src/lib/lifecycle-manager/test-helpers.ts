@@ -129,11 +129,13 @@ export function stateWithin(
 
 /**
  * Makes `component`'s next stop wait until the returned function is called, for a test
- * that has to act while the component is still stopping, however slow the runner is.
+ * that has to act while the component is still stopping, however slow the runner is. The
+ * component's own graceful limit is off, so it cannot give the stop up first.
  */
 export function holdStop(component: BaseComponent): () => void {
   const gate = deferred();
   component.stop = () => gate.promise;
+  Object.defineProperty(component, 'shutdownGracefulTimeoutMS', { value: 0 });
   return gate.resolve;
 }
 

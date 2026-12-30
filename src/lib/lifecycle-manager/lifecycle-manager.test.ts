@@ -13161,9 +13161,9 @@ test('a startup failure retains its result while rollback exceeds the startup de
   await manager.registerComponent(
     new Failing(logger, { name: 'failing', dependencies: ['started'] }),
   );
-  const startup = manager.startAllComponents({ timeoutMS: 100 });
+  const startup = manager.startAllComponents({ timeoutMS: testMS(100) });
   await stopping.promise;
-  await sleep(150);
+  await sleep(testMS(150));
   release.resolve();
   const result = await startup;
   expect(result.code).toBe('required_component_failed');
@@ -13431,7 +13431,7 @@ test.each([false, true])(
         startupTimeoutMS: 0,
       }),
     );
-    const result = await manager.startAllComponents({ timeoutMS: 40 });
+    const result = await manager.startAllComponents({ timeoutMS: testMS(40) });
     expect(result.startedComponents).toEqual([]);
     if (isOptional) {
       expect(result.code).toBe('startup_timeout');

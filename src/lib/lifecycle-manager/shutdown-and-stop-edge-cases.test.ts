@@ -1,5 +1,6 @@
 // Edge cases of stopComponent() and the shutdown pass: force phases, stalls, keepStuckDependencies, and starts the pass meets.
 import { describe, test, expect } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -208,10 +209,10 @@ test('a force retry still running is not started again by the next pass', async 
     expect(manager.getComponentStatus('a')?.state).toBe('stalled');
 
     // The retry's `onShutdownForce()` hangs past the pass timeout.
-    const first = await manager.stopAllComponents({ timeoutMS: 20 });
+    const first = await manager.stopAllComponents({ timeoutMS: testMS(20) });
     expect(first.timedOut).toBe(true);
 
-    await manager.stopAllComponents({ timeoutMS: 20 });
+    await manager.stopAllComponents({ timeoutMS: testMS(20) });
     expect(a.forceCalls).toBe(2);
   } finally {
     forceGate.resolve();
@@ -1262,7 +1263,7 @@ test('a timed-out shutdown pass does not join pending starts after its deadline'
   const starting = manager.startComponent('pending');
   try {
     const result = await manager.stopAllComponents({
-      timeoutMS: 20,
+      timeoutMS: testMS(20),
       waitForAbandonedStarts: true,
     });
     expect(result.timedOut).toBe(true);
@@ -1737,7 +1738,7 @@ test('a timed-out pass logs its deadline once, not again when its stop loop ends
   const other = new Plain(logger, 'other');
   await manager.registerComponent(other);
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 20 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(20) });
     expect(result.timedOut).toBe(true);
     // A start begun since cancels the follow-up shutdown, which would stop `first`.
     await manager.startComponent('other');
