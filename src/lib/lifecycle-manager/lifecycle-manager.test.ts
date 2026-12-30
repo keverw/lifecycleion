@@ -8950,6 +8950,7 @@ describe('LifecycleManager - Signal Integration', () => {
         firstMethod: string;
         latestMethod: string;
       }> = [];
+      let endShutdown: (() => Promise<void>) | undefined;
 
       try {
         Date.now = mock(() => currentTime);
@@ -8981,6 +8982,10 @@ describe('LifecycleManager - Signal Integration', () => {
         });
 
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGINT');
+        endShutdown = () => {
+          finishStop();
+          return shutdownCompleted;
+        };
         await sleep(testMS(10));
 
         currentTime = 2100;
@@ -8997,8 +9002,7 @@ describe('LifecycleManager - Signal Integration', () => {
         currentTime = 2200;
         coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
 
-        finishStop();
-        await shutdownCompleted;
+        await endShutdown();
 
         expect(forceShutdownCalls).toEqual([
           {
@@ -9009,6 +9013,8 @@ describe('LifecycleManager - Signal Integration', () => {
         ]);
       } finally {
         Date.now = originalNow;
+        // Also when a check above fails: the held stop would never end on its own.
+        await endShutdown?.();
       }
     });
 

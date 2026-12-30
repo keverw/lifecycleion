@@ -38,7 +38,7 @@ for (const hasStartupTimedOut of [false, true]) {
         await starting;
       }
       const shutdown = manager.stopAllComponents({
-        timeoutMS,
+        timeoutMS: testMS(timeoutMS),
         allowStopWithPendingStarts: true,
       });
       let deadline: ReturnType<typeof setTimeout> | undefined;

@@ -101,8 +101,8 @@ export function deferred<T = void>(): {
  * timers run in the order they were due, so this one still answers before that deadline's
  * own timer can change the state.
  *
- * A state read that throws needs no handling here: Bun fails the running test at once with
- * an error thrown in a timer.
+ * A state read that throws rejects the promise, so the caller's cleanup runs. Thrown from
+ * the timer instead, it would leave the poll running into the tests that follow.
  */
 export function stateWithin(
   manager: LifecycleManager,
@@ -110,20 +110,23 @@ export function stateWithin(
   expected: string,
   ms: number,
 ): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    const readState = (): string | undefined =>
-      manager.getComponentStatus(name)?.state;
-    const finish = (): void => {
+  return new Promise((resolve, reject) => {
+    const check = (isLast: boolean): void => {
+      try {
+        const state = manager.getComponentStatus(name)?.state;
+        if (!isLast && state !== expected) {
+          return;
+        }
+        resolve(state);
+      } catch (error) {
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        reject(error);
+      }
       clearTimeout(limit);
       clearInterval(poll);
-      resolve(readState());
     };
-    const limit = setTimeout(finish, ms);
-    const poll = setInterval(() => {
-      if (readState() === expected) {
-        finish();
-      }
-    }, 5);
+    const limit = setTimeout(() => check(true), ms);
+    const poll = setInterval(() => check(false), 5);
   });
 }
 
