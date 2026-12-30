@@ -191,9 +191,11 @@ for (let depth = 0; depth <= 12; depth++) {
         'stopped',
         testMS(60),
       );
-      await stopping;
       expect(manager.getComponentStatus('database-1')?.state).toBe('stopped');
       expect(databaseState).toBe('stopped');
+      // Both stopped with the third start still pending: let the shutdown finish.
+      gates[2].resolve();
+      await stopping;
     } finally {
       for (const gate of gates) {
         gate.resolve();
