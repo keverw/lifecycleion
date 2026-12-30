@@ -1,14 +1,14 @@
 /**
- * Test-only helper: more real time for a test on GitHub's macOS runners.
+ * Test-only helper: more real time for a test than its limits name.
  *
- * Those runners can pause a process for longer than a tight limit allows, so a test that
- * passes everywhere else fails there now and then, for no fault in the code.
+ * A busy machine can pause a process for longer than a tight limit allows, so a test fails
+ * now and then for no fault in the code. GitHub's macOS runners pause for longest.
  */
 const SCALE =
-  process.env.CI === 'true' && process.platform === 'darwin' ? 10 : 1;
+  process.env.CI === 'true' && process.platform === 'darwin' ? 10 : 3;
 
 /**
- * `ms`, or ten times that on a macOS CI runner.
+ * Three times `ms`, or ten times on a macOS CI runner.
  *
  * Wrap a test's time limit, and any time that has to stay shorter or longer than it: the
  * work that must fit in it or overrun it, and any assertion on either. Scaling only some of

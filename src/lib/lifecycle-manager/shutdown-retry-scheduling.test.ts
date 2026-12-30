@@ -207,6 +207,8 @@ test('a shutdown stops a dependency released through an already stopped link whi
     );
     expect(databaseState).toBe('stopped');
     expect(manager.getComponentStatus('other')?.state).not.toBe('stopped');
+    // Both states were read with `other` still starting: let the shutdown finish.
+    otherStart.resolve();
     expect((await stopping)?.stoppedComponents).toContain('database');
   } finally {
     workerStop.resolve();
