@@ -8225,12 +8225,8 @@ describe('LifecycleManager - Signal Integration', () => {
       );
 
       // Stops only once every request has been made, however slow the runner is.
-      let finishStop = (): void => {};
-      const stopGate = new Promise<void>((resolve) => {
-        finishStop = resolve;
-      });
-      const component = new SlowStopComponent(logger, 'slow-stop', 0);
-      component.stop = () => stopGate;
+      const component = new SlowStopComponent(logger, 'slow-stop');
+      const finishStop = holdStop(component);
       await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
@@ -10832,55 +10828,60 @@ describe('LifecycleManager - Signal Integration', () => {
         );
         await lifecycle.startAllComponents();
 
-        const result = await lifecycle.stopAllComponents({
-          timeoutMS: testMS(20),
-        });
+        try {
+          const result = await lifecycle.stopAllComponents({
+            timeoutMS: testMS(20),
+          });
 
-        expect(result.code).toBe('shutdown_timeout');
-        expect(lifecycle.getComponentStatus('slow')?.state).toBe(phase);
-        const startResult = await lifecycle.startComponent('slow');
-        expect(startResult.success).toBe(false);
-        expect(startResult.code).toBe('component_already_stopping');
-        for (const options of [
-          undefined,
-          { includeStopped: true, includeStalled: true },
-        ]) {
-          const message = await lifecycle.sendMessageToComponent(
-            'slow',
-            {},
-            options,
-          );
-          expect(message.sent).toBe(false);
-          expect(message.code).toBe('stopped');
-          expect(message.error).toBeNull();
-          expect(lifecycle.getValue('slow', 'resource', options)).toMatchObject(
-            {
+          expect(result.code).toBe('shutdown_timeout');
+          expect(lifecycle.getComponentStatus('slow')?.state).toBe(phase);
+          const startResult = await lifecycle.startComponent('slow');
+          expect(startResult.success).toBe(false);
+          expect(startResult.code).toBe('component_already_stopping');
+          for (const options of [
+            undefined,
+            { includeStopped: true, includeStalled: true },
+          ]) {
+            const message = await lifecycle.sendMessageToComponent(
+              'slow',
+              {},
+              options,
+            );
+            expect(message.sent).toBe(false);
+            expect(message.code).toBe('stopped');
+            expect(message.error).toBeNull();
+            expect(
+              lifecycle.getValue('slow', 'resource', options),
+            ).toMatchObject({
               found: false,
               componentRunning: false,
               handlerImplemented: false,
               code: 'stopped',
-            },
-          );
+            });
+          }
+          expect(valueCalls).toBe(0);
+          const health = await lifecycle.checkComponentHealth('slow');
+          expect(health.healthy).toBe(false);
+          expect(health.code).toBe('stopped');
+          expect(messageCalls).toBe(0);
+          expect(healthCalls).toBe(0);
+
+          // A second pass is allowed, and waits for the stop still in flight.
+          const secondStopping = lifecycle.stopAllComponents();
+          // Time for the pass to be waiting before the stop ends.
+          await sleep(20);
+          finishStop.resolve();
+          const secondShutdown = await secondStopping;
+          expect(secondShutdown.success).toBe(true);
+          expect(lifecycle.getComponentStatus('slow')?.state).toBe('stopped');
+          expect(warningCalls).toBe(1);
+
+          expect((await lifecycle.startAllComponents()).success).toBe(true);
+        } finally {
+          // Also when a check above fails, so the held stop ends with this test.
+          finishStop.resolve();
+          await lifecycle.stopAllComponents();
         }
-        expect(valueCalls).toBe(0);
-        const health = await lifecycle.checkComponentHealth('slow');
-        expect(health.healthy).toBe(false);
-        expect(health.code).toBe('stopped');
-        expect(messageCalls).toBe(0);
-        expect(healthCalls).toBe(0);
-
-        // A second pass is allowed, and waits for the stop still in flight.
-        const secondStopping = lifecycle.stopAllComponents();
-        // Time for the pass to be waiting before the stop ends.
-        await sleep(20);
-        finishStop.resolve();
-        const secondShutdown = await secondStopping;
-        expect(secondShutdown.success).toBe(true);
-        expect(lifecycle.getComponentStatus('slow')?.state).toBe('stopped');
-        expect(warningCalls).toBe(1);
-
-        expect((await lifecycle.startAllComponents()).success).toBe(true);
-        await lifecycle.stopAllComponents();
       },
     );
   });

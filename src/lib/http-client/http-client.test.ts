@@ -3666,7 +3666,7 @@ describe('HTTPClient — cancel reason via AbortError-throwing adapters', () => 
         requestBodySettled: new Promise(() => {}),
       }),
     };
-    await new HTTPClient({ adapter, timeout: 0 })
+    await new HTTPClient({ adapter, timeout: 60_000 })
       .post('https://example.com/upload', { body: 'x' })
       .signal(new AbortController().signal)
       .send();
@@ -3675,7 +3675,8 @@ describe('HTTPClient — cancel reason via AbortError-throwing adapters', () => 
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    // Room for a slow start, and short of the ten seconds the listeners are kept for.
+    // Room for a slow start, and far short of the 60 s timeout, which is also how long the
+    // listeners are kept: a process that waits for them cannot exit before it is killed.
     const killer = setTimeout(() => child.kill(), 8000);
     const [stderr, code] = await Promise.all([
       new Response(child.stderr).text(),
