@@ -105,8 +105,11 @@ export function deferred<T = void>(): {
  * fast the component then stopped. If one long pause holds up the stop and both timers here,
  * a stop that ends after the deadline still counts, and should: the shutdown had already
  * gone to the component, and the deadline's own timer has not run yet. Comparing the stop's
- * time with the deadline would fail correct code there. A pause that uses up the deadline
- * before this is called is not caught: a follow-up shutdown can then do the stop.
+ * time with the deadline would fail correct code there.
+ *
+ * Check the shutdown's own `stoppedComponents` as well: a pause that uses up its deadline
+ * before this is called leaves the stop to a follow-up shutdown, which this cannot tell
+ * apart.
  *
  * A state read that throws rejects the promise, so the caller's cleanup runs. Thrown from
  * the timer instead, it would leave the poll running into the tests that follow.

@@ -52,7 +52,8 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
         'stopped',
         testMS(100),
       );
-      await stopping;
+      const { stoppedComponents } = await stopping;
+      expect(stoppedComponents).toContain('database');
       expect(databaseState).toBe('stopped');
       expect(manager.getComponentStatus('worker')?.state).toBe('stopped');
       // `slow-worker` still starting keeps what it uses up.
@@ -181,7 +182,7 @@ for (let depth = 0; depth <= 12; depth++) {
       manager.startComponent(`worker-${index}`),
     );
     try {
-      const stopping = manager.stopAllComponents({ timeoutMS: testMS(200) });
+      const stopping = manager.stopAllComponents({ timeoutMS: testMS(1000) });
       await sleep(10);
       gates[0].reject(new Error('worker-1 failed'));
 
@@ -189,7 +190,7 @@ for (let depth = 0; depth <= 12; depth++) {
         manager,
         'database-2',
         'stopped',
-        testMS(60),
+        testMS(500),
       );
       // No wait of its own: the pass stops one component at a time, and `database-2` is
       // free only once `worker-2` fails, which `database-1`'s stop makes happen.
@@ -197,7 +198,8 @@ for (let depth = 0; depth <= 12; depth++) {
         manager.getComponentStatus('database-1')?.state;
       // Both states were read with the third start still pending: let the shutdown finish.
       gates[2].resolve();
-      await stopping;
+      const { stoppedComponents } = await stopping;
+      expect(stoppedComponents).toContain('database-2');
       expect(firstDatabaseState).toBe('stopped');
       expect(databaseState).toBe('stopped');
     } finally {
@@ -369,7 +371,8 @@ for (const shouldFailFirst of [false, true]) {
       const workerState = manager.getComponentStatus('worker')?.state;
       // Both states were read with `other` still starting: let the shutdown finish.
       otherStart.resolve();
-      await stopping;
+      const { stoppedComponents } = await stopping;
+      expect(stoppedComponents).toContain('database');
       expect(workerState).toBe('stopped');
       expect(databaseState).toBe('stopped');
     } finally {
@@ -439,7 +442,8 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
         testMS(150),
       );
       const workerState = manager.getComponentStatus('worker')?.state;
-      await stopping;
+      const { stoppedComponents } = await stopping;
+      expect(stoppedComponents).toContain('database');
       expect(workerState).toBe('stopped');
       expect(databaseState).toBe('stopped');
       expect(manager.getComponentStatus('slow-database')?.state).toBe(
@@ -489,7 +493,8 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
       );
       // Read with `slow` still starting: let the shutdown finish.
       slowStart.resolve();
-      await stopping;
+      const { stoppedComponents } = await stopping;
+      expect(stoppedComponents).toContain('quick');
       expect(quickState).toBe('stopped');
     } finally {
       release();
