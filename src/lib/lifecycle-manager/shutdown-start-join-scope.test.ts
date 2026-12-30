@@ -264,7 +264,7 @@ test('a shutdown whose budget runs out during the warning phase begins no start 
     if (pass) {
       passRef = new WeakRef(pass);
     }
-    const until = Date.now() + 60;
+    const until = Date.now() + testMS(60);
     while (Date.now() < until) {
       // Busy.
     }
@@ -275,7 +275,7 @@ test('a shutdown whose budget runs out during the warning phase begins no start 
   await manager.startComponent('database');
   const starting = manager.startComponent('worker');
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('shutdown_timeout');
     expect(passRef).toBeDefined();
     // One collection can miss it on a loaded runner, so it is asked for until it does.
@@ -313,7 +313,7 @@ test('a shutdown keeps up a dependency that a pending start gains during the war
   await manager.startComponent('database');
   const starting = manager.startComponent('worker');
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 100 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(100) });
     expect(result.success).toBe(false);
     expect(manager.getComponentStatus('database')?.state).toBe('running');
   } finally {

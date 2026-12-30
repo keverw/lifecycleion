@@ -44,7 +44,9 @@ describe('Bulk deadlines, broadcasts, and signals', () => {
         new Component(logger, { name: 'target', shutdownGracefulTimeoutMS: 0 }),
       );
       await manager.startAllComponents();
-      const shutdown = await manager.stopAllComponents({ timeoutMS: 15 });
+      const shutdown = await manager.stopAllComponents({
+        timeoutMS: testMS(15),
+      });
       try {
         expect(shutdown.timedOut).toBe(true);
         expect(manager.getComponentStatus('target')?.state).toBe('stopping');
@@ -377,7 +379,7 @@ test('late cleanup still runs when an abort listener immediately resolves start'
     new Component(logger, { name: 'abort-resolves', startupTimeoutMS: 0 }),
   );
   expect(
-    (await manager.startAllComponents({ timeoutMS: testMS(10) })).code,
+    (await manager.startAllComponents({ timeoutMS: testMS(30) })).code,
   ).toBe('startup_timeout');
   await sleep(testMS(20));
   expect(stops).toBe(1);

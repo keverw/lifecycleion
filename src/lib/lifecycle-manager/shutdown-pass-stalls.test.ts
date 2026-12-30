@@ -510,13 +510,13 @@ test('a last stop that succeeds past the deadline before its timer runs answers 
   const { logger, manager } = setup();
   const worker = new Plain(logger, 'worker');
   worker.stop = () => {
-    busyWait(60);
+    busyWait(testMS(60));
     return Promise.resolve();
   };
   await manager.registerComponent(worker);
   await manager.startComponent('worker');
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('shutdown_timeout');
     expect(result.stoppedComponents).toEqual(['worker']);
   } finally {
@@ -532,7 +532,7 @@ test('a joined failure recorded past the deadline before its timer runs answers 
   let forceCalls = 0;
   cache.onShutdownForce = () => {
     forceCalls++;
-    busyWait(80);
+    busyWait(testMS(80));
     throw new Error('force failed');
   };
   await manager.registerComponent(cache);
@@ -540,7 +540,7 @@ test('a joined failure recorded past the deadline before its timer runs answers 
   const cacheStopping = manager.stopComponent('cache');
   try {
     const passing = manager.stopAllComponents({
-      timeoutMS: 40,
+      timeoutMS: testMS(40),
       keepStuckDependencies: true,
     });
     // Once the pass has joined the stop: its graceful phase fails, and the force it
@@ -613,12 +613,12 @@ test('a pass whose last step skips a stall past the deadline answers shutdown_ti
     Object.defineProperty(worker, 'onShutdownForce', {
       configurable: true,
       get: (): undefined => {
-        busyWait(60);
+        busyWait(testMS(60));
         return undefined;
       },
     });
     const result = await manager.stopAllComponents({
-      timeoutMS: 30,
+      timeoutMS: testMS(30),
       retryStalled: true,
       keepStuckDependencies: false,
       allowStopWithPendingStarts: true,
@@ -649,7 +649,7 @@ test('final accounting that reads dependencies past the deadline answers shutdow
     configurable: true,
     value: (): string[] => {
       if (isHeadStopped) {
-        busyWait(60);
+        busyWait(testMS(60));
       }
       return ['db'];
     },
@@ -671,13 +671,13 @@ test('final accounting that reads dependencies past the deadline answers shutdow
   const workerStopping = manager.stopComponent('worker');
   try {
     const result = await manager.stopAllComponents({
-      timeoutMS: 40,
+      timeoutMS: testMS(40),
       keepStuckDependencies: true,
     });
     expect(isHeadStopped).toBe(true);
     expect(result.code).toBe('shutdown_timeout');
     // Timers and the clock can round apart by a millisecond or so.
-    expect(result.durationMS).toBeGreaterThanOrEqual(35);
+    expect(result.durationMS).toBeGreaterThanOrEqual(testMS(35));
   } finally {
     isHeadStopped = false;
     workerStop.resolve();
@@ -703,7 +703,7 @@ test('no stop starts once dependency reads have spent the budget', async () => {
     configurable: true,
     value: (): string[] => {
       if (isReadSlow) {
-        busyWait(60);
+        busyWait(testMS(60));
       }
       return ['dbx'];
     },
@@ -726,7 +726,7 @@ test('no stop starts once dependency reads have spent the budget', async () => {
     isReadSlow = true;
   });
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 40 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(40) });
     expect(isReadSlow).toBe(true);
     expect(result.code).toBe('shutdown_timeout');
     expect(stopsCalled).toBe(0);

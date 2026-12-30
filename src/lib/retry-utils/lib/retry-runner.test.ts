@@ -174,9 +174,10 @@ describe('RetryRunner', () => {
       };
 
       const runner = new RetryRunner(policy, operation);
-      void runner.run(false); // Start without waiting
+      void runner.run(false);
 
-      await sleep(10); // Give it time to start
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
 
       const result = await runner.run(true);
 
@@ -334,7 +335,8 @@ describe('RetryRunner', () => {
       });
       void runner.run(false);
 
-      await sleep(10);
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
 
       const cancelResult = await runner.cancel();
       expect(cancelResult).toBe('canceled');
@@ -372,7 +374,9 @@ describe('RetryRunner', () => {
       });
 
       void runner.run(false);
-      await sleep(1);
+
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
 
       const cancelResult = await runner.cancel();
 
@@ -411,7 +415,8 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10);
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
 
       await runner.reset();
 
@@ -436,7 +441,8 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10);
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
       await runner.cancel();
 
       const result = await runner.resume(true);
@@ -1064,7 +1070,7 @@ describe('RetryRunner', () => {
       expect(runner.retryTimeRemaining).toBe(-1);
     });
 
-    test('should return remaining time when retry is pending', async () => {
+    test('should return remaining time when retry is pending', () => {
       let attemptCount = 0;
 
       const operation = (reportResult: ReportResult): void => {
@@ -1079,8 +1085,7 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(5); // Wait for first attempt to fail and retry to be scheduled
-
+      // The first attempt fails as it runs, so its retry is already pending.
       const remaining = runner.retryTimeRemaining;
       expect(remaining).toBeGreaterThanOrEqual(0);
       expect(remaining).toBeLessThanOrEqual(10); // Should be <= delayMS (10ms in policy)

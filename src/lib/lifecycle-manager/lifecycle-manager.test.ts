@@ -10615,7 +10615,9 @@ describe('LifecycleManager - Signal Integration', () => {
         logger.exit(7);
       });
 
-      const result = await lifecycle.stopAllComponents({ timeoutMS: 20 });
+      const result = await lifecycle.stopAllComponents({
+        timeoutMS: testMS(20),
+      });
       await sleep(5);
 
       expect(result.timedOut).toBe(true);
@@ -10785,20 +10787,22 @@ describe('LifecycleManager - Signal Integration', () => {
       async (phase) => {
         const lifecycle = new LifecycleManager({ logger });
 
+        // Held until the second pass, so the first one's deadline finds it unfinished.
+        const finishStop = deferred();
         let warningCalls = 0;
         let messageCalls = 0;
         let healthCalls = 0;
         let valueCalls = 0;
 
-        class SlowStopWithWarningComponent extends SlowStopComponent {
+        class SlowStopWithWarningComponent extends TestComponent {
           public async stop(): Promise<void> {
             if (phase === 'force-stopping') {
               throw new Error('enter force phase');
             }
-            await super.stop();
+            await finishStop.promise;
           }
           public async onShutdownForce(): Promise<void> {
-            await sleep(150);
+            await finishStop.promise;
           }
           public getValue<T>() {
             valueCalls++;
@@ -10818,11 +10822,13 @@ describe('LifecycleManager - Signal Integration', () => {
         }
 
         await lifecycle.registerComponent(
-          new SlowStopWithWarningComponent(logger, 'slow', 150),
+          new SlowStopWithWarningComponent(logger, { name: 'slow' }),
         );
         await lifecycle.startAllComponents();
 
-        const result = await lifecycle.stopAllComponents({ timeoutMS: 20 });
+        const result = await lifecycle.stopAllComponents({
+          timeoutMS: testMS(20),
+        });
 
         expect(result.code).toBe('shutdown_timeout');
         expect(lifecycle.getComponentStatus('slow')?.state).toBe(phase);
@@ -10858,7 +10864,11 @@ describe('LifecycleManager - Signal Integration', () => {
         expect(healthCalls).toBe(0);
 
         // A second pass is allowed, and waits for the stop still in flight.
-        const secondShutdown = await lifecycle.stopAllComponents();
+        const secondStopping = lifecycle.stopAllComponents();
+        // Time for the pass to be waiting before the stop ends.
+        await sleep(20);
+        finishStop.resolve();
+        const secondShutdown = await secondStopping;
         expect(secondShutdown.success).toBe(true);
         expect(lifecycle.getComponentStatus('slow')?.state).toBe('stopped');
         expect(warningCalls).toBe(1);

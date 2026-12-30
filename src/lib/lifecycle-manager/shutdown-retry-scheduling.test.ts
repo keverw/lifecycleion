@@ -643,7 +643,7 @@ async function runLateCleanupProbe(depth: number): Promise<{
   await sleep(20);
   const { release } = claimReports();
   try {
-    const stopping = manager.stopAllComponents({ timeoutMS: 250 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(250) });
     let left = depth;
     const step = (): void => {
       if (left-- <= 0) {
