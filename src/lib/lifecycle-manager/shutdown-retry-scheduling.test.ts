@@ -6,6 +6,7 @@ import {
   claimReports,
   coreOf,
   deferred,
+  holdStop,
   Plain,
   seedRegistry,
   setup,
@@ -370,13 +371,11 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
 
 test('a shutdown stops a dependency whose other-caller stop ended while another such stop is still running', async () => {
   const { logger, manager } = setup();
-  const stops: ReturnType<typeof deferred<void>>[] = [];
+  const finishStops: (() => void)[] = [];
   for (let index = 1; index <= 2; index++) {
     const database = new Plain(logger, `database-${index}`);
     const worker = new Plain(logger, `worker-${index}`, [`database-${index}`]);
-    const stop = deferred();
-    worker.stop = () => stop.promise;
-    stops.push(stop);
+    finishStops.push(holdStop(worker));
     await manager.registerComponent(database);
     await manager.registerComponent(worker);
   }
@@ -388,7 +387,7 @@ test('a shutdown stops a dependency whose other-caller stop ended while another 
   try {
     const stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
     await sleep(30);
-    stops[1].resolve();
+    finishStops[1]();
     // Before the deadline, with `worker-1` still stopping.
     const databaseState = await stateWithin(
       manager,
@@ -400,8 +399,8 @@ test('a shutdown stops a dependency whose other-caller stop ended while another 
     expect(databaseState).toBe('stopped');
     expect(manager.getComponentStatus('database-1')?.state).toBe('running');
   } finally {
-    for (const stop of stops) {
-      stop.resolve();
+    for (const finishStop of finishStops) {
+      finishStop();
     }
     await Promise.all(workerStops);
     await manager.stopAllComponents();
@@ -412,8 +411,7 @@ test('a shutdown stops a dependency whose other-caller stop ended while another 
 test('a shutdown stops a dependency a late start cleanup released while another cleanup is still running', async () => {
   const { logger, manager } = setup();
   const starts: ReturnType<typeof deferred<void>>[] = [];
-  const hungStop = deferred();
-  const secondStop = deferred();
+  const finishStops: (() => void)[] = [];
   for (const index of [1, 2]) {
     const database = new Plain(logger, `database-${index}`);
     const late = new Timed(
@@ -425,11 +423,7 @@ test('a shutdown stops a dependency a late start cleanup released while another 
     const start = deferred();
     late.start = () => start.promise;
     starts.push(start);
-    if (index === 1) {
-      late.stop = () => hungStop.promise;
-    } else {
-      late.stop = () => secondStop.promise;
-    }
+    finishStops.push(holdStop(late));
     await manager.registerComponent(database);
     await manager.registerComponent(late);
   }
@@ -459,7 +453,7 @@ test('a shutdown stops a dependency a late start cleanup released while another 
     // The ordinary start fails with both cleanups running; the second ends after.
     ordinaryStart.reject(new Error('start failed'));
     await sleep(20);
-    secondStop.resolve();
+    finishStops[1]();
     // Before the deadline, with the first cleanup still running.
     const databaseState = await stateWithin(
       manager,
@@ -472,8 +466,9 @@ test('a shutdown stops a dependency a late start cleanup released while another 
     expect(manager.getComponentStatus('database-1')?.state).toBe('running');
   } finally {
     release();
-    hungStop.resolve();
-    secondStop.resolve();
+    for (const finishStop of finishStops) {
+      finishStop();
+    }
     for (const start of starts) {
       start.resolve();
     }

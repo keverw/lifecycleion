@@ -9093,7 +9093,7 @@ describe('LifecycleManager - Signal Integration', () => {
         });
 
         await lifecycle.registerComponent(
-          new SlowStopComponent(logger, 'slow-stop', testMS(60)),
+          new SlowStopComponent(logger, 'slow-stop', 60),
         );
         await lifecycle.startAllComponents();
 
@@ -9168,7 +9168,7 @@ describe('LifecycleManager - Signal Integration', () => {
       });
 
       await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow-stop', testMS(20)),
+        new SlowStopComponent(logger, 'slow-stop', 20),
       );
       await lifecycle.startAllComponents();
 
@@ -9888,11 +9888,12 @@ describe('LifecycleManager - Signal Integration', () => {
         },
       });
 
-      await lifecycle.registerComponent(
-        new SlowFailingStopComponent(logger, {
-          name: 'slow-failing-stop',
-        }),
-      );
+      const component = new SlowFailingStopComponent(logger, {
+        name: 'slow-failing-stop',
+      });
+      // Only the release below ends the retry's force stop, not its own limit.
+      Object.defineProperty(component, 'shutdownForceTimeoutMS', { value: 0 });
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       const firstShutdown = await lifecycle.stopAllComponents();

@@ -73,6 +73,8 @@ test('with retries off, a pass still protects the dependencies of a force stop a
         : force.promise;
     },
   });
+  // The force has to outlast both passes below, so its own limit is off.
+  Object.defineProperty(api, 'shutdownForceTimeoutMS', { value: 0 });
   database.stop = () => {
     databaseStops++;
     return Promise.resolve();
