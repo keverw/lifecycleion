@@ -133,7 +133,7 @@ describe('Bulk deadlines, broadcasts, and signals', () => {
       // that hang, far past the deadline and inside the test timeout.
       let sentinel: ReturnType<typeof setTimeout> | undefined;
       const hung = new Promise<'hung'>((resolve) => {
-        sentinel = setTimeout(() => resolve('hung'), 2000);
+        sentinel = setTimeout(() => resolve('hung'), testMS(400));
       });
       const result = await Promise.race([
         manager.startAllComponents({ timeoutMS: testMS(20) }),

@@ -117,11 +117,15 @@ test('a start that comes up during a shutdown and whose automatic stop outlasts 
   const workerStart = deferred();
   const workerStop = deferred();
   const stopEntered = deferred();
+  let hasShutdownEnded = false;
   worker.start = () => workerStart.promise;
   worker.stop = () => {
     stopEntered.resolve();
     return workerStop.promise;
   };
+  manager.once('lifecycle-manager:shutdown-completed', () => {
+    hasShutdownEnded = true;
+  });
   await manager.registerComponent(db);
   await manager.registerComponent(worker);
   await manager.startComponent('db');
@@ -129,10 +133,12 @@ test('a start that comes up during a shutdown and whose automatic stop outlasts 
   try {
     const workerStarting = manager.startComponent('worker');
     await sleep(5);
-    const stopping = manager.stopAllComponents({ timeoutMS: 60 });
+    const stopping = manager.stopAllComponents({ timeoutMS: testMS(200) });
     await sleep(10);
     workerStart.resolve();
     await stopEntered.promise;
+    // The automatic stop began while the shutdown was still running.
+    expect(hasShutdownEnded).toBe(false);
     expect((await stopping).code).toBe('shutdown_timeout');
     expect(manager.getComponentStatus('db')?.state).toBe('running');
     workerStop.resolve();

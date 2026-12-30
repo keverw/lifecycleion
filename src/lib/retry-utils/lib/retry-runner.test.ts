@@ -1123,13 +1123,25 @@ describe('RetryRunner', () => {
         }
       };
 
-      const runner = new RetryRunner(policy, operation);
-      void runner.run(false);
+      let currentTime = Date.now();
+      const clock = spyOn(Date, 'now').mockImplementation(() => currentTime);
+      try {
+        const runner = new RetryRunner(policy, operation);
+        void runner.run(false);
 
-      // The first attempt fails as it runs, so its retry is already pending.
-      const remaining = runner.retryTimeRemaining;
-      expect(remaining).toBeGreaterThanOrEqual(0);
-      expect(remaining).toBeLessThanOrEqual(10); // Should be <= delayMS (10ms in policy)
+        // The first attempt fails as it runs, so its retry is already pending, with all of
+        // the policy's 10 ms delay left.
+        expect(runner.retryTimeRemaining).toBe(10);
+        currentTime += 5;
+        expect(runner.retryTimeRemaining).toBe(5);
+        currentTime += 5;
+        expect(runner.retryTimeRemaining).toBe(0);
+        // Never below zero, however late the retry's timer is.
+        currentTime += 5;
+        expect(runner.retryTimeRemaining).toBe(0);
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     test('should return -1 after retry completes', async () => {

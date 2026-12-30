@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { testMS } from '../internal/test-time-utils';
 import { deferred, Plain, setup, Stalls } from './test-helpers';
 
@@ -438,7 +438,7 @@ test('a component whose warning hook is left unread at the deadline is reported 
 });
 
 test('a warning announcement listener does not spend the warning timeout of the hook after it', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 700 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(700) });
   const quick = new Plain(logger, 'quick');
   const events: string[] = [];
   Object.assign(quick, {
@@ -451,7 +451,20 @@ test('a warning announcement listener does not spend the warning timeout of the 
   });
   await manager.registerComponent(quick);
   await manager.startComponent('quick');
-  manager.on('component:shutdown-warning', () => spin(800));
+  // The listener's time is added to the clock rather than spent, so the limits can leave a
+  // slow runner plenty of room at no cost.
+  const realNow = Date.now;
+  let listenerMS = 0;
+  const clock = spyOn(Date, 'now').mockImplementation(
+    () => realNow() + listenerMS,
+  );
+  // Timers run on real time, so one armed before the listener is looked for instead.
+  const timers = spyOn(globalThis, 'setTimeout');
+  let wasTimerArmed: boolean | undefined;
+  manager.on('component:shutdown-warning', () => {
+    wasTimerArmed = timers.mock.calls.some(([, ms]) => ms === testMS(700));
+    listenerMS += testMS(800);
+  });
   manager.on('component:shutdown-warning-completed', () => {
     events.push('completed');
   });
@@ -460,10 +473,15 @@ test('a warning announcement listener does not spend the warning timeout of the 
   });
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 5000 });
+    const result = await manager.stopAllComponents({
+      timeoutMS: testMS(5000),
+    });
     expect(result.success).toBe(true);
     expect(events).toEqual(['completed', 'stop']);
+    expect(wasTimerArmed).toBe(false);
   } finally {
+    clock.mockRestore();
+    timers.mockRestore();
     await manager.stopAllComponents();
     await logger.close();
   }
