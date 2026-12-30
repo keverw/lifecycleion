@@ -541,8 +541,10 @@ describe('RetryRunner', () => {
 
         // The first attempt fails as it runs, so its retry is already pending.
         expect(runner.isRetryPending).toBe(true);
-        currentTime += 50;
-        expect(runner.timeTakenMS).toBe(50);
+        currentTime += 5;
+        expect(runner.timeTakenMS).toBe(5);
+        // Half of the policy's 10 ms delay is left to skip.
+        expect(runner.retryTimeRemaining).toBe(5);
 
         await runner.forceTry({
           shouldWaitForCompletion: true,
@@ -550,7 +552,7 @@ describe('RetryRunner', () => {
 
         expect(runner.wasLastAttemptForced).toBe(true);
         // Counted from the first attempt, not from the forced one.
-        expect(runner.timeTakenMS).toBe(50);
+        expect(runner.timeTakenMS).toBe(5);
       } finally {
         clock.mockRestore();
       }

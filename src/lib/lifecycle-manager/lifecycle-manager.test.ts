@@ -9905,18 +9905,23 @@ describe('LifecycleManager - Signal Integration', () => {
         keepStuckDependencies: false,
       });
 
-      await sleep(testMS(100));
-      expect(coreOf(lifecycle).shutdownPass.isShuttingDown).toBe(true);
-      expect(lifecycle.getShutdownEscalationStatus().firstMethod).toBe(
-        'manual',
-      );
+      try {
+        await sleep(testMS(100));
+        expect(coreOf(lifecycle).shutdownPass.isShuttingDown).toBe(true);
+        expect(lifecycle.getShutdownEscalationStatus().firstMethod).toBe(
+          'manual',
+        );
 
-      // Back to back: they have to land within `withinMS`, which a slow runner can overrun
-      // with timers between them.
-      coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
-      releaseRetryForceStop();
+        // Back to back: they have to land within `withinMS`, which a slow runner can overrun
+        // with timers between them.
+        coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+        coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+        coreOf(lifecycle).shutdownEscalation.handleShutdownRequest('SIGTERM');
+      } finally {
+        // Also when a check above fails, so the retry ends with this test.
+        releaseRetryForceStop();
+        await retryPromise;
+      }
 
       const secondShutdown = await retryPromise;
       expect(secondShutdown.success).toBe(false);

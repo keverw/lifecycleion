@@ -1,11 +1,27 @@
-import { expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { testMS } from '../internal/test-time-utils';
 import { deferred, Plain, setup, Stalls } from './test-helpers';
 
 // The shutdown budget is counted from when the pass is accepted, and read from the
 // clock at each stop: synchronous caller code can spend it before the timer ever runs.
 
-function spin(ms: number): void {
+// Synchronous caller code that takes `ms`, by the clock alone: the tests pay no real time for
+// it, and no timer comes due, so only a clock read can notice it.
+const realNow = Date.now;
+let spentMS = 0;
+beforeEach(() => {
+  spentMS = 0;
+  Date.now = () => realNow() + spentMS;
+});
+afterEach(() => {
+  Date.now = realNow;
+});
+function spend(ms: number): void {
+  spentMS += ms;
+}
+
+// The same in real time, for a test that needs a timer to be overdue afterward.
+function block(ms: number): void {
   const until = Date.now() + ms;
   while (Date.now() < until) {
     // busy wait: synchronous caller code
@@ -22,7 +38,7 @@ test('time spent in shutdown-initiated listeners counts against the budget', asy
   };
   await manager.registerComponent(api);
   await manager.startComponent('api');
-  manager.once('lifecycle-manager:shutdown-initiated', () => spin(testMS(30)));
+  manager.once('lifecycle-manager:shutdown-initiated', () => spend(testMS(30)));
   try {
     const result = await manager.stopAllComponents({ timeoutMS: testMS(5) });
     expect(result.code).toBe('shutdown_timeout');
@@ -41,7 +57,7 @@ test('a stop that spends the budget synchronously keeps the next stop from start
   // Stopped in reverse registration order: `second` first.
   second.stop = () => {
     stopped.push('second');
-    spin(testMS(150));
+    spend(testMS(150));
     return Promise.resolve();
   };
   first.stop = () => {
@@ -77,7 +93,7 @@ test('a stop whose option reads spend the budget does not call stop()', async ()
   // Read as the stop prepares, before it claims the component.
   Object.defineProperty(slow, 'shutdownGracefulTimeoutMS', {
     get: () => {
-      spin(testMS(60));
+      spend(testMS(60));
       return 1000;
     },
     configurable: true,
@@ -104,7 +120,7 @@ test('a warning hook read that spends the budget keeps the hook from being calle
   Object.defineProperty(slow, 'onShutdownWarning', {
     configurable: true,
     get: () => {
-      spin(testMS(60));
+      spend(testMS(60));
       return () => {
         warnings++;
         return new Promise(() => {});
@@ -146,13 +162,13 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
   Object.assign(first, {
     onShutdownWarning: () => {
       warned.push('first');
-      spin(testMS(250));
+      spend(testMS(250));
     },
   });
   Object.assign(second, {
     onShutdownWarning: () => {
       warned.push('second');
-      spin(testMS(250));
+      spend(testMS(250));
     },
   });
   await manager.registerComponent(first);
@@ -185,7 +201,7 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
     expect(timeouts).toHaveLength(2);
     expect(timeouts[0].timeoutMS).toBeLessThanOrEqual(testMS(100));
   } finally {
-    // Cleanup warns both again: without this, each would spin once more.
+    // Cleanup warns both again: without this, each would spend it once more.
     for (const component of [first, second]) {
       Object.assign(component, { onShutdownWarning: undefined });
     }
@@ -200,7 +216,7 @@ test('a fire-and-forget warning hook read that spends the budget keeps the hook 
   let warnings = 0;
   Object.defineProperty(slow, 'onShutdownWarning', {
     get: () => {
-      spin(testMS(60));
+      spend(testMS(60));
       return () => {
         warnings++;
       };
@@ -245,7 +261,7 @@ test('a stalled retry whose option reads spend the budget does not call onShutdo
   // Read as the retry prepares its force phase, before it claims the component.
   Object.defineProperty(stuck, 'shutdownForceTimeoutMS', {
     get: () => {
-      spin(testMS(60));
+      spend(testMS(60));
       return 1000;
     },
     configurable: true,
@@ -278,7 +294,7 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
     Object.assign(component, {
       onShutdownWarning: () => {
         called.push(component.getName());
-        spin(testMS(150));
+        spend(testMS(150));
         return settleHook.promise;
       },
     });
@@ -326,7 +342,7 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
     expect(completed).toEqual([called[0]]);
   } finally {
     settleHook.resolve();
-    // Cleanup warns both again: without this, each would spin once more.
+    // Cleanup warns both again: without this, each would spend it once more.
     for (const component of [first, second]) {
       Object.assign(component, { onShutdownWarning: undefined });
     }
@@ -344,7 +360,7 @@ test('no further warning hook is read once a hook read has spent the budget', as
     Object.defineProperty(component, 'onShutdownWarning', {
       get: () => {
         reads++;
-        spin(testMS(60));
+        spend(testMS(60));
         return () => {};
       },
     });
@@ -369,7 +385,7 @@ test('a warning timeout reports the budget its hooks had after the hook reads', 
   const slow = new Plain(logger, 'slow');
   Object.defineProperty(slow, 'onShutdownWarning', {
     get: () => {
-      spin(testMS(90));
+      spend(testMS(90));
       return () => new Promise(() => {});
     },
   });
@@ -402,7 +418,7 @@ test('a component whose warning hook is left unread at the deadline is reported 
   for (const component of [first, second]) {
     Object.defineProperty(component, 'onShutdownWarning', {
       get: () => {
-        spin(testMS(60));
+        spend(testMS(60));
         return undefined;
       },
     });
@@ -451,19 +467,12 @@ test('a warning announcement listener does not spend the warning timeout of the 
   });
   await manager.registerComponent(quick);
   await manager.startComponent('quick');
-  // The listener's time is added to the clock rather than spent, so the limits can leave a
-  // slow runner plenty of room at no cost.
-  const realNow = Date.now;
-  let listenerMS = 0;
-  const clock = spyOn(Date, 'now').mockImplementation(
-    () => realNow() + listenerMS,
-  );
-  // Timers run on real time, so one armed before the listener is looked for instead.
+  // The listener spends no real time, so a timer armed before it is looked for instead.
   const timers = spyOn(globalThis, 'setTimeout');
   let wasTimerArmed: boolean | undefined;
   manager.on('component:shutdown-warning', () => {
     wasTimerArmed = timers.mock.calls.some(([, ms]) => ms === testMS(700));
-    listenerMS += testMS(800);
+    spend(testMS(800));
   });
   manager.on('component:shutdown-warning-completed', () => {
     events.push('completed');
@@ -480,7 +489,6 @@ test('a warning announcement listener does not spend the warning timeout of the 
     expect(events).toEqual(['completed', 'stop']);
     expect(wasTimerArmed).toBe(false);
   } finally {
-    clock.mockRestore();
     timers.mockRestore();
     await manager.stopAllComponents();
     await logger.close();
@@ -493,7 +501,7 @@ test('a warning timeout reports the budget left once the announcement listeners 
   Object.assign(slow, { onShutdownWarning: () => new Promise(() => {}) });
   await manager.registerComponent(slow);
   await manager.startComponent('slow');
-  manager.on('component:shutdown-warning', () => spin(testMS(60)));
+  manager.on('component:shutdown-warning', () => spend(testMS(60)));
   const reportedBudgets: number[] = [];
   manager.on(
     'component:shutdown-warning-timeout',
@@ -530,7 +538,7 @@ test('a warning hook whose own timer is due after the warning timeout is reporte
             setTimeout(resolve, testMS(65)),
           );
         }
-        spin(testMS(105));
+        block(testMS(105));
       },
     });
   }
@@ -567,7 +575,7 @@ test('a warning hook whose turn comes after the warning timeout is not called', 
     Object.assign(component, {
       onShutdownWarning: () => {
         warned.push(component.getName());
-        spin(testMS(300));
+        spend(testMS(300));
       },
     });
   }
@@ -615,7 +623,7 @@ test('a warning hook that settles in a continuation past the warning timeout is 
             release = resolve;
           });
         }
-        spin(testMS(80));
+        spend(testMS(80));
         release();
       },
     });
@@ -661,7 +669,7 @@ test('a warning hook that returns in time is completed even when a later hook bl
           calledFirst.push(component.getName());
           return;
         }
-        spin(testMS(80));
+        spend(testMS(80));
       },
     });
   }
@@ -713,7 +721,7 @@ test.each([['a plain object', (): unknown => new Map().set('key', 'value')]])(
             calledFirst.push(component.getName());
             return returnValue();
           }
-          spin(testMS(80));
+          spend(testMS(80));
           return undefined;
         },
       });
@@ -768,7 +776,7 @@ test.each([
             } else {
               reject(new Error('warning failed'));
             }
-            queueMicrotask(() => spin(800));
+            queueMicrotask(() => block(800));
           }, 5);
         }),
     });
@@ -854,7 +862,7 @@ test('a warning hook whose rejected promise has a throwing then getter is report
 test("a warning hook that returns in time is completed even when its value's then getter runs past the timeout", async () => {
   const { outcomes } = await warnOnce(() => ({
     get then(): undefined {
-      spin(testMS(40));
+      block(testMS(40));
       return undefined;
     },
   }));
@@ -869,7 +877,7 @@ test('a warning hook whose promise cannot be observed is failed when a microtask
         throw new Error('constructor exploded');
       },
     });
-    queueMicrotask(() => spin(testMS(80)));
+    queueMicrotask(() => block(testMS(80)));
     return fulfilled;
   });
   expect(outcomes).toEqual(['failed']);
@@ -881,7 +889,7 @@ test("a warning hook whose value's then getter throws in time is failed even whe
       const error = new Error('then exploded');
       Object.defineProperty(error, 'message', {
         get: () => {
-          spin(testMS(40));
+          block(testMS(40));
           return 'then exploded';
         },
       });
@@ -913,7 +921,7 @@ test('a dependency read that spends the shutdown budget is the last one the pass
       configurable: true,
       get: () => {
         reads.push(names[index]);
-        spin(testMS(60));
+        spend(testMS(60));
         return [];
       },
     });
@@ -950,7 +958,7 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
       configurable: true,
       get: () => {
         reads.push(name);
-        spin(testMS(60));
+        spend(testMS(60));
         return dependencies;
       },
     });
@@ -1012,7 +1020,7 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
         reads.push(name);
         // The pass's ordering reads come first and are quick, the later ones slow.
         if (reads.length > chain.length) {
-          spin(testMS(300));
+          spend(testMS(300));
         }
         return dependencies;
       },
@@ -1056,7 +1064,7 @@ test('a pass whose budget is spent before it classifies stalls reads no force ha
     await manager.stopComponent(name);
   }
   expect(manager.getStalledComponents()).toHaveLength(names.length);
-  manager.once('lifecycle-manager:shutdown-initiated', () => spin(testMS(60)));
+  manager.once('lifecycle-manager:shutdown-initiated', () => spend(testMS(60)));
   const readsBefore = reads;
 
   try {

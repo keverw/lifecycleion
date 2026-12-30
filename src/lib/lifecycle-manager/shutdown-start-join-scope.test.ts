@@ -254,7 +254,7 @@ test('a shutdown subscribes to start settlements a bounded number of times as st
 });
 
 test('a shutdown whose budget runs out during the warning phase begins no start join', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(1000) });
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker', ['database']);
   const workerStart = deferred();
@@ -300,7 +300,7 @@ test('a shutdown whose budget runs out during the warning phase begins no start 
 });
 
 test('a shutdown keeps up a dependency that a pending start gains during the warning phase', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(1000) });
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker');
   let workerDependencies: string[] = [];
