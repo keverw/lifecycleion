@@ -453,9 +453,11 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
   const { logger } = setup();
   const gate = deferred();
   let stops = 0;
+  const timeoutMS = testMS(30);
   // Both timers are due at the same deadline, give or take a millisecond, so the inner
-  // one is moved later: the start then always resolves between the two. Only by 10 ms, so
-  // that one left running would still fire before the test ends.
+  // one is moved later: the start then always resolves between the two. By more than the
+  // whole budget, as a pause while the outer one is set makes that one late too.
+  const innerDelayMS = timeoutMS + 10;
   const setTimer = globalThis.setTimeout;
   const timers = spyOn(globalThis, 'setTimeout');
   let innerTimer = 'not armed';
@@ -485,7 +487,7 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
         return setTimer(() => {
           innerTimer = 'fired';
           callback();
-        }, ms + 10);
+        }, ms + innerDelayMS);
       }) as typeof setTimeout);
       return gate.promise;
     }
@@ -497,11 +499,12 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
     new Component(logger, { name: 'deadline-race', startupTimeoutMS: 0 }),
   );
   try {
-    const result = await manager.startAllComponents({ timeoutMS: testMS(30) });
+    const result = await manager.startAllComponents({ timeoutMS });
     expect(result.code).toBe('startup_timeout');
     expect(result.startedComponents).toEqual([]);
     expect(innerTimerAsStartResolved).toBe('armed');
-    await sleep(20);
+    // Long enough for the inner timer to fire if it was left running.
+    await sleep(innerDelayMS + 20);
     expect(manager.isComponentRunning('deadline-race')).toBe(false);
     expect(stops).toBe(1);
   } finally {

@@ -716,15 +716,16 @@ describe('RetryRunner', () => {
         const runner = new RetryRunner(policy, operation);
         void runner.run(false);
 
-        await started.promise;
-
-        // Limited, so a forced attempt that never starts fails here, with the console and
-        // the listener put back, rather than at the test's own time limit.
+        // Limited, so an attempt that never starts, the first or the forced one, fails
+        // here, with the console and the listener put back, rather than at the test's own
+        // time limit.
         const result = await Promise.race([
-          runner.forceTry({
-            shouldWaitForCompletion: true,
-            shouldAbortRunning: true,
-          }),
+          started.promise.then(() =>
+            runner.forceTry({
+              shouldWaitForCompletion: true,
+              shouldAbortRunning: true,
+            }),
+          ),
           raceSentinel(testMS(400), 'hung'),
         ]);
 

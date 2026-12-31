@@ -10719,26 +10719,26 @@ describe('LifecycleManager - Signal Integration', () => {
     test('should allow override of constructor default with parameter', async () => {
       const lifecycle = new LifecycleManager({
         logger,
-        shutdownOptions: { timeoutMS: 20 }, // Short constructor default
+        shutdownOptions: { timeoutMS: testMS(20) }, // Short constructor default
       });
 
       await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow', 60),
+        new SlowStopComponent(logger, 'slow', testMS(60)),
       );
       await lifecycle.startAllComponents();
 
       const startTime = Date.now();
 
-      // Override with longer timeout - should wait longer than constructor's 20ms
+      // Override with longer timeout - should wait longer than the constructor's
       const result = await lifecycle.stopAllComponents({
         timeoutMS: testMS(600),
       });
 
       const duration = Date.now() - startTime;
 
-      // Should have waited for component to stop (~60ms), not timed out at 20ms, and
-      // returned once it stopped, before the override's timer fired
-      expect(duration).toBeGreaterThanOrEqual(50);
+      // Should have waited for the component to stop, not timed out at the constructor's
+      // limit, and returned once it stopped, before the override's timer fired
+      expect(duration).toBeGreaterThanOrEqual(testMS(50));
       expect(result.success).toBe(true);
       expect(result.timedOut).toBeUndefined();
 
