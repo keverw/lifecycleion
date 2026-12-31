@@ -770,19 +770,19 @@ test.each([
       shutdownWarningTimeoutMS: testMS(100),
     });
     const quick = new Plain(logger, 'quick');
-    // Settles at about 5 ms; a microtask queued right after it blocks past the timeout,
+    // Settles at once; a microtask queued right after it spends more than the timeout,
     // between the reaction that observes the settlement and the phase's continuation.
     Object.assign(quick, {
       onShutdownWarning: (): Promise<void> =>
         new Promise<void>((resolve, reject) => {
-          setTimeout(() => {
+          queueMicrotask(() => {
             if (shouldFulfill) {
               resolve();
             } else {
               reject(new Error('warning failed'));
             }
-            queueMicrotask(() => block(testMS(120)));
-          }, 5);
+            queueMicrotask(() => spend(testMS(120)));
+          });
         }),
     });
     await manager.registerComponent(quick);

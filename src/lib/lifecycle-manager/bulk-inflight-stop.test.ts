@@ -342,7 +342,7 @@ async function countOwnerDependencyReads(count: number): Promise<number> {
     return readDependencies();
   };
   const result = await manager.stopAllComponents({
-    timeoutMS: 50,
+    timeoutMS: testMS(50),
     keepStuckDependencies: false,
   });
   const passReads = reads;

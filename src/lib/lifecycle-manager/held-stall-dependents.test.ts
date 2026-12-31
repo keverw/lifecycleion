@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { LifecycleManagerOptions, ShutdownResult } from './types';
+import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 
@@ -406,8 +407,10 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
   const start = deferred();
   let forceAttempts = 0;
   const order: string[] = [];
+  const dbStopped = deferred();
   db.stop = () => {
     order.push('db');
+    dbStopped.resolve();
     return Promise.resolve();
   };
   worker.stop = () => Promise.reject(new Error('stop failed'));
@@ -436,9 +439,10 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
       retryStalled: true,
       keepStuckDependencies: false,
     });
-    // The loop has skipped the worker, its forced start still pending, and waits for
-    // `other`. The start now comes up, and its automatic stop stalls anew.
-    await sleep(20);
+    // Once `db` stops, the loop has skipped the worker, its forced start still pending, and
+    // waits for `other`. The start now comes up, and its automatic stop stalls anew.
+    await Promise.race([dbStopped.promise, sleep(testMS(100))]);
+    await sleep(0);
     const restalled = new Promise<void>((resolve) => {
       manager.on('component:stalled', () => resolve());
     });
@@ -548,8 +552,10 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
   const start = deferred();
   let forceAttempts = 0;
   const order: string[] = [];
+  const dbStopped = deferred();
   db.stop = () => {
     order.push('db');
+    dbStopped.resolve();
     return Promise.resolve();
   };
   worker.stop = () => Promise.reject(new Error('stop failed'));
@@ -578,9 +584,10 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
       retryStalled: true,
       keepStuckDependencies: false,
     });
-    // The loop has skipped the worker, its forced start still pending, and waits for
-    // `other`. The start now fails, leaving the stall as it was.
-    await sleep(20);
+    // Once `db` stops, the loop has skipped the worker, its forced start still pending, and
+    // waits for `other`. The start now fails, leaving the stall as it was.
+    await Promise.race([dbStopped.promise, sleep(testMS(100))]);
+    await sleep(0);
     start.reject(new Error('start failed'));
     await sleep(0);
     otherStop.resolve();

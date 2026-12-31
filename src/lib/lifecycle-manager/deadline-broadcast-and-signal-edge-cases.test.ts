@@ -460,7 +460,9 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
   const innerDelayMS = timeoutMS + 10;
   const setTimer = globalThis.setTimeout;
   const timers = spyOn(globalThis, 'setTimeout');
+  const clears = spyOn(globalThis, 'clearTimeout');
   let innerTimer = 'not armed';
+  let innerHandle: ReturnType<typeof setTimeout> | undefined;
   let innerTimerAsStartResolved: string | undefined;
   const service = logger.service.bind(logger);
   logger.service = (name) => {
@@ -484,10 +486,11 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
       // The next timer armed is this start's own.
       timers.mockImplementationOnce(((callback: () => void, ms: number) => {
         innerTimer = 'armed';
-        return setTimer(() => {
+        innerHandle = setTimer(() => {
           innerTimer = 'fired';
           callback();
         }, ms + innerDelayMS);
+        return innerHandle;
       }) as typeof setTimeout);
       return gate.promise;
     }
@@ -503,12 +506,13 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
     expect(result.code).toBe('startup_timeout');
     expect(result.startedComponents).toEqual([]);
     expect(innerTimerAsStartResolved).toBe('armed');
-    // Long enough for the inner timer to fire if it was left running.
-    await sleep(innerDelayMS + 20);
+    await sleep(20);
+    expect(clears.mock.calls.map(([timer]) => timer)).toContain(innerHandle);
     expect(manager.isComponentRunning('deadline-race')).toBe(false);
     expect(stops).toBe(1);
   } finally {
     timers.mockRestore();
+    clears.mockRestore();
     gate.resolve();
     await manager.stopAllComponents();
   }
