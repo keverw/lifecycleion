@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { LifecycleManagerOptions, ShutdownResult } from './types';
+import { raceSentinel } from '../internal/race-sentinel-test-utils';
 import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
@@ -441,7 +442,12 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
     });
     // Once `db` stops, the loop has skipped the worker, its forced start still pending, and
     // waits for `other`. The start now comes up, and its automatic stop stalls anew.
-    await Promise.race([dbStopped.promise, sleep(testMS(100))]);
+    expect(
+      await Promise.race([
+        dbStopped.promise.then(() => 'stopped'),
+        raceSentinel(testMS(100), 'not stopped'),
+      ]),
+    ).toBe('stopped');
     await sleep(0);
     const restalled = new Promise<void>((resolve) => {
       manager.on('component:stalled', () => resolve());
@@ -586,7 +592,12 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
     });
     // Once `db` stops, the loop has skipped the worker, its forced start still pending, and
     // waits for `other`. The start now fails, leaving the stall as it was.
-    await Promise.race([dbStopped.promise, sleep(testMS(100))]);
+    expect(
+      await Promise.race([
+        dbStopped.promise.then(() => 'stopped'),
+        raceSentinel(testMS(100), 'not stopped'),
+      ]),
+    ).toBe('stopped');
     await sleep(0);
     start.reject(new Error('start failed'));
     await sleep(0);
