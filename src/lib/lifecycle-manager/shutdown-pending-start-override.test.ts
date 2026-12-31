@@ -4,7 +4,7 @@ import { claimReports, deferred, Plain, setup } from './test-helpers';
 
 for (const hasStartupTimedOut of [false, true]) {
   for (const timeoutMS of [0, 1000]) {
-    test(`explicit pending-start override stops dependencies without waiting (timed out: ${hasStartupTimedOut}, budget: ${testMS(timeoutMS)})`, async () => {
+    test(`explicit pending-start override stops dependencies without waiting (timed out: ${hasStartupTimedOut}, budget: ${timeoutMS === 0 ? 'none' : 'limited'})`, async () => {
       const { logger, manager } = setup({
         shutdownWarningTimeoutMS: testMS(100),
       });
@@ -246,7 +246,7 @@ for (const hasStartupTimedOut of [false, true]) {
 
 for (const hasStartupTimedOut of [false, true]) {
   for (const timeoutMS of [0, 1000]) {
-    test(`pending-start override preserves remaining dependencies when cleanup begins between stops (timed out: ${hasStartupTimedOut}, budget: ${timeoutMS})`, async () => {
+    test(`pending-start override preserves remaining dependencies when cleanup begins between stops (timed out: ${hasStartupTimedOut}, budget: ${timeoutMS === 0 ? 'none' : 'limited'})`, async () => {
       const { logger, manager } = setup();
       const database = new Plain(logger, 'database');
       const cache = new Plain(logger, 'cache');

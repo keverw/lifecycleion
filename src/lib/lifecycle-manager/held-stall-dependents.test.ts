@@ -434,9 +434,10 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
     (await manager.startComponent('worker', { forceStalled: true })).code,
   ).toBe('component_startup_timeout');
   const concurrent = manager.stopComponent('other');
+  let shutdown: Promise<ShutdownResult> | undefined;
   try {
-    const shutdown = manager.stopAllComponents({
-      timeoutMS: 2000,
+    shutdown = manager.stopAllComponents({
+      timeoutMS: testMS(2000),
       retryStalled: true,
       keepStuckDependencies: false,
     });
@@ -464,6 +465,7 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
     start.resolve();
     otherStop.resolve();
     await concurrent;
+    await shutdown;
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -584,9 +586,10 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
     (await manager.startComponent('worker', { forceStalled: true })).code,
   ).toBe('component_startup_timeout');
   const concurrent = manager.stopComponent('other');
+  let shutdown: Promise<ShutdownResult> | undefined;
   try {
-    const shutdown = manager.stopAllComponents({
-      timeoutMS: 2000,
+    shutdown = manager.stopAllComponents({
+      timeoutMS: testMS(2000),
       retryStalled: true,
       keepStuckDependencies: false,
     });
@@ -608,8 +611,10 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
     // The manager gave up on that forced start, so `db` did not wait for the retry.
     expect(order).toEqual(['db', 'worker']);
   } finally {
+    start.resolve();
     otherStop.resolve();
     await concurrent;
+    await shutdown;
     await manager.stopAllComponents();
     await logger.close();
   }

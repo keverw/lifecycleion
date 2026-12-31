@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { testMS } from '../internal/test-time-utils';
 import type { Logger } from '../logger';
 import { BaseComponent } from './base-component';
@@ -56,14 +56,19 @@ test("a required component's own startup timeout still rolls back when the bulk 
   await manager.registerComponent(new Hangs(logger, 'b'));
 
   captureTimers();
-  const pending = manager.startAllComponents({ timeoutMS: 10_000 });
+  // The clock stands still while the startup sets its timer, so a pause cannot shorten it.
+  const now = Date.now();
+  const clock = spyOn(Date, 'now').mockReturnValue(now);
+  let pending: ReturnType<typeof manager.startAllComponents>;
+  try {
+    pending = manager.startAllComponents({ timeoutMS: 10_000 });
+  } finally {
+    clock.mockRestore();
+  }
 
-  // The bulk deadline's timer is the first one the startup creates, armed with what the
-  // budget has left once the startup's own setup has run.
+  // The bulk deadline's timer is the first one the startup creates.
   const bulkTimer = captured[0];
-  // Well over the start's own 50 ms, with room for a pause while the startup sets it.
-  expect(bulkTimer?.ms).toBeGreaterThan(5_000);
-  expect(bulkTimer?.ms).toBeLessThanOrEqual(10_000);
+  expect(bulkTimer?.ms).toBe(10_000);
 
   // Wait until `b`'s own 50ms timer exists: `a` is up and `b` is starting.
   while (!captured.some((timer) => timer.ms === 50)) {

@@ -144,7 +144,7 @@ test('a warning hook read that spends the budget keeps the hook from being calle
     expect(warnings).toBe(0);
     expect(timedOut).toEqual([['slow']]);
     // Not another warning budget past the pass's deadline.
-    expect(Date.now() - startedAt).toBeLessThan(5000);
+    expect(Date.now() - startedAt).toBeLessThan(testMS(500));
   } finally {
     Object.defineProperty(slow, 'onShutdownWarning', { value: undefined });
     await manager.stopAllComponents();
