@@ -4,7 +4,7 @@ import { claimReports, deferred, Plain, setup } from './test-helpers';
 
 for (const hasStartupTimedOut of [false, true]) {
   for (const timeoutMS of [0, 1000]) {
-    test(`explicit pending-start override stops dependencies without waiting (timed out: ${hasStartupTimedOut}, budget: ${timeoutMS})`, async () => {
+    test(`explicit pending-start override stops dependencies without waiting (timed out: ${hasStartupTimedOut}, budget: ${testMS(timeoutMS)})`, async () => {
       const { logger, manager } = setup({
         shutdownWarningTimeoutMS: testMS(100),
       });

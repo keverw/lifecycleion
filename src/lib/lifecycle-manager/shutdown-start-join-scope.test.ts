@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { testMS } from '../internal/test-time-utils';
 import { sleep } from '../sleep';
+import type { ShutdownResult } from './types';
 import {
   claimReports,
   coreOf,
@@ -39,8 +40,9 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
     await manager.startComponent('database');
     const slowStarting = manager.startComponent('slow-worker');
     const starting = manager.startComponent('worker');
+    let stopping: Promise<ShutdownResult> | undefined;
     try {
-      const stopping = manager.stopAllComponents({ timeoutMS: testMS(300) });
+      stopping = manager.stopAllComponents({ timeoutMS: testMS(300) });
       await sleep(20);
       workerStart.resolve();
       // Before the shutdown's deadline: `worker`'s own stop is over, so `database` is
@@ -65,6 +67,7 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
       workerStart.resolve();
       await slowStarting;
       await starting;
+      await stopping;
       await manager.stopAllComponents();
       await logger.close();
     }
@@ -181,8 +184,9 @@ for (let depth = 0; depth <= 12; depth++) {
     const starts = [1, 2, 3].map((index) =>
       manager.startComponent(`worker-${index}`),
     );
+    let stopping: Promise<ShutdownResult> | undefined;
     try {
-      const stopping = manager.stopAllComponents({ timeoutMS: testMS(1000) });
+      stopping = manager.stopAllComponents({ timeoutMS: testMS(1000) });
       await sleep(10);
       gates[0].reject(new Error('worker-1 failed'));
 
@@ -207,6 +211,7 @@ for (let depth = 0; depth <= 12; depth++) {
         gate.resolve();
       }
       await Promise.all(starts);
+      await stopping;
       await manager.stopAllComponents();
       await logger.close();
     }
@@ -353,8 +358,9 @@ for (const shouldFailFirst of [false, true]) {
     const starting = manager.startComponent('worker');
     const otherStarting = manager.startComponent('other');
     const { release } = claimReports();
+    let stopping: Promise<ShutdownResult> | undefined;
     try {
-      const stopping = manager.stopAllComponents({
+      stopping = manager.stopAllComponents({
         timeoutMS: testMS(400),
         retryStalled: true,
         keepStuckDependencies: false,
@@ -382,6 +388,7 @@ for (const shouldFailFirst of [false, true]) {
       otherStart.resolve();
       await starting;
       await otherStarting;
+      await stopping;
       await manager.stopAllComponents();
       await logger.close();
     }
@@ -426,8 +433,9 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
     const starting = manager.startComponent('worker');
     const slowStarting = manager.startComponent('slow-worker');
     const { release } = claimReports();
+    let stopping: Promise<ShutdownResult> | undefined;
     try {
-      const stopping = manager.stopAllComponents({
+      stopping = manager.stopAllComponents({
         timeoutMS: testMS(400),
         retryStalled: true,
         keepStuckDependencies: false,
@@ -455,6 +463,7 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
       slowStart.resolve();
       await starting;
       await slowStarting;
+      await stopping;
       await manager.stopAllComponents();
       await logger.close();
     }
@@ -477,8 +486,9 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
     const quickStarting = manager.startComponent('quick');
     const slowStarting = manager.startComponent('slow');
     const { release } = claimReports();
+    let stopping: Promise<ShutdownResult> | undefined;
     try {
-      const stopping = manager.stopAllComponents({
+      stopping = manager.stopAllComponents({
         timeoutMS: testMS(400),
         retryStalled: true,
         keepStuckDependencies: false,
@@ -502,6 +512,7 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
       slowStart.resolve();
       await quickStarting;
       await slowStarting;
+      await stopping;
       await manager.stopAllComponents();
       await logger.close();
     }

@@ -276,7 +276,7 @@ test('a shutdown timeout shorter than the warning timeout announces the warning 
     const startedAt = Date.now();
     const result = await manager.stopAllComponents({ timeoutMS: testMS(50) });
     expect(result.code).toBe('shutdown_timeout');
-    expect(Date.now() - startedAt).toBeLessThan(testMS(5000));
+    expect(Date.now() - startedAt).toBeLessThan(testMS(500));
     expect(order).toEqual([
       'component:shutdown-warning-timeout',
       'lifecycle-manager:shutdown-warning-timeout',

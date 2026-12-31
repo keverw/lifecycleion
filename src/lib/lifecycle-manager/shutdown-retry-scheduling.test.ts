@@ -61,8 +61,9 @@ async function concurrentStopAndPendingStart(): Promise<{
 test('a shutdown stops a dependency another caller released while it waits on an unrelated start', async () => {
   const setupResult = await concurrentStopAndPendingStart();
   const { logger, manager, workerStop, otherStart } = setupResult;
+  let stopping: Promise<ShutdownResult> | undefined;
   try {
-    const stopping = manager.stopAllComponents({ timeoutMS: testMS(300) });
+    stopping = manager.stopAllComponents({ timeoutMS: testMS(300) });
     await sleep(30);
     workerStop.resolve();
     // Before the deadline, with `other` still starting.
@@ -81,6 +82,7 @@ test('a shutdown stops a dependency another caller released while it waits on an
     otherStart.resolve();
     await setupResult.workerStopping;
     await setupResult.otherStarting;
+    await stopping;
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -215,6 +217,7 @@ test('a shutdown stops a dependency released through an already stopped link whi
     otherStart.resolve();
     await workerStopping;
     await otherStarting;
+    await stopping;
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -267,8 +270,9 @@ for (const variant of [
     // `worker` times out, its `start()` still pending.
     await sleep(40);
     const { release } = claimReports();
+    let stopping: Promise<ShutdownResult> | undefined;
     try {
-      const stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
+      stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
       await sleep(30);
       if (variant.isFulfilled) {
         workerStart.resolve();
@@ -294,6 +298,7 @@ for (const variant of [
       otherStart.resolve();
       await workerStarting;
       await otherStarting;
+      await stopping;
       await manager.stopAllComponents();
       await logger.close();
     }
@@ -338,8 +343,9 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
   const otherWorkerStarting = manager.startComponent('other-worker');
   await sleep(5);
   const { release } = claimReports();
+  let stopping: Promise<ShutdownResult> | undefined;
   try {
-    const stopping = manager.stopAllComponents({
+    stopping = manager.stopAllComponents({
       timeoutMS: testMS(400),
       keepStuckDependencies: false,
     });
@@ -371,6 +377,7 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
     await lateStarting;
     await workerStarting;
     await otherWorkerStarting;
+    await stopping;
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -391,8 +398,9 @@ test('a shutdown stops a dependency whose other-caller stop ended while another 
     manager.stopComponent(`worker-${index}`),
   );
   await sleep(5);
+  let stopping: Promise<ShutdownResult> | undefined;
   try {
-    const stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
+    stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
     await sleep(30);
     finishStops[1]();
     // Before the deadline, with `worker-1` still stopping.
@@ -411,6 +419,7 @@ test('a shutdown stops a dependency whose other-caller stop ended while another 
       finishStop();
     }
     await Promise.all(workerStops);
+    await stopping;
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -451,12 +460,13 @@ test('a shutdown stops a dependency a late start cleanup released while another 
   const ordinaryStarting = manager.startComponent('ordinary');
   await sleep(5);
   const { release } = claimReports();
+  let stopping: Promise<ShutdownResult> | undefined;
   try {
     // Both come up: the manager's cleanup stops each, the first one's stop hung.
     starts[0].resolve();
     starts[1].resolve();
     await sleep(10);
-    const stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
+    stopping = manager.stopAllComponents({ timeoutMS: testMS(400) });
     await sleep(10);
     // The ordinary start fails with both cleanups running; the second ends after.
     ordinaryStart.reject(new Error('start failed'));
@@ -484,6 +494,7 @@ test('a shutdown stops a dependency a late start cleanup released while another 
     await Promise.all(lateStarts);
     await ordinaryStarting;
     await sleep(20);
+    await stopping;
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -527,8 +538,9 @@ for (let depth = 0; depth <= 60; depth += 2) {
     const otherWorkerStarting = manager.startComponent('other-worker');
     await sleep(5);
     const { release } = claimReports();
+    let stopping: Promise<ShutdownResult> | undefined;
     try {
-      const stopping = manager.stopAllComponents({
+      stopping = manager.stopAllComponents({
         timeoutMS: testMS(1000),
         keepStuckDependencies: false,
       });
@@ -562,6 +574,7 @@ for (let depth = 0; depth <= 60; depth += 2) {
       await lateStarting;
       await workerStarting;
       await otherWorkerStarting;
+      await stopping;
       await manager.stopAllComponents();
       await logger.close();
     }
@@ -739,8 +752,9 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
   const otherWorkerStarting = manager.startComponent('other-worker');
   await sleep(5);
   const { release } = claimReports();
+  let stopping: Promise<ShutdownResult> | undefined;
   try {
-    const stopping = manager.stopAllComponents({
+    stopping = manager.stopAllComponents({
       timeoutMS: testMS(400),
       keepStuckDependencies: false,
     });
@@ -772,6 +786,7 @@ test('a shutdown stops an independent dependency while a late start cleanup hold
     await lateStarting;
     await workerStarting;
     await otherWorkerStarting;
+    await stopping;
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -810,8 +825,9 @@ test('a shutdown stops a dependency a late start cleanup gained and then release
   const workerStopping = manager.stopComponent('worker');
   await sleep(5);
   const { release } = claimReports();
+  let stopping: Promise<ShutdownResult> | undefined;
   try {
-    const stopping = manager.stopAllComponents({ timeoutMS: testMS(300) });
+    stopping = manager.stopAllComponents({ timeoutMS: testMS(300) });
     await sleep(10);
     lateStart.resolve();
     await sleep(10);
@@ -837,6 +853,7 @@ test('a shutdown stops a dependency a late start cleanup gained and then release
     await otherStarting;
     await lateStarting;
     await workerStopping;
+    await stopping;
     await manager.stopAllComponents();
     await logger.close();
   }

@@ -671,7 +671,7 @@ test('a follow-up does not take the count of an escalation window that lapsed be
   const { logger, manager } = setup({
     repeatedShutdownRequestPolicy: {
       forceAfterCount: 2,
-      withinMS: 2000,
+      withinMS: testMS(2000),
       armedAfterFailureMS: 25,
       onForceShutdown: () => {
         forceCalls++;
@@ -1206,7 +1206,7 @@ test('a follow-up does not take the count of an earlier cycle when post-failure 
   const { logger, manager } = setup({
     repeatedShutdownRequestPolicy: {
       forceAfterCount: 2,
-      withinMS: 2000,
+      withinMS: testMS(2000),
       armedAfterFailureMS: 0,
       onForceShutdown: () => {
         forceCalls++;
