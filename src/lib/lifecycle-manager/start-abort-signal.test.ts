@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import type { Logger } from '../logger';
 import { sleep } from '../sleep';
 import { BaseComponent } from './base-component';
@@ -133,7 +134,7 @@ test('the signal is aborted when the startAllComponents() deadline abandons the 
   a.onStart = () => gate.promise;
   await manager.registerComponent(a);
 
-  const result = await manager.startAllComponents({ timeoutMS: 40 });
+  const result = await manager.startAllComponents({ timeoutMS: testMS(40) });
 
   expect(result.code).toBe('startup_timeout');
   // The bulk deadline bounds the start through the start's own timer; the bulk result

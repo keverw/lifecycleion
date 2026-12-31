@@ -465,9 +465,6 @@ test('a stall that replaces an earlier one while the pass yields for a requestin
     retryStalled: true,
     timeoutMS: testMS(20),
   });
-  expect(manager.getComponentStatus('db')?.state).toBe('force-stopping');
-  events.length = 0;
-  await manager.registerComponent(app);
   let request: Promise<unknown> | undefined;
   app.start = function (this: Plain): Promise<void> {
     request = this.lifecycle.stopAllComponents({
@@ -479,10 +476,15 @@ test('a stall that replaces an earlier one while the pass yields for a requestin
     return Promise.reject(new Error('bad config'));
   };
   try {
+    expect(manager.getComponentStatus('db')?.state).toBe('force-stopping');
+    events.length = 0;
+    await manager.registerComponent(app);
     await manager.startComponent('app');
     await request;
     expect(events).toEqual(['db force']);
   } finally {
+    // Also when a check above fails, so the held call ends with this test.
+    lateForce.resolve();
     await manager.unregisterComponent('db', { forceStop: true });
     await manager.stopAllComponents();
     await logger.close();

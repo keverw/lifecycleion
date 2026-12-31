@@ -61,7 +61,8 @@ test("a required component's own startup timeout still rolls back when the bulk 
   // The bulk deadline's timer is the first one the startup creates, armed with what the
   // budget has left once the startup's own setup has run.
   const bulkTimer = captured[0];
-  expect(bulkTimer?.ms).toBeGreaterThan(9_900);
+  // Well over the start's own 50 ms, with room for a pause while the startup sets it.
+  expect(bulkTimer?.ms).toBeGreaterThan(5_000);
   expect(bulkTimer?.ms).toBeLessThanOrEqual(10_000);
 
   // Wait until `b`'s own 50ms timer exists: `a` is up and `b` is starting.

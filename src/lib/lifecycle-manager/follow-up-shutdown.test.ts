@@ -425,10 +425,13 @@ test('a stall whose retry outlasts every shutdown sets off one follow-up, not on
   Object.defineProperty(stuck, 'shutdownForceTimeoutMS', { value: testMS(40) });
   await manager.registerComponent(stuck);
   await manager.startComponent('stuck');
-  let completions = 0;
-  manager.on('lifecycle-manager:shutdown-completed', () => {
-    completions++;
-  });
+  const codes: (string | undefined)[] = [];
+  manager.on(
+    'lifecycle-manager:shutdown-completed',
+    ({ code }: { code?: string }) => {
+      codes.push(code);
+    },
+  );
   const { release } = claimReports();
   try {
     expect(
@@ -436,8 +439,8 @@ test('a stall whose retry outlasts every shutdown sets off one follow-up, not on
     ).toBe('shutdown_timeout');
     await sleep(testMS(500));
     // The first stall wakes one follow-up, which retries it. That retry failing again
-    // wakes nothing.
-    expect(completions).toBe(2);
+    // wakes nothing. Both ran out of budget with the stop or its retry still going.
+    expect(codes).toEqual(['shutdown_timeout', 'shutdown_timeout']);
   } finally {
     release();
     await logger.close();

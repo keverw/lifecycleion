@@ -558,7 +558,7 @@ test('a warning hook whose own timer is due after the warning timeout is reporte
   );
 
   try {
-    await manager.stopAllComponents({ timeoutMS: 5000 });
+    await manager.stopAllComponents({ timeoutMS: testMS(5000) });
     // The blocking hook returned past the deadline too: both are late.
     expect(timedOut).toHaveLength(2);
     expect(timedOut).toContain(calledFirst[0]);

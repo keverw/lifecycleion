@@ -710,13 +710,13 @@ test('signals come off for a start that hangs after a shutdown whose own keepStu
   const signals = fakeSignals(manager);
   const app = manager.getComponentInstance('app') as Plain;
   app.getDependencies = () => [];
-  Object.defineProperty(app, 'startupTimeoutMS', { value: 120 });
+  Object.defineProperty(app, 'startupTimeoutMS', { value: testMS(120) });
   try {
     await manager.startComponent('other');
     const starting = manager.startComponent('app');
     const result = await manager.stopAllComponents({
       keepStuckDependencies: false,
-      timeoutMS: 30,
+      timeoutMS: testMS(30),
     });
     expect(result.code).toBe('shutdown_timeout');
     expect(signals.isAttached()).toBe(true);

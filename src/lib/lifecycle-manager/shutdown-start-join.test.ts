@@ -499,14 +499,14 @@ test('shutdown promptly reports an unresolved bulk-timed-out start with nothing 
     return new Promise<void>(() => {});
   };
   await manager.registerComponent(worker);
-  expect((await manager.startAllComponents({ timeoutMS: 50 })).code).toBe(
-    'startup_timeout',
-  );
+  expect(
+    (await manager.startAllComponents({ timeoutMS: testMS(50) })).code,
+  ).toBe('startup_timeout');
   // A genuinely pending start: the budget did not run out before the hook was called.
   expect(didEnterStart).toBe(true);
   expect(manager.getRunningComponentNames()).toEqual([]);
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 1000 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(400) });
     expect(result.success).toBe(false);
     expect(result.timedOut).toBeUndefined();
     expect(result.reason).toContain('worker');

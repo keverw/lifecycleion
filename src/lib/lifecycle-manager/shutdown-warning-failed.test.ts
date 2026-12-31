@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import type { LifecycleManagerEventMap } from './events';
 import type { LifecycleManager } from './lifecycle-manager';
 import { Plain, deferred, setup } from './test-helpers';
@@ -251,7 +252,9 @@ test("a hook that rejects in its deadline's own timer turn is reported only as t
 });
 
 test('a shutdown timeout shorter than the warning timeout announces the warning outcomes before shutdown-completed', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 10_000 });
+  const { logger, manager } = setup({
+    shutdownWarningTimeoutMS: testMS(10_000),
+  });
   const a = new Plain(logger, 'a');
   Object.assign(a, {
     onShutdownWarning: (): Promise<void> => new Promise<void>(() => {}),
@@ -271,9 +274,9 @@ test('a shutdown timeout shorter than the warning timeout announces the warning 
 
   try {
     const startedAt = Date.now();
-    const result = await manager.stopAllComponents({ timeoutMS: 50 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(50) });
     expect(result.code).toBe('shutdown_timeout');
-    expect(Date.now() - startedAt).toBeLessThan(5000);
+    expect(Date.now() - startedAt).toBeLessThan(testMS(5000));
     expect(order).toEqual([
       'component:shutdown-warning-timeout',
       'lifecycle-manager:shutdown-warning-timeout',

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/test-time-utils';
 import type { Logger } from '../logger';
 import { sleep } from '../sleep';
 import { BaseComponent } from './base-component';
@@ -99,9 +100,9 @@ test('a bulk startup deadline leaves its late start to the component too', async
   });
   await manager.registerComponent(component);
 
-  expect((await manager.startAllComponents({ timeoutMS: 20 })).code).toBe(
-    'startup_timeout',
-  );
+  expect(
+    (await manager.startAllComponents({ timeoutMS: testMS(20) })).code,
+  ).toBe('startup_timeout');
   expect(component.signals[0].aborted).toBe(true);
   component.gate.resolve();
   await sleep(10);

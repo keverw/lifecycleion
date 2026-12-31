@@ -654,7 +654,7 @@ test('an exit behind a requested pass that timed out waits one shutdown budget i
 
 test('an exit whose budget a requested pass spent begins no shutdown after it', async () => {
   const { logger, manager, db, x, handle } = exitHookSetup({
-    shutdownOptions: { timeoutMS: 80 },
+    shutdownOptions: { timeoutMS: testMS(40) },
   });
   const stuck = new Plain(logger, 'stuck');
   const stuckStop = deferred();
@@ -664,7 +664,7 @@ test('an exit whose budget a requested pass spent begins no shutdown after it', 
     initiated++;
   });
   x.start = async (): Promise<void> => {
-    const request = handle().stopAllComponents({ timeoutMS: 200 });
+    const request = handle().stopAllComponents({ timeoutMS: testMS(100) });
     logger.error('fatal', { exitCode: 1 });
     await request;
   };
@@ -675,7 +675,7 @@ test('an exit whose budget a requested pass spent begins no shutdown after it', 
   await manager.startComponent('stuck');
   try {
     await manager.startComponent('x');
-    for (let i = 0; i < 100 && !logger.didExit; i++) {
+    for (let i = 0; i < 400 && !logger.didExit; i++) {
       await sleep(5);
     }
     expect(logger.didExit).toBe(true);
