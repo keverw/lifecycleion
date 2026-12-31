@@ -199,6 +199,8 @@ test('a force retry still running is not started again by the next pass', async 
       }
       return forceGate.promise;
     };
+  // Its own limit is off, so only the pass gives up on the held call.
+  Object.defineProperty(a, 'shutdownForceTimeoutMS', { value: 0 });
   await manager.registerComponent(a);
   await manager.startComponent('a');
 

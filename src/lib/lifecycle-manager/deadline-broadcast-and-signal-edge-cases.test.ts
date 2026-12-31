@@ -1,4 +1,4 @@
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, spyOn } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { BaseComponent } from './base-component';
@@ -453,12 +453,20 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
   const { logger } = setup();
   const gate = deferred();
   let stops = 0;
+  // Both timers are due at the same deadline, give or take a millisecond, so the inner
+  // one is moved later: the start then always resolves between the two. Only by 10 ms, so
+  // that one left running would still fire before the test ends.
+  const setTimer = globalThis.setTimeout;
+  const timers = spyOn(globalThis, 'setTimeout');
+  let innerTimer = 'not armed';
+  let innerTimerAsStartResolved: string | undefined;
   const service = logger.service.bind(logger);
   logger.service = (name) => {
     const scoped = service(name);
     const warn = scoped.warn.bind(scoped);
     scoped.warn = (...args) => {
       if (args[0] === 'Startup timeout exceeded, returning partial results') {
+        innerTimerAsStartResolved = innerTimer;
         gate.resolve();
       }
       return warn(...args);
@@ -471,10 +479,14 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
   });
   class Component extends BaseComponent {
     public start() {
-      const end = Date.now() + 10;
-      while (Date.now() < end) {
-        /* Shift inner timer registration past the outer timer. */
-      }
+      // The next timer armed is this start's own.
+      timers.mockImplementationOnce(((callback: () => void, ms: number) => {
+        innerTimer = 'armed';
+        return setTimer(() => {
+          innerTimer = 'fired';
+          callback();
+        }, ms + 10);
+      }) as typeof setTimeout);
       return gate.promise;
     }
     public stop() {
@@ -488,10 +500,12 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
     const result = await manager.startAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('startup_timeout');
     expect(result.startedComponents).toEqual([]);
+    expect(innerTimerAsStartResolved).toBe('armed');
     await sleep(20);
     expect(manager.isComponentRunning('deadline-race')).toBe(false);
     expect(stops).toBe(1);
   } finally {
+    timers.mockRestore();
     gate.resolve();
     await manager.stopAllComponents();
   }

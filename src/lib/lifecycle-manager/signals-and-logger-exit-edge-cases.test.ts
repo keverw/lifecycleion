@@ -16,6 +16,7 @@ import {
   sendSignal,
   setup,
   Stalls,
+  stateWithin,
 } from './test-helpers';
 import type { ForceShutdownContext, StartupResult } from './types';
 import {
@@ -864,9 +865,9 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
     await stopAllBesideLateStart(manager, logger, component);
 
     component.gate.resolve();
-    await sleep(testMS(120));
-
-    expect(manager.getComponentStatus('late')?.state).toBe('stalled');
+    expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
+      'stalled',
+    );
     expect(signals.isAttached()).toBe(true);
     expect(signals.detachCalls()).toBe(1);
   });
@@ -908,9 +909,9 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
       const component = new LateStart(logger);
       await stopAllBesideLateStart(manager, logger, component);
       component.gate.resolve();
-      await sleep(testMS(120));
-
-      expect(manager.getComponentStatus('late')?.state).toBe('stalled');
+      expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
+        'stalled',
+      );
       expect(signals.isAttached()).toBe(true);
     } finally {
       release();
@@ -928,9 +929,9 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
       manager.detachSignals();
 
       component.gate.resolve();
-      await sleep(testMS(120));
-
-      expect(manager.getComponentStatus('late')?.state).toBe('stalled');
+      expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
+        'stalled',
+      );
       expect(manager.getSignalStatus().isAttached).toBe(false);
     } finally {
       manager.detachSignals();

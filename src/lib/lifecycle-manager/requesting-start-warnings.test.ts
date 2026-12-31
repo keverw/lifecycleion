@@ -454,6 +454,8 @@ test('a stall that replaces an earlier one while the pass yields for a requestin
     },
     writable: true,
   });
+  // Its own limit is off, so the held call lasts until the test ends it.
+  Object.defineProperty(db, 'shutdownForceTimeoutMS', { value: 0 });
   await manager.registerComponent(db);
   await manager.startComponent('db');
   await manager.stopComponent('db');

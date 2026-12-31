@@ -468,10 +468,13 @@ test('a warning announcement listener does not spend the warning timeout of the 
   await manager.registerComponent(quick);
   await manager.startComponent('quick');
   // The listener spends no real time, so a timer armed before it is looked for instead.
+  // The only other one by then is the shutdown's own, far longer.
   const timers = spyOn(globalThis, 'setTimeout');
   let wasTimerArmed: boolean | undefined;
   manager.on('component:shutdown-warning', () => {
-    wasTimerArmed = timers.mock.calls.some(([, ms]) => ms === testMS(700));
+    wasTimerArmed = timers.mock.calls.some(
+      ([, ms]) => ms !== undefined && ms <= testMS(700),
+    );
     spend(testMS(800));
   });
   manager.on('component:shutdown-warning-completed', () => {
@@ -763,7 +766,9 @@ test.each([
 ] as const)(
   'a warning hook whose promise settles in time is %s when a microtask blocks before the phase resumes',
   async (outcome, shouldFulfill) => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 700 });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: testMS(100),
+    });
     const quick = new Plain(logger, 'quick');
     // Settles at about 5 ms; a microtask queued right after it blocks past the timeout,
     // between the reaction that observes the settlement and the phase's continuation.
@@ -776,7 +781,7 @@ test.each([
             } else {
               reject(new Error('warning failed'));
             }
-            queueMicrotask(() => block(800));
+            queueMicrotask(() => block(testMS(120)));
           }, 5);
         }),
     });
@@ -794,7 +799,7 @@ test.each([
     }
 
     try {
-      await manager.stopAllComponents({ timeoutMS: 5000 });
+      await manager.stopAllComponents({ timeoutMS: testMS(700) });
       expect(outcomes).toEqual([outcome]);
     } finally {
       await manager.stopAllComponents();

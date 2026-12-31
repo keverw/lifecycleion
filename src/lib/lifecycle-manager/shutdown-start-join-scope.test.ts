@@ -210,7 +210,8 @@ for (let depth = 0; depth <= 12; depth++) {
       await manager.stopAllComponents();
       await logger.close();
     }
-  });
+    // Longer than the shutdown's own limit, so a check above is what fails.
+  }, 20_000);
 }
 
 test('a shutdown subscribes to start settlements a bounded number of times as starts settle one by one', async () => {

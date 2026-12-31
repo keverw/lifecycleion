@@ -10719,24 +10719,26 @@ describe('LifecycleManager - Signal Integration', () => {
     test('should allow override of constructor default with parameter', async () => {
       const lifecycle = new LifecycleManager({
         logger,
-        shutdownOptions: { timeoutMS: 100 }, // Short constructor default
+        shutdownOptions: { timeoutMS: 20 }, // Short constructor default
       });
 
       await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow', 300),
+        new SlowStopComponent(logger, 'slow', 60),
       );
       await lifecycle.startAllComponents();
 
       const startTime = Date.now();
 
-      // Override with longer timeout - should wait longer than constructor's 100ms
-      const result = await lifecycle.stopAllComponents({ timeoutMS: 600 });
+      // Override with longer timeout - should wait longer than constructor's 20ms
+      const result = await lifecycle.stopAllComponents({
+        timeoutMS: testMS(600),
+      });
 
       const duration = Date.now() - startTime;
 
-      // Should have waited for component to stop (~300ms), not timed out at 100ms, and
-      // returned once it stopped, before the 600 ms timer fired
-      expect(duration).toBeGreaterThan(250);
+      // Should have waited for component to stop (~60ms), not timed out at 20ms, and
+      // returned once it stopped, before the override's timer fired
+      expect(duration).toBeGreaterThanOrEqual(50);
       expect(result.success).toBe(true);
       expect(result.timedOut).toBeUndefined();
 
@@ -10829,9 +10831,15 @@ describe('LifecycleManager - Signal Integration', () => {
           }
         }
 
-        await lifecycle.registerComponent(
-          new SlowStopWithWarningComponent(logger, { name: 'slow' }),
-        );
+        const slow = new SlowStopWithWarningComponent(logger, { name: 'slow' });
+        // Its own limits are off, so neither can end the held stop first.
+        for (const limit of [
+          'shutdownGracefulTimeoutMS',
+          'shutdownForceTimeoutMS',
+        ]) {
+          Object.defineProperty(slow, limit, { value: 0 });
+        }
+        await lifecycle.registerComponent(slow);
         await lifecycle.startAllComponents();
 
         try {

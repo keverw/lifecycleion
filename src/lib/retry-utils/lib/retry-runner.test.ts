@@ -1,4 +1,5 @@
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
+import { testMS } from '../../internal/test-time-utils';
 import { describe, expect, spyOn, test } from 'bun:test';
 import {
   ATTEMPT_HANDLED,
@@ -717,12 +718,17 @@ describe('RetryRunner', () => {
 
         await started.promise;
 
-        const result = await runner.forceTry({
-          shouldWaitForCompletion: true,
-          shouldAbortRunning: true,
-        });
+        // Limited, so a forced attempt that never starts fails here, with the console and
+        // the listener put back, rather than at the test's own time limit.
+        const result = await Promise.race([
+          runner.forceTry({
+            shouldWaitForCompletion: true,
+            shouldAbortRunning: true,
+          }),
+          raceSentinel(testMS(400), 'hung'),
+        ]);
 
-        expect(result.status).toBe('attempt_success');
+        expect(result).toMatchObject({ status: 'attempt_success' });
         // The first attempt was aborted, and said so while the forced one was running.
         expect(reports).toEqual(['skip', 'success']);
         expect(
@@ -730,6 +736,9 @@ describe('RetryRunner', () => {
         ).toEqual([]);
         expect(events).toEqual([]);
       } finally {
+        // Also when a check above fails, so neither attempt is left waiting.
+        forcedStarted.resolve();
+        abortReported.resolve();
         globalThis.removeEventListener?.('error', onGlobalError);
         restoreConsoleError();
       }
@@ -1113,7 +1122,7 @@ describe('RetryRunner', () => {
       expect(runner.retryTimeRemaining).toBe(-1);
     });
 
-    test('should return remaining time when retry is pending', () => {
+    test('should return remaining time when retry is pending', async () => {
       let attemptCount = 0;
 
       const operation = (reportResult: ReportResult): void => {
@@ -1127,8 +1136,8 @@ describe('RetryRunner', () => {
 
       let currentTime = Date.now();
       const clock = spyOn(Date, 'now').mockImplementation(() => currentTime);
+      const runner = new RetryRunner(policy, operation);
       try {
-        const runner = new RetryRunner(policy, operation);
         void runner.run(false);
 
         // The first attempt fails as it runs, so its retry is already pending, with all of
@@ -1143,6 +1152,8 @@ describe('RetryRunner', () => {
         expect(runner.retryTimeRemaining).toBe(0);
       } finally {
         clock.mockRestore();
+        // The retry's timer is a real one.
+        await runner.cancel();
       }
     });
 

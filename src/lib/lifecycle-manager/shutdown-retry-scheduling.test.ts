@@ -565,7 +565,8 @@ for (let depth = 0; depth <= 60; depth += 2) {
       await manager.stopAllComponents();
       await logger.close();
     }
-  });
+    // Longer than the shutdown's own limit, so a check above is what fails.
+  }, 20_000);
 }
 
 test('a shutdown looks up a stopped chain a bounded number of times while an unrelated start is pending', async () => {
