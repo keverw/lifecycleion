@@ -2929,7 +2929,8 @@ test('a follow-up does not wait for an abandoned start its shutdown would have w
   });
   const db = new Plain(logger, 'db');
   const { component: worker, start } = timedOutWorker(logger, 'worker', ['db']);
-  Object.defineProperty(worker, 'startupTimeoutMS', { value: 400 });
+  // Gives up after the shutdown has timed out, so the follow-up is what meets it.
+  Object.defineProperty(worker, 'startupTimeoutMS', { value: testMS(140) });
   await manager.registerComponent(db);
   await manager.registerComponent(worker);
   const codes: (string | undefined)[] = [];
