@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { deferred, Plain, sendSignal, setup, Stalls } from './test-helpers';
 
 test('an armed retry delivers its signal:shutdown before the force handler runs', async () => {

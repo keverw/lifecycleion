@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { deferred, Plain, setup, Stalls } from './test-helpers';
 
 // The shutdown budget is counted from when the pass is accepted, and read from the
@@ -22,10 +22,7 @@ function spend(ms: number): void {
 
 // The same in real time, for a test that needs a timer to be overdue afterward.
 function block(ms: number): void {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    // busy wait: synchronous caller code
-  }
+  Bun.sleepSync(ms);
 }
 
 test('time spent in shutdown-initiated listeners counts against the budget', async () => {

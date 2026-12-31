@@ -22,7 +22,7 @@ import {
   lifecycleManagerErrCodes,
 } from './errors';
 import type { LifecycleManagerEventMap } from './events';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { coreOf, deferred, holdStop } from './test-helpers';
 import {
@@ -10882,8 +10882,13 @@ describe('LifecycleManager - Signal Integration', () => {
 
           // A second pass is allowed, and waits for the stop still in flight.
           const secondStopping = lifecycle.stopAllComponents();
-          // Time for the pass to be waiting before the stop ends.
+          let hasSecondSettled = false;
+          void secondStopping.then(() => {
+            hasSecondSettled = true;
+          });
+          // Time for a pass that did not wait to answer.
           await sleep(20);
+          expect(hasSecondSettled).toBe(false);
           finishStop.resolve();
           const secondShutdown = await secondStopping;
           expect(secondShutdown.success).toBe(true);

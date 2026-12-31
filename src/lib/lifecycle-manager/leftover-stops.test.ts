@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { sleep } from '../sleep';
 import { LifecycleManagerEvents } from './events';

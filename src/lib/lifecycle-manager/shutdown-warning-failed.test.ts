@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import type { LifecycleManagerEventMap } from './events';
 import type { LifecycleManager } from './lifecycle-manager';
 import { Plain, deferred, setup } from './test-helpers';

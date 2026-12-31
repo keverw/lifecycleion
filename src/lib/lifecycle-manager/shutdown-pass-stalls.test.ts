@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import type { LifecycleManager } from './lifecycle-manager';
 import { coreOf, deferred, Plain, setup } from './test-helpers';
 
@@ -406,8 +406,10 @@ test('a force retry from an earlier pass that succeeds while the pass waits is r
         return forceRetry.promise;
       },
     });
+    // Its own limit is off, so it cannot end the retry before the shutdown does.
+    Object.defineProperty(worker, 'shutdownForceTimeoutMS', { value: 0 });
     const first = await manager.stopAllComponents({
-      timeoutMS: 200,
+      timeoutMS: testMS(70),
       retryStalled: true,
     });
     expect(isForceEntered).toBe(true);

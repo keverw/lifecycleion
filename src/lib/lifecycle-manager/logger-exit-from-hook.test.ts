@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -8,6 +8,7 @@ import type { ShutdownResult } from './types';
 import {
   coreOf,
   deferred,
+  holdStop,
   Plain,
   sendSignal,
   setup,
@@ -615,12 +616,11 @@ test('the exit shutdown that follows a requested pass reads no logger getter as 
 
 test('an exit behind a requested pass that timed out waits one shutdown budget in all', async () => {
   const { logger, manager, db, x, handle } = exitHookSetup({
-    shutdownOptions: { timeoutMS: 1500 },
+    shutdownOptions: { timeoutMS: testMS(300) },
   });
   // Its stop outlasts both passes.
   const stuck = new Plain(logger, 'stuck');
-  const stuckStop = deferred();
-  stuck.stop = () => stuckStop.promise;
+  const finishStuckStop = holdStop(stuck);
   let exitedAt: number | undefined;
   logger.on<{ eventType: string }>('logger', ({ eventType }) => {
     if (eventType === 'exit-process' && exitedAt === undefined) {
@@ -645,9 +645,9 @@ test('an exit behind a requested pass that timed out waits one shutdown budget i
     }
     expect(logger.didExit).toBe(true);
     // One budget from the exit, with room for a slow runner: not a second full one.
-    expect((exitedAt ?? Infinity) - requestedAt).toBeLessThan(2800);
+    expect((exitedAt ?? Infinity) - requestedAt).toBeLessThan(testMS(560));
   } finally {
-    stuckStop.resolve();
+    finishStuckStop();
     await logger.close();
   }
 }, 10_000);

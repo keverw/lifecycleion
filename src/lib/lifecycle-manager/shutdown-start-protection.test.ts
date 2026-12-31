@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { deferred, Plain, setup } from './test-helpers';
 
 for (const isDatabaseFirst of [false, true]) {

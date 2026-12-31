@@ -1,6 +1,6 @@
 // Edge cases of signal attach and detach, shutdown signals and escalation, and logger.exit().
 import { describe, test, expect, spyOn } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';

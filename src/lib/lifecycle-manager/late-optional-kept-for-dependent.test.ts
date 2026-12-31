@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { LifecycleManager } from './lifecycle-manager';
@@ -694,10 +694,7 @@ test('a startup whose deadline a listener passes after a late optional start fai
   manager.on('component:started', ({ name }: { name: string }) => {
     if (name === 'dependent') {
       // Spends the rest of the budget before the startup's timer can fire.
-      const until = Date.now() + testMS(150);
-      while (Date.now() < until) {
-        // busy
-      }
+      Bun.sleepSync(testMS(150));
     }
   });
 
@@ -823,10 +820,7 @@ test('a required stop reported by the timeout log after a late start failed to a
   manager.on('component:started', ({ name }: { name: string }) => {
     if (name === 'dependent') {
       // Spends the rest of the budget before the startup's timer can fire.
-      const until = Date.now() + testMS(150);
-      while (Date.now() < until) {
-        // busy
-      }
+      Bun.sleepSync(testMS(150));
     }
   });
 
@@ -861,10 +855,7 @@ test('a startup whose reconciliation spends the budget after a late start failed
     get: () => {
       if (isSlowOnce) {
         isSlowOnce = false;
-        const until = Date.now() + testMS(150);
-        while (Date.now() < until) {
-          // busy
-        }
+        Bun.sleepSync(testMS(150));
       }
       return true;
     },

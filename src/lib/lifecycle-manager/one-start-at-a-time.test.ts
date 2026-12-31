@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { deferred, Plain, setup, Stalls } from './test-helpers';
 
 // One `start()` at a time per instance: while an earlier call is still running - one the

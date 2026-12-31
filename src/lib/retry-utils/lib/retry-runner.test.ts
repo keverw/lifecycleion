@@ -1,5 +1,5 @@
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
-import { testMS } from '../../internal/test-time-utils';
+import { testMS } from '../../internal/time-test-utils';
 import { describe, expect, spyOn, test } from 'bun:test';
 import {
   ATTEMPT_HANDLED,

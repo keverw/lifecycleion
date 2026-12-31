@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { sleep } from '../sleep';
 import { LifecycleManager } from './lifecycle-manager';
@@ -1467,6 +1467,8 @@ for (const shouldKeep of [true, false]) {
       }
       const user = new Plain(logger, 'user', ['app']);
       user.stop = () => userStop.promise;
+      // Its own limit is off, so it cannot end the stop before the shutdown does.
+      Object.defineProperty(user, 'shutdownGracefulTimeoutMS', { value: 0 });
       for (const component of [db, app, user, new Plain(logger, 'other')]) {
         await manager.registerComponent(component);
       }
@@ -1490,7 +1492,7 @@ for (const shouldKeep of [true, false]) {
         }
         const stopping = manager.stopAllComponents({
           keepStuckDependencies: shouldKeep,
-          timeoutMS: 200,
+          timeoutMS: testMS(70),
         });
         if (timing === 'during') {
           await comeUp();

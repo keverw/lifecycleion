@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import type { Logger } from '../logger';
 import { BaseComponent } from './base-component';
 import { Plain, setup } from './test-helpers';

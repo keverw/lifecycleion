@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { LifecycleManagerOptions, ShutdownResult } from './types';
 import { raceSentinel } from '../internal/race-sentinel-test-utils';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 

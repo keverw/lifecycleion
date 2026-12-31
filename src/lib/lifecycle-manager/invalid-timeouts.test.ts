@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { testMS } from '../internal/test-time-utils';
+import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { MAX_TIMER_MS } from '../internal/timer-limits';
 import { BaseComponent } from './base-component';
