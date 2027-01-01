@@ -273,7 +273,7 @@ test('a pending late start without dependencies is still incomplete with no shut
 });
 
 for (const timeoutMS of [undefined, 100, 0]) {
-  test(`a start can await its own shutdown request without consuming the deadline (${timeoutMS ?? 'default'})`, async () => {
+  test(`a start can await its own shutdown request without consuming the deadline (budget: ${timeoutMS === undefined ? 'default' : timeoutMS === 0 ? 'none' : 'limited'})`, async () => {
     const { logger, manager } = setup();
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);
@@ -304,7 +304,7 @@ for (const timeoutMS of [undefined, 100, 0]) {
 }
 
 for (const timeoutMS of [undefined, 100, 0]) {
-  test(`a start that yields can await its own shutdown through its lifecycle handle (${timeoutMS ?? 'default'})`, async () => {
+  test(`a start that yields can await its own shutdown through its lifecycle handle (budget: ${timeoutMS === undefined ? 'default' : timeoutMS === 0 ? 'none' : 'limited'})`, async () => {
     const { logger, manager } = setup();
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);

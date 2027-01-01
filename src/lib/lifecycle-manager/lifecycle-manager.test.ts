@@ -10722,9 +10722,12 @@ describe('LifecycleManager - Signal Integration', () => {
         shutdownOptions: { timeoutMS: testMS(20) }, // Short constructor default
       });
 
-      await lifecycle.registerComponent(
-        new SlowStopComponent(logger, 'slow', testMS(60)),
-      );
+      const component = new SlowStopComponent(logger, 'slow', testMS(60));
+      // Its own limit is off, so only the shutdown's applies.
+      Object.defineProperty(component, 'shutdownGracefulTimeoutMS', {
+        value: 0,
+      });
+      await lifecycle.registerComponent(component);
       await lifecycle.startAllComponents();
 
       const startTime = Date.now();

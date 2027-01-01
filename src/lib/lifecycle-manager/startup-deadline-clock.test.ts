@@ -3,7 +3,7 @@ import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { LifecycleManager } from './lifecycle-manager';
-import { Plain, setup } from './test-helpers';
+import { deferred, Plain, setup } from './test-helpers';
 
 // A bulk startup's budget is a point in time: synchronous caller code can spend it
 // before the timer ever runs, and the startup reads the clock where that matters. The
@@ -283,11 +283,10 @@ test('a start the bulk deadline skips keeps its timed-out state and last error, 
   const { logger, manager } = setup();
   const late = new Plain(logger, 'late');
   let starts = 0;
+  const start = deferred();
   late.start = () => {
     starts++;
-    return new Promise<void>((_, reject) => {
-      setTimeout(() => reject(new Error('gave up')), 30);
-    });
+    return start.promise;
   };
   Object.defineProperty(late, 'startupTimeoutMS', {
     configurable: true,
@@ -297,7 +296,9 @@ test('a start the bulk deadline skips keeps its timed-out state and last error, 
   expect((await manager.startComponent('late')).code).toBe(
     'component_startup_timeout',
   );
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  // The start gives up only now that it has timed out, however slow the runner is.
+  start.reject(new Error('gave up'));
+  await new Promise((resolve) => setTimeout(resolve, 20));
   expect(manager.getComponentStatus('late')?.state).toBe('starting-timed-out');
   const lastError = manager.getComponentStatus('late')?.lastError;
   expect(lastError).toBeDefined();
@@ -332,7 +333,8 @@ test('a bulk timeout reports the whole budget, however much of it was left at th
   const { logger, manager } = setup();
   const first = new Plain(logger, 'first');
   first.start = () => {
-    block(testMS(25));
+    // Part of the budget, with most of it left for `second` to start in.
+    block(testMS(10));
     return Promise.resolve();
   };
   const second = new Plain(logger, 'second', ['first']);
@@ -340,15 +342,16 @@ test('a bulk timeout reports the whole budget, however much of it was left at th
   Object.defineProperty(second, 'ownsLateStartCleanup', { value: true });
   await manager.registerComponent(first);
   await manager.registerComponent(second);
-  const reported: number[] = [];
+  const reported: { name: string; timeoutMS: number }[] = [];
   manager.on('component:start-timeout', (event: unknown) => {
-    reported.push((event as { timeoutMS: number }).timeoutMS);
+    const { name, timeoutMS } = event as { name: string; timeoutMS: number };
+    reported.push({ name, timeoutMS });
   });
 
   try {
     const result = await manager.startAllComponents({ timeoutMS: testMS(50) });
     expect(result.code).toBe('startup_timeout');
-    expect(reported).toEqual([testMS(50)]);
+    expect(reported).toEqual([{ name: 'second', timeoutMS: testMS(50) }]);
   } finally {
     await manager.stopAllComponents();
     await logger.close();

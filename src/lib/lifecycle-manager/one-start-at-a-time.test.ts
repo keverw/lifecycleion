@@ -1094,11 +1094,9 @@ test('a start that fulfills just past the bulk startup deadline cannot be starte
   worker.start = () => {
     events.push('start');
     if (events.length === 1) {
-      const until = Date.now() + testMS(75);
-      while (Date.now() < until) {
-        // Spend the bulk budget synchronously, then fulfill. The budget is wide enough
-        // for the startup's own setup on a slow runner, which counts against it too.
-      }
+      // Spend the bulk budget synchronously, then fulfill. The budget is wide enough
+      // for the startup's own setup on a slow runner, which counts against it too.
+      Bun.sleepSync(testMS(75));
     }
     return Promise.resolve();
   };
@@ -1174,11 +1172,9 @@ test('a start-timeout listener cannot start again a start that fulfilled past th
   worker.start = () => {
     events.push('start');
     if (events.length === 1) {
-      const until = Date.now() + testMS(75);
-      while (Date.now() < until) {
-        // Spend the bulk budget synchronously, then fulfill. The budget is wide enough
-        // for the startup's own setup on a slow runner, which counts against it too.
-      }
+      // Spend the bulk budget synchronously, then fulfill. The budget is wide enough
+      // for the startup's own setup on a slow runner, which counts against it too.
+      Bun.sleepSync(testMS(75));
     }
     return Promise.resolve();
   };

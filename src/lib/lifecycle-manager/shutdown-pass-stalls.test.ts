@@ -501,18 +501,16 @@ test('failed stops that recover during the pass are not checked again', async ()
   }
 });
 
-function busyWait(ms: number): void {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    // Holds the thread past the deadline, so continuations run before its timer.
-  }
+// Holds the thread past the deadline, so continuations run before its timer.
+function block(ms: number): void {
+  Bun.sleepSync(ms);
 }
 
 test('a last stop that succeeds past the deadline before its timer runs answers shutdown_timeout', async () => {
   const { logger, manager } = setup();
   const worker = new Plain(logger, 'worker');
   worker.stop = () => {
-    busyWait(testMS(60));
+    block(testMS(60));
     return Promise.resolve();
   };
   await manager.registerComponent(worker);
@@ -534,7 +532,7 @@ test('a joined failure recorded past the deadline before its timer runs answers 
   let forceCalls = 0;
   cache.onShutdownForce = () => {
     forceCalls++;
-    busyWait(testMS(80));
+    block(testMS(80));
     throw new Error('force failed');
   };
   await manager.registerComponent(cache);
@@ -615,7 +613,7 @@ test('a pass whose last step skips a stall past the deadline answers shutdown_ti
     Object.defineProperty(worker, 'onShutdownForce', {
       configurable: true,
       get: (): undefined => {
-        busyWait(testMS(60));
+        block(testMS(60));
         return undefined;
       },
     });
@@ -651,7 +649,7 @@ test('final accounting that reads dependencies past the deadline answers shutdow
     configurable: true,
     value: (): string[] => {
       if (isHeadStopped) {
-        busyWait(testMS(60));
+        block(testMS(60));
       }
       return ['db'];
     },
@@ -705,7 +703,7 @@ test('no stop starts once dependency reads have spent the budget', async () => {
     configurable: true,
     value: (): string[] => {
       if (isReadSlow) {
-        busyWait(testMS(60));
+        block(testMS(60));
       }
       return ['dbx'];
     },

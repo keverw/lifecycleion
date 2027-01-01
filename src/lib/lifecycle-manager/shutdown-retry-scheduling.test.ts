@@ -73,10 +73,13 @@ test('a shutdown stops a dependency another caller released while it waits on an
       'stopped',
       testMS(100),
     );
-    const { stoppedComponents } = await stopping;
-    expect(stoppedComponents).toContain('database');
     expect(databaseState).toBe('stopped');
+    // Long enough for a wrong stop of `slow-database` to show.
+    await sleep(20);
     expect(manager.getComponentStatus('slow-database')?.state).toBe('running');
+    // Both states were read with `other` still starting: let the shutdown finish.
+    otherStart.resolve();
+    expect((await stopping).stoppedComponents).toContain('database');
   } finally {
     workerStop.resolve();
     otherStart.resolve();
@@ -286,12 +289,15 @@ for (const variant of [
         'stopped',
         testMS(120),
       );
-      const { stoppedComponents } = await stopping;
-      expect(stoppedComponents).toContain('database');
       expect(databaseState).toBe('stopped');
+      // Long enough for a wrong stop of `slow-database` to show.
+      await sleep(20);
       expect(manager.getComponentStatus('slow-database')?.state).toBe(
         'running',
       );
+      // Both states were read with `other` still starting: let the shutdown finish.
+      otherStart.resolve();
+      expect((await stopping).stoppedComponents).toContain('database');
     } finally {
       release();
       workerStart.resolve();
@@ -410,10 +416,13 @@ test('a shutdown stops a dependency whose other-caller stop ended while another 
       'stopped',
       testMS(100),
     );
-    const { stoppedComponents } = await stopping;
-    expect(stoppedComponents).toContain('database-2');
     expect(databaseState).toBe('stopped');
+    // Long enough for a wrong stop of `database-1` to show.
+    await sleep(20);
     expect(manager.getComponentStatus('database-1')?.state).toBe('running');
+    // Both states were read with `worker-1` still stopping: let the shutdown finish.
+    finishStops[0]();
+    expect((await stopping).stoppedComponents).toContain('database-2');
   } finally {
     for (const finishStop of finishStops) {
       finishStop();
@@ -479,10 +488,13 @@ test('a shutdown stops a dependency a late start cleanup released while another 
       'stopped',
       testMS(100),
     );
-    const { stoppedComponents } = await stopping;
-    expect(stoppedComponents).toContain('database-2');
     expect(databaseState).toBe('stopped');
+    // Long enough for a wrong stop of `database-1` to show.
+    await sleep(20);
     expect(manager.getComponentStatus('database-1')?.state).toBe('running');
+    // Both states were read with the first cleanup still running: let the shutdown finish.
+    finishStops[0]();
+    expect((await stopping).stoppedComponents).toContain('database-2');
   } finally {
     release();
     for (const finishStop of finishStops) {

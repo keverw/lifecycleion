@@ -54,14 +54,17 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
         'stopped',
         testMS(100),
       );
-      const { stoppedComponents } = await stopping;
-      expect(stoppedComponents).toContain('database');
       expect(databaseState).toBe('stopped');
       expect(manager.getComponentStatus('worker')?.state).toBe('stopped');
-      // `slow-worker` still starting keeps what it uses up.
+      // `slow-worker` still starting keeps what it uses up: long enough for a wrong
+      // stop of it to show.
+      await sleep(20);
       expect(manager.getComponentStatus('slow-database')?.state).toBe(
         'running',
       );
+      // All were read with `slow-worker` still starting: let the shutdown finish.
+      slowStart.resolve();
+      expect((await stopping).stoppedComponents).toContain('database');
     } finally {
       slowStart.resolve();
       workerStart.resolve();
@@ -272,10 +275,7 @@ test('a shutdown whose budget runs out during the warning phase begins no start 
     if (pass) {
       passRef = new WeakRef(pass);
     }
-    const until = Date.now() + testMS(60);
-    while (Date.now() < until) {
-      // Busy.
-    }
+    Bun.sleepSync(testMS(60));
   };
   for (const component of [database, worker]) {
     await manager.registerComponent(component);
@@ -451,13 +451,16 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
         testMS(150),
       );
       const workerState = manager.getComponentStatus('worker')?.state;
-      const { stoppedComponents } = await stopping;
-      expect(stoppedComponents).toContain('database');
       expect(workerState).toBe('stopped');
       expect(databaseState).toBe('stopped');
+      // Long enough for a wrong stop of `slow-database` to show.
+      await sleep(20);
       expect(manager.getComponentStatus('slow-database')?.state).toBe(
         'running',
       );
+      // All were read with `slow-worker` still starting: let the shutdown finish.
+      slowStart.resolve();
+      expect((await stopping).stoppedComponents).toContain('database');
     } finally {
       release();
       slowStart.resolve();

@@ -394,10 +394,8 @@ test('bulk deadline skips later components after synchronous work exhausts the b
   class Component extends BaseComponent {
     public start() {
       starts.push(this.getName());
-      const end = Date.now() + testMS(60);
-      while (Date.now() < end) {
-        /* Simulate synchronous startup work. */
-      }
+      // Simulate synchronous startup work.
+      Bun.sleepSync(testMS(60));
     }
     public stop() {}
   }
@@ -571,10 +569,8 @@ test.each([false, true])(
       // Cross the deadline after the inner start has checked it. In the
       // microtask case this work sits ahead of the parent's await continuation.
       const exhaustBudget = (): void => {
-        const end = Date.now() + testMS(120);
-        while (Date.now() < end) {
-          // Model expensive completion observers while a timer becomes due.
-        }
+        // Model expensive completion observers while a timer becomes due.
+        Bun.sleepSync(testMS(120));
       };
       if (useMicrotaskDelay) {
         queueMicrotask(exhaustBudget);
