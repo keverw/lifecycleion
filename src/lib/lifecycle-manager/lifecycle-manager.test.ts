@@ -10842,6 +10842,7 @@ describe('LifecycleManager - Signal Integration', () => {
         await lifecycle.registerComponent(slow);
         await lifecycle.startAllComponents();
 
+        let secondStopping: Promise<unknown> | undefined;
         try {
           const result = await lifecycle.stopAllComponents({
             timeoutMS: testMS(20),
@@ -10881,16 +10882,17 @@ describe('LifecycleManager - Signal Integration', () => {
           expect(healthCalls).toBe(0);
 
           // A second pass is allowed, and waits for the stop still in flight.
-          const secondStopping = lifecycle.stopAllComponents();
+          const second = lifecycle.stopAllComponents();
+          secondStopping = second;
           let hasSecondSettled = false;
-          void secondStopping.then(() => {
+          void second.then(() => {
             hasSecondSettled = true;
           });
           // Time for a pass that did not wait to answer.
           await sleep(20);
           expect(hasSecondSettled).toBe(false);
           finishStop.resolve();
-          const secondShutdown = await secondStopping;
+          const secondShutdown = await second;
           expect(secondShutdown.success).toBe(true);
           expect(lifecycle.getComponentStatus('slow')?.state).toBe('stopped');
           expect(warningCalls).toBe(1);
@@ -10899,6 +10901,7 @@ describe('LifecycleManager - Signal Integration', () => {
         } finally {
           // Also when a check above fails, so the held stop ends with this test.
           finishStop.resolve();
+          await secondStopping;
           await lifecycle.stopAllComponents();
         }
       },

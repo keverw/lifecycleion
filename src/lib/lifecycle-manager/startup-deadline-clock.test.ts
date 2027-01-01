@@ -188,12 +188,14 @@ test('a startup whose budget is spent before its order is read reads no dependen
 test('a dependency read that spends the budget is the last one the startup makes', async () => {
   const { logger, manager } = setup();
   const reads: string[] = [];
+  // Only the startup's own read is slow, not those of registration and cleanup.
+  let isSlow = false;
   for (const name of ['first', 'second', 'third']) {
     const component = new Plain(logger, name);
     Object.defineProperty(component, 'dependencies', {
       get: () => {
         reads.push(name);
-        if (name === 'first') {
+        if (isSlow && name === 'first') {
           block(testMS(100));
         }
         return [];
@@ -204,11 +206,14 @@ test('a dependency read that spends the budget is the last one the startup makes
   reads.length = 0;
 
   try {
+    isSlow = true;
     const result = await manager.startAllComponents({ timeoutMS: testMS(50) });
+    isSlow = false;
     expect(result.code).toBe('startup_timeout');
     expect(result.startedComponents).toEqual([]);
     expect(reads).toEqual(['first']);
   } finally {
+    isSlow = false;
     await manager.stopAllComponents();
     await logger.close();
   }

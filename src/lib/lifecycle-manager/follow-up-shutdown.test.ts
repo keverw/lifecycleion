@@ -563,17 +563,18 @@ test('a follow-up queued before another shutdown does not run that shutdown’s 
       manager.startComponent('second'),
     ];
     await sleep(30);
-    await manager.stopAllComponents({ timeoutMS: 20 });
-    let completions = 0;
-    manager.on('lifecycle-manager:shutdown-completed', () => {
-      completions++;
+    await manager.stopAllComponents({ timeoutMS: testMS(20) });
+    // Counted as they begin: a follow-up that should not run could outlast the wait below.
+    let shutdowns = 0;
+    manager.on('lifecycle-manager:shutdown-initiated', () => {
+      shutdowns++;
     });
     first.start.reject(new Error('late start failed'));
     await starting[0];
     // Before the follow-up's timer turn: this shutdown stops `db-a` itself.
-    await manager.stopAllComponents({ timeoutMS: 20 });
+    await manager.stopAllComponents({ timeoutMS: testMS(20) });
     await sleep(30);
-    expect(completions).toBe(1);
+    expect(shutdowns).toBe(1);
     expect(manager.getComponentStatus('db-b')?.state).toBe('running');
   } finally {
     release();

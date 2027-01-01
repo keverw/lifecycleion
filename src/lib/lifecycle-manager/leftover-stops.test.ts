@@ -1676,6 +1676,10 @@ for (const source of ['shutdown', 'shutdown it stalled after'] as const) {
     if (isLate) {
       app.stop = () => stopping.promise;
     }
+    let hasFollowUpCompleted = false;
+    manager.on('lifecycle-manager:shutdown-completed', (data: unknown) => {
+      hasFollowUpCompleted ||= (data as { isFollowUp: boolean }).isFollowUp;
+    });
     await manager.registerComponent(db);
     await manager.registerComponent(app);
     try {
@@ -1687,6 +1691,11 @@ for (const source of ['shutdown', 'shutdown it stalled after'] as const) {
       expect(result.success).toBe(false);
       stopping.reject(new Error('stop failed'));
       await waitFor(() => manager.getStalledComponentNames().length > 0);
+      if (isLate) {
+        // The late stall sets off a follow-up shutdown, which refuses starts until it ends.
+        await waitFor(() => hasFollowUpCompleted);
+        expect(hasFollowUpCompleted).toBe(true);
+      }
       expect(manager.getStalledComponentNames()).toEqual(['app']);
       await manager.stopComponent('db', {
         allowStopWithRunningDependents: true,
@@ -1696,7 +1705,7 @@ for (const source of ['shutdown', 'shutdown it stalled after'] as const) {
         forceStalled: true,
         allowNonRunningDependencies: true,
       });
-      expect(forced.success).toBe(false);
+      expect(forced.code).toBe('error');
       expect(manager.getStalledComponentNames()).toEqual(['app']);
       await manager.startComponent('db');
       opening.resolve();
