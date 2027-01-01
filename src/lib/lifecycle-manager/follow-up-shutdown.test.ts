@@ -894,12 +894,13 @@ test('what a rollback kept up for a late cleanup that stalled is stopped once th
   Object.defineProperty(worker, 'shutdownGracefulTimeoutMS', { value: 60 });
   // Fails the startup with the late start's cleanup still stopping it.
   const failing = new Plain(logger, 'failing');
+  const badConfig = new Error('bad config');
   failing.start = async (): Promise<void> => {
     workerStart.resolve();
     await waitFor(
       () => manager.getComponentStatus('worker')?.state === 'stopping',
     );
-    throw new Error('bad config');
+    throw badConfig;
   };
   Object.assign(worker, {
     onShutdownForce: (): void => {
@@ -911,7 +912,10 @@ test('what a rollback kept up for a late cleanup that stalled is stopped once th
   await manager.registerComponent(failing);
   const { release } = claimReports();
   try {
-    expect((await manager.startAllComponents()).success).toBe(false);
+    // That exact error: a wait that ran out in `start()` fails the startup too.
+    const startup = await manager.startAllComponents();
+    expect(startup.success).toBe(false);
+    expect(startup.error).toBe(badConfig);
     await waitFor(() => manager.getStalledComponentNames().length > 0);
     expect(manager.getStalledComponentNames()).toEqual(['worker']);
     expect(manager.getComponentStatus('db')?.state).toBe('running');
