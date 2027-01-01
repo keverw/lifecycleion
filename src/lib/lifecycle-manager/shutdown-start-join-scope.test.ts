@@ -58,7 +58,7 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
       expect(manager.getComponentStatus('worker')?.state).toBe('stopped');
       // `slow-worker` still starting keeps what it uses up: long enough for a wrong
       // stop of it to show.
-      await sleep(20);
+      await sleep(testMS(20));
       expect(manager.getComponentStatus('slow-database')?.state).toBe(
         'running',
       );
@@ -454,7 +454,7 @@ for (const order of ['slow pair first', 'slow pair last'] as const) {
       expect(workerState).toBe('stopped');
       expect(databaseState).toBe('stopped');
       // Long enough for a wrong stop of `slow-database` to show.
-      await sleep(20);
+      await sleep(testMS(20));
       expect(manager.getComponentStatus('slow-database')?.state).toBe(
         'running',
       );

@@ -298,7 +298,7 @@ test('a start the bulk deadline skips keeps its timed-out state and last error, 
   );
   // The start gives up only now that it has timed out, however slow the runner is.
   start.reject(new Error('gave up'));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => setTimeout(resolve, testMS(20)));
   expect(manager.getComponentStatus('late')?.state).toBe('starting-timed-out');
   const lastError = manager.getComponentStatus('late')?.lastError;
   expect(lastError).toBeDefined();
@@ -349,9 +349,9 @@ test('a bulk timeout reports the whole budget, however much of it was left at th
   });
 
   try {
-    const result = await manager.startAllComponents({ timeoutMS: testMS(50) });
+    const result = await manager.startAllComponents({ timeoutMS: testMS(100) });
     expect(result.code).toBe('startup_timeout');
-    expect(reported).toEqual([{ name: 'second', timeoutMS: testMS(50) }]);
+    expect(reported).toEqual([{ name: 'second', timeoutMS: testMS(100) }]);
   } finally {
     await manager.stopAllComponents();
     await logger.close();
