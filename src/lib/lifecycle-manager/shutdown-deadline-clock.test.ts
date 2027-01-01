@@ -464,14 +464,9 @@ test('a warning announcement listener does not spend the warning timeout of the 
   });
   await manager.registerComponent(quick);
   await manager.startComponent('quick');
-  // The listener spends no real time, so a timer armed before it is looked for instead.
-  // The only other one by then is the shutdown's own, far longer.
-  const timers = spyOn(globalThis, 'setTimeout');
-  let wasTimerArmed: boolean | undefined;
+  let timersBeforeListener: number | undefined;
   manager.on('component:shutdown-warning', () => {
-    wasTimerArmed = timers.mock.calls.some(
-      ([, ms]) => ms !== undefined && ms <= testMS(700),
-    );
+    timersBeforeListener = timers.mock.calls.length;
     spend(testMS(800));
   });
   manager.on('component:shutdown-warning-completed', () => {
@@ -481,13 +476,16 @@ test('a warning announcement listener does not spend the warning timeout of the 
     events.push('timeout');
   });
 
+  // The listener spends no real time, so the timers armed before it are counted instead:
+  // the shutdown's own, and not yet the hook's. Nothing but the shutdown runs by then.
+  const timers = spyOn(globalThis, 'setTimeout');
   try {
     const result = await manager.stopAllComponents({
       timeoutMS: testMS(5000),
     });
     expect(result.success).toBe(true);
     expect(events).toEqual(['completed', 'stop']);
-    expect(wasTimerArmed).toBe(false);
+    expect(timersBeforeListener).toBe(1);
   } finally {
     timers.mockRestore();
     await manager.stopAllComponents();
