@@ -1,14 +1,28 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { deferred, Plain, setup, Stalls } from './test-helpers';
 
 // The shutdown budget is counted from when the pass is accepted, and read from the
 // clock at each stop: synchronous caller code can spend it before the timer ever runs.
 
-function spin(ms: number): void {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    // busy wait: synchronous caller code
-  }
+// Synchronous caller code that takes `ms`, by the clock alone: the tests pay no real time for
+// it, and no timer comes due, so only a clock read can notice it.
+const realNow = Date.now;
+let spentMS = 0;
+beforeEach(() => {
+  spentMS = 0;
+  Date.now = () => realNow() + spentMS;
+});
+afterEach(() => {
+  Date.now = realNow;
+});
+function spend(ms: number): void {
+  spentMS += ms;
+}
+
+// The same in real time, for a test that needs a timer to be overdue afterward.
+function block(ms: number): void {
+  Bun.sleepSync(ms);
 }
 
 test('time spent in shutdown-initiated listeners counts against the budget', async () => {
@@ -21,9 +35,9 @@ test('time spent in shutdown-initiated listeners counts against the budget', asy
   };
   await manager.registerComponent(api);
   await manager.startComponent('api');
-  manager.once('lifecycle-manager:shutdown-initiated', () => spin(30));
+  manager.once('lifecycle-manager:shutdown-initiated', () => spend(testMS(30)));
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 5 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(5) });
     expect(result.code).toBe('shutdown_timeout');
     expect(stops).toBe(0);
   } finally {
@@ -40,7 +54,7 @@ test('a stop that spends the budget synchronously keeps the next stop from start
   // Stopped in reverse registration order: `second` first.
   second.stop = () => {
     stopped.push('second');
-    spin(150);
+    spend(testMS(150));
     return Promise.resolve();
   };
   first.stop = () => {
@@ -54,7 +68,7 @@ test('a stop that spends the budget synchronously keeps the next stop from start
   try {
     // A budget that the pass's setup cannot spend, so `second` always starts, and that
     // its synchronous `stop()` always spends.
-    const result = await manager.stopAllComponents({ timeoutMS: 100 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(100) });
     expect(result.code).toBe('shutdown_timeout');
     expect(stopped).toEqual(['second']);
   } finally {
@@ -76,14 +90,14 @@ test('a stop whose option reads spend the budget does not call stop()', async ()
   // Read as the stop prepares, before it claims the component.
   Object.defineProperty(slow, 'shutdownGracefulTimeoutMS', {
     get: () => {
-      spin(60);
+      spend(testMS(60));
       return 1000;
     },
     configurable: true,
   });
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('shutdown_timeout');
     expect(stops).toBe(0);
     expect(manager.isComponentRunning('slow')).toBe(true);
@@ -95,13 +109,15 @@ test('a stop whose option reads spend the budget does not call stop()', async ()
 });
 
 test('a warning hook read that spends the budget keeps the hook from being called', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 10_000 });
+  const { logger, manager } = setup({
+    shutdownWarningTimeoutMS: 10_000,
+  });
   const slow = new Plain(logger, 'slow');
   let warnings = 0;
   Object.defineProperty(slow, 'onShutdownWarning', {
     configurable: true,
     get: () => {
-      spin(60);
+      spend(testMS(60));
       return () => {
         warnings++;
         return new Promise(() => {});
@@ -120,12 +136,12 @@ test('a warning hook read that spends the budget keeps the hook from being calle
 
   try {
     const startedAt = Date.now();
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('shutdown_timeout');
     expect(warnings).toBe(0);
     expect(timedOut).toEqual([['slow']]);
     // Not another warning budget past the pass's deadline.
-    expect(Date.now() - startedAt).toBeLessThan(5000);
+    expect(Date.now() - startedAt).toBeLessThan(testMS(500));
   } finally {
     Object.defineProperty(slow, 'onShutdownWarning', { value: undefined });
     await manager.stopAllComponents();
@@ -134,7 +150,8 @@ test('a warning hook read that spends the budget keeps the hook from being calle
 });
 
 test('a warning hook whose turn comes after an earlier hook spent the budget is not called', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  // Longer than the hook's own time, so only the shutdown's budget can make it late.
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(400) });
   const first = new Plain(logger, 'first');
   const second = new Plain(logger, 'second');
   // Whichever is warned first spends the budget.
@@ -142,13 +159,13 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
   Object.assign(first, {
     onShutdownWarning: () => {
       warned.push('first');
-      spin(250);
+      spend(testMS(250));
     },
   });
   Object.assign(second, {
     onShutdownWarning: () => {
       warned.push('second');
-      spin(250);
+      spend(testMS(250));
     },
   });
   await manager.registerComponent(first);
@@ -171,7 +188,7 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
   );
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 100 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(100) });
     expect(result.code).toBe('shutdown_timeout');
     expect(warned).toHaveLength(1);
     // The hook called returned past the deadline: late, so timed out as well.
@@ -179,8 +196,12 @@ test('a warning hook whose turn comes after an earlier hook spent the budget is 
     expect([...phaseTimeouts[0]].sort()).toEqual(['first', 'second']);
     // The budget the phase had, not the configured warning timeout.
     expect(timeouts).toHaveLength(2);
-    expect(timeouts[0].timeoutMS).toBeLessThanOrEqual(100);
+    expect(timeouts[0].timeoutMS).toBeLessThanOrEqual(testMS(100));
   } finally {
+    // Cleanup warns both again: without this, each would spend it once more.
+    for (const component of [first, second]) {
+      Object.assign(component, { onShutdownWarning: undefined });
+    }
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -192,7 +213,7 @@ test('a fire-and-forget warning hook read that spends the budget keeps the hook 
   let warnings = 0;
   Object.defineProperty(slow, 'onShutdownWarning', {
     get: () => {
-      spin(60);
+      spend(testMS(60));
       return () => {
         warnings++;
       };
@@ -213,7 +234,7 @@ test('a fire-and-forget warning hook read that spends the budget keeps the hook 
   });
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('shutdown_timeout');
     expect(warnings).toBe(0);
     expect(timedOut).toEqual([['slow']]);
@@ -237,7 +258,7 @@ test('a stalled retry whose option reads spend the budget does not call onShutdo
   // Read as the retry prepares its force phase, before it claims the component.
   Object.defineProperty(stuck, 'shutdownForceTimeoutMS', {
     get: () => {
-      spin(60);
+      spend(testMS(60));
       return 1000;
     },
     configurable: true,
@@ -245,7 +266,7 @@ test('a stalled retry whose option reads spend the budget does not call onShutdo
 
   try {
     const result = await manager.stopAllComponents({
-      timeoutMS: 30,
+      timeoutMS: testMS(30),
       retryStalled: true,
     });
     expect(result.code).toBe('shutdown_timeout');
@@ -270,7 +291,7 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
     Object.assign(component, {
       onShutdownWarning: () => {
         called.push(component.getName());
-        spin(250);
+        spend(testMS(150));
         return settleHook.promise;
       },
     });
@@ -304,7 +325,7 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
   );
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 100 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(100) });
     expect(result.code).toBe('shutdown_timeout');
     expect(called).toHaveLength(1);
     const skipped = called[0] === 'first' ? 'second' : 'first';
@@ -312,19 +333,23 @@ test('a fire-and-forget warning hook that was called reports its own outcome whe
     expect(phaseTimeouts).toEqual([[skipped]]);
     // The pass's budget that ran out, not the disabled warning timeout.
     expect(reportedBudgets[0]).toBeGreaterThan(0);
-    expect(reportedBudgets[0]).toBeLessThanOrEqual(100);
+    expect(reportedBudgets[0]).toBeLessThanOrEqual(testMS(100));
     settleHook.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, testMS(10)));
     expect(completed).toEqual([called[0]]);
   } finally {
     settleHook.resolve();
+    // Cleanup warns both again: without this, each would spend it once more.
+    for (const component of [first, second]) {
+      Object.assign(component, { onShutdownWarning: undefined });
+    }
     await manager.stopAllComponents();
     await logger.close();
   }
 });
 
 test('no further warning hook is read once a hook read has spent the budget', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(200) });
   const first = new Plain(logger, 'first');
   const second = new Plain(logger, 'second');
   let reads = 0;
@@ -332,7 +357,7 @@ test('no further warning hook is read once a hook read has spent the budget', as
     Object.defineProperty(component, 'onShutdownWarning', {
       get: () => {
         reads++;
-        spin(60);
+        spend(testMS(60));
         return () => {};
       },
     });
@@ -343,7 +368,7 @@ test('no further warning hook is read once a hook read has spent the budget', as
   await manager.startComponent('second');
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('shutdown_timeout');
     expect(reads).toBe(1);
   } finally {
@@ -353,11 +378,11 @@ test('no further warning hook is read once a hook read has spent the budget', as
 });
 
 test('a warning timeout reports the budget its hooks had after the hook reads', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 110 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(110) });
   const slow = new Plain(logger, 'slow');
   Object.defineProperty(slow, 'onShutdownWarning', {
     get: () => {
-      spin(90);
+      spend(testMS(90));
       return () => new Promise(() => {});
     },
   });
@@ -372,10 +397,10 @@ test('a warning timeout reports the budget its hooks had after the hook reads', 
   );
 
   try {
-    await manager.stopAllComponents({ timeoutMS: 155 });
+    await manager.stopAllComponents({ timeoutMS: testMS(155) });
     expect(reportedBudgets).toHaveLength(1);
     expect(reportedBudgets[0]).toBeGreaterThan(0);
-    expect(reportedBudgets[0]).toBeLessThanOrEqual(65);
+    expect(reportedBudgets[0]).toBeLessThanOrEqual(testMS(65));
   } finally {
     await manager.stopAllComponents();
     await logger.close();
@@ -383,14 +408,14 @@ test('a warning timeout reports the budget its hooks had after the hook reads', 
 });
 
 test('a component whose warning hook is left unread at the deadline is reported as timed out', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(200) });
   const first = new Plain(logger, 'first');
   const second = new Plain(logger, 'second');
   // Whichever is read first spends the budget and has no hook to call.
   for (const component of [first, second]) {
     Object.defineProperty(component, 'onShutdownWarning', {
       get: () => {
-        spin(60);
+        spend(testMS(60));
         return undefined;
       },
     });
@@ -415,7 +440,7 @@ test('a component whose warning hook is left unread at the deadline is reported 
   );
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('shutdown_timeout');
     expect(timedOut).toHaveLength(1);
     expect(phaseTimeouts).toEqual([timedOut]);
@@ -426,7 +451,7 @@ test('a component whose warning hook is left unread at the deadline is reported 
 });
 
 test('a warning announcement listener does not spend the warning timeout of the hook after it', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 700 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(700) });
   const quick = new Plain(logger, 'quick');
   const events: string[] = [];
   Object.assign(quick, {
@@ -439,7 +464,11 @@ test('a warning announcement listener does not spend the warning timeout of the 
   });
   await manager.registerComponent(quick);
   await manager.startComponent('quick');
-  manager.on('component:shutdown-warning', () => spin(800));
+  let timersBeforeListener: number | undefined;
+  manager.on('component:shutdown-warning', () => {
+    timersBeforeListener = timers.mock.calls.length;
+    spend(testMS(800));
+  });
   manager.on('component:shutdown-warning-completed', () => {
     events.push('completed');
   });
@@ -447,23 +476,30 @@ test('a warning announcement listener does not spend the warning timeout of the 
     events.push('timeout');
   });
 
+  // The listener spends no real time, so the timers armed before it are counted instead:
+  // the shutdown's own, and not yet the hook's. Nothing but the shutdown runs by then.
+  const timers = spyOn(globalThis, 'setTimeout');
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 5000 });
+    const result = await manager.stopAllComponents({
+      timeoutMS: testMS(5000),
+    });
     expect(result.success).toBe(true);
     expect(events).toEqual(['completed', 'stop']);
+    expect(timersBeforeListener).toBe(1);
   } finally {
+    timers.mockRestore();
     await manager.stopAllComponents();
     await logger.close();
   }
 });
 
 test('a warning timeout reports the budget left once the announcement listeners ran', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 1000 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(200) });
   const slow = new Plain(logger, 'slow');
   Object.assign(slow, { onShutdownWarning: () => new Promise(() => {}) });
   await manager.registerComponent(slow);
   await manager.startComponent('slow');
-  manager.on('component:shutdown-warning', () => spin(60));
+  manager.on('component:shutdown-warning', () => spend(testMS(60)));
   const reportedBudgets: number[] = [];
   manager.on(
     'component:shutdown-warning-timeout',
@@ -473,9 +509,9 @@ test('a warning timeout reports the budget left once the announcement listeners 
   );
 
   try {
-    await manager.stopAllComponents({ timeoutMS: 100 });
+    await manager.stopAllComponents({ timeoutMS: testMS(100) });
     expect(reportedBudgets).toHaveLength(1);
-    expect(reportedBudgets[0]).toBeLessThanOrEqual(40);
+    expect(reportedBudgets[0]).toBeLessThanOrEqual(testMS(40));
   } finally {
     await manager.stopAllComponents();
     await logger.close();
@@ -483,7 +519,7 @@ test('a warning timeout reports the budget left once the announcement listeners 
 });
 
 test('a warning hook whose own timer is due after the warning timeout is reported as timed out', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 30 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(30) });
   const first = new Plain(logger, 'first');
   const second = new Plain(logger, 'second');
   // The first hook called sets a timer past the warning timeout; the next one then
@@ -496,9 +532,11 @@ test('a warning hook whose own timer is due after the warning timeout is reporte
         calls++;
         if (calls === 1) {
           calledFirst.push(component.getName());
-          return new Promise<void>((resolve) => setTimeout(resolve, 65));
+          return new Promise<void>((resolve) =>
+            setTimeout(resolve, testMS(65)),
+          );
         }
-        spin(105);
+        block(testMS(105));
       },
     });
   }
@@ -515,7 +553,7 @@ test('a warning hook whose own timer is due after the warning timeout is reporte
   );
 
   try {
-    await manager.stopAllComponents({ timeoutMS: 5000 });
+    await manager.stopAllComponents({ timeoutMS: testMS(5000) });
     // The blocking hook returned past the deadline too: both are late.
     expect(timedOut).toHaveLength(2);
     expect(timedOut).toContain(calledFirst[0]);
@@ -526,7 +564,7 @@ test('a warning hook whose own timer is due after the warning timeout is reporte
 });
 
 test('a warning hook whose turn comes after the warning timeout is not called', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(100) });
   const first = new Plain(logger, 'first');
   const second = new Plain(logger, 'second');
   // Whichever is warned first spends the warning timeout.
@@ -535,7 +573,7 @@ test('a warning hook whose turn comes after the warning timeout is not called', 
     Object.assign(component, {
       onShutdownWarning: () => {
         warned.push(component.getName());
-        spin(300);
+        spend(testMS(300));
       },
     });
   }
@@ -552,7 +590,7 @@ test('a warning hook whose turn comes after the warning timeout is not called', 
   );
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 2000 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(2000) });
     expect(result.success).toBe(true);
     expect(warned).toHaveLength(1);
     // The one called returned past the deadline, so both are timed out.
@@ -564,7 +602,7 @@ test('a warning hook whose turn comes after the warning timeout is not called', 
 });
 
 test('a warning hook that settles in a continuation past the warning timeout is reported as timed out', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(20) });
   const first = new Plain(logger, 'first');
   const second = new Plain(logger, 'second');
   // The first hook called stays pending until the second, which blocks past the
@@ -583,7 +621,7 @@ test('a warning hook that settles in a continuation past the warning timeout is 
             release = resolve;
           });
         }
-        spin(80);
+        spend(testMS(80));
         release();
       },
     });
@@ -605,7 +643,7 @@ test('a warning hook that settles in a continuation past the warning timeout is 
   });
 
   try {
-    await manager.stopAllComponents({ timeoutMS: 500 });
+    await manager.stopAllComponents({ timeoutMS: testMS(500) });
     expect(timedOut).toContain(calledFirst[0]);
     expect(phaseCompleted).toBe(0);
   } finally {
@@ -615,7 +653,7 @@ test('a warning hook that settles in a continuation past the warning timeout is 
 });
 
 test('a warning hook that returns in time is completed even when a later hook blocks past the warning timeout', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(20) });
   const first = new Plain(logger, 'first');
   const second = new Plain(logger, 'second');
   // The first hook called returns at once; the next one blocks past the timeout.
@@ -629,7 +667,7 @@ test('a warning hook that returns in time is completed even when a later hook bl
           calledFirst.push(component.getName());
           return;
         }
-        spin(80);
+        spend(testMS(80));
       },
     });
   }
@@ -653,7 +691,7 @@ test('a warning hook that returns in time is completed even when a later hook bl
   );
 
   try {
-    await manager.stopAllComponents({ timeoutMS: 500 });
+    await manager.stopAllComponents({ timeoutMS: testMS(500) });
     expect(calls).toBe(2);
     expect(calledFirst).toHaveLength(1);
     expect(completed).toEqual(calledFirst);
@@ -668,7 +706,7 @@ test('a warning hook that returns in time is completed even when a later hook bl
 test.each([['a plain object', (): unknown => new Map().set('key', 'value')]])(
   'a warning hook that returns %s in time keeps its own outcome when a later hook blocks past the warning timeout',
   async (_label, returnValue) => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+    const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(20) });
     const first = new Plain(logger, 'first');
     const second = new Plain(logger, 'second');
     let calls = 0;
@@ -681,7 +719,7 @@ test.each([['a plain object', (): unknown => new Map().set('key', 'value')]])(
             calledFirst.push(component.getName());
             return returnValue();
           }
-          spin(80);
+          spend(testMS(80));
           return undefined;
         },
       });
@@ -704,7 +742,7 @@ test.each([['a plain object', (): unknown => new Map().set('key', 'value')]])(
     }
 
     try {
-      await manager.stopAllComponents({ timeoutMS: 500 });
+      await manager.stopAllComponents({ timeoutMS: testMS(500) });
       expect(calls).toBe(2);
       const blocking = calledFirst[0] === 'first' ? 'second' : 'first';
       expect([...outcomes].sort()).toEqual(
@@ -723,21 +761,23 @@ test.each([
 ] as const)(
   'a warning hook whose promise settles in time is %s when a microtask blocks before the phase resumes',
   async (outcome, shouldFulfill) => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 700 });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: testMS(100),
+    });
     const quick = new Plain(logger, 'quick');
-    // Settles at about 5 ms; a microtask queued right after it blocks past the timeout,
+    // Settles at once; a microtask queued right after it spends more than the timeout,
     // between the reaction that observes the settlement and the phase's continuation.
     Object.assign(quick, {
       onShutdownWarning: (): Promise<void> =>
         new Promise<void>((resolve, reject) => {
-          setTimeout(() => {
+          queueMicrotask(() => {
             if (shouldFulfill) {
               resolve();
             } else {
               reject(new Error('warning failed'));
             }
-            queueMicrotask(() => spin(800));
-          }, 5);
+            queueMicrotask(() => spend(testMS(120)));
+          });
         }),
     });
     await manager.registerComponent(quick);
@@ -754,7 +794,7 @@ test.each([
     }
 
     try {
-      await manager.stopAllComponents({ timeoutMS: 5000 });
+      await manager.stopAllComponents({ timeoutMS: testMS(700) });
       expect(outcomes).toEqual([outcome]);
     } finally {
       await manager.stopAllComponents();
@@ -767,7 +807,7 @@ test.each([
 async function warnOnce(
   hookReturn: () => unknown,
 ): Promise<{ outcomes: string[]; errors: string[] }> {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(20) });
   const only = new Plain(logger, 'only');
   Object.assign(only, { onShutdownWarning: hookReturn });
   await manager.registerComponent(only);
@@ -787,7 +827,7 @@ async function warnOnce(
     });
   }
   try {
-    await manager.stopAllComponents({ timeoutMS: 500 });
+    await manager.stopAllComponents({ timeoutMS: testMS(500) });
   } finally {
     await manager.stopAllComponents();
     await logger.close();
@@ -822,7 +862,7 @@ test('a warning hook whose rejected promise has a throwing then getter is report
 test("a warning hook that returns in time is completed even when its value's then getter runs past the timeout", async () => {
   const { outcomes } = await warnOnce(() => ({
     get then(): undefined {
-      spin(40);
+      block(testMS(40));
       return undefined;
     },
   }));
@@ -837,7 +877,7 @@ test('a warning hook whose promise cannot be observed is failed when a microtask
         throw new Error('constructor exploded');
       },
     });
-    queueMicrotask(() => spin(80));
+    queueMicrotask(() => block(testMS(80)));
     return fulfilled;
   });
   expect(outcomes).toEqual(['failed']);
@@ -849,7 +889,7 @@ test("a warning hook whose value's then getter throws in time is failed even whe
       const error = new Error('then exploded');
       Object.defineProperty(error, 'message', {
         get: () => {
-          spin(40);
+          block(testMS(40));
           return 'then exploded';
         },
       });
@@ -881,14 +921,14 @@ test('a dependency read that spends the shutdown budget is the last one the pass
       configurable: true,
       get: () => {
         reads.push(names[index]);
-        spin(60);
+        spend(testMS(60));
         return [];
       },
     });
   }
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 30 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('shutdown_timeout');
     expect(reads).toEqual(['first']);
   } finally {
@@ -918,7 +958,7 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
       configurable: true,
       get: () => {
         reads.push(name);
-        spin(60);
+        spend(testMS(60));
         return dependencies;
       },
     });
@@ -927,13 +967,13 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
   try {
     const startedAt = Date.now();
     const result = await manager.stopAllComponents({
-      timeoutMS: 30,
+      timeoutMS: testMS(30),
       allowStopWithPendingStarts: true,
     });
     expect(result.code).toBe('shutdown_timeout');
     // The first read spends the budget: no list is read after it.
     expect(reads).toHaveLength(1);
-    expect(Date.now() - startedAt).toBeLessThan(1000);
+    expect(Date.now() - startedAt).toBeLessThan(testMS(1000));
   } finally {
     Object.defineProperty(database, 'dependencies', { value: [] });
     Object.defineProperty(worker, 'dependencies', { value: ['database'] });
@@ -968,7 +1008,9 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
   const gate = deferred();
   const worker = components[3];
   worker.stop = () => gate.promise;
-  const stopping = manager.stopComponent('worker', { timeout: 5000 });
+  const stopping = manager.stopComponent('worker', {
+    timeout: testMS(5000),
+  });
   const reads: string[] = [];
   for (const [index, component] of components.entries()) {
     const [name, dependencies] = chain[index];
@@ -978,7 +1020,7 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
         reads.push(name);
         // The pass's ordering reads come first and are quick, the later ones slow.
         if (reads.length > chain.length) {
-          spin(300);
+          spend(testMS(300));
         }
         return dependencies;
       },
@@ -986,7 +1028,7 @@ test('a shutdown whose budget is spent reads no more dependency lists to protect
   }
 
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 150 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(150) });
     expect(result.code).toBe('shutdown_timeout');
     // The first slow read spends the budget: no list is read after it.
     expect(reads).toHaveLength(chain.length + 1);
@@ -1022,12 +1064,12 @@ test('a pass whose budget is spent before it classifies stalls reads no force ha
     await manager.stopComponent(name);
   }
   expect(manager.getStalledComponents()).toHaveLength(names.length);
-  manager.once('lifecycle-manager:shutdown-initiated', () => spin(60));
+  manager.once('lifecycle-manager:shutdown-initiated', () => spend(testMS(60)));
   const readsBefore = reads;
 
   try {
     const result = await manager.stopAllComponents({
-      timeoutMS: 20,
+      timeoutMS: testMS(20),
       retryStalled: true,
       keepStuckDependencies: true,
     });

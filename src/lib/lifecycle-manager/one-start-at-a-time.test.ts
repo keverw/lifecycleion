@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { deferred, Plain, setup, Stalls } from './test-helpers';
 
 // One `start()` at a time per instance: while an earlier call is still running - one the
@@ -536,7 +537,8 @@ test('a component skipped for a late start keeps its own dependencies up until i
       await logger.close();
     }
   }
-});
+  // Sixty-one managers, each started and shut down in turn.
+}, 30_000);
 
 test('a shutdown joins a late cleanup that begins while it goes back to a skipped dependency', async () => {
   let checked = 0;
@@ -886,7 +888,8 @@ test('a stalled component skipped for a late start keeps its dependencies up unt
     }
   }
   expect(checked).toBeGreaterThan(0);
-});
+  // Sixty-one managers, each started and shut down in turn.
+}, 30_000);
 
 test('a shutdown counts the waits of its return to skipped dependencies before deciding it is done', async () => {
   let checked = 0;
@@ -1091,11 +1094,9 @@ test('a start that fulfills just past the bulk startup deadline cannot be starte
   worker.start = () => {
     events.push('start');
     if (events.length === 1) {
-      const until = Date.now() + 250;
-      while (Date.now() < until) {
-        // Spend the bulk budget synchronously, then fulfill. The budget is wide enough
-        // for the startup's own setup on a slow runner, which counts against it too.
-      }
+      // Spend the bulk budget synchronously, then fulfill. The budget is wide enough
+      // for the startup's own setup on a slow runner, which counts against it too.
+      Bun.sleepSync(testMS(75));
     }
     return Promise.resolve();
   };
@@ -1105,7 +1106,7 @@ test('a start that fulfills just past the bulk startup deadline cannot be starte
   };
   await manager.registerComponent(worker);
   try {
-    const bulk = await manager.startAllComponents({ timeoutMS: 100 });
+    const bulk = await manager.startAllComponents({ timeoutMS: testMS(50) });
     expect(bulk.success).toBe(false);
     await manager.startComponent('worker');
     // The late cleanup stops the first start before any second start() runs.
@@ -1171,11 +1172,9 @@ test('a start-timeout listener cannot start again a start that fulfilled past th
   worker.start = () => {
     events.push('start');
     if (events.length === 1) {
-      const until = Date.now() + 250;
-      while (Date.now() < until) {
-        // Spend the bulk budget synchronously, then fulfill. The budget is wide enough
-        // for the startup's own setup on a slow runner, which counts against it too.
-      }
+      // Spend the bulk budget synchronously, then fulfill. The budget is wide enough
+      // for the startup's own setup on a slow runner, which counts against it too.
+      Bun.sleepSync(testMS(75));
     }
     return Promise.resolve();
   };
@@ -1190,7 +1189,7 @@ test('a start-timeout listener cannot start again a start that fulfilled past th
   });
   await manager.registerComponent(worker);
   try {
-    await manager.startAllComponents({ timeoutMS: 100 });
+    await manager.startAllComponents({ timeoutMS: testMS(50) });
     await retry;
     expect(events[0]).toBe('start');
     expect(events[1]).toBe('stop');

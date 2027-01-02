@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -7,6 +8,7 @@ import type { ShutdownResult } from './types';
 import {
   coreOf,
   deferred,
+  holdStop,
   Plain,
   sendSignal,
   setup,
@@ -261,7 +263,9 @@ async function waitForExit(
   logger: Logger,
   dbStateAtExit: () => string | undefined,
 ): Promise<void> {
-  for (let i = 0; i < 200 && dbStateAtExit() === undefined; i++) {
+  // Counted in sleeps, so a pause uses up one of them. Two seconds or more in all, well over
+  // the longest any test here holds the exit up.
+  for (let i = 0; i < 400 && dbStateAtExit() === undefined; i++) {
     await sleep(5);
   }
   expect(logger.didExit).toBe(true);
@@ -420,6 +424,7 @@ test('a signal during the exit shutdown that follows a failed requested pass cou
   const cache = new Plain(logger, 'cache');
   cache.stop = () => Promise.reject(new Error('stop failed'));
   const retryEntered = deferred();
+  const retryGate = deferred();
   let cacheForceCalls = 0;
   Object.defineProperty(cache, 'onShutdownForce', {
     value: async (): Promise<void> => {
@@ -428,7 +433,7 @@ test('a signal during the exit shutdown that follows a failed requested pass cou
         throw new Error('force failed');
       }
       retryEntered.resolve();
-      await sleep(100);
+      await retryGate.promise;
     },
   });
   await manager.registerComponent(cache);
@@ -436,15 +441,17 @@ test('a signal during the exit shutdown that follows a failed requested pass cou
   await manager.startAllComponents();
   void manager.stopComponent('worker');
   await retryEntered.promise;
-  await sleep(50);
   try {
+    await sleep(50);
     sendSignal(manager, 'SIGINT');
     expect(forceCalls).toBe(1);
+    retryGate.resolve();
     for (let i = 0; i < 200 && !logger.didExit; i++) {
       await sleep(5);
     }
     expect(logger.didExit).toBe(true);
   } finally {
+    retryGate.resolve();
     await logger.close();
   }
 });
@@ -597,7 +604,7 @@ test('the exit shutdown that follows a requested pass reads no logger getter as 
   await manager.registerComponent(x);
   await manager.startComponent('db');
   const starting = manager.startComponent('x');
-  setTimeout(() => startGate.resolve(), 40);
+  setTimeout(() => startGate.resolve(), testMS(40));
   try {
     await waitForExit(logger, dbStateAtExit);
     expect(dbStateAtExit()).toBe('stopped');
@@ -612,12 +619,11 @@ test('the exit shutdown that follows a requested pass reads no logger getter as 
 
 test('an exit behind a requested pass that timed out waits one shutdown budget in all', async () => {
   const { logger, manager, db, x, handle } = exitHookSetup({
-    shutdownOptions: { timeoutMS: 1500 },
+    shutdownOptions: { timeoutMS: testMS(300) },
   });
   // Its stop outlasts both passes.
   const stuck = new Plain(logger, 'stuck');
-  const stuckStop = deferred();
-  stuck.stop = () => stuckStop.promise;
+  const finishStuckStop = holdStop(stuck);
   let exitedAt: number | undefined;
   logger.on<{ eventType: string }>('logger', ({ eventType }) => {
     if (eventType === 'exit-process' && exitedAt === undefined) {
@@ -642,16 +648,16 @@ test('an exit behind a requested pass that timed out waits one shutdown budget i
     }
     expect(logger.didExit).toBe(true);
     // One budget from the exit, with room for a slow runner: not a second full one.
-    expect((exitedAt ?? Infinity) - requestedAt).toBeLessThan(2800);
+    expect((exitedAt ?? Infinity) - requestedAt).toBeLessThan(testMS(560));
   } finally {
-    stuckStop.resolve();
+    finishStuckStop();
     await logger.close();
   }
 }, 10_000);
 
 test('an exit whose budget a requested pass spent begins no shutdown after it', async () => {
   const { logger, manager, db, x, handle } = exitHookSetup({
-    shutdownOptions: { timeoutMS: 80 },
+    shutdownOptions: { timeoutMS: testMS(40) },
   });
   const stuck = new Plain(logger, 'stuck');
   const stuckStop = deferred();
@@ -661,7 +667,7 @@ test('an exit whose budget a requested pass spent begins no shutdown after it', 
     initiated++;
   });
   x.start = async (): Promise<void> => {
-    const request = handle().stopAllComponents({ timeoutMS: 200 });
+    const request = handle().stopAllComponents({ timeoutMS: testMS(100) });
     logger.error('fatal', { exitCode: 1 });
     await request;
   };
@@ -672,7 +678,7 @@ test('an exit whose budget a requested pass spent begins no shutdown after it', 
   await manager.startComponent('stuck');
   try {
     await manager.startComponent('x');
-    for (let i = 0; i < 100 && !logger.didExit; i++) {
+    for (let i = 0; i < 400 && !logger.didExit; i++) {
       await sleep(5);
     }
     expect(logger.didExit).toBe(true);

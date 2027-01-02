@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { BaseComponent } from './base-component';
@@ -229,7 +230,7 @@ describe('LifecycleManager - shutdown during restartAllComponents()', () => {
 
   test('a failed stop phase plus a request still skips startup', async () => {
     // Short global timeout so the stalled pass settles inside the test.
-    const { logger, manager } = setup(100);
+    const { logger, manager } = setup(testMS(100));
 
     class Hanging extends BaseComponent {
       public startCount = 0;
@@ -669,7 +670,7 @@ describe('LifecycleManager - shutdown during restartAllComponents()', () => {
     const manager = new LifecycleManager({
       logger,
       shutdownWarningTimeoutMS: -1,
-      shutdownOptions: { timeoutMS: 50, retryStalled: false },
+      shutdownOptions: { timeoutMS: testMS(50), retryStalled: false },
       repeatedShutdownRequestPolicy: {
         forceAfterCount: 1,
         withinMS: 2000,
@@ -732,7 +733,7 @@ describe('LifecycleManager - shutdown during restartAllComponents()', () => {
     const manager = new LifecycleManager({
       logger,
       shutdownWarningTimeoutMS: -1,
-      shutdownOptions: { timeoutMS: 50, retryStalled: false },
+      shutdownOptions: { timeoutMS: testMS(50), retryStalled: false },
       repeatedShutdownRequestPolicy: {
         forceAfterCount: 1,
         withinMS: 2000,
@@ -1063,7 +1064,9 @@ describe('LifecycleManager - shutdown refused by a concurrent restart during res
 
     // The bulk restart's pass parks on `other` first, in reverse registration order,
     // then waits for the restart's stop of `gated` until its deadline.
-    const restartAll = manager.restartAllComponents({ shutdownTimeoutMS: 50 });
+    const restartAll = manager.restartAllComponents({
+      shutdownTimeoutMS: testMS(50),
+    });
     await other.stopping.promise;
 
     // Refused, but recorded on the running restart pass as a request to stay down.

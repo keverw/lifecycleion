@@ -1,6 +1,7 @@
 import { spyOn } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
+import { sleep } from '../sleep';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
 import type { ManagerCore } from './internal/manager-core';
@@ -91,6 +92,90 @@ export function deferred<T = void>(): {
   });
 
   return { promise, resolve, reject };
+}
+
+/**
+ * Waits up to `ms` for the component to reach `expected`, and answers the state it is in
+ * then: for a state that has to be reached before a deadline further off than `ms`.
+ *
+ * The limit is one timer rather than a clock read on each poll. After a pause, overdue
+ * timers run in the order they were due, so this one still answers before that deadline's
+ * own timer can change the state.
+ *
+ * What this shows is that the shutdown went to the component before its deadline, not how
+ * fast the component then stopped. If one long pause holds up the stop and both timers here,
+ * a stop that ends after the deadline still counts, and should: the shutdown had already
+ * gone to the component, and the deadline's own timer has not run yet. Comparing the stop's
+ * time with the deadline would fail correct code there.
+ *
+ * Check the shutdown's own `stoppedComponents` as well: a pause that uses up its deadline
+ * before this is called leaves the stop to a follow-up shutdown, which this cannot tell
+ * apart.
+ *
+ * A state read that throws rejects the promise, so the caller's cleanup runs. Thrown from
+ * the timer instead, it would leave the poll running into the tests that follow.
+ */
+export function stateWithin(
+  manager: LifecycleManager,
+  name: string,
+  expected: string,
+  ms: number,
+): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const check = (isLast: boolean): void => {
+      try {
+        const state = manager.getComponentStatus(name)?.state;
+        if (!isLast && state !== expected) {
+          return;
+        }
+        resolve(state);
+      } catch (error) {
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        reject(error);
+      }
+      clearTimeout(limit);
+      clearInterval(poll);
+    };
+    const limit = setTimeout(() => check(true), ms);
+    const poll = setInterval(() => check(false), 5);
+  });
+}
+
+/**
+ * Polls until `isDone()` holds, for work that ends on its own a little later. Throws when it
+ * gives up, so a wait that never ends cannot pass unnoticed.
+ *
+ * The limit counts the sleeps, not the clock, so a pause does not use it up. It is several
+ * times the longest wait here. One that runs out still ends within the 5 seconds Bun gives
+ * a test by default, and two in a row within the 10 the package scripts give it: a check
+ * that fails is then reported as itself, not as a timed-out test.
+ */
+export async function waitFor(isDone: () => boolean): Promise<void> {
+  for (let waited = 0; !isDone(); waited += 10) {
+    if (waited >= 2000) {
+      throw new Error(`Still not done after the wait: ${isDone.toString()}`);
+    }
+    await sleep(10);
+  }
+}
+
+/** Waits until nothing is running, for a follow-up shutdown to stop what is left. */
+export async function waitUntilNothingRuns(
+  manager: LifecycleManager,
+): Promise<void> {
+  await waitFor(() => manager.getRunningComponentNames().length === 0);
+}
+
+/**
+ * Makes `component`'s next stop wait until the returned function is called, for a test
+ * that has to act while the component is still stopping, however slow the runner is. The
+ * component's own graceful limit is off, so it cannot give the stop up first.
+ */
+export function holdStop(component: BaseComponent): () => void {
+  const gate = deferred();
+  component.stop = () => gate.promise;
+  Object.defineProperty(component, 'shutdownGracefulTimeoutMS', { value: 0 });
+  return gate.resolve;
 }
 
 /**

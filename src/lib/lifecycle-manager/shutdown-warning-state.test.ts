@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import type { LifecycleManagerEventMap } from './events';
 import { Logger } from '../logger';
 import { LifecycleManager } from './lifecycle-manager';
@@ -10,11 +11,17 @@ class Reporter extends Plain {
   }
 }
 
-test.each([0, 100])(
-  'a selected warning gets a skipped event when its listener reports the component stopped (timeout: %s)',
-  async (shutdownWarningTimeoutMS) => {
+test.each([
+  { timeout: 'none', shutdownWarningTimeoutMS: 0 },
+  { timeout: 'limited', shutdownWarningTimeoutMS: testMS(100) },
+])(
+  'a selected warning gets a skipped event when its listener reports the component stopped (timeout: $timeout)',
+  async ({ shutdownWarningTimeoutMS }) => {
     const logger = new Logger({ sinks: [], callProcessExit: false });
-    const manager = new LifecycleManager({ logger, shutdownWarningTimeoutMS });
+    const manager = new LifecycleManager({
+      logger,
+      shutdownWarningTimeoutMS,
+    });
     const component = new Reporter(logger, 'component');
     let calls = 0;
     component.onShutdownWarning = () => {
@@ -56,7 +63,7 @@ test('warning selection excludes a component already stopped by an earlier warni
   const logger = new Logger({ sinks: [], callProcessExit: false });
   const manager = new LifecycleManager({
     logger,
-    shutdownWarningTimeoutMS: 100,
+    shutdownWarningTimeoutMS: testMS(100),
   });
   const target = new Reporter(logger, 'target');
   const trigger = new Plain(logger, 'trigger');
@@ -91,7 +98,7 @@ test('a deliberately retried stalled component retains its warning hook', async 
   const logger = new Logger({ sinks: [], callProcessExit: false });
   const manager = new LifecycleManager({
     logger,
-    shutdownWarningTimeoutMS: 100,
+    shutdownWarningTimeoutMS: testMS(100),
   });
   const component = new Stalls(logger, 'component');
   let calls = 0;

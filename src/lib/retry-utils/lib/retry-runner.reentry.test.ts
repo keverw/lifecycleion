@@ -370,7 +370,7 @@ test('synchronous abort acknowledgement leaves no cancellation grace timer', asy
         signal.addEventListener('abort', () => reportResult('skip', 'aborted'));
       },
     );
-    runner.overrideGraceCancelPeriodMS(5000);
+    runner.overrideGraceCancelPeriodMS(60_000);
     await runner.run();
     const result = await runner.cancel();
     process.stdout.write(result);
@@ -379,7 +379,9 @@ test('synchronous abort acknowledgement leaves no cancellation grace timer', asy
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const timeout = setTimeout(() => child.kill(), 2500);
+  // Room for a slow start, and far short of the grace period: a timer left behind would
+  // keep the process up for all of that.
+  const timeout = setTimeout(() => child.kill(), 10_000);
   try {
     const [exitCode, stdout, stderr] = await Promise.all([
       child.exited,
@@ -392,7 +394,7 @@ test('synchronous abort acknowledgement leaves no cancellation grace timer', asy
   } finally {
     clearTimeout(timeout);
   }
-});
+}, 15_000);
 
 test('an old attempt cannot complete cancellation of a forced replacement', async () => {
   let report: ReportResult | undefined;

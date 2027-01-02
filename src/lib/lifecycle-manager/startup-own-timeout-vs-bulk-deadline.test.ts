@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import type { Logger } from '../logger';
 import { BaseComponent } from './base-component';
 import { Plain, setup } from './test-helpers';
@@ -55,13 +56,19 @@ test("a required component's own startup timeout still rolls back when the bulk 
   await manager.registerComponent(new Hangs(logger, 'b'));
 
   captureTimers();
-  const pending = manager.startAllComponents({ timeoutMS: 10_000 });
+  // The clock stands still while the startup sets its timer, so a pause cannot shorten it.
+  const now = Date.now();
+  const clock = spyOn(Date, 'now').mockReturnValue(now);
+  let pending: ReturnType<typeof manager.startAllComponents>;
+  try {
+    pending = manager.startAllComponents({ timeoutMS: 10_000 });
+  } finally {
+    clock.mockRestore();
+  }
 
-  // The bulk deadline's timer is the first one the startup creates, armed with what the
-  // budget has left once the startup's own setup has run.
+  // The bulk deadline's timer is the first one the startup creates.
   const bulkTimer = captured[0];
-  expect(bulkTimer?.ms).toBeGreaterThan(9_900);
-  expect(bulkTimer?.ms).toBeLessThanOrEqual(10_000);
+  expect(bulkTimer?.ms).toBe(10_000);
 
   // Wait until `b`'s own 50ms timer exists: `a` is up and `b` is starting.
   while (!captured.some((timer) => timer.ms === 50)) {
@@ -96,7 +103,7 @@ test('a timeout the bulk deadline causes still returns partial startup_timeout r
   Object.defineProperty(hangs, 'startupTimeoutMS', { value: 60_000 });
   await manager.registerComponent(hangs);
 
-  const result = await manager.startAllComponents({ timeoutMS: 50 });
+  const result = await manager.startAllComponents({ timeoutMS: testMS(50) });
 
   expect(result.success).toBe(false);
   expect(result.code).toBe('startup_timeout');

@@ -1,8 +1,9 @@
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, spyOn } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { deferred } from './test-helpers';
 
@@ -43,7 +44,9 @@ describe('Bulk deadlines, broadcasts, and signals', () => {
         new Component(logger, { name: 'target', shutdownGracefulTimeoutMS: 0 }),
       );
       await manager.startAllComponents();
-      const shutdown = await manager.stopAllComponents({ timeoutMS: 15 });
+      const shutdown = await manager.stopAllComponents({
+        timeoutMS: testMS(30),
+      });
       try {
         expect(shutdown.timedOut).toBe(true);
         expect(manager.getComponentStatus('target')?.state).toBe('stopping');
@@ -126,14 +129,14 @@ describe('Bulk deadlines, broadcasts, and signals', () => {
       });
       await manager.registerComponent(component);
       // The first start never settles before the gate opens in the finally block, so
-      // only the 20 ms bulk deadline can settle the call. The sentinel stands in for
+      // only the bulk deadline can settle the call. The sentinel stands in for
       // that hang, far past the deadline and inside the test timeout.
       let sentinel: ReturnType<typeof setTimeout> | undefined;
       const hung = new Promise<'hung'>((resolve) => {
-        sentinel = setTimeout(() => resolve('hung'), 2000);
+        sentinel = setTimeout(() => resolve('hung'), testMS(400));
       });
       const result = await Promise.race([
-        manager.startAllComponents({ timeoutMS: 20 }),
+        manager.startAllComponents({ timeoutMS: testMS(20) }),
         hung,
       ]);
       clearTimeout(sentinel);
@@ -209,7 +212,9 @@ describe('Bulk deadlines, broadcasts, and signals', () => {
       new Component(logger, { name: 'next', dependencies: ['hung'] }),
     );
     try {
-      const result = await manager.startAllComponents({ timeoutMS: 20 });
+      const result = await manager.startAllComponents({
+        timeoutMS: testMS(20),
+      });
       expect(result.startedComponents).toEqual(['ready']);
       expect(starts).toEqual(['ready', 'hung']);
       expect(manager.isComponentRunning('ready')).toBe(true);
@@ -243,14 +248,14 @@ describe('Bulk deadlines, broadcasts, and signals', () => {
     );
     let isSettled = false;
     const startup = manager
-      .startAllComponents({ timeoutMS: 20 })
+      .startAllComponents({ timeoutMS: testMS(20) })
       .then((result) => {
         isSettled = true;
         return result;
       });
     try {
       await rollbackStarted.promise;
-      await sleep(40);
+      await sleep(testMS(40));
       expect(isSettled).toBe(false);
       expect((await manager.startAllComponents()).code).toBe(
         'already_in_progress',
@@ -375,10 +380,10 @@ test('late cleanup still runs when an abort listener immediately resolves start'
   await manager.registerComponent(
     new Component(logger, { name: 'abort-resolves', startupTimeoutMS: 0 }),
   );
-  expect((await manager.startAllComponents({ timeoutMS: 10 })).code).toBe(
-    'startup_timeout',
-  );
-  await sleep(20);
+  expect(
+    (await manager.startAllComponents({ timeoutMS: testMS(30) })).code,
+  ).toBe('startup_timeout');
+  await sleep(testMS(20));
   expect(stops).toBe(1);
   expect(manager.isComponentRunning('abort-resolves')).toBe(false);
 });
@@ -389,10 +394,8 @@ test('bulk deadline skips later components after synchronous work exhausts the b
   class Component extends BaseComponent {
     public start() {
       starts.push(this.getName());
-      const end = Date.now() + 25;
-      while (Date.now() < end) {
-        /* Simulate synchronous startup work. */
-      }
+      // Simulate synchronous startup work.
+      Bun.sleepSync(testMS(60));
     }
     public stop() {}
   }
@@ -401,7 +404,7 @@ test('bulk deadline skips later components after synchronous work exhausts the b
     new Component(logger, { name: 'second', dependencies: ['first'] }),
   );
   try {
-    const result = await manager.startAllComponents({ timeoutMS: 10 });
+    const result = await manager.startAllComponents({ timeoutMS: testMS(30) });
     expect(result.code).toBe('startup_timeout');
     expect(result.startedComponents).toEqual([]);
     await sleep(10);
@@ -448,12 +451,24 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
   const { logger } = setup();
   const gate = deferred();
   let stops = 0;
+  const timeoutMS = testMS(30);
+  // Both timers are due at the same deadline, give or take a millisecond, so the inner
+  // one is moved later: the start then always resolves between the two. By more than the
+  // whole budget, as a pause while the outer one is set makes that one late too.
+  const innerDelayMS = timeoutMS + 10;
+  const setTimer = globalThis.setTimeout;
+  const timers = spyOn(globalThis, 'setTimeout');
+  const clears = spyOn(globalThis, 'clearTimeout');
+  let innerTimer = 'not armed';
+  let innerHandle: ReturnType<typeof setTimeout> | undefined;
+  let innerTimerAsStartResolved: string | undefined;
   const service = logger.service.bind(logger);
   logger.service = (name) => {
     const scoped = service(name);
     const warn = scoped.warn.bind(scoped);
     scoped.warn = (...args) => {
       if (args[0] === 'Startup timeout exceeded, returning partial results') {
+        innerTimerAsStartResolved = innerTimer;
         gate.resolve();
       }
       return warn(...args);
@@ -466,10 +481,15 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
   });
   class Component extends BaseComponent {
     public start() {
-      const end = Date.now() + 10;
-      while (Date.now() < end) {
-        /* Shift inner timer registration past the outer timer. */
-      }
+      // The next timer armed is this start's own.
+      timers.mockImplementationOnce(((callback: () => void, ms: number) => {
+        innerTimer = 'armed';
+        innerHandle = setTimer(() => {
+          innerTimer = 'fired';
+          callback();
+        }, ms + innerDelayMS);
+        return innerHandle;
+      }) as typeof setTimeout);
       return gate.promise;
     }
     public stop() {
@@ -480,13 +500,17 @@ test('a start resolving between the outer bulk deadline and inner timer is clean
     new Component(logger, { name: 'deadline-race', startupTimeoutMS: 0 }),
   );
   try {
-    const result = await manager.startAllComponents({ timeoutMS: 30 });
+    const result = await manager.startAllComponents({ timeoutMS });
     expect(result.code).toBe('startup_timeout');
     expect(result.startedComponents).toEqual([]);
+    expect(innerTimerAsStartResolved).toBe('armed');
     await sleep(20);
+    expect(clears.mock.calls.map(([timer]) => timer)).toContain(innerHandle);
     expect(manager.isComponentRunning('deadline-race')).toBe(false);
     expect(stops).toBe(1);
   } finally {
+    timers.mockRestore();
+    clears.mockRestore();
     gate.resolve();
     await manager.stopAllComponents();
   }
@@ -545,10 +569,8 @@ test.each([false, true])(
       // Cross the deadline after the inner start has checked it. In the
       // microtask case this work sits ahead of the parent's await continuation.
       const exhaustBudget = (): void => {
-        const end = Date.now() + 120;
-        while (Date.now() < end) {
-          // Model expensive completion observers while a timer becomes due.
-        }
+        // Model expensive completion observers while a timer becomes due.
+        Bun.sleepSync(testMS(120));
       };
       if (useMicrotaskDelay) {
         queueMicrotask(exhaustBudget);
@@ -560,7 +582,9 @@ test.each([false, true])(
       }, 0);
     });
     try {
-      const result = await manager.startAllComponents({ timeoutMS: 100 });
+      const result = await manager.startAllComponents({
+        timeoutMS: testMS(100),
+      });
       expect(result.code).toBe('startup_timeout');
       expect(result.startedComponents).toEqual(['finished']);
       expect(manager.isComponentRunning('finished')).toBe(true);

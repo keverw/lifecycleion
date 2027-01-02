@@ -1,21 +1,16 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { LifecycleManager } from './lifecycle-manager';
-import { claimReports, deferred, Plain, setup } from './test-helpers';
-
-// Polls until nothing is running, so a loaded runner gets time for the follow-up
-// shutdown to finish rather than a fixed wait.
-async function waitUntilNothingRuns(manager: LifecycleManager): Promise<void> {
-  for (
-    let waited = 0;
-    manager.getRunningComponentNames().length > 0 && waited < 2000;
-    waited += 10
-  ) {
-    await sleep(10);
-  }
-}
+import {
+  claimReports,
+  deferred,
+  Plain,
+  setup,
+  waitUntilNothingRuns,
+} from './test-helpers';
 
 // A component that asks for a shutdown from its own `start()` or `stop()` keeps its
 // dependencies up while that pass runs. Once it has settled, a follow-up pass stops them.
@@ -156,12 +151,12 @@ test('no follow-up interrupts a start begun after the requested pass ended and s
   const { release } = claimReports();
   try {
     const appStarting = manager.startComponent('app');
-    await sleep(20);
+    await sleep(testMS(20));
     const otherStarting = manager.startComponent('other');
-    await sleep(5);
+    await sleep(testMS(5));
     appDone.resolve();
     await appStarting;
-    await sleep(20);
+    await sleep(testMS(20));
     otherStart.resolve();
     const otherResult = await otherStarting;
     expect(otherResult.success).toBe(true);

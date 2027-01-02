@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { claimReports, deferred, Plain, setup } from './test-helpers';
 
 for (const hasStartupTimedOut of [false, true]) {
   for (const timeoutMS of [0, 1000]) {
-    test(`explicit pending-start override stops dependencies without waiting (timed out: ${hasStartupTimedOut}, budget: ${timeoutMS})`, async () => {
-      const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+    test(`explicit pending-start override stops dependencies without waiting (timed out: ${hasStartupTimedOut}, budget: ${timeoutMS === 0 ? 'none' : 'limited'})`, async () => {
+      const { logger, manager } = setup({
+        shutdownWarningTimeoutMS: testMS(100),
+      });
       const database = new Plain(logger, 'database');
       const worker = new Plain(logger, 'worker', ['database']);
       const gate = deferred();
@@ -35,7 +38,7 @@ for (const hasStartupTimedOut of [false, true]) {
         await starting;
       }
       const shutdown = manager.stopAllComponents({
-        timeoutMS,
+        timeoutMS: testMS(timeoutMS),
         allowStopWithPendingStarts: true,
       });
       let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -45,7 +48,7 @@ for (const hasStartupTimedOut of [false, true]) {
           new Promise<never>((_, reject) => {
             deadline = setTimeout(
               () => reject(new Error('shutdown waited for pending start')),
-              250,
+              testMS(250),
             );
           }),
         ]);
@@ -243,7 +246,7 @@ for (const hasStartupTimedOut of [false, true]) {
 
 for (const hasStartupTimedOut of [false, true]) {
   for (const timeoutMS of [0, 1000]) {
-    test(`pending-start override preserves remaining dependencies when cleanup begins between stops (timed out: ${hasStartupTimedOut}, budget: ${timeoutMS})`, async () => {
+    test(`pending-start override preserves remaining dependencies when cleanup begins between stops (timed out: ${hasStartupTimedOut}, budget: ${timeoutMS === 0 ? 'none' : 'limited'})`, async () => {
       const { logger, manager } = setup();
       const database = new Plain(logger, 'database');
       const cache = new Plain(logger, 'cache');
@@ -280,7 +283,7 @@ for (const hasStartupTimedOut of [false, true]) {
         await starting;
       }
       const shutdown = manager.stopAllComponents({
-        timeoutMS,
+        timeoutMS: testMS(timeoutMS),
         allowStopWithPendingStarts: true,
       });
       try {
@@ -385,7 +388,7 @@ for (const isForceImmediate of [false, true]) {
       expect(retry.code).toBe('component_stalled');
       expect(manager.getComponentStatus('worker')?.state).toBe('stalled');
       const result = await manager.stopAllComponents({
-        timeoutMS: 100,
+        timeoutMS: testMS(100),
         retryStalled: false,
         keepStuckDependencies: false,
         allowStopWithPendingStarts: true,
@@ -446,7 +449,7 @@ for (const allowStopWithPendingStarts of [false, true]) {
       expect(starting.code).toBe('component_startup_timeout');
       expect(aborts).toBe(1);
       const result = await manager.stopAllComponents({
-        timeoutMS: 100,
+        timeoutMS: testMS(100),
         allowStopWithPendingStarts,
       });
       expect(result.code).toBe('cleanup_incomplete');

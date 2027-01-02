@@ -3666,7 +3666,7 @@ describe('HTTPClient — cancel reason via AbortError-throwing adapters', () => 
         requestBodySettled: new Promise(() => {}),
       }),
     };
-    await new HTTPClient({ adapter, timeout: 0 })
+    await new HTTPClient({ adapter, timeout: 60_000 })
       .post('https://example.com/upload', { body: 'x' })
       .signal(new AbortController().signal)
       .send();
@@ -3675,8 +3675,9 @@ describe('HTTPClient — cancel reason via AbortError-throwing adapters', () => 
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    // Well short of the ten seconds the listeners are kept for.
-    const killer = setTimeout(() => child.kill(), 3000);
+    // Room for a slow start, and far short of the 60 s timeout, which is also how long the
+    // listeners are kept: a process that waits for them cannot exit before it is killed.
+    const killer = setTimeout(() => child.kill(), 8000);
     const [stderr, code] = await Promise.all([
       new Response(child.stderr).text(),
       child.exited,
@@ -3684,7 +3685,7 @@ describe('HTTPClient — cancel reason via AbortError-throwing adapters', () => 
     clearTimeout(killer);
 
     expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
-  });
+  }, 15_000);
 
   test('a retry chain leaves no abort listener on any signal when AbortSignal.any is unavailable', async () => {
     // The same release covers the per-attempt composition: every attempt composes the

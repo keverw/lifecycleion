@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import type { LifecycleManagerEventMap } from './events';
 import type { LifecycleManager } from './lifecycle-manager';
 import { Plain, deferred, setup } from './test-helpers';
@@ -61,10 +62,15 @@ function recordWarningEvents(manager: LifecycleManager): {
   return { events, failures, timeouts };
 }
 
-test.each([0, 100])(
-  'a warning hook that throws synchronously emits component:shutdown-warning-failed (timeout: %s)',
-  async (shutdownWarningTimeoutMS) => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS });
+test.each([
+  { timeout: 'none', shutdownWarningTimeoutMS: 0 },
+  { timeout: 'limited', shutdownWarningTimeoutMS: testMS(100) },
+])(
+  'a warning hook that throws synchronously emits component:shutdown-warning-failed (timeout: $timeout)',
+  async ({ shutdownWarningTimeoutMS }) => {
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS,
+    });
     const component = new Plain(logger, 'component');
     const error = new Error('sync warning failure');
     component.onShutdownWarning = () => {
@@ -89,7 +95,7 @@ test.each([0, 100])(
 );
 
 test('a warning hook that rejects emits component:shutdown-warning-failed once', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(100) });
   const component = new Plain(logger, 'component');
   component.onShutdownWarning = () =>
     Promise.reject(new Error('async failure'));
@@ -111,7 +117,7 @@ test('a warning hook that rejects emits component:shutdown-warning-failed once',
 });
 
 test('a non-Error rejection is normalized to an Error on the failed event', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(100) });
   const component = new Plain(logger, 'component');
   // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
   component.onShutdownWarning = () => Promise.reject('plain string');
@@ -152,7 +158,7 @@ test('a detached (timeout 0) warning hook that rejects later still emits failed'
 });
 
 test('a hook that rejects before the deadline is left out of the timeout, a pending one is not', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 30 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(30) });
   const failing = new Plain(logger, 'failing');
   const pending = new Plain(logger, 'pending');
   const pendingHook = deferred();
@@ -166,7 +172,7 @@ test('a hook that rejects before the deadline is left out of the timeout, a pend
   expect((await manager.stopAllComponents()).success).toBe(true);
 
   expect(failures.map(({ name }) => name)).toEqual(['failing']);
-  expect(timeouts).toEqual([{ timeoutMS: 30, pending: ['pending'] }]);
+  expect(timeouts).toEqual([{ timeoutMS: testMS(30), pending: ['pending'] }]);
   expect(events.filter((event) => event.endsWith(':failing'))).toEqual([
     'selected:failing',
     'failed:failing',
@@ -180,7 +186,7 @@ test('a hook that rejects before the deadline is left out of the timeout, a pend
 });
 
 test('a hook that rejects after its timeout was announced emits no second terminal event', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(20) });
   const component = new Plain(logger, 'component');
   const hook = deferred();
   component.onShutdownWarning = () => hook.promise;
@@ -189,7 +195,7 @@ test('a hook that rejects after its timeout was announced emits no second termin
   await manager.registerComponent(component);
   await manager.startAllComponents();
   expect((await manager.stopAllComponents()).success).toBe(true);
-  expect(timeouts).toEqual([{ timeoutMS: 20, pending: ['component'] }]);
+  expect(timeouts).toEqual([{ timeoutMS: testMS(20), pending: ['component'] }]);
 
   hook.reject(new Error('late failure'));
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -203,7 +209,7 @@ test('a hook that rejects after its timeout was announced emits no second termin
 });
 
 test("a hook that rejects in its deadline's own timer turn is reported only as timed out", async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 20 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(20) });
   const component = new Plain(logger, 'component');
   const hook = deferred();
   component.onShutdownWarning = () => hook.promise;
@@ -222,7 +228,7 @@ test("a hook that rejects in its deadline's own timer turn is reported only as t
   ) =>
     realSetTimeout(
       (...callbackArgs: unknown[]) => {
-        if (delay === 20 && !isArmed) {
+        if (delay === testMS(20) && !isArmed) {
           isArmed = true;
           hook.reject(new Error('racing failure'));
         }
@@ -247,11 +253,13 @@ test("a hook that rejects in its deadline's own timer turn is reported only as t
     'timeout:component',
     'phase-timeout',
   ]);
-  expect(timeouts).toEqual([{ timeoutMS: 20, pending: ['component'] }]);
+  expect(timeouts).toEqual([{ timeoutMS: testMS(20), pending: ['component'] }]);
 });
 
 test('a shutdown timeout shorter than the warning timeout announces the warning outcomes before shutdown-completed', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 10_000 });
+  const { logger, manager } = setup({
+    shutdownWarningTimeoutMS: testMS(10_000),
+  });
   const a = new Plain(logger, 'a');
   Object.assign(a, {
     onShutdownWarning: (): Promise<void> => new Promise<void>(() => {}),
@@ -271,9 +279,9 @@ test('a shutdown timeout shorter than the warning timeout announces the warning 
 
   try {
     const startedAt = Date.now();
-    const result = await manager.stopAllComponents({ timeoutMS: 50 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(50) });
     expect(result.code).toBe('shutdown_timeout');
-    expect(Date.now() - startedAt).toBeLessThan(5000);
+    expect(Date.now() - startedAt).toBeLessThan(testMS(500));
     expect(order).toEqual([
       'component:shutdown-warning-timeout',
       'lifecycle-manager:shutdown-warning-timeout',

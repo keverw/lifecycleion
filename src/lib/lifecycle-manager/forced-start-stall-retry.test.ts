@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { BaseComponent } from './base-component';
 import { Plain, deferred, setup } from './test-helpers';
@@ -301,7 +302,7 @@ for (const { when, state, error } of [
     }
 
     const component = new Component();
-    Object.defineProperty(component, 'startupTimeoutMS', { value: 50 });
+    Object.defineProperty(component, 'startupTimeoutMS', { value: testMS(50) });
     Object.defineProperty(component, 'shutdownGracefulTimeoutMS', {
       value: 20,
     });
@@ -379,7 +380,7 @@ for (const ending of ['resolves', 'rejects']) {
     component.onShutdownForce = () => {
       throw new Error('force failed');
     };
-    Object.defineProperty(component, 'startupTimeoutMS', { value: 50 });
+    Object.defineProperty(component, 'startupTimeoutMS', { value: testMS(50) });
     Object.defineProperty(component, 'shutdownGracefulTimeoutMS', {
       value: 20,
     });

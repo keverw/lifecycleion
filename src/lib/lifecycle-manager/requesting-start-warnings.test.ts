@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 
@@ -6,7 +7,9 @@ import { deferred, Plain, setup } from './test-helpers';
 // still uses `db` once that returns, so the pass keeps `db` up.
 for (const timing of ['synchronously', 'after an await'] as const) {
   test(`a dependency a requesting start keeps up is not sent the shutdown warning (${timing})`, async () => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: testMS(100),
+    });
     const db = new Plain(logger, 'db');
     const unrelated = new Plain(logger, 'unrelated');
     const app = new Plain(logger, 'app', ['db']);
@@ -55,7 +58,9 @@ for (const mode of [
   'a start that rejects at once',
 ] as const) {
   test(`a requesting start's dependency the pass stops is warned first (${mode})`, async () => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: testMS(100),
+    });
     const db = new Plain(logger, 'db');
     const app = new Plain(logger, 'app', ['db']);
     const events: string[] = [];
@@ -91,7 +96,7 @@ for (const mode of [
 }
 
 test('a dependency a requesting stop keeps up is not sent the shutdown warning', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(100) });
   const db = new Plain(logger, 'db');
   const unrelated = new Plain(logger, 'unrelated');
   const app = new Plain(logger, 'app', ['db']);
@@ -223,7 +228,7 @@ async function setupLateWarning(
 
 test('a late warning that outlives the shutdown budget is published before the shutdown completes', async () => {
   const { logger, manager, events, stopApp } = await setupLateWarning(
-    { shutdownWarningTimeoutMS: 1_000 },
+    { shutdownWarningTimeoutMS: testMS(200) },
     () => new Promise(() => {}),
   );
   manager.on('component:shutdown-warning-timeout', () => {
@@ -233,7 +238,7 @@ test('a late warning that outlives the shutdown budget is published before the s
     events.push('completed');
   });
   try {
-    await stopApp({ timeoutMS: 60 });
+    await stopApp({ timeoutMS: testMS(60) });
     expect(events).toEqual(['db warn', 'warning timeout', 'completed']);
   } finally {
     await manager.stopAllComponents();
@@ -453,15 +458,17 @@ test('a stall that replaces an earlier one while the pass yields for a requestin
     },
     writable: true,
   });
+  // Its own limit is off, so the held call lasts until the test ends it.
+  Object.defineProperty(db, 'shutdownForceTimeoutMS', { value: 0 });
   await manager.registerComponent(db);
   await manager.startComponent('db');
   await manager.stopComponent('db');
   expect(manager.getComponentStatus('db')?.state).toBe('stalled');
   // A retry that outlives this pass's deadline, still running as the next pass begins.
-  await manager.stopAllComponents({ retryStalled: true, timeoutMS: 20 });
-  expect(manager.getComponentStatus('db')?.state).toBe('force-stopping');
-  events.length = 0;
-  await manager.registerComponent(app);
+  await manager.stopAllComponents({
+    retryStalled: true,
+    timeoutMS: testMS(20),
+  });
   let request: Promise<unknown> | undefined;
   app.start = function (this: Plain): Promise<void> {
     request = this.lifecycle.stopAllComponents({
@@ -473,10 +480,15 @@ test('a stall that replaces an earlier one while the pass yields for a requestin
     return Promise.reject(new Error('bad config'));
   };
   try {
+    expect(manager.getComponentStatus('db')?.state).toBe('force-stopping');
+    events.length = 0;
+    await manager.registerComponent(app);
     await manager.startComponent('app');
     await request;
     expect(events).toEqual(['db force']);
   } finally {
+    // Also when a check above fails, so the held call ends with this test.
+    lateForce.resolve();
     await manager.unregisterComponent('db', { forceStop: true });
     await manager.stopAllComponents();
     await logger.close();

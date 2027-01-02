@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { deferred, Plain, sendSignal, setup, Stalls } from './test-helpers';
 
 test('an armed retry delivers its signal:shutdown before the force handler runs', async () => {
@@ -72,6 +73,8 @@ test('with retries off, a pass still protects the dependencies of a force stop a
         : force.promise;
     },
   });
+  // The force has to outlast both passes below, so its own limit is off.
+  Object.defineProperty(api, 'shutdownForceTimeoutMS', { value: 0 });
   database.stop = () => {
     databaseStops++;
     return Promise.resolve();
@@ -84,7 +87,7 @@ test('with retries off, a pass still protects the dependencies of a force stop a
     expect(manager.getComponentStatus('api')?.state).toBe('stalled');
     const retry = await manager.stopAllComponents({
       retryStalled: true,
-      timeoutMS: 50,
+      timeoutMS: testMS(50),
     });
     expect(retry.code).toBe('shutdown_timeout');
     expect(manager.getComponentStatus('api')?.state).toBe('force-stopping');
@@ -93,7 +96,7 @@ test('with retries off, a pass still protects the dependencies of a force stop a
     await manager.stopAllComponents({
       retryStalled: false,
       keepStuckDependencies: false,
-      timeoutMS: 50,
+      timeoutMS: testMS(50),
     });
     expect(databaseStops).toBe(0);
     expect(manager.getComponentStatus('database')?.state).toBe('running');

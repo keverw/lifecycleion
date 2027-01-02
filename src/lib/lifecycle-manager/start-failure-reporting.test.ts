@@ -80,11 +80,18 @@ test('a start that beats its own timeout but not an expired bulk deadline report
   });
 
   captureTimers();
-  const pending = manager.startAllComponents({ timeoutMS: 10_000 });
-  // Armed with what the budget has left once the startup's own setup has run.
+  // The clock stands still while the startup sets its timer, so a pause cannot shorten it.
+  const now = Date.now();
+  const clock = spyOn(Date, 'now').mockReturnValue(now);
+  let pending: ReturnType<typeof manager.startAllComponents>;
+  try {
+    pending = manager.startAllComponents({ timeoutMS: 10_000 });
+  } finally {
+    clock.mockRestore();
+  }
+  // The bulk deadline's timer is the first one the startup creates.
   const bulkTimer = captured[0];
-  expect(bulkTimer?.ms).toBeGreaterThan(9_900);
-  expect(bulkTimer?.ms).toBeLessThanOrEqual(10_000);
+  expect(bulkTimer?.ms).toBe(10_000);
   while (!captured.some((timer) => timer.ms === 50)) {
     await new Promise<void>((resolve) => {
       realSetTimeout(resolve, 0);

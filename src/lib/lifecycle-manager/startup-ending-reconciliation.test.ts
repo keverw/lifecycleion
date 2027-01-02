@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
@@ -98,7 +99,7 @@ test('a force handler that stop() installs before failing runs at escalation', a
 
 test("without keepStuckDependencies, a shutdown begun when a start owning its late cleanup times out warns that start's dependencies, and stops them", async () => {
   const { logger, manager } = setup({
-    shutdownWarningTimeoutMS: 50,
+    shutdownWarningTimeoutMS: testMS(50),
     shutdownOptions: { keepStuckDependencies: false },
   });
   const db = new Plain(logger, 'db');

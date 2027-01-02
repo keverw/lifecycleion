@@ -1,5 +1,6 @@
 // Edge cases of stopComponent() and the shutdown pass: force phases, stalls, keepStuckDependencies, and starts the pass meets.
 import { describe, test, expect } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -144,7 +145,8 @@ test('a component a late-startup cleanup stopped mid-pass is no failure', async 
   };
   const x = new Plain(logger, 'x', ['d']);
   Object.assign(x, { optional: true, startupTimeoutMS: 20 });
-  x.start = (): Promise<void> => sleep(40);
+  const startGate = deferred();
+  x.start = (): Promise<void> => startGate.promise;
   x.stop = (): Promise<void> => stopGate.promise;
   await manager.registerComponent(d);
   await manager.registerComponent(x);
@@ -153,7 +155,8 @@ test('a component a late-startup cleanup stopped mid-pass is no failure', async 
   expect(startup.success).toBe(true);
 
   // `x` finishes starting late and its cleanup stop is in flight.
-  await sleep(40);
+  startGate.resolve();
+  await sleep(20);
   expect(manager.getComponentStatus('x')?.state).toBe('stopping');
 
   const result = await manager.stopAllComponents();
@@ -198,6 +201,8 @@ test('a force retry still running is not started again by the next pass', async 
       }
       return forceGate.promise;
     };
+  // Its own limit is off, so only the pass gives up on the held call.
+  Object.defineProperty(a, 'shutdownForceTimeoutMS', { value: 0 });
   await manager.registerComponent(a);
   await manager.startComponent('a');
 
@@ -208,10 +213,10 @@ test('a force retry still running is not started again by the next pass', async 
     expect(manager.getComponentStatus('a')?.state).toBe('stalled');
 
     // The retry's `onShutdownForce()` hangs past the pass timeout.
-    const first = await manager.stopAllComponents({ timeoutMS: 20 });
+    const first = await manager.stopAllComponents({ timeoutMS: testMS(20) });
     expect(first.timedOut).toBe(true);
 
-    await manager.stopAllComponents({ timeoutMS: 20 });
+    await manager.stopAllComponents({ timeoutMS: testMS(20) });
     expect(a.forceCalls).toBe(2);
   } finally {
     forceGate.resolve();
@@ -292,7 +297,7 @@ test('force getters are not read for a component without a force handler', async
 });
 
 test('a throwing onShutdownWarning getter does not abort the shutdown pass', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 50 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(50) });
   const hostile = new Plain(logger, 'hostile');
   Object.defineProperty(hostile, 'onShutdownWarning', {
     get: (): never => {
@@ -379,7 +384,7 @@ test('a start or stop releases its claim once it settles, crash paths included',
 });
 
 test('a getDependencies() that throws while protecting a component in flight does not abort the pass', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 50 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(50) });
   let isBroken = false;
   const db = new Plain(logger, 'db');
   // Ordering is done by the time the warning phase runs; break the read after it.
@@ -740,7 +745,8 @@ test('a component another stop owned that ended outside stopped still settles th
   const xStopGate = deferred();
   const x = new Plain(logger, 'x');
   Object.assign(x, { optional: true, startupTimeoutMS: 20 });
-  x.start = (): Promise<void> => sleep(40);
+  const startGate = deferred();
+  x.start = (): Promise<void> => startGate.promise;
   x.stop = (): Promise<void> => xStopGate.promise;
   const slow = new Plain(logger, 'slow');
   // `x`'s cleanup stop finishes while the pass is stopping `slow`.
@@ -752,7 +758,8 @@ test('a component another stop owned that ended outside stopped still settles th
   await manager.registerComponent(x);
   await manager.startAllComponents();
 
-  await sleep(40);
+  startGate.resolve();
+  await sleep(20);
   expect(manager.getComponentStatus('x')?.state).toBe('stopping');
 
   const result = await manager.stopAllComponents();
@@ -897,7 +904,7 @@ test('a forced start that reports an unexpected stop and then times out is left 
   await manager.stopComponent('a', { timeout: 5 });
 
   a.start = (): Promise<void> => startGate.promise;
-  (a as unknown as { startupTimeoutMS: number }).startupTimeoutMS = 30;
+  (a as unknown as { startupTimeoutMS: number }).startupTimeoutMS = testMS(30);
   const forced = manager.startComponent('a', { forceStalled: true });
   await sleep(1);
   (
@@ -932,7 +939,7 @@ test('a forced start that reports an unexpected stop and times out while owning 
   // No late cleanup: outside a bulk deadline, the component owns its late start.
   a.start = (): Promise<void> => startGate.promise;
   Object.defineProperty(a, 'ownsLateStartCleanup', { value: true });
-  (a as unknown as { startupTimeoutMS: number }).startupTimeoutMS = 30;
+  (a as unknown as { startupTimeoutMS: number }).startupTimeoutMS = testMS(30);
   const forced = manager.startComponent('a', { forceStalled: true });
   await sleep(1);
   (
@@ -972,7 +979,7 @@ test('a forced start that reports an unexpected stop and then rejects after its 
   await manager.stopComponent('a', { timeout: 5 });
 
   a.start = (): Promise<void> => startGate.promise;
-  (a as unknown as { startupTimeoutMS: number }).startupTimeoutMS = 30;
+  (a as unknown as { startupTimeoutMS: number }).startupTimeoutMS = testMS(30);
   const forced = manager.startComponent('a', { forceStalled: true });
   await sleep(1);
   (
@@ -1262,7 +1269,7 @@ test('a timed-out shutdown pass does not join pending starts after its deadline'
   const starting = manager.startComponent('pending');
   try {
     const result = await manager.stopAllComponents({
-      timeoutMS: 20,
+      timeoutMS: testMS(20),
       waitForAbandonedStarts: true,
     });
     expect(result.timedOut).toBe(true);
@@ -1737,7 +1744,7 @@ test('a timed-out pass logs its deadline once, not again when its stop loop ends
   const other = new Plain(logger, 'other');
   await manager.registerComponent(other);
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 20 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(20) });
     expect(result.timedOut).toBe(true);
     // A start begun since cancels the follow-up shutdown, which would stop `first`.
     await manager.startComponent('other');
@@ -2080,7 +2087,7 @@ test.each([0, 10])(
 );
 
 test('a stall with no force handler to retry is not warned, nor are its dependencies, under keepStuckDependencies', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 50 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(50) });
   const database = new Plain(logger, 'database');
   let databaseWarnings = 0;
   Object.assign(database, {

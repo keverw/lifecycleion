@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { deferred, Plain, setup } from './test-helpers';
 
 for (const isDatabaseFirst of [false, true]) {
@@ -28,7 +29,7 @@ for (const isDatabaseFirst of [false, true]) {
     await manager.startComponent('database');
     const starting = manager.startComponent('api');
     try {
-      const result = await manager.stopAllComponents({ timeoutMS: 30 });
+      const result = await manager.stopAllComponents({ timeoutMS: testMS(30) });
       expect(result.code).toBe('shutdown_timeout');
       expect(result.stoppedComponents).toContain('cache');
       expect(stopped).toEqual(['cache']);
@@ -76,7 +77,7 @@ test('an abort listener that settles a timed-out startup leaves no incomplete cl
 
 test('the dependencies of a timed-out start are warned once and stopped without keepStuckDependencies', async () => {
   const { logger, manager } = setup({
-    shutdownWarningTimeoutMS: 100,
+    shutdownWarningTimeoutMS: testMS(100),
     shutdownOptions: { keepStuckDependencies: false },
   });
   const database = new Plain(logger, 'database');

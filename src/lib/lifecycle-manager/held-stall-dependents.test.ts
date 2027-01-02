@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { LifecycleManagerOptions, ShutdownResult } from './types';
+import { raceSentinel } from '../internal/race-sentinel-test-utils';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 
@@ -57,7 +59,7 @@ async function setupStalledDependent(
 
 test('dependencies a held stall keeps up are not sent the shutdown warning', async () => {
   const { manager, warnings, cleanup } = await setupStalledDependent({
-    shutdownWarningTimeoutMS: 100,
+    shutdownWarningTimeoutMS: testMS(100),
   });
   try {
     const result = await manager.stopAllComponents({ retryStalled: false });
@@ -175,19 +177,22 @@ test('a stall a retry attempted nothing for, cleared after its dependency was sk
     order.push('db');
     return Promise.resolve();
   };
+  // Checked below: a check that failed inside `stop()` would only fail that stop.
+  let stateInLaterStop: string | undefined;
   // Reached after `db` was skipped for the held stall: the stall clears here, so only
   // the pass's second look at `db` can stop it.
   later.stop = async () => {
     order.push('later');
     xStop.resolve();
     await sleep(0);
-    expect(manager.getComponentStatus('x')?.state).toBe('stopped');
+    stateInLaterStop = manager.getComponentStatus('x')?.state;
   };
 
   try {
     // `retryStalled` retries `x`, which has no force handler: nothing attempted, so the
     // stall holds its dependencies up, under `keepStuckDependencies`.
     const result = await manager.stopAllComponents();
+    expect(stateInLaterStop).toBe('stopped');
     expect(order).toEqual(['later', 'db']);
     expect(result.success).toBe(true);
     expect(manager.getComponentStatus('db')?.state).toBe('stopped');
@@ -406,8 +411,10 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
   const start = deferred();
   let forceAttempts = 0;
   const order: string[] = [];
+  const dbStopped = deferred();
   db.stop = () => {
     order.push('db');
+    dbStopped.resolve();
     return Promise.resolve();
   };
   worker.stop = () => Promise.reject(new Error('stop failed'));
@@ -430,15 +437,22 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
     (await manager.startComponent('worker', { forceStalled: true })).code,
   ).toBe('component_startup_timeout');
   const concurrent = manager.stopComponent('other');
+  let shutdown: Promise<ShutdownResult> | undefined;
   try {
-    const shutdown = manager.stopAllComponents({
-      timeoutMS: 2000,
+    shutdown = manager.stopAllComponents({
+      timeoutMS: testMS(2000),
       retryStalled: true,
       keepStuckDependencies: false,
     });
-    // The loop has skipped the worker, its forced start still pending, and waits for
-    // `other`. The start now comes up, and its automatic stop stalls anew.
-    await sleep(20);
+    // Once `db` stops, the loop has skipped the worker, its forced start still pending, and
+    // waits for `other`. The start now comes up, and its automatic stop stalls anew.
+    expect(
+      await Promise.race([
+        dbStopped.promise.then(() => 'stopped'),
+        raceSentinel(testMS(100), 'not stopped'),
+      ]),
+    ).toBe('stopped');
+    await sleep(0);
     const restalled = new Promise<void>((resolve) => {
       manager.on('component:stalled', () => resolve());
     });
@@ -454,6 +468,7 @@ test('retryStalled retries a stall replaced during the pass by a late forced sta
     start.resolve();
     otherStop.resolve();
     await concurrent;
+    await shutdown;
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -548,8 +563,10 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
   const start = deferred();
   let forceAttempts = 0;
   const order: string[] = [];
+  const dbStopped = deferred();
   db.stop = () => {
     order.push('db');
+    dbStopped.resolve();
     return Promise.resolve();
   };
   worker.stop = () => Promise.reject(new Error('stop failed'));
@@ -572,15 +589,22 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
     (await manager.startComponent('worker', { forceStalled: true })).code,
   ).toBe('component_startup_timeout');
   const concurrent = manager.stopComponent('other');
+  let shutdown: Promise<ShutdownResult> | undefined;
   try {
-    const shutdown = manager.stopAllComponents({
-      timeoutMS: 2000,
+    shutdown = manager.stopAllComponents({
+      timeoutMS: testMS(2000),
       retryStalled: true,
       keepStuckDependencies: false,
     });
-    // The loop has skipped the worker, its forced start still pending, and waits for
-    // `other`. The start now fails, leaving the stall as it was.
-    await sleep(20);
+    // Once `db` stops, the loop has skipped the worker, its forced start still pending, and
+    // waits for `other`. The start now fails, leaving the stall as it was.
+    expect(
+      await Promise.race([
+        dbStopped.promise.then(() => 'stopped'),
+        raceSentinel(testMS(100), 'not stopped'),
+      ]),
+    ).toBe('stopped');
+    await sleep(0);
     start.reject(new Error('start failed'));
     await sleep(0);
     otherStop.resolve();
@@ -590,8 +614,10 @@ test('retryStalled retries a stall skipped for its pending forced start once tha
     // The manager gave up on that forced start, so `db` did not wait for the retry.
     expect(order).toEqual(['db', 'worker']);
   } finally {
+    start.resolve();
     otherStop.resolve();
     await concurrent;
+    await shutdown;
     await manager.stopAllComponents();
     await logger.close();
   }

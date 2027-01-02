@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { deferred, Plain, setup } from './test-helpers';
 import type { ComponentLifecycleRef } from './types';
@@ -85,7 +86,7 @@ test('an expired shutdown leaves its dependencies to one follow-up shutdown once
   const starting = manager.startComponent('worker');
   try {
     // The follow-up gets the same budget, which a slow runner must not use up.
-    const result = await manager.stopAllComponents({ timeoutMS: 200 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(200) });
     expect(result.code).toBe('shutdown_timeout');
     expect(manager.getComponentStatus('database')?.state).toBe('running');
     let followUps = 0;
@@ -272,7 +273,7 @@ test('a pending late start without dependencies is still incomplete with no shut
 });
 
 for (const timeoutMS of [undefined, 100, 0]) {
-  test(`a start can await its own shutdown request without consuming the deadline (${timeoutMS ?? 'default'})`, async () => {
+  test(`a start can await its own shutdown request without consuming the deadline (budget: ${timeoutMS === undefined ? 'default' : timeoutMS === 0 ? 'none' : 'limited'})`, async () => {
     const { logger, manager } = setup();
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);
@@ -280,7 +281,9 @@ for (const timeoutMS of [undefined, 100, 0]) {
       Awaited<ReturnType<typeof manager.stopAllComponents>> | undefined;
     let databaseStateAtReturn: string | undefined;
     worker.start = async () => {
-      shutdownResult = await manager.stopAllComponents({ timeoutMS });
+      shutdownResult = await manager.stopAllComponents({
+        timeoutMS: timeoutMS === undefined ? undefined : testMS(timeoutMS),
+      });
       databaseStateAtReturn = manager.getComponentStatus('database')?.state;
     };
     await manager.registerComponent(database);
@@ -301,7 +304,7 @@ for (const timeoutMS of [undefined, 100, 0]) {
 }
 
 for (const timeoutMS of [undefined, 100, 0]) {
-  test(`a start that yields can await its own shutdown through its lifecycle handle (${timeoutMS ?? 'default'})`, async () => {
+  test(`a start that yields can await its own shutdown through its lifecycle handle (budget: ${timeoutMS === undefined ? 'default' : timeoutMS === 0 ? 'none' : 'limited'})`, async () => {
     const { logger, manager } = setup();
     const database = new Plain(logger, 'database');
     const worker = new Plain(logger, 'worker', ['database']);
@@ -316,7 +319,9 @@ for (const timeoutMS of [undefined, 100, 0]) {
       const { lifecycle } = worker as unknown as {
         lifecycle: ComponentLifecycleRef;
       };
-      shutdownResult = await lifecycle.stopAllComponents({ timeoutMS });
+      shutdownResult = await lifecycle.stopAllComponents({
+        timeoutMS: timeoutMS === undefined ? undefined : testMS(timeoutMS),
+      });
       databaseStateAtReturn = manager.getComponentStatus('database')?.state;
     };
     await manager.registerComponent(database);
@@ -383,7 +388,7 @@ test('shutdown requested after a start hook yields is bounded by its deadline', 
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker', ['database']);
-  const timeoutMS = 100;
+  const timeoutMS = testMS(100);
   let shutdownResult:
     Awaited<ReturnType<typeof manager.stopAllComponents>> | undefined;
   let databaseStateAtReturn: string | undefined;
@@ -408,7 +413,7 @@ test('shutdown requested after a start hook yields is bounded by its deadline', 
     });
     // Allow timer precision and loaded CI runners without asserting exact timing.
     expect(elapsedMS).toBeGreaterThanOrEqual(timeoutMS - 10);
-    expect(elapsedMS).toBeLessThan(1000);
+    expect(elapsedMS).toBeLessThan(testMS(1000));
     expect(result.code).toBe('shutdown_in_progress');
     expect(databaseStateAtReturn).toBe('running');
     expect(manager.getComponentStatus('worker')?.state).toBe('stopped');
@@ -494,14 +499,14 @@ test('shutdown promptly reports an unresolved bulk-timed-out start with nothing 
     return new Promise<void>(() => {});
   };
   await manager.registerComponent(worker);
-  expect((await manager.startAllComponents({ timeoutMS: 50 })).code).toBe(
-    'startup_timeout',
-  );
+  expect(
+    (await manager.startAllComponents({ timeoutMS: testMS(50) })).code,
+  ).toBe('startup_timeout');
   // A genuinely pending start: the budget did not run out before the hook was called.
   expect(didEnterStart).toBe(true);
   expect(manager.getRunningComponentNames()).toEqual([]);
   try {
-    const result = await manager.stopAllComponents({ timeoutMS: 1000 });
+    const result = await manager.stopAllComponents({ timeoutMS: testMS(400) });
     expect(result.success).toBe(false);
     expect(result.timedOut).toBeUndefined();
     expect(result.reason).toContain('worker');
@@ -530,7 +535,9 @@ for (const hasDependency of [false, true]) {
     expect(manager.getComponentStatus('cache')?.state).toBe('failed');
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const result = await manager.stopAllComponents({ timeoutMS: 50 });
+        const result = await manager.stopAllComponents({
+          timeoutMS: testMS(50),
+        });
         expect(result.timedOut).toBeUndefined();
         expect(result.success).toBe(false);
         expect(result.reason).toContain('cache');

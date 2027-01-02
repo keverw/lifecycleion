@@ -1,5 +1,6 @@
 // Edge cases of signal attach and detach, shutdown signals and escalation, and logger.exit().
 import { describe, test, expect, spyOn } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { sleep } from '../sleep';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
@@ -15,6 +16,7 @@ import {
   sendSignal,
   setup,
   Stalls,
+  stateWithin,
 } from './test-helpers';
 import type { ForceShutdownContext, StartupResult } from './types';
 import {
@@ -708,6 +710,10 @@ test('a logger exit refused by one pass records its stay-down on the restart pas
   // reads the refusal, so the exit waits for the restart's pass instead.
   const stopAllComponents = manager.stopAllComponents.bind(manager);
   let restart: ReturnType<LifecycleManager['restartAllComponents']> | undefined;
+  // Checked below: a check that failed in here would only reach the exit hook.
+  let didFirstPassSucceed: boolean | undefined;
+  let stalledAfterFirstPass: string[] | undefined;
+  let stateAtRefusal: string | undefined;
   manager.stopAllComponents = (options) => {
     manager.stopAllComponents = stopAllComponents;
     const firstPass = stopAllComponents();
@@ -715,8 +721,8 @@ test('a logger exit refused by one pass records its stay-down on the restart pas
 
     return (async () => {
       const result = await refused;
-      expect((await firstPass).success).toBe(false);
-      expect(manager.getStalledComponentNames()).toEqual(['a']);
+      didFirstPassSucceed = (await firstPass).success;
+      stalledAfterFirstPass = manager.getStalledComponentNames();
       (
         a as unknown as { onShutdownForce: () => Promise<void> }
       ).onShutdownForce = (): Promise<void> => {
@@ -725,7 +731,7 @@ test('a logger exit refused by one pass records its stay-down on the restart pas
       };
       restart = manager.restartAllComponents();
       await restartForceStarted.promise;
-      expect(manager.getSystemState()).toBe('shutting-down');
+      stateAtRefusal = manager.getSystemState();
 
       return result;
     })();
@@ -734,6 +740,9 @@ test('a logger exit refused by one pass records its stay-down on the restart pas
   logger.exit(2);
   await restartForceStarted.promise;
   await sleep(30);
+  expect(didFirstPassSucceed).toBe(false);
+  expect(stalledAfterFirstPass).toEqual(['a']);
+  expect(stateAtRefusal).toBe('shutting-down');
   expect(restart).toBeDefined();
   expect(logger.didExit).toBe(false);
 
@@ -863,9 +872,11 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
     await stopAllBesideLateStart(manager, logger, component);
 
     component.gate.resolve();
-    await sleep(120);
-
-    expect(manager.getComponentStatus('late')?.state).toBe('stalled');
+    expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
+      'stalled',
+    );
+    // Long enough for a wrong detach to show.
+    await sleep(testMS(20));
     expect(signals.isAttached()).toBe(true);
     expect(signals.detachCalls()).toBe(1);
   });
@@ -907,9 +918,11 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
       const component = new LateStart(logger);
       await stopAllBesideLateStart(manager, logger, component);
       component.gate.resolve();
-      await sleep(120);
-
-      expect(manager.getComponentStatus('late')?.state).toBe('stalled');
+      expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
+        'stalled',
+      );
+      // Long enough for a wrong detach to show.
+      await sleep(testMS(20));
       expect(signals.isAttached()).toBe(true);
     } finally {
       release();
@@ -927,9 +940,11 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
       manager.detachSignals();
 
       component.gate.resolve();
-      await sleep(120);
-
-      expect(manager.getComponentStatus('late')?.state).toBe('stalled');
+      expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
+        'stalled',
+      );
+      // Long enough for a wrong attach to show.
+      await sleep(testMS(20));
       expect(manager.getSignalStatus().isAttached).toBe(false);
     } finally {
       manager.detachSignals();
@@ -1104,9 +1119,9 @@ test('a press counted on a cycle a log sink reset does not force shutdown', asyn
   await manager.startAllComponents();
   // A timed-out pass arms the escalation window. Its stop then finishes, so a startup
   // is not refused for anything left behind.
-  expect((await manager.stopAllComponents({ timeoutMS: 10 })).timedOut).toBe(
-    true,
-  );
+  expect(
+    (await manager.stopAllComponents({ timeoutMS: testMS(20) })).timedOut,
+  ).toBe(true);
   stopGate.resolve();
   await stopped.promise;
   await sleep(0);

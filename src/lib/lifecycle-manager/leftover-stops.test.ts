@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { sleep } from '../sleep';
 import { LifecycleManagerEvents } from './events';
@@ -10,17 +11,12 @@ import {
   Plain,
   setup,
   Stalls,
+  waitFor,
 } from './test-helpers';
 
 // What the manager left up though it means to stop it - a rollback's leftovers, and a
 // start's automatic stop refused for an active dependent - is stopped once nothing
 // depending on it is active, with no shutdown to do it.
-
-async function waitFor(isDone: () => boolean): Promise<void> {
-  for (let waited = 0; !isDone() && waited < 2000; waited += 10) {
-    await sleep(10);
-  }
-}
 
 function fail(): never {
   throw new Error('deliberate failure');
@@ -241,9 +237,9 @@ test('a late start whose dependent settled during a shutdown that timed out is s
   try {
     await manager.registerComponent(blocker);
     await manager.startComponent('blocker');
-    expect((await manager.stopAllComponents({ timeoutMS: 60 })).code).toBe(
-      'shutdown_timeout',
-    );
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(60) })).code,
+    ).toBe('shutdown_timeout');
     await starting;
     await waitFor(() => !manager.isComponentRunning('late'));
     expect(manager.isComponentRunning('late')).toBe(false);
@@ -279,9 +275,9 @@ test('a late start that comes up during a shutdown that cannot reach it is still
     const starting = manager.startComponent('dependent', {
       allowNonRunningDependencies: true,
     });
-    expect((await manager.stopAllComponents({ timeoutMS: 60 })).success).toBe(
-      false,
-    );
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(60) })).success,
+    ).toBe(false);
     expect(manager.isComponentRunning('late')).toBe(true);
     slow.stop = () => Promise.resolve();
     expect((await manager.startComponent('slow')).success).toBe(true);
@@ -798,9 +794,9 @@ for (const passes of [1, 2]) {
       userStart.resolve();
       expect((await userStarting).success).toBe(true);
       for (let pass = 0; pass < passes; pass++) {
-        expect((await manager.stopAllComponents({ timeoutMS: 30 })).code).toBe(
-          'shutdown_timeout',
-        );
+        expect(
+          (await manager.stopAllComponents({ timeoutMS: testMS(30) })).code,
+        ).toBe('shutdown_timeout');
       }
       lateStop.resolve();
       await waitFor(
@@ -899,8 +895,8 @@ test('a component left up after its signals failed to attach can be reached agai
   }
 });
 
-for (const shutdownWarningTimeoutMS of [0, 50]) {
-  test(`a component left up for a dependent as a shutdown begins is warned before it is stopped (timeout: ${shutdownWarningTimeoutMS})`, async () => {
+for (const shutdownWarningTimeoutMS of [0, testMS(50)]) {
+  test(`a component left up for a dependent as a shutdown begins is warned before it is stopped (timeout: ${shutdownWarningTimeoutMS === 0 ? 'none' : 'limited'})`, async () => {
     const { logger, manager } = setup({
       attachSignalsOnStart: true,
       shutdownWarningTimeoutMS,
@@ -1561,6 +1557,7 @@ test('a stall does not hold a rollback leftover when the shutdown setting is to 
     await waitFor(() => !manager.isComponentRunning('db'));
     expect(manager.isComponentRunning('db')).toBe(false);
   } finally {
+    gate.resolve();
     await manager.stopAllComponents();
     await logger.close();
   }
@@ -1675,17 +1672,26 @@ for (const source of ['shutdown', 'shutdown it stalled after'] as const) {
     if (isLate) {
       app.stop = () => stopping.promise;
     }
+    let hasFollowUpCompleted = false;
+    manager.on('lifecycle-manager:shutdown-completed', (data: unknown) => {
+      hasFollowUpCompleted ||= (data as { isFollowUp: boolean }).isFollowUp;
+    });
     await manager.registerComponent(db);
     await manager.registerComponent(app);
     try {
       expect((await manager.startAllComponents()).success).toBe(true);
       const result = await manager.stopAllComponents({
         keepStuckDependencies: true,
-        ...(isLate ? { timeoutMS: 20 } : {}),
+        ...(isLate ? { timeoutMS: testMS(20) } : {}),
       });
       expect(result.success).toBe(false);
       stopping.reject(new Error('stop failed'));
       await waitFor(() => manager.getStalledComponentNames().length > 0);
+      if (isLate) {
+        // The late stall sets off a follow-up shutdown, which refuses starts until it ends.
+        await waitFor(() => hasFollowUpCompleted);
+        expect(hasFollowUpCompleted).toBe(true);
+      }
       expect(manager.getStalledComponentNames()).toEqual(['app']);
       await manager.stopComponent('db', {
         allowStopWithRunningDependents: true,
@@ -1695,7 +1701,7 @@ for (const source of ['shutdown', 'shutdown it stalled after'] as const) {
         forceStalled: true,
         allowNonRunningDependencies: true,
       });
-      expect(forced.success).toBe(false);
+      expect(forced.code).toBe('error');
       expect(manager.getStalledComponentNames()).toEqual(['app']);
       await manager.startComponent('db');
       opening.resolve();

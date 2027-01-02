@@ -19,6 +19,7 @@ import {
   Plain,
   sendSignal,
   setup,
+  waitFor,
 } from './test-helpers';
 
 // A promise the manager reads where it wants something else - a list entry, a result
@@ -404,12 +405,6 @@ test('a health result whose message is a promise and whose details getter throws
   }
 });
 
-async function waitUntil(condition: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200 && !condition(); attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
-
 test.each(['pendingExitCode', 'endsProcessOnExit'] as const)(
   'a logger exit observes a root logger %s that is a promise',
   async (property) => {
@@ -432,9 +427,9 @@ test.each(['pendingExitCode', 'endsProcessOnExit'] as const)(
     await manager.registerComponent(new Plain(logger, 'c'));
     await manager.startAllComponents();
     logger.exit(0);
-    await waitUntil(() => tracked.isObserved());
+    await waitFor(() => tracked.isObserved());
     expect(tracked.isObserved()).toBe(true);
-    await waitUntil(() => logger.didExit);
+    await waitFor(() => logger.didExit);
   },
 );
 
@@ -579,7 +574,7 @@ test('a logger whose endsProcessOnExit is a promise stays simulated, observing i
   });
   try {
     logger.exit(17);
-    await waitUntil(() => logger.didExit);
+    await waitFor(() => logger.didExit);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(exits).toEqual([]);
     expect(tracked.isObserved()).toBe(true);
@@ -678,8 +673,8 @@ test.each([
     await manager.registerComponent(new Plain(logger, 'c'));
     await manager.startAllComponents();
     logger.exit(0);
-    await waitUntil(() => logger.didExit);
-    await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+    await waitFor(() => logger.didExit);
+    await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
     expect((await manager.startComponent('c')).success).toBe(true);
     await manager.stopAllComponents();
   },
@@ -704,8 +699,8 @@ test('a simulated logger exit whose endsProcessOnExit throws for the manager lea
   await manager.registerComponent(new Plain(logger, 'c'));
   await manager.startAllComponents();
   logger.exit(0);
-  await waitUntil(() => logger.didExit);
-  await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  await waitFor(() => logger.didExit);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
   expect((await manager.startComponent('c')).success).toBe(true);
   expect(
     sink.logs.some((entry) => entry.message.includes('endsProcessOnExit')),
@@ -728,7 +723,7 @@ test('a logger whose endsProcessOnExit throws exits simulated instead of throwin
   });
   try {
     expect(thrownMessage(() => logger.exit(3))).toBe('did not throw');
-    await waitUntil(() => logger.didExit);
+    await waitFor(() => logger.didExit);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(exits).toEqual([]);
     expect(claimed.reports).toHaveLength(1);
@@ -796,9 +791,9 @@ test('a start from the unreadable exit-mode warning is refused', async () => {
   await manager.registerComponent(new Plain(logger, 'c'));
   await manager.startAllComponents();
   logger.exit(0);
-  await waitUntil(() => logger.didExit && startFromWarning !== undefined);
+  await waitFor(() => logger.didExit && startFromWarning !== undefined);
   expect((await startFromWarning)?.success).toBe(false);
-  await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
   await manager.stopAllComponents();
 });
 
@@ -839,7 +834,7 @@ test('a forced exit whose exit-mode warning makes a sink exit again does not re-
       sendSignal(manager, 'SIGINT');
     });
     await manager.triggerInfo();
-    await waitUntil(() => logger.didExit);
+    await waitFor(() => logger.didExit);
     expect(warnings).toBe(1);
   } finally {
     gate.resolve();
@@ -862,7 +857,7 @@ test('the logger reports an unreadable endsProcessOnExit after publishing the ex
   globalThis.addEventListener('error', onError);
   try {
     logger.exit(7);
-    await waitUntil(() => logger.didExit);
+    await waitFor(() => logger.didExit);
     expect(seen).toEqual([7]);
   } finally {
     globalThis.removeEventListener('error', onError);
@@ -901,9 +896,9 @@ test('a start from the exit-mode warning is refused when isPendingExit is unread
   await manager.registerComponent(new Plain(logger, 'c'));
   await manager.startAllComponents();
   logger.exit(0);
-  await waitUntil(() => logger.didExit && startFromWarning !== undefined);
+  await waitFor(() => logger.didExit && startFromWarning !== undefined);
   expect((await startFromWarning)?.success).toBe(false);
-  await waitUntil(() => !logger.isFinishingExit);
+  await waitFor(() => !logger.isFinishingExit);
   await manager.stopAllComponents();
 });
 
@@ -937,7 +932,7 @@ test('an error listener closing the logger during an exit a sink close requested
   globalThis.addEventListener('error', onError);
   try {
     await logger.close();
-    await waitUntil(() => closeFromListener !== undefined);
+    await waitFor(() => closeFromListener !== undefined);
     expect(await closeFromListener).toBe('closed');
   } finally {
     globalThis.removeEventListener('error', onError);
@@ -987,9 +982,9 @@ test('a start an async warning sink makes after a yield is refused when isPendin
   await manager.registerComponent(new Plain(logger, 'c'));
   await manager.startAllComponents();
   logger.exit(0);
-  await waitUntil(() => logger.didExit && startFromWarning !== undefined);
+  await waitFor(() => logger.didExit && startFromWarning !== undefined);
   expect((await startFromWarning)?.success).toBe(false);
-  await waitUntil(() => !logger.isFinishingExit);
+  await waitFor(() => !logger.isFinishingExit);
   expect(manager.isComponentRunning('c')).toBe(false);
 });
 
@@ -1009,9 +1004,9 @@ test('a start queued from shutdown-completed is refused when isPendingExit is un
     });
   });
   logger.exit(0);
-  await waitUntil(() => logger.didExit && queuedStart !== undefined);
+  await waitFor(() => logger.didExit && queuedStart !== undefined);
   expect((await queuedStart)?.success).toBe(false);
-  await waitUntil(() => !logger.isFinishingExit);
+  await waitFor(() => !logger.isFinishingExit);
   expect(manager.isComponentRunning('c')).toBe(false);
   expect((await manager.startComponent('c')).success).toBe(true);
   await manager.stopAllComponents();
@@ -1031,11 +1026,11 @@ test('starts stay refused through sink cleanup when isFinishingExit is unreadabl
   await manager.registerComponent(new Plain(logger, 'c'));
   await manager.startAllComponents();
   logger.exit(0);
-  await waitUntil(() => logger.didExit);
+  await waitFor(() => logger.didExit);
   expect(logger.isFinishingExit).toBe(true);
   expect((await manager.startComponent('c')).success).toBe(false);
   gate.resolve();
-  await waitUntil(() => !logger.isFinishingExit);
+  await waitFor(() => !logger.isFinishingExit);
   expect((await manager.startComponent('c')).success).toBe(true);
   await manager.stopAllComponents();
 });
@@ -1073,8 +1068,8 @@ async function runFailedExitProcessEmits(): Promise<void> {
   for (let exit = 0; exit < 4; exit++) {
     await manager.startAllComponents();
     logger.exit(0);
-    await waitUntil(() => logger.didExit && !logger.isFinishingExit);
-    await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
+    await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
   }
 
   expect(logger.listenerCount('logger')).toBe(listeners);
@@ -1089,7 +1084,7 @@ async function runFailedExitProcessEmits(): Promise<void> {
   expect(logger.isPendingExit).toBe(true);
   expect((await manager.startComponent('c')).success).toBe(true);
   hold.resolve();
-  await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
   await manager.stopAllComponents();
 }
 
@@ -1141,11 +1136,11 @@ test.each([
       });
     });
     logger.exit(0);
-    await waitUntil(() => logger.didExit && queuedStart !== undefined);
+    await waitFor(() => logger.didExit && queuedStart !== undefined);
     expect((await queuedStart)?.success).toBe(false);
     expect((await manager.startComponent('c')).success).toBe(false);
     gate.resolve();
-    await waitUntil(() => !logger.isFinishingExit);
+    await waitFor(() => !logger.isFinishingExit);
     expect((await manager.startComponent('c')).success).toBe(true);
     await manager.stopAllComponents();
   },
@@ -1185,9 +1180,9 @@ test('a start from the exit-mode warning is refused when isPendingExit answers f
   await manager.registerComponent(new Plain(logger, 'c'));
   await manager.startAllComponents();
   logger.exit(0);
-  await waitUntil(() => logger.didExit && startFromWarning !== undefined);
+  await waitFor(() => logger.didExit && startFromWarning !== undefined);
   expect((await startFromWarning)?.success).toBe(false);
-  await waitUntil(() => !logger.isFinishingExit);
+  await waitFor(() => !logger.isFinishingExit);
   expect(manager.isComponentRunning('c')).toBe(false);
 });
 
@@ -1212,7 +1207,7 @@ test('an exit-completed listener registered before the manager can start, getter
   await manager.registerComponent(new Plain(logger, 'c'));
   await manager.startAllComponents();
   logger.exit(0);
-  await waitUntil(() => startFromListener !== undefined);
+  await waitFor(() => startFromListener !== undefined);
   expect((await startFromListener)?.success).toBe(true);
   await manager.stopAllComponents();
 });
@@ -1239,7 +1234,7 @@ test('an exit whose exit-completed is not delivered leaves no guard on a later a
     await manager.registerComponent(new Plain(logger, 'c'));
     await manager.startAllComponents();
     logger.exit(0);
-    await waitUntil(() => logger.didExit && !logger.isFinishingExit);
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
 
     const hold = deferred();
     logger.setBeforeExitCallback(async () => {
@@ -1250,7 +1245,7 @@ test('an exit whose exit-completed is not delivered leaves no guard on a later a
     expect(logger.isPendingExit).toBe(true);
     expect((await manager.startComponent('c')).success).toBe(true);
     hold.resolve();
-    await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+    await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
     await manager.stopAllComponents();
   } finally {
     consoleError.mockRestore();
@@ -1277,15 +1272,15 @@ test('an exit made after a forced exit finished its leading exit is not left pen
   await manager.startAllComponents();
 
   logger.exit(0);
-  await waitUntil(() => manager.getSystemState() === 'shutting-down');
+  await waitFor(() => manager.getSystemState() === 'shutting-down');
   sendSignal(manager, 'SIGINT');
-  await waitUntil(() => logger.didExit && !logger.isFinishingExit);
+  await waitFor(() => logger.didExit && !logger.isFinishingExit);
   expect(logger.exitCode).toBe(1);
 
   logger.exit(4);
   expect(logger.isPendingExit).toBe(true);
   stopGate.resolve();
-  await waitUntil(() => !logger.isPendingExit && !logger.isFinishingExit);
+  await waitFor(() => !logger.isPendingExit && !logger.isFinishingExit);
   expect(logger.isPendingExit).toBe(false);
   expect(logger.exitCode).toBe(4);
   expect((await manager.startComponent('a')).success).toBe(true);
@@ -1341,7 +1336,7 @@ test.each(['exitState', 'request'] as const)(
     await manager.startAllComponents();
 
     logger.exit(0);
-    await waitUntil(() => logger.didExit && !logger.isFinishingExit);
+    await waitFor(() => logger.didExit && !logger.isFinishingExit);
     expect(tracked.isObserved()).toBe(true);
     expect(manager.isComponentRunning('a')).toBe(false);
   },

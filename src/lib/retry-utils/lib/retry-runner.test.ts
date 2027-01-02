@@ -1,4 +1,5 @@
 import { raceSentinel } from '../../internal/race-sentinel-test-utils';
+import { testMS } from '../../internal/time-test-utils';
 import { describe, expect, spyOn, test } from 'bun:test';
 import {
   ATTEMPT_HANDLED,
@@ -173,9 +174,10 @@ describe('RetryRunner', () => {
       };
 
       const runner = new RetryRunner(policy, operation);
-      void runner.run(false); // Start without waiting
+      void runner.run(false);
 
-      await sleep(10); // Give it time to start
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
 
       const result = await runner.run(true);
 
@@ -209,6 +211,7 @@ describe('RetryRunner', () => {
   describe('events', () => {
     test('should emit operation-started event', async () => {
       let didEventFired = false;
+      let payload: unknown;
 
       const operation = (reportResult: ReportResult): void => {
         reportResult('success');
@@ -217,15 +220,17 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       runner.on(OPERATION_STARTED, (data) => {
         didEventFired = true;
-        expect(data).toHaveProperty('operationType');
+        payload = data;
       });
 
       await runner.run(true);
       expect(didEventFired).toBe(true);
+      expect(payload).toHaveProperty('operationType');
     });
 
     test('should emit operation-ended event', async () => {
       let didEventFired = false;
+      let payload: unknown;
 
       const operation = (reportResult: ReportResult): void => {
         reportResult('success');
@@ -234,16 +239,18 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       runner.on(OPERATION_ENDED, (data) => {
         didEventFired = true;
-        expect(data).toHaveProperty('runnerState');
-        expect(data).toHaveProperty('timeTakenMS');
+        payload = data;
       });
 
       await runner.run(true);
       expect(didEventFired).toBe(true);
+      expect(payload).toHaveProperty('runnerState');
+      expect(payload).toHaveProperty('timeTakenMS');
     });
 
     test('should emit attempt-started event', async () => {
       let eventCount = 0;
+      let payload: unknown;
 
       const operation = (reportResult: ReportResult): void => {
         reportResult('success');
@@ -252,17 +259,19 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       runner.on(ATTEMPT_STARTED, (data) => {
         eventCount++;
-        expect(data).toHaveProperty('attemptID');
-        expect(data).toHaveProperty('operationTimeElapsedMS');
-        expect(data).toHaveProperty('attemptTimeElapsedMS');
+        payload = data;
       });
 
       await runner.run(true);
       expect(eventCount).toBe(1);
+      expect(payload).toHaveProperty('attemptID');
+      expect(payload).toHaveProperty('operationTimeElapsedMS');
+      expect(payload).toHaveProperty('attemptTimeElapsedMS');
     });
 
     test('should emit attempt-handled event', async () => {
       let didEventFired = false;
+      let payload: unknown;
 
       const operation = (reportResult: ReportResult): void => {
         reportResult('success', 'result');
@@ -271,15 +280,16 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       runner.on(ATTEMPT_HANDLED, (data) => {
         didEventFired = true;
-        expect(data).toHaveProperty('attemptID');
-        expect(data).toHaveProperty('status');
-        expect(data).toHaveProperty('operationTimeElapsedMS');
-        expect(data).toHaveProperty('attemptTimeElapsedMS');
-        expect((data as { wasCanceled: boolean }).wasCanceled).toBe(false);
+        payload = data;
       });
 
       await runner.run(true);
       expect(didEventFired).toBe(true);
+      expect(payload).toHaveProperty('attemptID');
+      expect(payload).toHaveProperty('status');
+      expect(payload).toHaveProperty('operationTimeElapsedMS');
+      expect(payload).toHaveProperty('attemptTimeElapsedMS');
+      expect((payload as { wasCanceled: boolean }).wasCanceled).toBe(false);
     });
 
     test('should emit events for each retry attempt', async () => {
@@ -333,7 +343,8 @@ describe('RetryRunner', () => {
       });
       void runner.run(false);
 
-      await sleep(10);
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
 
       const cancelResult = await runner.cancel();
       expect(cancelResult).toBe('canceled');
@@ -371,7 +382,9 @@ describe('RetryRunner', () => {
       });
 
       void runner.run(false);
-      await sleep(1);
+
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
 
       const cancelResult = await runner.cancel();
 
@@ -410,7 +423,8 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10);
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
 
       await runner.reset();
 
@@ -435,7 +449,8 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10);
+      // An attempt begins as `run()` is called, so there is nothing to wait for.
+      expect(runner.isAttemptRunning).toBe(true);
       await runner.cancel();
 
       const result = await runner.resume(true);
@@ -476,7 +491,8 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(5); // Wait for first attempt to fail
+      // The first attempt fails as it runs, so its retry is already pending.
+      expect(runner.isRetryPending).toBe(true);
 
       const result = await runner.forceTry({
         shouldWaitForCompletion: true,
@@ -501,7 +517,8 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(5); // Wait for first attempt to fail and retry to be scheduled
+      // The first attempt fails as it runs, so its retry is already pending.
+      expect(runner.isRetryPending).toBe(true);
 
       const result = await runner.forceTry({
         shouldWaitForCompletion: false,
@@ -525,45 +542,56 @@ describe('RetryRunner', () => {
         }
       };
 
-      const runner = new RetryRunner(policy, operation);
-      void runner.run(false);
+      let currentTime = Date.now();
+      const clock = spyOn(Date, 'now').mockImplementation(() => currentTime);
+      try {
+        const runner = new RetryRunner(policy, operation);
+        void runner.run(false);
 
-      await sleep(5); // Wait for first attempt to fail
+        // The first attempt fails as it runs, so its retry is already pending.
+        expect(runner.isRetryPending).toBe(true);
+        currentTime += 5;
+        expect(runner.timeTakenMS).toBe(5);
+        // Half of the policy's 10 ms delay is left to skip.
+        expect(runner.retryTimeRemaining).toBe(5);
 
-      const timeBefore = runner.timeTakenMS;
-      expect(timeBefore).toBeGreaterThan(0);
+        await runner.forceTry({
+          shouldWaitForCompletion: true,
+        });
 
-      await runner.forceTry({
-        shouldWaitForCompletion: false,
-      });
-
-      await sleep(2);
-
-      const timeAfter = runner.timeTakenMS;
-      // Time should have continued from before, not reset
-      expect(timeAfter).toBeGreaterThanOrEqual(timeBefore);
+        expect(runner.wasLastAttemptForced).toBe(true);
+        // Counted from the first attempt, not from the forced one.
+        expect(runner.timeTakenMS).toBe(5);
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     test('should attach to running attempt by default (no abort)', async () => {
       let attemptCount = 0;
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
 
       const operation = async (reportResult: ReportResult): Promise<void> => {
         attemptCount++;
-        await sleep(50);
+        started.resolve();
+        await finish.promise;
         reportResult('success', 'from-original');
       };
 
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10); // Attempt is now in-flight
+      await started.promise; // Attempt is now in-flight, until `finish`
 
       expect(runner.isAttemptRunning).toBe(true);
 
       // Default: attach to current attempt instead of aborting
-      const result = await runner.forceTry({
+      const forced = runner.forceTry({
         shouldWaitForCompletion: true,
       });
+      finish.resolve();
+      const result = await forced;
 
       expect(result.status).toBe('attempt_success');
       if (result.status === 'attempt_success') {
@@ -573,35 +601,52 @@ describe('RetryRunner', () => {
     });
 
     test('should return reattached: true when attaching to running attempt', async () => {
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+
       const operation = async (reportResult: ReportResult): Promise<void> => {
-        await sleep(50);
+        started.resolve();
+        await finish.promise;
         reportResult('success');
       };
 
       const runner = new RetryRunner(policy, operation);
-      void runner.run(false);
+      const running = runner.run(true);
 
-      await sleep(10); // Attempt is now in-flight
+      try {
+        // Limited, so a `forceTry()` that wrongly waits for the attempt fails here.
+        const result = await Promise.race([
+          // The attempt is in-flight, until `finish`.
+          started.promise.then(() =>
+            runner.forceTry({ shouldWaitForCompletion: false }),
+          ),
+          raceSentinel(testMS(400), 'hung'),
+        ]);
 
-      const result = await runner.forceTry({
-        shouldWaitForCompletion: false,
-      });
-
-      expect(result.status).toBe('running');
-      if (result.status === 'running') {
-        expect(result.reattached).toBe(true);
+        expect(result).toMatchObject({ status: 'running', reattached: true });
+      } finally {
+        finish.resolve();
+        await running;
       }
     });
 
     test('should abort running attempt when shouldAbortRunning is true', async () => {
       let attemptCount = 0;
+      const started = Promise.withResolvers<void>();
+      const forcedStarted = Promise.withResolvers<void>();
 
       const operation = async (
         reportResult: ReportResult,
         signal: AbortSignal,
       ): Promise<void> => {
         attemptCount++;
-        await sleep(50);
+        if (attemptCount === 1) {
+          // In-flight until the forced attempt has replaced it.
+          started.resolve();
+          await forcedStarted.promise;
+        } else {
+          forcedStarted.resolve();
+        }
         if (signal.aborted) {
           reportResult('skip', 'aborted');
         } else {
@@ -612,17 +657,24 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await sleep(10); // Attempt is now in-flight
+      try {
+        // Limited, so a `forceTry()` that wrongly joins the first attempt fails here.
+        const result = await Promise.race([
+          started.promise.then(() => {
+            expect(runner.isAttemptRunning).toBe(true);
+            return runner.forceTry({
+              shouldWaitForCompletion: true,
+              shouldAbortRunning: true,
+            });
+          }),
+          raceSentinel(testMS(400), 'hung'),
+        ]);
 
-      expect(runner.isAttemptRunning).toBe(true);
-
-      const result = await runner.forceTry({
-        shouldWaitForCompletion: true,
-        shouldAbortRunning: true,
-      });
-
-      expect(result.status).toBe('attempt_success');
-      expect(attemptCount).toBe(2); // Original was aborted, forced attempt ran
+        expect(result).toMatchObject({ status: 'attempt_success' });
+        expect(attemptCount).toBe(2); // Original was aborted, forced attempt ran
+      } finally {
+        forcedStarted.resolve();
+      }
     });
 
     test('an aborted attempt reporting its abort is not called a double report', async () => {
@@ -642,38 +694,70 @@ describe('RetryRunner', () => {
 
       globalThis.addEventListener?.('error', onGlobalError);
 
+      const started = Promise.withResolvers<void>();
+      const forcedStarted = Promise.withResolvers<void>();
+      const abortReported = Promise.withResolvers<void>();
+      const reports: string[] = [];
+      let attemptCount = 0;
+
       try {
         const operation = async (
           reportResult: ReportResult,
           signal: AbortSignal,
         ): Promise<void> => {
-          await sleep(50);
+          attemptCount++;
+          const isFirst = attemptCount === 1;
+
+          // The first attempt is in-flight until the forced one has replaced it, and the
+          // forced one until the first has reported.
+          if (isFirst) {
+            started.resolve();
+            await forcedStarted.promise;
+          } else {
+            forcedStarted.resolve();
+            await abortReported.promise;
+          }
 
           if (signal.aborted) {
+            reports.push('skip');
             reportResult('skip', 'aborted');
           } else {
+            reports.push('success');
             reportResult('success', 'completed');
+          }
+
+          if (isFirst) {
+            abortReported.resolve();
           }
         };
 
         const runner = new RetryRunner(policy, operation);
         void runner.run(false);
 
-        await sleep(10);
+        // Limited, so an attempt that never starts, the first or the forced one, fails
+        // here, with the console and the listener put back, rather than at the test's own
+        // time limit.
+        const result = await Promise.race([
+          started.promise.then(() =>
+            runner.forceTry({
+              shouldWaitForCompletion: true,
+              shouldAbortRunning: true,
+            }),
+          ),
+          raceSentinel(testMS(400), 'hung'),
+        ]);
 
-        await runner.forceTry({
-          shouldWaitForCompletion: true,
-          shouldAbortRunning: true,
-        });
-
-        // Long enough for the aborted attempt's own `reportResult` to land.
-        await sleep(100);
-
+        expect(result).toMatchObject({ status: 'attempt_success' });
+        // The first attempt was aborted, and said so while the forced one was running.
+        expect(reports).toEqual(['skip', 'success']);
         expect(
           captured.filter((line) => line.includes('already settled')),
         ).toEqual([]);
         expect(events).toEqual([]);
       } finally {
+        // Also when a check above fails, so neither attempt is left waiting.
+        forcedStarted.resolve();
+        abortReported.resolve();
         globalThis.removeEventListener?.('error', onGlobalError);
         restoreConsoleError();
       }
@@ -1069,14 +1153,27 @@ describe('RetryRunner', () => {
         }
       };
 
+      let currentTime = Date.now();
+      const clock = spyOn(Date, 'now').mockImplementation(() => currentTime);
       const runner = new RetryRunner(policy, operation);
-      void runner.run(false);
+      try {
+        void runner.run(false);
 
-      await sleep(5); // Wait for first attempt to fail and retry to be scheduled
-
-      const remaining = runner.retryTimeRemaining;
-      expect(remaining).toBeGreaterThanOrEqual(0);
-      expect(remaining).toBeLessThanOrEqual(10); // Should be <= delayMS (10ms in policy)
+        // The first attempt fails as it runs, so its retry is already pending, with all of
+        // the policy's 10 ms delay left.
+        expect(runner.retryTimeRemaining).toBe(10);
+        currentTime += 5;
+        expect(runner.retryTimeRemaining).toBe(5);
+        currentTime += 5;
+        expect(runner.retryTimeRemaining).toBe(0);
+        // Never below zero, however late the retry's timer is.
+        currentTime += 5;
+        expect(runner.retryTimeRemaining).toBe(0);
+      } finally {
+        clock.mockRestore();
+        // The retry's timer is a real one.
+        await runner.cancel();
+      }
     });
 
     test('should return -1 after retry completes', async () => {
