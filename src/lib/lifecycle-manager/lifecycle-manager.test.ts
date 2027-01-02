@@ -2858,16 +2858,21 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       expect(reportFn(new Error('first run crash'))).toBe(true);
 
       const restarting = lifecycle.startComponent('slow');
-      await sleep(5);
+      try {
+        await sleep(5);
 
-      expect(lifecycle.getComponentStatus('slow')?.state).toBe('starting');
-      expect(lifecycle.getComponentStatus('slow')?.lastError?.message).toBe(
-        'first run crash',
-      );
+        expect(lifecycle.getComponentStatus('slow')?.state).toBe('starting');
+        expect(lifecycle.getComponentStatus('slow')?.lastError?.message).toBe(
+          'first run crash',
+        );
 
-      gate.resolve();
-      expect((await restarting).success).toBe(true);
-      expect(lifecycle.getComponentStatus('slow')?.lastError).toBeNull();
+        gate.resolve();
+        expect((await restarting).success).toBe(true);
+        expect(lifecycle.getComponentStatus('slow')?.lastError).toBeNull();
+      } finally {
+        gate.resolve();
+        await restarting;
+      }
     });
 
     test("a new start clears the record of the previous run's unexpected stop", async () => {
@@ -7493,14 +7498,20 @@ describe('LifecycleManager - Signal Integration', () => {
 
       const startPromise = lifecycle.startAllComponents();
 
-      expect(lifecycle.getSignalStatus().isAttached).toBe(false);
+      try {
+        expect(lifecycle.getSignalStatus().isAttached).toBe(false);
 
-      await sleep(10);
-      expect(lifecycle.getSignalStatus().isAttached).toBe(false);
+        await sleep(10);
+        expect(lifecycle.getSignalStatus().isAttached).toBe(false);
 
-      gate.resolve();
-      await startPromise;
-      expect(lifecycle.getSignalStatus().isAttached).toBe(true);
+        gate.resolve();
+        await startPromise;
+        expect(lifecycle.getSignalStatus().isAttached).toBe(true);
+      } finally {
+        gate.resolve();
+        await startPromise;
+        lifecycle.detachSignals();
+      }
     });
 
     test('attachSignalsBeforeStartup should attach before bulk startup begins, even if startup later fails', async () => {
