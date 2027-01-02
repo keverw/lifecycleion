@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { testMS } from '../../internal/time-test-utils';
 import { Logger } from '../../logger';
 import { BaseComponent } from '../base-component';
 import { LifecycleManagerEvents } from '../events';
@@ -59,7 +60,7 @@ test('a stalled component whose start() is still running gets no warning', async
   componentStates.set('forced', 'stalled');
   pendingStarts.add('forced');
 
-  await runShutdownWarningPhase(context, ['forced'], 100);
+  await runShutdownWarningPhase(context, ['forced'], testMS(100));
 
   expect(calls).toBe(0);
   expect(events).toEqual([]);
@@ -74,7 +75,7 @@ test('a running component under late-start cleanup gets no warning', async () =>
   // Marked running only so the normal stop path can stop it.
   cleanupPending.add('late');
 
-  await runShutdownWarningPhase(context, ['late'], 100);
+  await runShutdownWarningPhase(context, ['late'], testMS(100));
 
   expect(calls).toBe(0);
   expect(events).toEqual([]);
@@ -86,7 +87,7 @@ test('a target whose late-start cleanup begins after selection is skipped, not w
   add('late', () => {
     calls++;
   });
-  const phase = runShutdownWarningPhase(context, ['late'], 100);
+  const phase = runShutdownWarningPhase(context, ['late'], testMS(100));
   // Selected and announced; cleanup takes it before the recheck a microtask later,
   // leaving its state `running`.
   cleanupPending.add('late');
@@ -111,9 +112,9 @@ test('disabled, empty, and hookless warning phases publish nothing', async () =>
   add('hookless');
   const lookup = spyOn(context, 'getComponent');
   await runShutdownWarningPhase(context, ['hookless'], -1);
-  await runShutdownWarningPhase(context, [], 100);
+  await runShutdownWarningPhase(context, [], testMS(100));
   expect(lookup).not.toHaveBeenCalled();
-  await runShutdownWarningPhase(context, ['hookless', 'missing'], 100);
+  await runShutdownWarningPhase(context, ['hookless', 'missing'], testMS(100));
   expect(events).toEqual([]);
 });
 
@@ -148,7 +149,7 @@ test.each([
       trace.push('state');
       return originalGet(name);
     });
-    const phase = runShutdownWarningPhase(context, ['first'], 100);
+    const phase = runShutdownWarningPhase(context, ['first'], testMS(100));
     expect(trace).toEqual(['lookup', 'state', 'hook-read']);
     expect(events.map(({ name }) => name)).toEqual([
       'lifecycle-manager:shutdown-warning',
@@ -183,7 +184,7 @@ test.each([
           ]),
       {
         name: 'lifecycle-manager:shutdown-warning-completed',
-        payload: { timeoutMS: 100 },
+        payload: { timeoutMS: testMS(100) },
       },
     ]);
   },
@@ -285,19 +286,19 @@ test('positive timeout reports only pending components and contains late failure
         reject = fail;
       }),
   );
-  await runShutdownWarningPhase(context, ['complete', 'pending'], 10);
+  await runShutdownWarningPhase(context, ['complete', 'pending'], testMS(50));
   expect(events.slice(-2)).toEqual([
     {
       name: 'component:shutdown-warning-timeout',
-      payload: { name: 'pending', timeoutMS: 10 },
+      payload: { name: 'pending', timeoutMS: testMS(50) },
     },
     {
       name: 'lifecycle-manager:shutdown-warning-timeout',
-      payload: { timeoutMS: 10, pending: ['pending'] },
+      payload: { timeoutMS: testMS(50), pending: ['pending'] },
     },
   ]);
   expect(warning).toHaveBeenCalledWith('Shutdown warning phase timed out', {
-    params: { timeoutMS: 10, pending: 1 },
+    params: { timeoutMS: testMS(50), pending: 1 },
   });
   const error = new Error('late rejection');
   reject(error);
@@ -317,7 +318,7 @@ test('positive timeout reports only pending components and contains late failure
 });
 
 test('hook and warning-report failures remain contained in both delivery modes', async () => {
-  for (const timeoutMS of [0, 100]) {
+  for (const timeoutMS of [0, testMS(100)]) {
     const { context, add, events } = fixture();
     add('failure', () => {
       throw new Error('hook failure');
@@ -368,7 +369,7 @@ test('throwing hook getters report their component and allow remaining warnings'
   });
   globalThis.addEventListener('error', onError);
   try {
-    await runShutdownWarningPhase(context, ['broken', 'healthy'], 100);
+    await runShutdownWarningPhase(context, ['broken', 'healthy'], testMS(100));
   } finally {
     globalThis.removeEventListener('error', onError);
   }
@@ -393,7 +394,11 @@ test('an unregistered target is skipped as not found without a state key; a repl
   };
   add('gone', hook);
   add('swapped', hook);
-  const phase = runShutdownWarningPhase(context, ['gone', 'swapped'], 100);
+  const phase = runShutdownWarningPhase(
+    context,
+    ['gone', 'swapped'],
+    testMS(100),
+  );
   // Both are selected and announced; the recheck runs a microtask later.
   components.delete('gone');
   componentStates.delete('gone');
@@ -424,7 +429,7 @@ test('a warning hook that resolves after the phase timed out does not also repor
         resolve = done;
       }),
   );
-  await runShutdownWarningPhase(context, ['complete', 'pending'], 10);
+  await runShutdownWarningPhase(context, ['complete', 'pending'], testMS(50));
   resolve();
   await flushWarnings();
   // Each component has exactly one outcome: `complete` completed, `pending` timed out.
@@ -444,7 +449,7 @@ test('a warning hook that resolves after the phase timed out does not also repor
     },
     {
       name: 'component:shutdown-warning-timeout',
-      payload: { name: 'pending', timeoutMS: 10 },
+      payload: { name: 'pending', timeoutMS: testMS(50) },
     },
   ]);
   expect(events.at(-1)?.name).toBe(

@@ -1,6 +1,7 @@
 import { spyOn } from 'bun:test';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
+import { sleep } from '../sleep';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
 import type { ManagerCore } from './internal/manager-core';
@@ -138,6 +139,30 @@ export function stateWithin(
     const limit = setTimeout(() => check(true), ms);
     const poll = setInterval(() => check(false), 5);
   });
+}
+
+/**
+ * Polls until `isDone()` holds, for work that ends on its own a little later. Throws when it
+ * gives up, so a wait that never ends cannot pass unnoticed.
+ *
+ * The limit counts the sleeps, not the clock, so a pause does not use it up. It is several
+ * times the longest wait here, and two in a row still end within a test's own 10 seconds:
+ * a check that fails is then reported as itself, not as a timed-out test.
+ */
+export async function waitFor(isDone: () => boolean): Promise<void> {
+  for (let waited = 0; !isDone(); waited += 10) {
+    if (waited >= 3000) {
+      throw new Error(`Still not done after the wait: ${isDone.toString()}`);
+    }
+    await sleep(10);
+  }
+}
+
+/** Waits until nothing is running, for a follow-up shutdown to stop what is left. */
+export async function waitUntilNothingRuns(
+  manager: LifecycleManager,
+): Promise<void> {
+  await waitFor(() => manager.getRunningComponentNames().length === 0);
 }
 
 /**

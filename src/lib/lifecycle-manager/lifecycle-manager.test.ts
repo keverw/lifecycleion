@@ -117,7 +117,10 @@ test.each(['restart', 'replace'] as const)(
 describe('LifecycleManager - BaseComponent', () => {
   test('late startup cleanup refuses a stopped-listener restart or replacement until recovery ends', async () => {
     const logger = new Logger({ sinks: [], callProcessExit: false });
-    const manager = new LifecycleManager({ logger, startupTimeoutMS: 20 });
+    const manager = new LifecycleManager({
+      logger,
+      startupTimeoutMS: testMS(20),
+    });
     const startup = Promise.withResolvers<void>();
     const stopped = Promise.withResolvers<void>();
     class LateComponent extends BaseComponent {
@@ -165,7 +168,10 @@ describe('LifecycleManager - BaseComponent', () => {
 
   test('late startup cleanup blocks recovery only until its stop finishes', async () => {
     const logger = new Logger({ sinks: [], callProcessExit: false });
-    const manager = new LifecycleManager({ logger, startupTimeoutMS: 20 });
+    const manager = new LifecycleManager({
+      logger,
+      startupTimeoutMS: testMS(20),
+    });
     const startup = Promise.withResolvers<void>();
     const cleanup = Promise.withResolvers<void>();
     const stopping = Promise.withResolvers<void>();
@@ -2830,6 +2836,7 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
 
       let reportFn!: (err?: Error) => boolean;
       let starts = 0;
+      const gate = deferred();
 
       class SlowRestartComponent extends BaseComponent {
         public async start(): Promise<void> {
@@ -2837,7 +2844,7 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
           reportFn = (err?: Error) => this.reportUnexpectedStop(err);
 
           if (starts === 2) {
-            await sleep(30);
+            await gate.promise;
           }
         }
         public stop(): void {}
@@ -2858,6 +2865,7 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
         'first run crash',
       );
 
+      gate.resolve();
       expect((await restarting).success).toBe(true);
       expect(lifecycle.getComponentStatus('slow')?.lastError).toBeNull();
     });
@@ -3507,11 +3515,13 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
     test('should auto-stop a component after startup timeout by default (ownsLateStartCleanup: false)', async () => {
       const lifecycle = new LifecycleManager({ logger });
 
+      const gate = deferred();
+
       class LateResolvingStartComponent extends BaseComponent {
         public stopCalled = false;
 
-        public async start() {
-          await sleep(80);
+        public start() {
+          return gate.promise;
         }
 
         public stop(): void {
@@ -3530,7 +3540,8 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
       expect(result.success).toBe(false);
       expect(result.code).toBe('component_startup_timeout');
 
-      await sleep(120);
+      gate.resolve();
+      await sleep(20);
 
       expect(component.stopCalled).toBe(true);
       expect(lifecycle.isComponentRunning('test')).toBe(false);
@@ -3545,19 +3556,14 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
     test('an instance is not registered again while its earlier timed-out start() is still running', async () => {
       const lifecycle = new LifecycleManager({ logger });
 
+      const gates = [deferred(), deferred()];
+
       class ReRegisteredStartComponent extends BaseComponent {
         public stopCalledCount = 0;
         private startCallCount = 0;
 
-        public async start() {
-          this.startCallCount += 1;
-
-          if (this.startCallCount === 1) {
-            await sleep(80);
-            return;
-          }
-
-          await sleep(140);
+        public start() {
+          return gates[this.startCallCount++].promise;
         }
 
         public stop(): void {
@@ -3586,12 +3592,14 @@ describe('LifecycleManager - Registration & Individual Lifecycle', () => {
 
       // The first start() settles; its late completion belongs to the old
       // registration, so nothing is stopped, and the instance can come back.
-      await sleep(80);
+      gates[0].resolve();
+      await sleep(20);
       expect(component.stopCalledCount).toBe(0);
       expect((await lifecycle.registerComponent(component)).success).toBe(true);
       const secondResult = await lifecycle.startComponent('test');
       expect(secondResult.code).toBe('component_startup_timeout');
-      await sleep(160);
+      gates[1].resolve();
+      await sleep(20);
       expect(component.stopCalledCount).toBe(1);
       expect(lifecycle.isComponentRunning('test')).toBe(false);
     });
@@ -4122,10 +4130,13 @@ describe('LifecycleManager - Bulk Operations', () => {
       const lifecycle = new LifecycleManager({ logger });
 
       const stopOrder: string[] = [];
+      const entered = deferred();
+      const gate = deferred();
 
       class SlowComponent extends BaseComponent {
-        public async start(): Promise<void> {
-          await sleep(50);
+        public start(): Promise<void> {
+          entered.resolve();
+          return gate.promise;
         }
         public stop(): Promise<void> {
           stopOrder.push(this.getName());
@@ -4149,8 +4160,8 @@ describe('LifecycleManager - Bulk Operations', () => {
       // Start all components
       const startPromise = lifecycle.startAllComponents();
 
-      // Wait a bit for first component to start
-      await sleep(25);
+      // Only the first component is starting
+      await entered.promise;
 
       // Trigger shutdown during startup (simulate by holding the latch - the running
       // pass - directly)
@@ -4163,6 +4174,7 @@ describe('LifecycleManager - Bulk Operations', () => {
         notifyChange: () => {},
       };
 
+      gate.resolve();
       const result = await startPromise;
 
       expect(result.success).toBe(false);
@@ -5305,7 +5317,7 @@ describe('LifecycleManager - Bulk Operations', () => {
     test('should count warning-phase unexpected stops as stopped in shutdown results', async () => {
       const lifecycle = new LifecycleManager({
         logger,
-        shutdownWarningTimeoutMS: 10,
+        shutdownWarningTimeoutMS: testMS(100),
       });
 
       class SelfStoppingWarningComponent extends BaseComponent {
@@ -7222,7 +7234,7 @@ describe('LifecycleManager - Multi-Phase Shutdown', () => {
     test('should execute warning -> graceful -> stopped for successful shutdown', async () => {
       const lifecycle = new LifecycleManager({
         logger,
-        shutdownWarningTimeoutMS: 100,
+        shutdownWarningTimeoutMS: testMS(100),
       });
       const phases: string[] = [];
 
@@ -7252,7 +7264,7 @@ describe('LifecycleManager - Multi-Phase Shutdown', () => {
     test('should execute warning -> graceful(fail) -> force -> stopped', async () => {
       const lifecycle = new LifecycleManager({
         logger,
-        shutdownWarningTimeoutMS: 100,
+        shutdownWarningTimeoutMS: testMS(100),
       });
       const phases: string[] = [];
 
@@ -7462,9 +7474,11 @@ describe('LifecycleManager - Signal Integration', () => {
         attachSignalsOnStart: true,
       });
 
+      const gate = deferred();
+
       class DelayedStartComponent extends BaseComponent {
-        public async start() {
-          await sleep(40);
+        public start() {
+          return gate.promise;
         }
 
         public stop(): void {}
@@ -7473,7 +7487,7 @@ describe('LifecycleManager - Signal Integration', () => {
       await lifecycle.registerComponent(
         new DelayedStartComponent(logger, {
           name: 'comp-a',
-          startupTimeoutMS: 100,
+          startupTimeoutMS: testMS(100),
         }),
       );
 
@@ -7484,6 +7498,7 @@ describe('LifecycleManager - Signal Integration', () => {
       await sleep(10);
       expect(lifecycle.getSignalStatus().isAttached).toBe(false);
 
+      gate.resolve();
       await startPromise;
       expect(lifecycle.getSignalStatus().isAttached).toBe(true);
     });
@@ -7737,8 +7752,9 @@ describe('LifecycleManager - Signal Integration', () => {
       const lifecycle = new LifecycleManager({ logger });
 
       class SlowReloadComponent extends TestComponent {
-        public async onReload() {
-          await sleep(50);
+        // Never ends, so it cannot finish before the limit is set.
+        public onReload() {
+          return new Promise<void>(() => {});
         }
       }
 
@@ -7967,8 +7983,9 @@ describe('LifecycleManager - Signal Integration', () => {
       const lifecycle = new LifecycleManager({ logger });
 
       class SlowInfoComponent extends TestComponent {
-        public async onInfo() {
-          await sleep(50);
+        // Never ends, so it cannot finish before the limit is set.
+        public onInfo() {
+          return new Promise<void>(() => {});
         }
       }
 
@@ -8054,8 +8071,9 @@ describe('LifecycleManager - Signal Integration', () => {
       const lifecycle = new LifecycleManager({ logger });
 
       class SlowDebugComponent extends TestComponent {
-        public async onDebug() {
-          await sleep(50);
+        // Never ends, so it cannot finish before the limit is set.
+        public onDebug() {
+          return new Promise<void>(() => {});
         }
       }
 
@@ -11216,12 +11234,12 @@ describe('LifecycleManager - Messaging, Health & Values', () => {
         public async start() {}
         public async stop() {}
 
-        public async onMessage<TData = { response: string }>(
+        // Never answers, so it cannot finish before the limit is set.
+        public onMessage<TData = { response: string }>(
           _payload: unknown,
           _from: string | null,
         ): Promise<TData> {
-          await sleep(50);
-          return { response: 'late' } as unknown as TData;
+          return new Promise<TData>(() => {});
         }
       }
 
@@ -11546,12 +11564,12 @@ describe('LifecycleManager - Messaging, Health & Values', () => {
         public async start() {}
         public async stop() {}
 
-        public async onMessage<TData = { received: boolean }>(
+        // Never answers, so it cannot finish before the limit is set.
+        public onMessage<TData = { received: boolean }>(
           _payload: unknown,
           _from: string | null,
         ): Promise<TData> {
-          await sleep(30);
-          return { received: true } as unknown as TData;
+          return new Promise<TData>(() => {});
         }
       }
 

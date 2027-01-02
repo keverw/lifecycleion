@@ -211,6 +211,7 @@ describe('RetryRunner', () => {
   describe('events', () => {
     test('should emit operation-started event', async () => {
       let didEventFired = false;
+      let payload: unknown;
 
       const operation = (reportResult: ReportResult): void => {
         reportResult('success');
@@ -219,15 +220,17 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       runner.on(OPERATION_STARTED, (data) => {
         didEventFired = true;
-        expect(data).toHaveProperty('operationType');
+        payload = data;
       });
 
       await runner.run(true);
       expect(didEventFired).toBe(true);
+      expect(payload).toHaveProperty('operationType');
     });
 
     test('should emit operation-ended event', async () => {
       let didEventFired = false;
+      let payload: unknown;
 
       const operation = (reportResult: ReportResult): void => {
         reportResult('success');
@@ -236,16 +239,18 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       runner.on(OPERATION_ENDED, (data) => {
         didEventFired = true;
-        expect(data).toHaveProperty('runnerState');
-        expect(data).toHaveProperty('timeTakenMS');
+        payload = data;
       });
 
       await runner.run(true);
       expect(didEventFired).toBe(true);
+      expect(payload).toHaveProperty('runnerState');
+      expect(payload).toHaveProperty('timeTakenMS');
     });
 
     test('should emit attempt-started event', async () => {
       let eventCount = 0;
+      let payload: unknown;
 
       const operation = (reportResult: ReportResult): void => {
         reportResult('success');
@@ -254,17 +259,19 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       runner.on(ATTEMPT_STARTED, (data) => {
         eventCount++;
-        expect(data).toHaveProperty('attemptID');
-        expect(data).toHaveProperty('operationTimeElapsedMS');
-        expect(data).toHaveProperty('attemptTimeElapsedMS');
+        payload = data;
       });
 
       await runner.run(true);
       expect(eventCount).toBe(1);
+      expect(payload).toHaveProperty('attemptID');
+      expect(payload).toHaveProperty('operationTimeElapsedMS');
+      expect(payload).toHaveProperty('attemptTimeElapsedMS');
     });
 
     test('should emit attempt-handled event', async () => {
       let didEventFired = false;
+      let payload: unknown;
 
       const operation = (reportResult: ReportResult): void => {
         reportResult('success', 'result');
@@ -273,15 +280,16 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       runner.on(ATTEMPT_HANDLED, (data) => {
         didEventFired = true;
-        expect(data).toHaveProperty('attemptID');
-        expect(data).toHaveProperty('status');
-        expect(data).toHaveProperty('operationTimeElapsedMS');
-        expect(data).toHaveProperty('attemptTimeElapsedMS');
-        expect((data as { wasCanceled: boolean }).wasCanceled).toBe(false);
+        payload = data;
       });
 
       await runner.run(true);
       expect(didEventFired).toBe(true);
+      expect(payload).toHaveProperty('attemptID');
+      expect(payload).toHaveProperty('status');
+      expect(payload).toHaveProperty('operationTimeElapsedMS');
+      expect(payload).toHaveProperty('attemptTimeElapsedMS');
+      expect((payload as { wasCanceled: boolean }).wasCanceled).toBe(false);
     });
 
     test('should emit events for each retry attempt', async () => {

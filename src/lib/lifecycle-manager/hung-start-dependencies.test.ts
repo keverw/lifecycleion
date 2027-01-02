@@ -10,18 +10,13 @@ import {
   Plain,
   setup,
   Stalls,
+  waitFor,
 } from './test-helpers';
 import type { LifecycleManagerOptions, StartupOptions } from './types';
 
 // A start the manager gave up on, still pending, may have come up and be using its
 // dependencies, and nothing can end it. So `keepStuckDependencies`, the default, keeps them up as it
 // does for a stall, until `start()` settles.
-
-async function waitFor(isDone: () => boolean): Promise<void> {
-  for (let waited = 0; !isDone() && waited < 2000; waited += 10) {
-    await sleep(10);
-  }
-}
 
 // `app` depends on `db` and hangs in `start()`; `other` is unrelated.
 async function register(options: Partial<LifecycleManagerOptions> = {}) {
@@ -97,7 +92,7 @@ function running(manager: LifecycleManager): string[] {
 for (const outcome of ['resolves', 'rejects'] as const) {
   test(`a shutdown keeps up only what a hung start depends on, and it is stopped once start() ${outcome}`, async () => {
     const { manager, start, calls, hang, end } = await register({
-      shutdownWarningTimeoutMS: 100,
+      shutdownWarningTimeoutMS: testMS(100),
     });
     try {
       await hang();
@@ -906,6 +901,10 @@ for (const stuck of ['hangs', 'stalls'] as const) {
         stop: () => Promise.resolve(),
         onShutdownForce: () => Promise.resolve(),
       });
+      // Whatever a failed check left held, so the cleanup does not wait on it.
+      opening.resolve();
+      failing.resolve();
+      first.resolve();
       using.resolve();
       await manager.stopAllComponents({ keepStuckDependencies: false });
       await logger.close();
@@ -956,7 +955,7 @@ test("a shutdown's own keepStuckDependencies still counts once a start it left h
   Object.defineProperty(db, 'startupTimeoutMS', { value: 20 });
   const app = new Plain(logger, 'app', ['db']);
   app.start = () => using.promise;
-  Object.defineProperty(app, 'startupTimeoutMS', { value: 100 });
+  Object.defineProperty(app, 'startupTimeoutMS', { value: testMS(100) });
   const fail = () => Promise.reject(new Error('stop failed'));
   Object.assign(app, { stop: fail, onShutdownForce: fail });
   for (const component of [db, app, new Plain(logger, 'other')]) {

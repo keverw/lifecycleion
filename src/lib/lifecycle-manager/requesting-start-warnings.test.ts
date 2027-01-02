@@ -7,7 +7,9 @@ import { deferred, Plain, setup } from './test-helpers';
 // still uses `db` once that returns, so the pass keeps `db` up.
 for (const timing of ['synchronously', 'after an await'] as const) {
   test(`a dependency a requesting start keeps up is not sent the shutdown warning (${timing})`, async () => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: testMS(100),
+    });
     const db = new Plain(logger, 'db');
     const unrelated = new Plain(logger, 'unrelated');
     const app = new Plain(logger, 'app', ['db']);
@@ -56,7 +58,9 @@ for (const mode of [
   'a start that rejects at once',
 ] as const) {
   test(`a requesting start's dependency the pass stops is warned first (${mode})`, async () => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: testMS(100),
+    });
     const db = new Plain(logger, 'db');
     const app = new Plain(logger, 'app', ['db']);
     const events: string[] = [];
@@ -92,7 +96,7 @@ for (const mode of [
 }
 
 test('a dependency a requesting stop keeps up is not sent the shutdown warning', async () => {
-  const { logger, manager } = setup({ shutdownWarningTimeoutMS: 100 });
+  const { logger, manager } = setup({ shutdownWarningTimeoutMS: testMS(100) });
   const db = new Plain(logger, 'db');
   const unrelated = new Plain(logger, 'unrelated');
   const app = new Plain(logger, 'app', ['db']);

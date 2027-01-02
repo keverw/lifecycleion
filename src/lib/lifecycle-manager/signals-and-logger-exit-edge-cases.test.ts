@@ -710,6 +710,10 @@ test('a logger exit refused by one pass records its stay-down on the restart pas
   // reads the refusal, so the exit waits for the restart's pass instead.
   const stopAllComponents = manager.stopAllComponents.bind(manager);
   let restart: ReturnType<LifecycleManager['restartAllComponents']> | undefined;
+  // Checked below: a check that failed in here would only reach the exit hook.
+  let didFirstPassSucceed: boolean | undefined;
+  let stalledAfterFirstPass: string[] | undefined;
+  let stateAtRefusal: string | undefined;
   manager.stopAllComponents = (options) => {
     manager.stopAllComponents = stopAllComponents;
     const firstPass = stopAllComponents();
@@ -717,8 +721,8 @@ test('a logger exit refused by one pass records its stay-down on the restart pas
 
     return (async () => {
       const result = await refused;
-      expect((await firstPass).success).toBe(false);
-      expect(manager.getStalledComponentNames()).toEqual(['a']);
+      didFirstPassSucceed = (await firstPass).success;
+      stalledAfterFirstPass = manager.getStalledComponentNames();
       (
         a as unknown as { onShutdownForce: () => Promise<void> }
       ).onShutdownForce = (): Promise<void> => {
@@ -727,7 +731,7 @@ test('a logger exit refused by one pass records its stay-down on the restart pas
       };
       restart = manager.restartAllComponents();
       await restartForceStarted.promise;
-      expect(manager.getSystemState()).toBe('shutting-down');
+      stateAtRefusal = manager.getSystemState();
 
       return result;
     })();
@@ -736,6 +740,9 @@ test('a logger exit refused by one pass records its stay-down on the restart pas
   logger.exit(2);
   await restartForceStarted.promise;
   await sleep(30);
+  expect(didFirstPassSucceed).toBe(false);
+  expect(stalledAfterFirstPass).toEqual(['a']);
+  expect(stateAtRefusal).toBe('shutting-down');
   expect(restart).toBeDefined();
   expect(logger.didExit).toBe(false);
 
@@ -868,6 +875,8 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
     expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
       'stalled',
     );
+    // Long enough for a wrong detach to show.
+    await sleep(testMS(20));
     expect(signals.isAttached()).toBe(true);
     expect(signals.detachCalls()).toBe(1);
   });
@@ -912,6 +921,8 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
       expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
         'stalled',
       );
+      // Long enough for a wrong detach to show.
+      await sleep(testMS(20));
       expect(signals.isAttached()).toBe(true);
     } finally {
       release();
@@ -932,6 +943,8 @@ describe('signals while a timed-out start is still pending, without keepStuckDep
       expect(await stateWithin(manager, 'late', 'stalled', testMS(400))).toBe(
         'stalled',
       );
+      // Long enough for a wrong attach to show.
+      await sleep(testMS(20));
       expect(manager.getSignalStatus().isAttached).toBe(false);
     } finally {
       manager.detachSignals();

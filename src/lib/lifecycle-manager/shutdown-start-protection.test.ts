@@ -77,7 +77,7 @@ test('an abort listener that settles a timed-out startup leaves no incomplete cl
 
 test('the dependencies of a timed-out start are warned once and stopped without keepStuckDependencies', async () => {
   const { logger, manager } = setup({
-    shutdownWarningTimeoutMS: 100,
+    shutdownWarningTimeoutMS: testMS(100),
     shutdownOptions: { keepStuckDependencies: false },
   });
   const database = new Plain(logger, 'database');

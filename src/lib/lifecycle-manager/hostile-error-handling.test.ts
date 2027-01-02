@@ -16,7 +16,7 @@ import type { LogEntry } from '../logger/types';
 import { BaseComponent } from './base-component';
 import { LifecycleManager } from './lifecycle-manager';
 import type { LifecycleManagerEventMap } from './events';
-import { coreOf } from './test-helpers';
+import { coreOf, deferred } from './test-helpers';
 import { MAX_TIMER_MS } from '../internal/timer-limits';
 import {
   ComponentStartTimeoutError,
@@ -294,13 +294,15 @@ describe('LifecycleManager - hostile thrown values', () => {
 
     const lifecycle = new LifecycleManager({ logger: throwingLogger });
 
+    const gate = deferred();
+
     class LateFailingHealthCheck extends BaseComponent {
       public start(): void {}
       public stop(): void {}
       public async healthCheck(): Promise<boolean> {
         // Past `healthCheckTimeoutMS`, then rejects - which is the chain the detached
         // `.catch()` exists to report.
-        await new Promise((resolve) => setTimeout(resolve, 120));
+        await gate.promise;
 
         throw new Error('health check failed long after it timed out');
       }
@@ -335,8 +337,9 @@ describe('LifecycleManager - hostile thrown values', () => {
 
       isLoggerBroken = true;
 
+      gate.resolve();
       // Long enough for the late rejection, and its reporting handler, to land.
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await new Promise((resolve) => setTimeout(resolve, 20));
 
       isLoggerBroken = false;
 
@@ -561,12 +564,14 @@ describe('LifecycleManager - hostile thrown values', () => {
       'automatic stop exploded',
     );
 
+    const gate = deferred();
+
     class LateStart extends BaseComponent {
       constructor() {
         super(logger, { name: 'late', startupTimeoutMS: 20 });
       }
-      public async start(): Promise<void> {
-        await new Promise((resolve) => setTimeout(resolve, 80));
+      public start(): Promise<void> {
+        return gate.promise;
       }
       public stop(): void {}
     }
@@ -590,6 +595,7 @@ describe('LifecycleManager - hostile thrown values', () => {
       const result = await lifecycle.startComponent('late');
 
       expect(result.code).toBe('component_startup_timeout');
+      gate.resolve();
 
       const report = await untilLogged(
         arraySink,

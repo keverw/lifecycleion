@@ -15,24 +15,14 @@ import {
   Plain,
   sendSignal,
   setup,
+  waitFor,
+  waitUntilNothingRuns,
 } from './test-helpers';
 
 // A shutdown that ends with components still up for work it could not wait for arms a
 // follow-up shutdown, run each time any start, stop or late-start cleanup settles after
 // it, until nothing is left up or the caller has moved on. What a startup rollback left
 // up is stopped the same way, one component at a time (see leftover-stops.test.ts).
-
-// Polls `isDone` on a loaded runner. Gives up after longer than any time a test here waits
-// out, and within the test's own limit. Throws then, so a wait that never ends cannot be
-// missed.
-async function waitFor(isDone: () => boolean): Promise<void> {
-  for (let waited = 0; !isDone(); waited += 10) {
-    if (waited >= testMS(700)) {
-      throw new Error(`Still not done after the wait: ${isDone.toString()}`);
-    }
-    await sleep(10);
-  }
-}
 
 // Ends what a test holds, also when one of its checks failed, so nothing outlives the test.
 // The reports and the logger are released even if `settle` throws.
@@ -49,12 +39,8 @@ async function cleanUp(
   }
 }
 
-// Waits until nothing is running, so a loaded runner gets time for the follow-up.
-// The follow-up gets the budget of the shutdown before it, so a test that waits for one
-// gives that shutdown a budget a loaded runner does not use up.
-async function waitUntilNothingRuns(manager: LifecycleManager): Promise<void> {
-  await waitFor(() => manager.getRunningComponentNames().length === 0);
-}
+// A follow-up gets the budget of the shutdown before it, so a test that waits for one gives
+// that shutdown a budget a loaded runner does not use up.
 
 // Its `start()` stays pending within its timeout until the test settles it, so what it
 // depends on is held up.
@@ -700,10 +686,10 @@ test('a follow-up does not take the count of an escalation window that lapsed be
     slowStopEntered.resolve();
     await sleep(30);
   };
-  const dbStopEntered = deferred();
+  let hasStopBegun = false;
   const dbStop = deferred();
   db.stop = () => {
-    dbStopEntered.resolve();
+    hasStopBegun = true;
     return dbStop.promise;
   };
   const { component: worker, start: workerStart } = pendingWorker(
@@ -728,11 +714,8 @@ test('a follow-up does not take the count of an escalation window that lapsed be
     workerStart.reject(new Error('late start failed'));
     await workerStarting;
     // The event loop is held past the window before either timer runs.
-    const until = Date.now() + 55;
-    while (Date.now() < until) {
-      // Busy.
-    }
-    await dbStopEntered.promise;
+    Bun.sleepSync(55);
+    await waitFor(() => hasStopBegun);
     // A press during the follow-up: the first of a fresh count, not the second.
     sendSignal(manager, 'SIGINT');
     await sleep(10);
@@ -827,9 +810,9 @@ test('stopping rollback leftovers leaves the rest to a shutdown that began while
     expect((await manager.startAllComponents()).success).toBe(false);
     workerStart.reject(new Error('late start failed'));
     await aStopEntered.promise;
-    expect((await manager.stopAllComponents({ timeoutMS: 40 })).success).toBe(
-      false,
-    );
+    expect(
+      (await manager.stopAllComponents({ timeoutMS: testMS(40) })).success,
+    ).toBe(false);
     aStop.resolve();
     await waitUntilNothingRuns(manager);
     expect(manager.getRunningComponentNames()).toEqual([]);
@@ -1100,7 +1083,9 @@ test('a stop request during a restart whose stop phase timed out has what it kep
   try {
     const appStopping = manager.stopComponent('app');
     await appStopEntered.promise;
-    const restarting = manager.restartAllComponents({ shutdownTimeoutMS: 40 });
+    const restarting = manager.restartAllComponents({
+      shutdownTimeoutMS: testMS(40),
+    });
     // Refused as already in progress, and recorded on the restart's stop phase.
     await manager.stopAllComponents();
     const restart = await restarting;
@@ -1228,10 +1213,10 @@ test('a follow-up does not take the count of an earlier cycle when post-failure 
     slowStopEntered.resolve();
     await sleep(30);
   };
-  const dbStopEntered = deferred();
+  let hasStopBegun = false;
   const dbStop = deferred();
   db.stop = () => {
-    dbStopEntered.resolve();
+    hasStopBegun = true;
     return dbStop.promise;
   };
   const { component: worker, start: workerStart } = pendingWorker(
@@ -1255,7 +1240,7 @@ test('a follow-up does not take the count of an earlier cycle when post-failure 
     expect((await stopping).code).toBe('shutdown_timeout');
     workerStart.reject(new Error('late start failed'));
     await workerStarting;
-    await dbStopEntered.promise;
+    await waitFor(() => hasStopBegun);
     // A press during the follow-up: the first of a fresh count, not the second.
     sendSignal(manager, 'SIGINT');
     await sleep(10);
@@ -2262,7 +2247,7 @@ test.each([
     const { release } = claimReports();
     const { logger, manager } = setup({
       keepStuckDependencies: shouldKeep,
-      shutdownWarningTimeoutMS: 50,
+      shutdownWarningTimeoutMS: testMS(50),
     });
     const app = new Plain(logger, 'app', ['db']);
     const database = new Plain(logger, 'db');
@@ -2438,9 +2423,11 @@ test('a stall retry that fails while a follow-up runs is not retried by it', asy
     await cleanUp(logger, release, async () => {
       retry.resolve();
       await finishWorkerStop();
-      // The follow-up may still be running: a shutdown requested meanwhile is refused.
-      // Not done in time, the check that failed is still what the test reports.
-      await waitUntilNothingRuns(manager).catch(() => {});
+      if (hasFollowUpBegun) {
+        // It may still be running: a shutdown requested meanwhile is refused. Not done in
+        // time, the check that failed is still what the test reports.
+        await waitUntilNothingRuns(manager).catch(() => {});
+      }
       await manager.stopAllComponents({ keepStuckDependencies: false });
     });
   }

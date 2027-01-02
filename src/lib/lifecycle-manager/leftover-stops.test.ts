@@ -11,17 +11,12 @@ import {
   Plain,
   setup,
   Stalls,
+  waitFor,
 } from './test-helpers';
 
 // What the manager left up though it means to stop it - a rollback's leftovers, and a
 // start's automatic stop refused for an active dependent - is stopped once nothing
 // depending on it is active, with no shutdown to do it.
-
-async function waitFor(isDone: () => boolean): Promise<void> {
-  for (let waited = 0; !isDone() && waited < 2000; waited += 10) {
-    await sleep(10);
-  }
-}
 
 function fail(): never {
   throw new Error('deliberate failure');
@@ -904,7 +899,7 @@ for (const shutdownWarningTimeoutMS of [0, 50]) {
   test(`a component left up for a dependent as a shutdown begins is warned before it is stopped (timeout: ${shutdownWarningTimeoutMS})`, async () => {
     const { logger, manager } = setup({
       attachSignalsOnStart: true,
-      shutdownWarningTimeoutMS,
+      shutdownWarningTimeoutMS: testMS(shutdownWarningTimeoutMS),
     });
     const base = new Plain(logger, 'base');
     const user = new Plain(logger, 'user', ['base']);
@@ -1562,6 +1557,7 @@ test('a stall does not hold a rollback leftover when the shutdown setting is to 
     await waitFor(() => !manager.isComponentRunning('db'));
     expect(manager.isComponentRunning('db')).toBe(false);
   } finally {
+    gate.resolve();
     await manager.stopAllComponents();
     await logger.close();
   }

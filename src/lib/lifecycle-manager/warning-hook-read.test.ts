@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { Plain, setup } from './test-helpers';
 import { sleep } from '../sleep';
 
 for (const shutdownWarningTimeoutMS of [0, 100]) {
   test(`warning selection invokes its captured hook once (timeout ${shutdownWarningTimeoutMS})`, async () => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: testMS(shutdownWarningTimeoutMS),
+    });
     const component = new Plain(logger, 'a');
     let reads = 0;
     let calls = 0;
@@ -37,7 +40,9 @@ for (const shutdownWarningTimeoutMS of [0, 100]) {
 
 for (const shutdownWarningTimeoutMS of [0, 100]) {
   test(`non-callable warning values are not selected (timeout ${shutdownWarningTimeoutMS})`, async () => {
-    const { logger, manager } = setup({ shutdownWarningTimeoutMS });
+    const { logger, manager } = setup({
+      shutdownWarningTimeoutMS: testMS(shutdownWarningTimeoutMS),
+    });
     const component = new Plain(logger, 'a');
     Object.defineProperty(component, 'onShutdownWarning', { value: {} });
     let warnings = 0;

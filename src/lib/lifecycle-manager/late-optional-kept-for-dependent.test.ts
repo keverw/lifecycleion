@@ -106,21 +106,21 @@ test('a startup rolled back for a required failure stops a late optional start i
 test('a rollback stops a late start kept up for its dependent though that start is outside the startup order', async () => {
   const { logger, manager } = setup();
   const first = gated(logger, 'first', []);
+  // Registered and started on its own while the startup runs, so it is not in the
+  // startup's order, and its start times out.
+  const late = lateOptional(logger, 'late');
+  const dependent = gated(logger, 'dependent', ['late']);
   await manager.registerComponent(first.component);
 
   try {
     const startup = manager.startAllComponents();
     await first.entered.promise;
-    // Registered and started on its own while the startup runs, so it is not in the
-    // startup's order, and its start times out.
-    const late = lateOptional(logger, 'late');
     await manager.registerComponent(late.component);
     const lateResult = await manager.startComponent('late', {
       allowDuringBulkStartup: true,
     });
     expect(lateResult.code).toBe('component_startup_timeout');
     // Left to the startup's next batch, which starts `dependent` and then fails.
-    const dependent = gated(logger, 'dependent', ['late']);
     const failing = new Plain(logger, 'failing', ['dependent']);
     failing.start = () => {
       throw new Error('failing failed');
@@ -141,6 +141,8 @@ test('a rollback stops a late start kept up for its dependent though that start 
     expect(result.startedComponents).not.toContain('late');
   } finally {
     first.gate.resolve();
+    late.gate.resolve();
+    dependent.gate.resolve();
     await cleanUp(manager, logger);
   }
 });
@@ -648,6 +650,8 @@ test('a dependent whose own signal attach fails is the answer over a late start 
     expect(result.error?.message).toBe('attach 2 exploded');
     expect(hasLoggedAttachFailure(sink, 'attach 1 exploded')).toBe(true);
   } finally {
+    optional.gate.resolve();
+    dependent.gate.resolve();
     await cleanUp(manager, logger);
   }
 });

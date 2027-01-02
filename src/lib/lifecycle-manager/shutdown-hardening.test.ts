@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'bun:test';
+import { testMS } from '../internal/time-test-utils';
 import { Logger } from '../logger';
 import { ArraySink } from '../logger/sinks/array';
 import { BaseComponent } from './base-component';
@@ -422,7 +423,7 @@ describe('LifecycleManager - manual shutdown escalation', () => {
     const manager = new LifecycleManager({
       logger,
       shutdownWarningTimeoutMS: -1,
-      shutdownOptions: { timeoutMS: 100, retryStalled: false },
+      shutdownOptions: { timeoutMS: testMS(100), retryStalled: false },
       repeatedShutdownRequestPolicy: {
         forceAfterCount: 1,
         withinMS: 2000,
@@ -1155,7 +1156,7 @@ describe('LifecycleManager - shutdown hardening', () => {
     });
     const manager = new LifecycleManager({
       logger,
-      shutdownWarningTimeoutMS: 50,
+      shutdownWarningTimeoutMS: testMS(50),
     });
 
     let armThrow = (): void => {};

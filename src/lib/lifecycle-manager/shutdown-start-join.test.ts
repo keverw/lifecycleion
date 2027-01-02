@@ -388,7 +388,7 @@ test('shutdown requested after a start hook yields is bounded by its deadline', 
   const { logger, manager } = setup();
   const database = new Plain(logger, 'database');
   const worker = new Plain(logger, 'worker', ['database']);
-  const timeoutMS = 100;
+  const timeoutMS = testMS(100);
   let shutdownResult:
     Awaited<ReturnType<typeof manager.stopAllComponents>> | undefined;
   let databaseStateAtReturn: string | undefined;
@@ -413,7 +413,7 @@ test('shutdown requested after a start hook yields is bounded by its deadline', 
     });
     // Allow timer precision and loaded CI runners without asserting exact timing.
     expect(elapsedMS).toBeGreaterThanOrEqual(timeoutMS - 10);
-    expect(elapsedMS).toBeLessThan(1000);
+    expect(elapsedMS).toBeLessThan(testMS(1000));
     expect(result.code).toBe('shutdown_in_progress');
     expect(databaseStateAtReturn).toBe('running');
     expect(manager.getComponentStatus('worker')?.state).toBe('stopped');

@@ -59,7 +59,7 @@ async function setupStalledDependent(
 
 test('dependencies a held stall keeps up are not sent the shutdown warning', async () => {
   const { manager, warnings, cleanup } = await setupStalledDependent({
-    shutdownWarningTimeoutMS: 100,
+    shutdownWarningTimeoutMS: testMS(100),
   });
   try {
     const result = await manager.stopAllComponents({ retryStalled: false });
@@ -177,19 +177,22 @@ test('a stall a retry attempted nothing for, cleared after its dependency was sk
     order.push('db');
     return Promise.resolve();
   };
+  // Checked below: a check that failed inside `stop()` would only fail that stop.
+  let stateInLaterStop: string | undefined;
   // Reached after `db` was skipped for the held stall: the stall clears here, so only
   // the pass's second look at `db` can stop it.
   later.stop = async () => {
     order.push('later');
     xStop.resolve();
     await sleep(0);
-    expect(manager.getComponentStatus('x')?.state).toBe('stopped');
+    stateInLaterStop = manager.getComponentStatus('x')?.state;
   };
 
   try {
     // `retryStalled` retries `x`, which has no force handler: nothing attempted, so the
     // stall holds its dependencies up, under `keepStuckDependencies`.
     const result = await manager.stopAllComponents();
+    expect(stateInLaterStop).toBe('stopped');
     expect(order).toEqual(['later', 'db']);
     expect(result.success).toBe(true);
     expect(manager.getComponentStatus('db')?.state).toBe('stopped');

@@ -424,6 +424,7 @@ test('a signal during the exit shutdown that follows a failed requested pass cou
   const cache = new Plain(logger, 'cache');
   cache.stop = () => Promise.reject(new Error('stop failed'));
   const retryEntered = deferred();
+  const retryGate = deferred();
   let cacheForceCalls = 0;
   Object.defineProperty(cache, 'onShutdownForce', {
     value: async (): Promise<void> => {
@@ -432,7 +433,7 @@ test('a signal during the exit shutdown that follows a failed requested pass cou
         throw new Error('force failed');
       }
       retryEntered.resolve();
-      await sleep(100);
+      await retryGate.promise;
     },
   });
   await manager.registerComponent(cache);
@@ -440,15 +441,17 @@ test('a signal during the exit shutdown that follows a failed requested pass cou
   await manager.startAllComponents();
   void manager.stopComponent('worker');
   await retryEntered.promise;
-  await sleep(50);
   try {
+    await sleep(50);
     sendSignal(manager, 'SIGINT');
     expect(forceCalls).toBe(1);
+    retryGate.resolve();
     for (let i = 0; i < 200 && !logger.didExit; i++) {
       await sleep(5);
     }
     expect(logger.didExit).toBe(true);
   } finally {
+    retryGate.resolve();
     await logger.close();
   }
 });
