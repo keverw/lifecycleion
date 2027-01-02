@@ -62,11 +62,14 @@ function recordWarningEvents(manager: LifecycleManager): {
   return { events, failures, timeouts };
 }
 
-test.each([0, 100])(
-  'a warning hook that throws synchronously emits component:shutdown-warning-failed (timeout: %s)',
-  async (shutdownWarningTimeoutMS) => {
+test.each([
+  { timeout: 'none', shutdownWarningTimeoutMS: 0 },
+  { timeout: 'limited', shutdownWarningTimeoutMS: testMS(100) },
+])(
+  'a warning hook that throws synchronously emits component:shutdown-warning-failed (timeout: $timeout)',
+  async ({ shutdownWarningTimeoutMS }) => {
     const { logger, manager } = setup({
-      shutdownWarningTimeoutMS: testMS(shutdownWarningTimeoutMS),
+      shutdownWarningTimeoutMS,
     });
     const component = new Plain(logger, 'component');
     const error = new Error('sync warning failure');

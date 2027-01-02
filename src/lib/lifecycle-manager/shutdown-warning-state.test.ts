@@ -11,13 +11,16 @@ class Reporter extends Plain {
   }
 }
 
-test.each([0, 100])(
-  'a selected warning gets a skipped event when its listener reports the component stopped (timeout: %s)',
-  async (shutdownWarningTimeoutMS) => {
+test.each([
+  { timeout: 'none', shutdownWarningTimeoutMS: 0 },
+  { timeout: 'limited', shutdownWarningTimeoutMS: testMS(100) },
+])(
+  'a selected warning gets a skipped event when its listener reports the component stopped (timeout: $timeout)',
+  async ({ shutdownWarningTimeoutMS }) => {
     const logger = new Logger({ sinks: [], callProcessExit: false });
     const manager = new LifecycleManager({
       logger,
-      shutdownWarningTimeoutMS: testMS(shutdownWarningTimeoutMS),
+      shutdownWarningTimeoutMS,
     });
     const component = new Reporter(logger, 'component');
     let calls = 0;

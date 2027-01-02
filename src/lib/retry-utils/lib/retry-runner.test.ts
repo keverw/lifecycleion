@@ -613,17 +613,20 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       const running = runner.run(true);
 
-      await started.promise; // Attempt is now in-flight, until `finish`
+      try {
+        // Limited, so a `forceTry()` that wrongly waits for the attempt fails here.
+        const result = await Promise.race([
+          // The attempt is in-flight, until `finish`.
+          started.promise.then(() =>
+            runner.forceTry({ shouldWaitForCompletion: false }),
+          ),
+          raceSentinel(testMS(400), 'hung'),
+        ]);
 
-      const result = await runner.forceTry({
-        shouldWaitForCompletion: false,
-      });
-      finish.resolve();
-      await running;
-
-      expect(result.status).toBe('running');
-      if (result.status === 'running') {
-        expect(result.reattached).toBe(true);
+        expect(result).toMatchObject({ status: 'running', reattached: true });
+      } finally {
+        finish.resolve();
+        await running;
       }
     });
 
@@ -654,17 +657,24 @@ describe('RetryRunner', () => {
       const runner = new RetryRunner(policy, operation);
       void runner.run(false);
 
-      await started.promise;
+      try {
+        // Limited, so a `forceTry()` that wrongly joins the first attempt fails here.
+        const result = await Promise.race([
+          started.promise.then(() => {
+            expect(runner.isAttemptRunning).toBe(true);
+            return runner.forceTry({
+              shouldWaitForCompletion: true,
+              shouldAbortRunning: true,
+            });
+          }),
+          raceSentinel(testMS(400), 'hung'),
+        ]);
 
-      expect(runner.isAttemptRunning).toBe(true);
-
-      const result = await runner.forceTry({
-        shouldWaitForCompletion: true,
-        shouldAbortRunning: true,
-      });
-
-      expect(result.status).toBe('attempt_success');
-      expect(attemptCount).toBe(2); // Original was aborted, forced attempt ran
+        expect(result).toMatchObject({ status: 'attempt_success' });
+        expect(attemptCount).toBe(2); // Original was aborted, forced attempt ran
+      } finally {
+        forcedStarted.resolve();
+      }
     });
 
     test('an aborted attempt reporting its abort is not called a double report', async () => {

@@ -146,12 +146,13 @@ export function stateWithin(
  * gives up, so a wait that never ends cannot pass unnoticed.
  *
  * The limit counts the sleeps, not the clock, so a pause does not use it up. It is several
- * times the longest wait here, and two in a row still end within a test's own 10 seconds:
- * a check that fails is then reported as itself, not as a timed-out test.
+ * times the longest wait here. One that runs out still ends within the 5 seconds Bun gives
+ * a test by default, and two in a row within the 10 the package scripts give it: a check
+ * that fails is then reported as itself, not as a timed-out test.
  */
 export async function waitFor(isDone: () => boolean): Promise<void> {
   for (let waited = 0; !isDone(); waited += 10) {
-    if (waited >= 3000) {
+    if (waited >= 2000) {
       throw new Error(`Still not done after the wait: ${isDone.toString()}`);
     }
     await sleep(10);

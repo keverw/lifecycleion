@@ -895,11 +895,11 @@ test('a component left up after its signals failed to attach can be reached agai
   }
 });
 
-for (const shutdownWarningTimeoutMS of [0, 50]) {
-  test(`a component left up for a dependent as a shutdown begins is warned before it is stopped (timeout: ${shutdownWarningTimeoutMS})`, async () => {
+for (const shutdownWarningTimeoutMS of [0, testMS(50)]) {
+  test(`a component left up for a dependent as a shutdown begins is warned before it is stopped (timeout: ${shutdownWarningTimeoutMS === 0 ? 'none' : 'limited'})`, async () => {
     const { logger, manager } = setup({
       attachSignalsOnStart: true,
-      shutdownWarningTimeoutMS: testMS(shutdownWarningTimeoutMS),
+      shutdownWarningTimeoutMS,
     });
     const base = new Plain(logger, 'base');
     const user = new Plain(logger, 'user', ['base']);
